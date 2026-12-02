@@ -8,8 +8,8 @@ async function main() {
   await $`pnpm prisma generate`;
   await $`pnpm prisma migrate deploy`;
 
-  const { PrismaClient } = await import("@/prisma-client");
-  const prisma = new PrismaClient();
+  const { createPrismaClient } = await import("./client");
+  const prisma = createPrismaClient();
 
   await prisma.user.createMany({
     data: [
