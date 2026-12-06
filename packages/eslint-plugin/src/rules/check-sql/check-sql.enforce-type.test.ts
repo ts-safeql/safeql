@@ -5,6 +5,22 @@ const { connections, withConnection } = setupCheckSqlRuleTester();
 ruleTester.run("enforceType option", checkSqlRule, {
   valid: [
     {
+      name: "accepts fixed numeric literal annotations when inferLiterals is enabled",
+      options: withConnection(connections.withTag, {
+        inferLiterals: true,
+        targets: [{ tag: "sql", transform: "{type}[]" }],
+      }),
+      code: "sql<{ one: 1 }[]>`SELECT 1 AS one`",
+    },
+    {
+      name: "accepts fixed boolean literal annotations when inferLiterals is enabled",
+      options: withConnection(connections.withTag, {
+        inferLiterals: true,
+        targets: [{ tag: "sql", transform: "{type}[]" }],
+      }),
+      code: "sql<{ t: true }[]>`SELECT true AS t`",
+    },
+    {
       name: "valid query with enforceType: 'suggest' should pass",
       options: withConnection(connections.withTag, { enforceType: "suggest" }),
       code: "sql<{ id: number }>`select id from member`",
