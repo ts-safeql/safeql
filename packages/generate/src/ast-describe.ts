@@ -283,7 +283,7 @@ export function getASTDescription(params: ASTDescriptionOptions): {
 function mergeColumns(columns: (ASTDescribedColumn | undefined)[]): ASTDescribedColumn | undefined {
   const definedColumns = columns.filter((x) => x !== undefined);
 
-  if (definedColumns.length === 0) {
+  if (definedColumns.length !== columns.length || definedColumns.length === 0) {
     return undefined;
   }
 

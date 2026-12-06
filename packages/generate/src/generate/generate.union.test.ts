@@ -108,3 +108,22 @@ test("select three-way union includes every branch", async () => {
     ],
   });
 });
+
+test("falls back to the PostgreSQL type when a union branch is unresolved", async () => {
+  await testQuery({
+    query: `SELECT 'a' AS k UNION ALL SELECT 'b' UNION ALL SELECT member.first_name FROM member`,
+    expected: [
+      [
+        "k",
+        {
+          kind: "union",
+          value: [
+            { kind: "type", value: "string", type: "text" },
+            { kind: "type", value: "null", type: "null" },
+          ],
+        },
+      ],
+    ],
+    unknownColumns: ["k"],
+  });
+});
