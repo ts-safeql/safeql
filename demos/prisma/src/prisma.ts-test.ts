@@ -1,15 +1,16 @@
-import { PrismaClient, PrismaPromise } from "@/prisma-client";
+import { Prisma } from "@/prisma-client";
+import { createPrismaClient } from "./client";
 import { assert, IsExact } from "conditional-type-checks";
 
 function _test() {
-  const prisma = new PrismaClient();
+  const prisma = createPrismaClient();
 
   () => {
     const raw = prisma.$queryRaw<{ id: number }[]>`SELECT id FROM "User" LIMIT 1`;
     const orm = prisma.user.findMany({ select: { id: true }, take: 1 });
 
-    assert<IsExact<typeof raw, PrismaPromise<{ id: number }[]>>>(true);
-    assert<IsExact<typeof orm, PrismaPromise<{ id: number }[]>>>(true);
+    assert<IsExact<typeof raw, Prisma.PrismaPromise<{ id: number }[]>>>(true);
+    assert<IsExact<typeof orm, Prisma.PrismaPromise<{ id: number }[]>>>(true);
   };
 
   () => {
