@@ -1,5 +1,11 @@
 # @ts-safeql/generate
 
+## 5.4.6
+
+### Patch Changes
+
+- eecc7a5: Preserve literal types from every branch of multi-branch unions.
+
 ## 5.4.5
 
 No changes in this release.
