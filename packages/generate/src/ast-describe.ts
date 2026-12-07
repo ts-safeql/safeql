@@ -233,9 +233,15 @@ export function getASTDescription(params: ASTDescriptionOptions): {
     },
   };
 
-  const targetLists = [select.targetList, select.larg?.targetList, select.rarg?.targetList].filter(
-    (x): x is LibPgQueryAST.Node[] => x !== undefined,
-  );
+  function getTargetLists(stmt: LibPgQueryAST.SelectStmt): LibPgQueryAST.Node[][] {
+    return [
+      ...(stmt.targetList === undefined ? [] : [stmt.targetList]),
+      ...(stmt.larg === undefined ? [] : getTargetLists(stmt.larg)),
+      ...(stmt.rarg === undefined ? [] : getTargetLists(stmt.rarg)),
+    ];
+  }
+
+  const targetLists = getTargetLists(select);
 
   const resolvedColumnsList: (ASTDescribedColumn | undefined)[][] = [];
 
@@ -277,7 +283,7 @@ export function getASTDescription(params: ASTDescriptionOptions): {
 function mergeColumns(columns: (ASTDescribedColumn | undefined)[]): ASTDescribedColumn | undefined {
   const definedColumns = columns.filter((x) => x !== undefined);
 
-  if (definedColumns.length === 0) {
+  if (definedColumns.length !== columns.length || definedColumns.length === 0) {
     return undefined;
   }
 
