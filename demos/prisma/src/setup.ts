@@ -27,6 +27,8 @@ async function main() {
     ],
   });
 
+  await prisma.$disconnect();
+
   console.log("✅ Seeded database");
 }
 
