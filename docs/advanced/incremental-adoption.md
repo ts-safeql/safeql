@@ -14,13 +14,14 @@ This example uses [Prisma](https://www.prisma.io/), but the same approach can be
 
 ```ts
 // db.ts
+import "dotenv/config";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient } from "./generated/prisma/client";
 
 const adapter = new PrismaPg({ connectionString: process.env.DATABASE_URL });
 
 export const prisma = new PrismaClient({ adapter });
-export const $typedQueryRaw = prisma.$queryRaw.bind(prisma); // [!code ++]
+export const $typedQueryRaw = prisma.$queryRaw.bind(prisma) as typeof prisma.$queryRaw; // [!code ++]
 ```
 
 ```json
