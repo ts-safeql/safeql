@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import parser from "@typescript-eslint/parser";
 import { ParserServices, TSESTree } from "@typescript-eslint/utils";
 import ts from "typescript";
 import {
+  getResolvedTargetByTypeNode,
   getResolvedTargetByType,
   ExpectedResolvedTarget,
   ExpectedResolvedTargetEntry,
@@ -21,6 +23,30 @@ describe("getResolvedTargetByType", () => {
 
   afterEach(() => {
     fs.rmSync(tempDir, { recursive: true, force: true });
+  });
+
+  it("resolves negative numeric literal annotations", () => {
+    const source = "type Result = { one: -1 }";
+    const parsed = parser.parseForESLint(source, { filePath });
+    const declaration = parsed.ast.body[0];
+
+    if (declaration.type !== TSESTree.AST_NODE_TYPES.TSTypeAliasDeclaration) {
+      throw new Error("Expected type alias declaration");
+    }
+
+    const typeNode = declaration.typeAnnotation;
+    const checker = ts.createProgram({ rootNames: [], options: {} }).getTypeChecker();
+    const result = getResolvedTargetByTypeNode({
+      typeNode,
+      parser: parsed.services as ParserServices,
+      checker,
+      reservedTypes: new Set(),
+    });
+
+    expect(result).toEqual({
+      kind: "object",
+      value: [["one", { kind: "literal", value: "-1", base: { kind: "type", value: "number" } }]],
+    });
   });
 
   it("accepts a resolved TypeScript type and preserves object members", () => {

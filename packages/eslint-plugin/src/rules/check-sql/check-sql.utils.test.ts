@@ -77,6 +77,44 @@ describe("check-sql.utils type comparison", () => {
     });
   });
 
+  it("preserves numeric annotation literals when query literal inference is disabled", () => {
+    const result = getResolvedTargetsEquality({
+      expected: {
+        kind: "object",
+        value: [["one", { kind: "literal", value: "2", base: { kind: "type", value: "number" } }]],
+      },
+      generated: {
+        kind: "object",
+        value: [["one", { kind: "type", value: "number", type: "number" }]],
+      },
+      nullAsOptional: false,
+      nullAsUndefined: false,
+      inferLiterals: false,
+    });
+
+    expect(result.isEqual).toBe(false);
+  });
+
+  it("preserves boolean annotation literals when query literal inference is disabled", () => {
+    const result = getResolvedTargetsEquality({
+      expected: {
+        kind: "object",
+        value: [
+          ["t", { kind: "literal", value: "false", base: { kind: "type", value: "boolean" } }],
+        ],
+      },
+      generated: {
+        kind: "object",
+        value: [["t", { kind: "type", value: "boolean", type: "boolean" }]],
+      },
+      nullAsOptional: false,
+      nullAsUndefined: false,
+      inferLiterals: false,
+    });
+
+    expect(result.isEqual).toBe(false);
+  });
+
   it("applies transform before comparing generated vs expected", () => {
     const expected: ExpectedResolvedTarget = {
       kind: "type",

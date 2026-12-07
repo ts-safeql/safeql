@@ -514,14 +514,16 @@ export function getResolvedTargetComparableString(params: {
 
   switch (target.kind) {
     case "literal": {
-      const value = shouldInferLiteral(target.base, params.inferLiterals)
-        ? target.value
-        : getResolvedTargetComparableString({
-            target: target.base,
-            nullAsOptional: params.nullAsOptional,
-            nullAsUndefined: params.nullAsUndefined,
-            inferLiterals: params.inferLiterals,
-          });
+      const isAnyBase = target.base.kind === "type" && target.base.value === "any";
+      const value =
+        !isAnyBase && shouldInferLiteral(target.base, params.inferLiterals)
+          ? target.value
+          : getResolvedTargetComparableString({
+              target: target.base,
+              nullAsOptional: params.nullAsOptional,
+              nullAsUndefined: params.nullAsUndefined,
+              inferLiterals: params.inferLiterals,
+            });
 
       return value === "null" ? nullType : value;
     }
@@ -596,7 +598,7 @@ export function getResolvedTargetsEquality(params: {
     target: anyNormalized.expected,
     nullAsOptional: false,
     nullAsUndefined: false,
-    inferLiterals: params.inferLiterals,
+    inferLiterals: true,
   });
 
   let generatedString = getResolvedTargetComparableString({
