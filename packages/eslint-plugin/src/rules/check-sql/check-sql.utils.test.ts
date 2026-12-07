@@ -200,6 +200,22 @@ describe("check-sql.utils type comparison", () => {
     ).toMatchObject({ isEqual: true });
   });
 
+  it("preserves inferred string literals when their base is `any`", () => {
+    const result = getResolvedTargetsEquality({
+      expected: { kind: "type", value: "'a'" },
+      generated: {
+        kind: "literal",
+        value: "'a'",
+        base: { kind: "type", value: "any", type: "text" },
+      },
+      nullAsOptional: false,
+      nullAsUndefined: false,
+      inferLiterals: true,
+    });
+
+    expect(result.isEqual).toBe(true);
+  });
+
   it("treats a union containing `any` as `any`, since TypeScript collapses `any | T` to `any`", () => {
     const expected: ExpectedResolvedTarget = { kind: "type", value: "string" };
 

@@ -383,8 +383,10 @@ function runSingleMigrationFile(sql: Sql, filePath: string) {
 function shouldInferLiteral(
   base: ExpectedResolvedTarget | ResolvedTarget,
   inferLiterals: InferLiteralsOption,
+  preserveExplicitLiteralValues = false,
 ) {
   if (base.kind !== "type") return true;
+  if (preserveExplicitLiteralValues && ["number", "boolean"].includes(base.value)) return true;
   if (inferLiterals === true) return true;
   if (Array.isArray(inferLiterals) && isOneOf(base.value, inferLiterals)) return true;
 
@@ -508,22 +510,25 @@ export function getResolvedTargetComparableString(params: {
   nullAsOptional: boolean;
   nullAsUndefined: boolean;
   inferLiterals: InferLiteralsOption;
+  preserveExplicitLiteralValues?: boolean;
 }): string {
   const { target, nullAsUndefined, nullAsOptional } = params;
   const nullType = nullAsUndefined ? "undefined" : "null";
 
   switch (target.kind) {
     case "literal": {
-      const isAnyBase = target.base.kind === "type" && target.base.value === "any";
-      const value =
-        !isAnyBase && shouldInferLiteral(target.base, params.inferLiterals)
-          ? target.value
-          : getResolvedTargetComparableString({
-              target: target.base,
-              nullAsOptional: params.nullAsOptional,
-              nullAsUndefined: params.nullAsUndefined,
-              inferLiterals: params.inferLiterals,
-            });
+      const value = shouldInferLiteral(
+        target.base,
+        params.inferLiterals,
+        params.preserveExplicitLiteralValues,
+      )
+        ? target.value
+        : getResolvedTargetComparableString({
+            target: target.base,
+            nullAsOptional: params.nullAsOptional,
+            nullAsUndefined: params.nullAsUndefined,
+            inferLiterals: params.inferLiterals,
+          });
 
       return value === "null" ? nullType : value;
     }
@@ -598,7 +603,8 @@ export function getResolvedTargetsEquality(params: {
     target: anyNormalized.expected,
     nullAsOptional: false,
     nullAsUndefined: false,
-    inferLiterals: true,
+    inferLiterals: params.inferLiterals,
+    preserveExplicitLiteralValues: true,
   });
 
   let generatedString = getResolvedTargetComparableString({
