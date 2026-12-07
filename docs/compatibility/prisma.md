@@ -78,12 +78,14 @@ export default defineConfig(
 
 :::
 
-Once you've set up your configuration, you can start linting your queries:
+Once you've set up your configuration, you can start linting your queries. The example below uses Prisma 7, where the client is generated into your project and connects through a [driver adapter](https://www.prisma.io/docs/orm/v7/core-concepts/supported-databases/database-drivers). On Prisma 6 and earlier, `PrismaClient` is imported from `@prisma/client` and created with `new PrismaClient()`. The SafeQL configuration is the same for both.
 
 ```typescript
-import { Prisma, PrismaClient } from "@prisma/client";
+import { PrismaPg } from "@prisma/adapter-pg";
+import { PrismaClient } from "./generated/prisma/client";
 
-const prisma = new PrismaClient();
+const adapter = new PrismaPg({ connectionString: process.env.DATABASE_URL });
+const prisma = new PrismaClient({ adapter });
 
 // Before:
 const query = prisma.$queryRaw`SELECT idd FROM users`;

@@ -1,8 +1,8 @@
-import { PrismaClient } from "@/prisma-client";
+import { createPrismaClient } from "./client";
 import assert from "assert";
 
 async function run() {
-  const prisma = new PrismaClient();
+  const prisma = createPrismaClient();
 
   test(`SELECT id FROM "User" LIMIT 1`, async () => {
     return assert.deepEqual(
