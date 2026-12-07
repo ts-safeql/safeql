@@ -535,12 +535,18 @@ export function getResolvedTargetComparableString(params: {
     case "type":
       return target.value === "null" ? nullType : target.value.replace(/"/g, "'");
 
-    case "union":
-      return unique(
-        target.value
-          .map((target) => getResolvedTargetComparableString({ ...params, target }))
-          .sort(),
-      ).join(" | ");
+    case "union": {
+      const members = target.value.map((target) =>
+        getResolvedTargetComparableString({ ...params, target }),
+      );
+      const hasBothBooleanLiterals = members.includes("true") && members.includes("false");
+      const comparableMembers =
+        params.preserveExplicitLiteralValues && hasBothBooleanLiterals
+          ? [...members.filter((member) => member !== "true" && member !== "false"), "boolean"]
+          : members;
+
+      return unique(comparableMembers.sort()).join(" | ");
+    }
 
     case "array": {
       let arrayString = getResolvedTargetComparableString({ ...params, target: target.value });

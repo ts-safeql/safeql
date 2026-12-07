@@ -115,6 +115,24 @@ describe("check-sql.utils type comparison", () => {
     expect(result.isEqual).toBe(false);
   });
 
+  it("treats the union of both boolean literals as boolean", () => {
+    const result = getResolvedTargetsEquality({
+      expected: {
+        kind: "union",
+        value: [
+          { kind: "literal", value: "true", base: { kind: "type", value: "boolean" } },
+          { kind: "literal", value: "false", base: { kind: "type", value: "boolean" } },
+        ],
+      },
+      generated: { kind: "type", value: "boolean", type: "boolean" },
+      nullAsOptional: false,
+      nullAsUndefined: false,
+      inferLiterals: false,
+    });
+
+    expect(result.isEqual).toBe(true);
+  });
+
   it("applies transform before comparing generated vs expected", () => {
     const expected: ExpectedResolvedTarget = {
       kind: "type",

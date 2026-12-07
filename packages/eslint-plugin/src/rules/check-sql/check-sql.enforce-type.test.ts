@@ -21,6 +21,14 @@ ruleTester.run("enforceType option", checkSqlRule, {
       code: "sql<{ t: true }[]>`SELECT true AS t`",
     },
     {
+      name: "accepts both boolean literals as a boolean annotation when inferLiterals is disabled",
+      options: withConnection(connections.withTag, {
+        inferLiterals: false,
+        targets: [{ tag: "sql", transform: "{type}[]" }],
+      }),
+      code: "sql<{ t: true | false }[]>`SELECT true AS t`",
+    },
+    {
       name: "accepts fixed negative numeric literal annotations when inferLiterals is enabled",
       options: withConnection(connections.withTag, {
         inferLiterals: true,
