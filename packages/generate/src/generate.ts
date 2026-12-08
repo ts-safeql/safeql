@@ -13,7 +13,7 @@ import * as LibPgQueryAST from "@ts-safeql/sql-ast";
 import { either } from "fp-ts";
 import { createRequire } from "node:module";
 import postgres from "postgres";
-import { ASTDescribedColumn, getASTDescription } from "./ast-describe";
+import { ASTDescribedColumn, ASTDescribedColumnType, getASTDescription } from "./ast-describe";
 import { ColType } from "./utils/colTypes";
 import { escapeStringLiteral } from "./utils/escape-string-literal";
 import {
@@ -595,18 +595,73 @@ function buildInterfacePropertyValue(params: {
   ];
 }
 
+function containsUnknownType(type: ASTDescribedColumnType): boolean {
+  switch (type.kind) {
+    case "type":
+      return type.value === "unknown" || type.type === "unknown";
+    case "array":
+      return containsUnknownType(type.value);
+    case "union":
+      return type.value.some(containsUnknownType);
+    case "object":
+      return type.value.some(([, value]) => containsUnknownType(value));
+    case "literal":
+      return containsUnknownType(type.base);
+  }
+}
+
+function isKnownDescribedType(oid: number, pgTypes: PgTypesMap): boolean {
+  const name = pgTypes.get(oid)?.name;
+
+  if (name === undefined) {
+    return false;
+  }
+
+  const base = name.startsWith("_") ? name.slice(1) : name;
+
+  return defaultTypesMap.has(base);
+}
+
+function inferredTypeMatchesDescribed(params: {
+  inferred: ASTDescribedColumnType;
+  describedOid: number;
+  pgTypes: PgTypesMap;
+}): boolean {
+  const described = params.pgTypes.get(params.describedOid);
+  const isDescribedArray = (described?.typelem ?? 0) !== 0;
+
+  if (containsUnknownType(params.inferred)) {
+    return !isKnownDescribedType(params.describedOid, params.pgTypes);
+  }
+
+  if (params.inferred.kind === "array" && !isDescribedArray) {
+    return described?.name === "json" || described?.name === "jsonb";
+  }
+
+  return true;
+}
+
 function getResolvedTargetEntry(params: {
   col: ColumnAnalysisResult;
   context: GenerateContext;
 }): ResolvedTargetEntry {
-  if (params.col.astDescribed !== undefined) {
+  const describedOid = params.col.introspected?.colBaseTypeOid ?? params.col.described.type;
+
+  if (
+    params.col.astDescribed !== undefined &&
+    inferredTypeMatchesDescribed({
+      inferred: params.col.astDescribed.type,
+      describedOid,
+      pgTypes: params.context.pgTypes,
+    })
+  ) {
     return [
       toCase(params.col.described.name, params.context.fieldTransform),
       params.col.astDescribed.type,
     ];
   }
 
-  const pgTypeOid = params.col.introspected?.colBaseTypeOid ?? params.col.described.type;
+  const pgTypeOid = describedOid;
   const pgType = params.context.pgTypes.get(pgTypeOid);
 
   const getEnumByOid = (oid: number): ResolvedTarget | undefined => {
