@@ -126,6 +126,29 @@ describe("INSERT validation", () => {
     });
   });
 
+  test("before insert trigger on an inherited child does not satisfy a parent insert", async () => {
+    await testQuery({
+      schema: `
+        CREATE TABLE parent_tbl (id INT, required TEXT NOT NULL);
+        CREATE TABLE child_tbl () INHERITS (parent_tbl);
+        CREATE FUNCTION fill_required() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+          NEW.required := 'filled';
+          RETURN NEW;
+        END;
+        $$;
+        CREATE TRIGGER fill_required
+          BEFORE INSERT ON child_tbl
+          FOR EACH ROW EXECUTE FUNCTION fill_required();
+      `,
+      query: `INSERT INTO parent_tbl (id) VALUES (1)`,
+      expectedError: normalizeIndent`
+        null value in column "required" violates not-null constraint
+        Hint: Column "required" is not nullable and has no default value.
+      `,
+    });
+  });
+
   test("insert with non-nullable default column is fine", async () => {
     await testQuery({
       schema: `CREATE TABLE test_tbl (id SERIAL PRIMARY KEY, required TEXT NOT NULL, defaulted TEXT NOT NULL DEFAULT 'def');`,

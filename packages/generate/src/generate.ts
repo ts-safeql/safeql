@@ -831,6 +831,8 @@ async function getPgCols(sql: Sql) {
                   SELECT pg_inherits.inhrelid
                   FROM pg_inherits
                   JOIN partition_tree ON pg_inherits.inhparent = partition_tree.relid
+                  JOIN pg_class AS child
+                      ON child.oid = pg_inherits.inhrelid AND child.relispartition
               )
               SELECT 1
               FROM pg_trigger
