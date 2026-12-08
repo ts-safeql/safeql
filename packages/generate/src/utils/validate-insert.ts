@@ -32,6 +32,10 @@ export function validateInsertResult(
     return;
   }
 
+  if (tableCols.some((column) => column.colHasBeforeInsertTrigger)) {
+    return;
+  }
+
   const insertCols = getInsertColumns(insertStmt, tableCols);
 
   const missing = tableCols.filter(

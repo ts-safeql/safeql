@@ -803,6 +803,7 @@ export interface PgColRow {
   colHasDef: boolean;
   colNotNull: boolean;
   colIdentity: string;
+  colHasBeforeInsertTrigger: boolean;
 }
 
 async function getPgCols(sql: Sql) {
@@ -822,7 +823,15 @@ async function getPgCols(sql: Sql) {
           pg_attribute.attnum AS "colNum",
           pg_attribute.atthasdef "colHasDef",
           pg_attribute.attnotnull "colNotNull",
-          pg_attribute.attidentity "colIdentity"
+          pg_attribute.attidentity "colIdentity",
+          EXISTS (
+              SELECT 1
+              FROM pg_trigger
+              WHERE pg_trigger.tgrelid = pg_class.oid
+                  AND NOT pg_trigger.tgisinternal
+                  AND pg_trigger.tgenabled IN ('O', 'A')
+                  AND (pg_trigger.tgtype::int & 7) = 7
+          ) AS "colHasBeforeInsertTrigger"
       FROM
           pg_attribute,
           pg_class,
