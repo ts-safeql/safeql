@@ -105,6 +105,27 @@ describe("INSERT validation", () => {
     });
   });
 
+  test("before insert trigger on a partition can fill a non-nullable column when inserting into the parent", async () => {
+    await testQuery({
+      schema: `
+        CREATE TABLE test_tbl (id INT, required TEXT NOT NULL) PARTITION BY RANGE (id);
+        CREATE TABLE test_tbl_partition PARTITION OF test_tbl FOR VALUES FROM (0) TO (100);
+        CREATE FUNCTION fill_required() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+          NEW.required := 'filled';
+          RETURN NEW;
+        END;
+        $$;
+        CREATE TRIGGER fill_required
+          BEFORE INSERT ON test_tbl_partition
+          FOR EACH ROW EXECUTE FUNCTION fill_required();
+      `,
+      query: `INSERT INTO test_tbl (id) VALUES (1)`,
+      expected: null,
+      unknownColumns: [],
+    });
+  });
+
   test("insert with non-nullable default column is fine", async () => {
     await testQuery({
       schema: `CREATE TABLE test_tbl (id SERIAL PRIMARY KEY, required TEXT NOT NULL, defaulted TEXT NOT NULL DEFAULT 'def');`,

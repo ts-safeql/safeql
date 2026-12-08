@@ -825,9 +825,16 @@ async function getPgCols(sql: Sql) {
           pg_attribute.attnotnull "colNotNull",
           pg_attribute.attidentity "colIdentity",
           EXISTS (
+              WITH RECURSIVE partition_tree(relid) AS (
+                  SELECT pg_class.oid
+                  UNION ALL
+                  SELECT pg_inherits.inhrelid
+                  FROM pg_inherits
+                  JOIN partition_tree ON pg_inherits.inhparent = partition_tree.relid
+              )
               SELECT 1
               FROM pg_trigger
-              WHERE pg_trigger.tgrelid = pg_class.oid
+              WHERE pg_trigger.tgrelid IN (SELECT relid FROM partition_tree)
                   AND NOT pg_trigger.tgisinternal
                   AND pg_trigger.tgenabled IN ('O', 'A')
                   AND (pg_trigger.tgtype::int & 7) = 7
