@@ -55,6 +55,7 @@ ruleTester.run("enforceType option", checkSqlRule, {
         targets: [{ tag: "sql", transform: "{type}[]" }],
       }),
       code: "sql<{ one: 2 }[]>`SELECT 1 AS one`",
+      output: "sql<{ one: number }[]>`SELECT 1 AS one`",
       errors: [{ messageId: "incorrectTypeAnnotations" }],
     },
     {
@@ -64,6 +65,7 @@ ruleTester.run("enforceType option", checkSqlRule, {
         targets: [{ tag: "sql", transform: "{type}[]" }],
       }),
       code: "sql<{ t: false }[]>`SELECT true AS t`",
+      output: "sql<{ t: boolean }[]>`SELECT true AS t`",
       errors: [{ messageId: "incorrectTypeAnnotations" }],
     },
     {
