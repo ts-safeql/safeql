@@ -110,9 +110,36 @@ function isReservedType(typeText: string, reservedTypes: Set<string>): boolean {
 }
 
 function handleLiteralType(typeNode: TSESTree.TSLiteralType): ExpectedResolvedTarget {
-  return typeNode.literal.type === TSESTree.AST_NODE_TYPES.Literal
-    ? { kind: "type", value: `'${escapeStringLiteral(String(typeNode.literal.value))}'` }
-    : { kind: "type", value: "unknown" };
+  const literal = typeNode.literal;
+
+  if (
+    literal.type === TSESTree.AST_NODE_TYPES.UnaryExpression &&
+    literal.operator === "-" &&
+    literal.argument.type === TSESTree.AST_NODE_TYPES.Literal &&
+    typeof literal.argument.value === "number"
+  ) {
+    return {
+      kind: "literal",
+      value: String(-literal.argument.value),
+      base: { kind: "type", value: "number" },
+    };
+  }
+
+  if (literal.type !== TSESTree.AST_NODE_TYPES.Literal) {
+    return { kind: "type", value: "unknown" };
+  }
+
+  const value = literal.value;
+
+  if (typeof value === "number") {
+    return { kind: "literal", value: String(value), base: { kind: "type", value: "number" } };
+  }
+
+  if (typeof value === "boolean") {
+    return { kind: "literal", value: String(value), base: { kind: "type", value: "boolean" } };
+  }
+
+  return { kind: "type", value: `'${escapeStringLiteral(String(value))}'` };
 }
 
 function handleTypeLiteral(

@@ -383,8 +383,10 @@ function runSingleMigrationFile(sql: Sql, filePath: string) {
 function shouldInferLiteral(
   base: ExpectedResolvedTarget | ResolvedTarget,
   inferLiterals: InferLiteralsOption,
+  preserveExplicitLiteralValues = false,
 ) {
   if (base.kind !== "type") return true;
+  if (preserveExplicitLiteralValues && ["number", "boolean"].includes(base.value)) return true;
   if (inferLiterals === true) return true;
   if (Array.isArray(inferLiterals) && isOneOf(base.value, inferLiterals)) return true;
 
@@ -508,13 +510,18 @@ export function getResolvedTargetComparableString(params: {
   nullAsOptional: boolean;
   nullAsUndefined: boolean;
   inferLiterals: InferLiteralsOption;
+  preserveExplicitLiteralValues?: boolean;
 }): string {
   const { target, nullAsUndefined, nullAsOptional } = params;
   const nullType = nullAsUndefined ? "undefined" : "null";
 
   switch (target.kind) {
     case "literal": {
-      const value = shouldInferLiteral(target.base, params.inferLiterals)
+      const value = shouldInferLiteral(
+        target.base,
+        params.inferLiterals,
+        params.preserveExplicitLiteralValues,
+      )
         ? target.value
         : getResolvedTargetComparableString({
             target: target.base,
@@ -528,12 +535,18 @@ export function getResolvedTargetComparableString(params: {
     case "type":
       return target.value === "null" ? nullType : target.value.replace(/"/g, "'");
 
-    case "union":
-      return unique(
-        target.value
-          .map((target) => getResolvedTargetComparableString({ ...params, target }))
-          .sort(),
-      ).join(" | ");
+    case "union": {
+      const members = target.value.map((target) =>
+        getResolvedTargetComparableString({ ...params, target }),
+      );
+      const hasBothBooleanLiterals = members.includes("true") && members.includes("false");
+      const comparableMembers =
+        params.preserveExplicitLiteralValues && hasBothBooleanLiterals
+          ? [...members.filter((member) => member !== "true" && member !== "false"), "boolean"]
+          : members;
+
+      return unique(comparableMembers.sort()).join(" | ");
+    }
 
     case "array": {
       let arrayString = getResolvedTargetComparableString({ ...params, target: target.value });
@@ -597,6 +610,7 @@ export function getResolvedTargetsEquality(params: {
     nullAsOptional: false,
     nullAsUndefined: false,
     inferLiterals: params.inferLiterals,
+    preserveExplicitLiteralValues: true,
   });
 
   let generatedString = getResolvedTargetComparableString({

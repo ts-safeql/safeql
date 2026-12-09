@@ -77,6 +77,62 @@ describe("check-sql.utils type comparison", () => {
     });
   });
 
+  it("preserves numeric annotation literals when query literal inference is disabled", () => {
+    const result = getResolvedTargetsEquality({
+      expected: {
+        kind: "object",
+        value: [["one", { kind: "literal", value: "2", base: { kind: "type", value: "number" } }]],
+      },
+      generated: {
+        kind: "object",
+        value: [["one", { kind: "type", value: "number", type: "number" }]],
+      },
+      nullAsOptional: false,
+      nullAsUndefined: false,
+      inferLiterals: false,
+    });
+
+    expect(result.isEqual).toBe(false);
+  });
+
+  it("preserves boolean annotation literals when query literal inference is disabled", () => {
+    const result = getResolvedTargetsEquality({
+      expected: {
+        kind: "object",
+        value: [
+          ["t", { kind: "literal", value: "false", base: { kind: "type", value: "boolean" } }],
+        ],
+      },
+      generated: {
+        kind: "object",
+        value: [["t", { kind: "type", value: "boolean", type: "boolean" }]],
+      },
+      nullAsOptional: false,
+      nullAsUndefined: false,
+      inferLiterals: false,
+    });
+
+    expect(result.isEqual).toBe(false);
+  });
+
+  it("treats the union of both boolean literals as boolean", () => {
+    const result = getResolvedTargetsEquality({
+      expected: {
+        kind: "union",
+        value: [
+          { kind: "literal", value: "true", base: { kind: "type", value: "boolean" } },
+          { kind: "literal", value: "false", base: { kind: "type", value: "boolean" } },
+        ],
+      },
+      generated: { kind: "type", value: "boolean", type: "boolean" },
+      nullAsOptional: false,
+      nullAsUndefined: false,
+      inferLiterals: false,
+    });
+
+    expect(result.isEqual).toBe(true);
+  });
+
   it("applies transform before comparing generated vs expected", () => {
     const expected: ExpectedResolvedTarget = {
       kind: "type",
@@ -160,6 +216,22 @@ describe("check-sql.utils type comparison", () => {
         inferLiterals: false,
       }),
     ).toMatchObject({ isEqual: true });
+  });
+
+  it("preserves inferred string literals when their base is `any`", () => {
+    const result = getResolvedTargetsEquality({
+      expected: { kind: "type", value: "'a'" },
+      generated: {
+        kind: "literal",
+        value: "'a'",
+        base: { kind: "type", value: "any", type: "text" },
+      },
+      nullAsOptional: false,
+      nullAsUndefined: false,
+      inferLiterals: true,
+    });
+
+    expect(result.isEqual).toBe(true);
   });
 
   it("treats a union containing `any` as `any`, since TypeScript collapses `any | T` to `any`", () => {
