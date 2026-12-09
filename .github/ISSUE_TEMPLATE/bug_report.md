@@ -8,22 +8,20 @@ assignees: ''
 ---
 
 **Describe the bug**
-A clear and concise description of what the bug is.
+What happened, and what did you expect to happen instead?
 
-**To Reproduce**
-Steps to reproduce the behavior:
-<!-- reproduces with basic setup will be easier for us to reproduce -->
+**Steps to reproduce**
+<!-- For a query issue, paste the smallest tagged SQL query that shows the problem,
+in a TypeScript code block, including its annotation and the exact SafeQL diagnostic, if any.
+A query using VALUES can often run without a database schema. If the bug depends
+on a table or type, include the SQL needed to create it.
+For other bugs, list the steps or command that triggers the problem. -->
 
-**Expected behavior**
-A clear and concise description of what you expected to happen.
-
-**Screenshots**
-If applicable, add screenshots to help explain your problem.
-
-**Desktop (please complete the following information):**
- - OS: [e.g. iOS]
- - PostgreSQL version [e.g. 13, 14]
- - Version [e.g. 22]
+**Environment**
+- SafeQL version:
+- PostgreSQL version (if applicable):
+- OS:
+- Last working SafeQL version (if known):
 
 **Additional context**
-Add any other context about the problem here.
+<!-- Include relevant configuration or screenshots here. -->
