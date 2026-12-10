@@ -1,0 +1,42 @@
+import { createRequire } from "node:module";
+import { afterEach, test, vi } from "vitest";
+import { setupGenerateTest } from "./generate.test-setup";
+
+const parser = createRequire(import.meta.url)("libpg-query") as typeof import("libpg-query");
+const testQuery = setupGenerateTest();
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+test("uses described types as nullable when the parser cannot parse an upsert", async () => {
+  vi.spyOn(parser, "parse").mockRejectedValue(new Error("unsupported syntax"));
+
+  await testQuery({
+    schema: `CREATE TABLE parser_fallback (id INTEGER PRIMARY KEY, name TEXT NOT NULL);`,
+    query: `INSERT INTO parser_fallback (id, name) VALUES (1, 'name') ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name RETURNING id, name`,
+    expected: [
+      [
+        "id",
+        {
+          kind: "union",
+          value: [
+            { kind: "type", value: "number", type: "int4" },
+            { kind: "type", value: "null", type: "null" },
+          ],
+        },
+      ],
+      [
+        "name",
+        {
+          kind: "union",
+          value: [
+            { kind: "type", value: "string", type: "text" },
+            { kind: "type", value: "null", type: "null" },
+          ],
+        },
+      ],
+    ],
+    unknownColumns: ["id", "name"],
+  });
+});

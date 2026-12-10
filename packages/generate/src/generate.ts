@@ -196,6 +196,7 @@ type GenerateContext = {
   pgTypes: PgTypesMap;
   pgEnums: PgEnumsMaps;
   relationsWithJoins: FlattenedRelationWithJoins[];
+  canInferNullability: boolean;
   overrides: Overrides | undefined;
   pgColsBySchemaAndTableName: Map<string, Map<string, PgColRow[]>>;
   fieldTransform: IdentiferCase | undefined;
@@ -298,11 +299,10 @@ async function generate(
       parser.parse(query.text),
     ]);
     if (describeOutcome.status === "rejected") throw describeOutcome.reason;
-    if (parseOutcome.status === "rejected") throw parseOutcome.reason;
     const result = describeOutcome.value;
-    const parsed = parseOutcome.value;
+    const parsed = parseOutcome.status === "fulfilled" ? parseOutcome.value : undefined;
 
-    if (isParsedInsertResult(parsed)) {
+    if (parsed !== undefined && isParsedInsertResult(parsed)) {
       validateInsertResult(parsed, pgColsBySchemaAndTableName, query);
     }
 
@@ -351,32 +351,36 @@ async function generate(
       );
     }
 
-    const astQueryDescription = getASTDescription({
-      parsed: parsed,
-      typesMap: typesMap,
-      overridenColumnTypesMap: overridenColumnTypesMap,
-      pgColsBySchemaAndTableName: pgColsBySchemaAndTableName,
-      pgViewsBySchemaAndName: pgViewsBySchemaAndName,
-      pgTypes: pgTypes,
-      pgEnums: pgEnums,
-      pgFns: functionsMap,
-      pgAggregateNames,
-      typeExprMap: pgTypeExprMap,
-      fieldTransform: params.fieldTransform,
-    });
+    const astQueryDescription =
+      parsed === undefined
+        ? undefined
+        : getASTDescription({
+            parsed: parsed,
+            typesMap: typesMap,
+            overridenColumnTypesMap: overridenColumnTypesMap,
+            pgColsBySchemaAndTableName: pgColsBySchemaAndTableName,
+            pgViewsBySchemaAndName: pgViewsBySchemaAndName,
+            pgTypes: pgTypes,
+            pgEnums: pgEnums,
+            pgFns: functionsMap,
+            pgAggregateNames,
+            typeExprMap: pgTypeExprMap,
+            fieldTransform: params.fieldTransform,
+          });
 
     const columns = result.columns.map((col, position): ColumnAnalysisResult => {
       const introspected = pgColsByTableOidCache
         .get(col.table)
         ?.find((x) => x.colNum === col.number);
 
-      const astDescribed = astQueryDescription.map.get(position);
+      const astDescribed = astQueryDescription?.map.get(position);
 
       return {
         described: col,
         astDescribed: astDescribed,
         introspected: introspected,
-        isNonNullableBasedOnAST: astQueryDescription.meta.nonNullableColumns.has(col.name),
+        isNonNullableBasedOnAST:
+          astQueryDescription?.meta.nonNullableColumns.has(col.name) ?? false,
       };
     });
 
@@ -384,7 +388,8 @@ async function generate(
       columns,
       pgTypes,
       pgEnums,
-      relationsWithJoins: astQueryDescription.meta.relations,
+      relationsWithJoins: astQueryDescription?.meta.relations ?? [],
+      canInferNullability: parsed !== undefined,
       overrides: {
         types: typesMap,
         columns: overridenColumnTypesMap,
@@ -680,15 +685,22 @@ function getResolvedTargetEntry(params: {
   const value = valueAsOverride ?? valueAsEnum ?? valueAsType;
   const key = params.col.described.name ?? params.col.introspected?.colName;
 
-  let isNonNullable = params.col.isNonNullableBasedOnAST;
+  let isNonNullable = false;
 
-  if (!isNonNullable && params.col.introspected !== undefined) {
-    isNonNullable = params.col.introspected.colNotNull;
+  if (params.context.canInferNullability) {
+    isNonNullable = params.col.isNonNullableBasedOnAST;
 
-    if (
-      isTableNullableDueToJoin(params.context.relationsWithJoins, params.col.introspected.tableName)
-    ) {
-      isNonNullable = false;
+    if (!isNonNullable && params.col.introspected !== undefined) {
+      isNonNullable = params.col.introspected.colNotNull;
+
+      if (
+        isTableNullableDueToJoin(
+          params.context.relationsWithJoins,
+          params.col.introspected.tableName,
+        )
+      ) {
+        isNonNullable = false;
+      }
     }
   }
 
