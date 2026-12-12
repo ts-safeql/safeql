@@ -77,3 +77,53 @@ test("select union select #4", async () => {
     ],
   });
 });
+
+test("select three-way union includes every branch", async () => {
+  await testQuery({
+    query: `SELECT 'a' AS k UNION ALL SELECT 'b' UNION ALL SELECT 'c'`,
+    expected: [
+      [
+        "k",
+        {
+          kind: "union",
+          value: [
+            {
+              kind: "literal",
+              value: "'a'",
+              base: { kind: "type", value: "string", type: "text" },
+            },
+            {
+              kind: "literal",
+              value: "'b'",
+              base: { kind: "type", value: "string", type: "text" },
+            },
+            {
+              kind: "literal",
+              value: "'c'",
+              base: { kind: "type", value: "string", type: "text" },
+            },
+          ],
+        },
+      ],
+    ],
+  });
+});
+
+test("falls back to the PostgreSQL type when a union branch is unresolved", async () => {
+  await testQuery({
+    query: `SELECT 'a' AS k UNION ALL SELECT 'b' UNION ALL SELECT member.first_name FROM member`,
+    expected: [
+      [
+        "k",
+        {
+          kind: "union",
+          value: [
+            { kind: "type", value: "string", type: "text" },
+            { kind: "type", value: "null", type: "null" },
+          ],
+        },
+      ],
+    ],
+    unknownColumns: ["k"],
+  });
+});

@@ -1,7 +1,7 @@
-import { PrismaClient } from "@/prisma-client";
+import { createPrismaClient } from "./client";
 
 async function main() {
-  const prisma = new PrismaClient();
+  const prisma = createPrismaClient();
 
   const [r2] = await prisma.$queryRaw<{ id: number }[]>`SELECT id FROM "User" LIMIT 1`;
   const r1 = await prisma.user.findFirst({ select: { id: true } });

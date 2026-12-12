@@ -24,7 +24,9 @@
     "zx": "^8.8.5"
   },
   "dependencies": {
-    "@prisma/client": "6.5.0",
-    "prisma": "6.5.0"
+    "@prisma/adapter-pg": "7.10.1",
+    "@prisma/client": "7.10.1",
+    "dotenv": "^18.0.10",
+    "prisma": "7.10.1"
   }
 }
