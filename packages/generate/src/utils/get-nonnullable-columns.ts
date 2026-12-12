@@ -177,6 +177,11 @@ export function isColumnNonNullable(params: {
   }
 
   if (val.A_Expr?.kind === LibPgQueryAST.AExprKind.AEXPR_OP) {
+    // These return NULL for a missing key, even when both operands are non-null.
+    if (["->>", "#>>"].includes(concatStringNodes(val.A_Expr.name))) {
+      return false;
+    }
+
     return (
       isColumnNonNullable({
         val: val.A_Expr.lexpr,

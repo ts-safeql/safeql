@@ -331,6 +331,61 @@ test(`greatest of jsonb columns ->> key => string | null`, async () => {
   });
 });
 
+test(`greatest of a jsonb column and a literal ->> key => string | null`, async () => {
+  await testQuery({
+    query: `SELECT greatest(data, '{}'::jsonb) ->> 'myKey' as extracted_value FROM employee`,
+    expected: [
+      [
+        "extracted_value",
+        {
+          kind: "union",
+          value: [
+            { kind: "type", value: "string", type: "text" },
+            { kind: "type", value: "null", type: "null" },
+          ],
+        },
+      ],
+    ],
+    unknownColumns: ["extracted_value"],
+  });
+});
+
+test(`coalesce of a jsonb column and a literal ->> key => string | null`, async () => {
+  await testQuery({
+    query: `SELECT coalesce(data, '{}'::jsonb) ->> 'myKey' as extracted_value FROM employee`,
+    expected: [
+      [
+        "extracted_value",
+        {
+          kind: "union",
+          value: [
+            { kind: "type", value: "string", type: "text" },
+            { kind: "type", value: "null", type: "null" },
+          ],
+        },
+      ],
+    ],
+  });
+});
+
+test(`jsonb column checked IS NOT NULL #>> path => string | null`, async () => {
+  await testQuery({
+    query: `SELECT data #>> '{a,b}' as extracted_value FROM employee WHERE data IS NOT NULL`,
+    expected: [
+      [
+        "extracted_value",
+        {
+          kind: "union",
+          value: [
+            { kind: "type", value: "string", type: "text" },
+            { kind: "type", value: "null", type: "null" },
+          ],
+        },
+      ],
+    ],
+  });
+});
+
 test(`jsonb_build_object with column ->> key => string | null`, async () => {
   await testQuery({
     query: `SELECT jsonb_build_object('name', member.last_name) ->> 'name' as extracted_value FROM member`,
