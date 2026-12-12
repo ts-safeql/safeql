@@ -1,5 +1,13 @@
 # @ts-safeql/generate
 
+## 5.4.6
+
+### Patch Changes
+
+- 39d8566: Infer the type and nullability of `GREATEST` and `LEAST`, which return `NULL` only when every argument is `NULL`.
+- 39d8566: Keep `->>` and `#>>` results nullable when their operands are known to be non-null, as in `COALESCE(data, '{}') ->> 'key'` or `data ->> 'key'` with `WHERE data IS NOT NULL`, since a missing key still returns `NULL`.
+- eecc7a5: Preserve literal types from every branch of multi-branch unions.
+
 ## 5.4.5
 
 No changes in this release.
