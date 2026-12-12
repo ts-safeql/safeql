@@ -778,7 +778,13 @@ function getDescribedMinMaxExpr({
     getDescribedNode({ alias: undefined, node: arg, context }).at(0),
   );
   const [firstArgType, ...otherArgTypes] = describedArgs
-    .map((described) => (described === undefined ? undefined : getScalarType(described.type)))
+    .map((described) =>
+      described === undefined ||
+      (described.type.kind === "union" &&
+        described.type.value.some((member) => member.kind !== "type"))
+        ? undefined
+        : getScalarType(described.type),
+    )
     .filter((type) => type?.value !== "null");
 
   const argsShareType =

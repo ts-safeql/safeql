@@ -216,6 +216,14 @@ test("select greatest of different types should keep the PostgreSQL result type"
   });
 });
 
+test("select greatest of an argument mixing a literal and another type should keep the PostgreSQL result type", async () => {
+  await testQuery({
+    query: `SELECT greatest(coalesce((SELECT 1 UNION ALL SELECT 2::int8 LIMIT 1), 3::int8), 4::int8) AS g`,
+    expected: [["g", { kind: "type", value: "string", type: "int8" }]],
+    unknownColumns: ["g"],
+  });
+});
+
 test("select greatest of different object shapes should not keep the first shape", async () => {
   await testQuery({
     query: `SELECT greatest(jsonb_build_object('a', 1), jsonb_build_object('b', 2)) AS g`,
