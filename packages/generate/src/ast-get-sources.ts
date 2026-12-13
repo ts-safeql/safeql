@@ -327,36 +327,49 @@ export function getSources({
       }
     }
 
-    // A qualified column is looked up only in the source it names. When that source is this subquery itself, as
-    // asked from the outer query, it's one of this subquery's FROM sources, never a CTE it only declares or a source of
-    // the outer query.
-    const fieldSource = field.kind === "column" ? sources.get(field.table) : undefined;
-    const fieldSources =
-      field.kind === "unknown" ? sources : fieldSource === undefined ? fromSources : [fieldSource];
-
-    for (const source of fieldSources.values()) {
-      switch (source.kind) {
-        case "cte":
-        case "subselect": {
-          const nested = source.sources.getNestedResolvedTargetField(field);
-          if (nested) {
-            return {
-              ...nested,
-              isNotNull: nested.isNotNull && !isRelationNullableDueToJoin(relations, source.name),
-            };
-          }
-          break;
-        }
-        case "table": {
-          const key = field.kind === "column" ? field.column : field.field;
-          const column = source.columns.get(key);
-          if (column) return column;
-          break;
-        }
+    if (field.kind === "unknown") {
+      for (const source of sources.values()) {
+        const column = getSourceOutputColumn(source, field.field);
+        if (column) return column;
       }
+
+      return null;
+    }
+
+    // A qualified column is looked up only in the source it names. Asked from the outer query, the name is this
+    // subquery's own alias, so the column is one of its outputs.
+    const fieldSource = sources.get(field.table);
+
+    return fieldSource === undefined
+      ? getOutputColumn(field.column)
+      : getSourceOutputColumn(fieldSource, field.column);
+  }
+
+  function getOutputColumn(column: string): ResolvedColumn | null {
+    for (const source of fromSources.values()) {
+      const resolved = getSourceOutputColumn(source, column);
+      if (resolved) return resolved;
     }
 
     return null;
+  }
+
+  function getSourceOutputColumn(source: SelectSource, column: string): ResolvedColumn | null {
+    switch (source.kind) {
+      case "cte":
+      case "subselect": {
+        const nested = source.sources.getOutputColumn(column);
+
+        return (
+          nested && {
+            ...nested,
+            isNotNull: nested.isNotNull && !isRelationNullableDueToJoin(relations, source.name),
+          }
+        );
+      }
+      case "table":
+        return source.columns.get(column) ?? null;
+    }
   }
 
   function getColumnsByTargetField(field: TargetField): ResolvedColumn[] | null {
@@ -601,6 +614,7 @@ export function getSources({
     getAllResolvedColumns,
     getColumnsByTargetField,
     getNestedResolvedTargetField,
+    getOutputColumn,
     sources,
   };
 }

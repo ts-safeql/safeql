@@ -398,8 +398,11 @@ function addNonNullableColumnsFromSubselect(
     return;
   }
 
+  // A qualified fact names one of the subquery's own sources, so only its output names reach the parent scope.
   for (const name of getNonNullableColumnsInSelectStmt(select, root, aggregateNames)) {
-    nonNullableColumns.add(name);
+    if (!name.includes(".")) {
+      nonNullableColumns.add(name);
+    }
   }
 }
 

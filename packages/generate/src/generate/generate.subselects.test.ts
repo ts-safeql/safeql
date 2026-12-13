@@ -602,3 +602,89 @@ test("select alias.* from values with an unused cte beside a same-named column",
     ],
   });
 });
+
+test("select alias.* from values with a cte of the same name", async () => {
+  await testQuery({
+    query: `SELECT v.* FROM (WITH v AS (SELECT id FROM member) VALUES ('hello')) v (id)`,
+    unknownColumns: ["id"],
+    expected: [
+      [
+        "id",
+        {
+          kind: "union",
+          value: [
+            { kind: "type", value: "string", type: "text" },
+            { kind: "type", value: "null", type: "null" },
+          ],
+        },
+      ],
+    ],
+  });
+});
+
+test("select a column whose alias a subquery's join uses for another source", async () => {
+  await testQuery({
+    query: `
+      SELECT a.nullable_col
+      FROM test_nullability a
+      CROSS JOIN (
+        SELECT x.nullable_col AS joined
+        FROM test_nullability a
+        JOIN test_nullability x USING (nullable_col)
+      ) s
+    `,
+    expected: [
+      [
+        "nullable_col",
+        {
+          kind: "union",
+          value: [
+            { kind: "type", value: "string", type: "text" },
+            { kind: "type", value: "null", type: "null" },
+          ],
+        },
+      ],
+    ],
+  });
+});
+
+test("select alias.column from values beside a subquery whose join uses the same alias", async () => {
+  await testQuery({
+    query: `
+      SELECT a.id
+      FROM (VALUES (NULL::int)) a (id)
+      CROSS JOIN (
+        SELECT x.id AS joined
+        FROM (VALUES (1)) a (id)
+        JOIN (VALUES (1)) x (id) USING (id)
+      ) s
+    `,
+    unknownColumns: ["id"],
+    expected: [
+      [
+        "id",
+        {
+          kind: "union",
+          value: [
+            { kind: "type", value: "number", type: "int4" },
+            { kind: "type", value: "null", type: "null" },
+          ],
+        },
+      ],
+    ],
+  });
+});
+
+test("select a subquery's column made non-null by its join", async () => {
+  await testQuery({
+    query: `
+      SELECT s.joined
+      FROM (
+        SELECT x.nullable_col AS joined
+        FROM test_nullability a
+        JOIN test_nullability x USING (nullable_col)
+      ) s
+    `,
+    expected: [["joined", { kind: "type", value: "string", type: "text" }]],
+  });
+});
