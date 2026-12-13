@@ -1,8 +1,15 @@
 import * as LibPgQueryAST from "@ts-safeql/sql-ast";
+import {
+  isColumnStarRef,
+  isColumnTableColumnRef,
+  isColumnTableStarRef,
+  isColumnUnknownRef,
+} from "./ast-decribe.utils";
 import { PgColRow, PgViewsBySchemaAndName } from "./generate";
 import {
   getNonNullableColumns,
   getOutputColumnKey,
+  getTargetOutputName,
   isColumnNonNullable,
 } from "./utils/get-nonnullable-columns";
 import {
@@ -337,7 +344,7 @@ export function getSources({
     }
 
     // A qualified column is looked up only in the source it names. Asked from the outer query, the name is this
-    // subquery's own alias, so the column is one of its outputs.
+    // subquery's own alias, so the column is one of its selected outputs.
     const fieldSource = sources.get(field.table);
 
     return fieldSource === undefined
@@ -345,8 +352,38 @@ export function getSources({
       : getSourceOutputColumn(fieldSource, field.column);
   }
 
+  // A subquery's column is the target it selects under that name, or that column of a star it selects, found in its
+  // own FROM sources.
   function getOutputColumn(column: string): ResolvedColumn | null {
-    for (const source of fromSources.values()) {
+    for (const target of select.targetList ?? []) {
+      const fields = target.ResTarget?.val?.ColumnRef?.fields ?? [];
+
+      if (isColumnStarRef(fields) || isColumnTableStarRef(fields)) {
+        const resolved = getFromColumn(
+          isColumnStarRef(fields) ? undefined : fields[0].String.sval,
+          column,
+        );
+        if (resolved) return resolved;
+      } else if (target.ResTarget && getTargetOutputName(target.ResTarget) === column) {
+        return isColumnTableColumnRef(fields)
+          ? getFromColumn(fields[0].String.sval, fields[1].String.sval)
+          : isColumnUnknownRef(fields)
+            ? getFromColumn(undefined, fields[0].String.sval)
+            : null;
+      }
+    }
+
+    return null;
+  }
+
+  function getFromColumn(table: string | undefined, column: string): ResolvedColumn | null {
+    const tableSource = table === undefined ? undefined : fromSources.get(table);
+
+    for (const source of table === undefined
+      ? fromSources.values()
+      : tableSource === undefined
+        ? []
+        : [tableSource]) {
       const resolved = getSourceOutputColumn(source, column);
       if (resolved) return resolved;
     }

@@ -346,6 +346,11 @@ function getTargetName(target: LibPgQueryAST.ResTarget): string {
   return target.name ?? getNodeName(target.val);
 }
 
+// The name PostgreSQL gives the target's column, when it's an alias or a column reference.
+export function getTargetOutputName(target: LibPgQueryAST.ResTarget): string | undefined {
+  return target.name ?? target.val?.ColumnRef?.fields?.at(-1)?.String?.sval;
+}
+
 export function getOutputColumnKey(
   alias: string | undefined,
   value: LibPgQueryAST.Node | undefined,
@@ -398,10 +403,30 @@ function addNonNullableColumnsFromSubselect(
     return;
   }
 
-  // A qualified fact names one of the subquery's own sources, so only its output names reach the parent scope.
-  for (const name of getNonNullableColumnsInSelectStmt(select, root, aggregateNames)) {
-    if (!name.includes(".")) {
-      nonNullableColumns.add(name);
+  // Only the subquery's own output columns reach the parent scope, under their output names, never a fact about one of
+  // its sources. A star's output names aren't known here, so with a star every unqualified name may be one.
+  const nonNullableSubselectColumns = getNonNullableColumnsInSelectStmt(
+    select,
+    root,
+    aggregateNames,
+  );
+  const targets = select.targetList ?? [];
+
+  for (const { ResTarget } of targets) {
+    if (ResTarget !== undefined && nonNullableSubselectColumns.has(getTargetName(ResTarget))) {
+      nonNullableColumns.add(getTargetOutputName(ResTarget) ?? getTargetName(ResTarget));
+    }
+  }
+
+  if (
+    targets.some((target) =>
+      target.ResTarget?.val?.ColumnRef?.fields?.some((field) => field.A_Star !== undefined),
+    )
+  ) {
+    for (const name of nonNullableSubselectColumns) {
+      if (!name.includes(".")) {
+        nonNullableColumns.add(name);
+      }
     }
   }
 }
@@ -570,7 +595,10 @@ function getUsingColumnSides(
   joinExpr: LibPgQueryAST.JoinExpr,
   column: string,
 ): (LibPgQueryAST.Node | undefined)[] {
-  if (joinExpr.usingClause?.some((x) => x.String?.sval === column) !== true) {
+  if (
+    !joinExpr.isNatural &&
+    joinExpr.usingClause?.some((x) => x.String?.sval === column) !== true
+  ) {
     return [joinExpr.larg, joinExpr.rarg];
   }
 

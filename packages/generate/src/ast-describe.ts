@@ -11,7 +11,11 @@ import {
 import { ResolvedColumn, SourcesResolver, getSources } from "./ast-get-sources";
 import { PgColRow, PgEnumsMaps, PgTypesMap, PgViewsBySchemaAndName } from "./generate";
 import { escapeStringLiteral } from "./utils/escape-string-literal";
-import { getNonNullableColumns, getOutputColumnKey } from "./utils/get-nonnullable-columns";
+import {
+  getNonNullableColumns,
+  getOutputColumnKey,
+  getTargetOutputName,
+} from "./utils/get-nonnullable-columns";
 import {
   FlattenedRelationWithJoins,
   flattenRelationsWithJoinsMap,
@@ -282,8 +286,7 @@ function getNonNullableOutputNames(
   nonNullableColumns: Set<string>,
 ): string[] {
   const outputNames = targetList.map(
-    (target) =>
-      target.ResTarget?.name ?? target.ResTarget?.val?.ColumnRef?.fields?.at(-1)?.String?.sval,
+    (target) => target.ResTarget && getTargetOutputName(target.ResTarget),
   );
 
   return targetList.flatMap((target, index) => {

@@ -688,3 +688,72 @@ test("select a subquery's column made non-null by its join", async () => {
     expected: [["joined", { kind: "type", value: "string", type: "text" }]],
   });
 });
+
+test("select alias.column of a subquery whose star comes after a same-named column", async () => {
+  await testQuery({
+    query: `SELECT v.id FROM (SELECT v.* FROM member m CROSS JOIN (SELECT 'x'::text AS id) v) v`,
+    unknownColumns: ["id"],
+    expected: [["id", { kind: "type", value: "string", type: "text" }]],
+  });
+});
+
+test("select a subquery's quoted output name that contains a dot", async () => {
+  await testQuery({
+    query: `
+      SELECT "a.b"
+      FROM (
+        SELECT v.x AS "a.b"
+        FROM (VALUES (NULL::int), (1)) v (x)
+        WHERE v.x IS NOT NULL
+      ) s
+    `,
+    unknownColumns: ["a.b"],
+    expected: [["a.b", { kind: "type", value: "number", type: "int4" }]],
+  });
+});
+
+test("select a column of a natural full join joined using that column", async () => {
+  await testQuery({
+    query: `
+      SELECT b.id AS b_id
+      FROM ((VALUES (1)) a (id) NATURAL FULL JOIN (VALUES (2)) b (id))
+      JOIN (VALUES (1)) c (id) USING (id)
+    `,
+    unknownColumns: ["b_id"],
+    expected: [
+      [
+        "b_id",
+        {
+          kind: "union",
+          value: [
+            { kind: "type", value: "number", type: "int4" },
+            { kind: "type", value: "null", type: "null" },
+          ],
+        },
+      ],
+    ],
+  });
+});
+
+test("select alias.column from values beside a subquery that null-checks a same-named column", async () => {
+  await testQuery({
+    query: `
+      SELECT a.id
+      FROM (VALUES (NULL::int)) a (id)
+      CROSS JOIN (SELECT 1 AS joined FROM (VALUES (1)) x (id) WHERE id IS NOT NULL) s
+    `,
+    unknownColumns: ["id"],
+    expected: [
+      [
+        "id",
+        {
+          kind: "union",
+          value: [
+            { kind: "type", value: "number", type: "int4" },
+            { kind: "type", value: "null", type: "null" },
+          ],
+        },
+      ],
+    ],
+  });
+});
