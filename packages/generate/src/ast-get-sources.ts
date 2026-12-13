@@ -216,10 +216,13 @@ export function getSources({
     return new Map(fromClauseSources);
   }
 
-  const sources: Map<string, SelectSource> = new Map([
-    ...(prevSources?.entries() ?? []),
+  const ownSources: Map<string, SelectSource> = new Map([
     ...getColumnSources(select).entries(),
     ...cteSources.entries(),
+  ]);
+  const sources: Map<string, SelectSource> = new Map([
+    ...(prevSources?.entries() ?? []),
+    ...ownSources.entries(),
   ]);
 
   const cachedColumnsMap = new WeakMap<
@@ -326,9 +329,13 @@ export function getSources({
       }
     }
 
+    // A qualified column is looked up only in the source it names. When that source is this subquery itself, as
+    // asked from the outer query, it's one of this subquery's own sources, and never one of the outer query's.
     const fieldSource = field.kind === "column" ? sources.get(field.table) : undefined;
+    const fieldSources =
+      field.kind === "unknown" ? sources : fieldSource === undefined ? ownSources : [fieldSource];
 
-    for (const source of fieldSource === undefined ? sources.values() : [fieldSource]) {
+    for (const source of fieldSources.values()) {
       switch (source.kind) {
         case "cte":
         case "subselect": {

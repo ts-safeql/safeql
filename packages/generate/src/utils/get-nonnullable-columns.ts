@@ -450,11 +450,13 @@ function addNonNullableColumnsFromFromNode(
 
         // An inner join USING a column keeps only rows where it's equal on both sides, so it's null on neither.
         for (const column of joinExpr.usingClause ?? []) {
+          const columnName = column.String?.sval ?? "";
+
           for (const source of [
-            ...getFromNodeSourceNames(joinExpr.larg),
-            ...getFromNodeSourceNames(joinExpr.rarg),
+            ...getUsingColumnSourceNames(joinExpr.larg, columnName),
+            ...getUsingColumnSourceNames(joinExpr.rarg, columnName),
           ]) {
-            nonNullableColumns.add(`${source}.${column.String?.sval}`);
+            nonNullableColumns.add(`${source}.${columnName}`);
           }
         }
       }
@@ -558,12 +560,17 @@ function addNonNullableColumnsFromFromNode(
   }
 }
 
-function getFromNodeSourceNames(node: LibPgQueryAST.Node | undefined): string[] {
-  if (node?.JoinExpr !== undefined) {
+// The sources whose `column` a USING join on it compares. A nested join that merged the column with its own USING
+// takes it from its left side for a LEFT join, its right side for a RIGHT join, and coalesces both for a FULL join.
+function getUsingColumnSourceNames(node: LibPgQueryAST.Node | undefined, column: string): string[] {
+  const joinExpr = node?.JoinExpr;
+
+  if (joinExpr !== undefined) {
     return [
-      ...(node.JoinExpr.alias?.aliasname === undefined ? [] : [node.JoinExpr.alias.aliasname]),
-      ...getFromNodeSourceNames(node.JoinExpr.larg),
-      ...getFromNodeSourceNames(node.JoinExpr.rarg),
+      ...(joinExpr.alias?.aliasname === undefined ? [] : [joinExpr.alias.aliasname]),
+      ...getUsingColumnSides(joinExpr, column).flatMap((side) =>
+        getUsingColumnSourceNames(side, column),
+      ),
     ];
   }
 
@@ -574,6 +581,26 @@ function getFromNodeSourceNames(node: LibPgQueryAST.Node | undefined): string[] 
     node?.RangeFunction?.alias?.aliasname;
 
   return name === undefined ? [] : [name];
+}
+
+function getUsingColumnSides(
+  joinExpr: LibPgQueryAST.JoinExpr,
+  column: string,
+): (LibPgQueryAST.Node | undefined)[] {
+  if (joinExpr.usingClause?.some((x) => x.String?.sval === column) !== true) {
+    return [joinExpr.larg, joinExpr.rarg];
+  }
+
+  switch (joinExpr.jointype) {
+    case LibPgQueryAST.JoinType.JOIN_LEFT:
+      return [joinExpr.larg];
+    case LibPgQueryAST.JoinType.JOIN_RIGHT:
+      return [joinExpr.rarg];
+    case LibPgQueryAST.JoinType.JOIN_FULL:
+      return [];
+    default:
+      return [joinExpr.larg, joinExpr.rarg];
+  }
 }
 
 function addNonNullableTargetAliases(

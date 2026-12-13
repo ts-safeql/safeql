@@ -472,3 +472,46 @@ test("select alias.* from a subselect that selects alias.* from values, then ano
     ],
   });
 });
+
+test("select alias.* from values in a scalar subquery beside a table with a same-named column", async () => {
+  await testQuery({
+    query: `SELECT (SELECT v.* FROM (VALUES ('hello')) v (id)) AS value FROM member`,
+    expected: [
+      [
+        "value",
+        {
+          kind: "union",
+          value: [
+            { kind: "type", value: "unknown", type: "unknown" },
+            { kind: "type", value: "null", type: "null" },
+          ],
+        },
+      ],
+    ],
+  });
+});
+
+test("select a column using-joined after it was merged by a left join", async () => {
+  await testQuery({
+    query: `
+      SELECT a.id AS a_id, b.id AS b_id
+      FROM (VALUES (1)) a (id)
+      LEFT JOIN (VALUES (2)) b (id) USING (id)
+      JOIN (VALUES (1)) c (id) USING (id)
+    `,
+    unknownColumns: ["a_id", "b_id"],
+    expected: [
+      ["a_id", { kind: "type", value: "number", type: "int4" }],
+      [
+        "b_id",
+        {
+          kind: "union",
+          value: [
+            { kind: "type", value: "number", type: "int4" },
+            { kind: "type", value: "null", type: "null" },
+          ],
+        },
+      ],
+    ],
+  });
+});
