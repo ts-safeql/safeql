@@ -404,31 +404,69 @@ function addNonNullableColumnsFromSubselect(
   }
 
   // Only the subquery's own output columns reach the parent scope, under their output names, never a fact about one of
-  // its sources. A star's output names aren't known here, so with a star every unqualified name may be one.
-  const nonNullableSubselectColumns = getNonNullableColumnsInSelectStmt(
-    select,
-    root,
-    aggregateNames,
-  );
-  const targets = select.targetList ?? [];
-
-  for (const { ResTarget } of targets) {
-    if (ResTarget !== undefined && nonNullableSubselectColumns.has(getTargetName(ResTarget))) {
-      nonNullableColumns.add(getTargetOutputName(ResTarget) ?? getTargetName(ResTarget));
+  // its sources.
+  for (const output of getSelectOutputs(select, root, aggregateNames)) {
+    if (output.isNonNull && output.name !== undefined) {
+      nonNullableColumns.add(output.name);
     }
   }
 
-  if (
-    targets.some((target) =>
-      target.ResTarget?.val?.ColumnRef?.fields?.some((field) => field.A_Star !== undefined),
-    )
-  ) {
-    for (const name of nonNullableSubselectColumns) {
+  // A star's output names aren't known here, so with a star every unqualified name may be one.
+  if (select.targetList?.some(isStarTarget) === true) {
+    for (const name of getNonNullableColumnsInSelectStmt(select, root, aggregateNames)) {
       if (!name.includes(".")) {
         nonNullableColumns.add(name);
       }
     }
   }
+}
+
+function isStarTarget(target: LibPgQueryAST.Node): boolean {
+  return (
+    target.ResTarget?.val?.ColumnRef?.fields?.some((field) => field.A_Star !== undefined) === true
+  );
+}
+
+// A select's output columns by position. A set operation's are matched by position across its branches: a `UNION`
+// column is non-null when it is in both branches, an `INTERSECT` one when it is in either, and an `EXCEPT` one when it
+// is in the first. With a star in a branch, the positions aren't known, so none is non-null.
+function getSelectOutputs(
+  select: LibPgQueryAST.SelectStmt,
+  root: LibPgQueryAST.ParseResult,
+  aggregateNames: Set<string> | undefined,
+): { name: string | undefined; isNonNull: boolean; isStar: boolean }[] {
+  if (select.larg === undefined || select.rarg === undefined) {
+    const nonNullableSelectColumns = getNonNullableColumnsInSelectStmt(
+      select,
+      root,
+      aggregateNames,
+    );
+
+    return (select.targetList ?? []).map((target) => ({
+      name:
+        target.ResTarget &&
+        (getTargetOutputName(target.ResTarget) ?? getTargetName(target.ResTarget)),
+      isNonNull:
+        target.ResTarget !== undefined &&
+        nonNullableSelectColumns.has(getTargetName(target.ResTarget)),
+      isStar: isStarTarget(target),
+    }));
+  }
+
+  const left = getSelectOutputs(select.larg, root, aggregateNames);
+  const right = getSelectOutputs(select.rarg, root, aggregateNames);
+  const hasStar = [...left, ...right].some((output) => output.isStar);
+
+  return left.map((output, index) => ({
+    ...output,
+    isNonNull:
+      !hasStar &&
+      (select.op === LibPgQueryAST.SetOperation.SETOP_EXCEPT
+        ? output.isNonNull
+        : select.op === LibPgQueryAST.SetOperation.SETOP_INTERSECT
+          ? output.isNonNull || right[index]?.isNonNull === true
+          : output.isNonNull && right[index]?.isNonNull === true),
+  }));
 }
 
 function addNonNullableColumnsFromFromNode(

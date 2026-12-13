@@ -141,13 +141,21 @@ export function getSources({
       const cteResolver = ctes.get(node.RangeVar.relname);
 
       if (cteResolver !== undefined) {
-        return [{ kind: "cte", name: node.RangeVar.relname, sources: cteResolver }];
+        return [
+          {
+            kind: "cte",
+            name: node.RangeVar.alias?.aliasname ?? node.RangeVar.relname,
+            sources: cteResolver,
+          },
+        ];
       }
 
       const inheritedSource = prevSources?.get(node.RangeVar.relname);
 
       if (inheritedSource?.kind === "cte" || inheritedSource?.kind === "subselect") {
-        return [inheritedSource];
+        return [
+          { ...inheritedSource, name: node.RangeVar.alias?.aliasname ?? inheritedSource.name },
+        ];
       }
 
       const schemaName = resolveRangeVarSchema(node.RangeVar);
@@ -377,7 +385,9 @@ export function getSources({
   }
 
   function getFromColumn(table: string | undefined, column: string): ResolvedColumn | null {
-    const tableSource = table === undefined ? undefined : fromSources.get(table);
+    // A reference this subquery doesn't bind itself is to the outer query.
+    const tableSource =
+      table === undefined ? undefined : (fromSources.get(table) ?? prevSources?.get(table));
 
     for (const source of table === undefined
       ? fromSources.values()

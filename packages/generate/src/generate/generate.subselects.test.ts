@@ -757,3 +757,73 @@ test("select alias.column from values beside a subquery that null-checks a same-
     ],
   });
 });
+
+test("select a subquery's column that its own subquery takes from the outer query", async () => {
+  await testQuery({
+    query: `SELECT (SELECT s.id FROM (SELECT m.id) s) AS value FROM member m`,
+    expected: [
+      [
+        "value",
+        {
+          kind: "union",
+          value: [
+            { kind: "type", value: "number", type: "int4" },
+            { kind: "type", value: "null", type: "null" },
+          ],
+        },
+      ],
+    ],
+  });
+});
+
+test("select a left-joined subquery's column from an aliased cte", async () => {
+  await testQuery({
+    query: `
+      SELECT s.id
+      FROM (VALUES (1)) a (x)
+      LEFT JOIN (
+        WITH c AS (SELECT id FROM member)
+        SELECT t.id FROM c AS t
+      ) s ON false
+    `,
+    expected: [
+      [
+        "id",
+        {
+          kind: "union",
+          value: [
+            { kind: "type", value: "number", type: "int4" },
+            { kind: "type", value: "null", type: "null" },
+          ],
+        },
+      ],
+    ],
+  });
+});
+
+test("select a union subquery's column", async () => {
+  await testQuery({
+    query: `SELECT s.x FROM (SELECT 1 AS x UNION ALL SELECT 2 AS x) s`,
+    unknownColumns: ["x"],
+    expected: [["x", { kind: "type", value: "number", type: "int4" }]],
+  });
+});
+
+test("select a union subquery's column that one branch makes null", async () => {
+  await testQuery({
+    query: `SELECT s.x FROM (SELECT 1 AS x UNION ALL SELECT NULL::int AS x) s`,
+    unknownColumns: ["x"],
+    expected: [
+      [
+        "x",
+        {
+          kind: "union",
+          value: [
+            { kind: "type", value: "number", type: "int4" },
+            { kind: "type", value: "null", type: "null" },
+          ],
+        },
+      ],
+    ],
+  });
+});
