@@ -264,9 +264,41 @@ export function getASTDescription(params: ASTDescriptionOptions): {
     map: final,
     meta: {
       relations,
-      nonNullableColumns,
+      nonNullableColumns: new Set([
+        ...nonNullableColumns,
+        ...targetLists.flatMap((targetList) =>
+          getNonNullableOutputNames(targetList, nonNullableColumns),
+        ),
+      ]),
     },
   };
+}
+
+// A result column is matched by its output name, so a non-null `table.column` selected as is makes its output column,
+// `column`, non-null too, unless another selected column has that name. Only the result sees it: in the analysis, a
+// bare name would make that column of every source non-null.
+function getNonNullableOutputNames(
+  targetList: LibPgQueryAST.Node[],
+  nonNullableColumns: Set<string>,
+): string[] {
+  const outputNames = targetList.map(
+    (target) =>
+      target.ResTarget?.name ?? target.ResTarget?.val?.ColumnRef?.fields?.at(-1)?.String?.sval,
+  );
+
+  return targetList.flatMap((target, index) => {
+    const fields = target.ResTarget?.val?.ColumnRef?.fields;
+    const name = outputNames[index];
+
+    return target.ResTarget?.name === undefined &&
+      fields !== undefined &&
+      fields.length > 1 &&
+      name !== undefined &&
+      nonNullableColumns.has(concatStringNodes(fields)) &&
+      outputNames.indexOf(name) === outputNames.lastIndexOf(name)
+      ? [name]
+      : [];
+  });
 }
 
 function mergeColumns(columns: (ASTDescribedColumn | undefined)[]): ASTDescribedColumn | undefined {

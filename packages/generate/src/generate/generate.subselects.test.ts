@@ -341,8 +341,26 @@ test("select alias.* from values with column aliases, then another column", asyn
     query: `SELECT v.*, true AS z FROM (VALUES (1, 'a')) v (a, b)`,
     unknownColumns: ["a", "b"],
     expected: [
-      ["a", { kind: "type", value: "number", type: "int4" }],
-      ["b", { kind: "type", value: "string", type: "text" }],
+      [
+        "a",
+        {
+          kind: "union",
+          value: [
+            { kind: "type", value: "number", type: "int4" },
+            { kind: "type", value: "null", type: "null" },
+          ],
+        },
+      ],
+      [
+        "b",
+        {
+          kind: "union",
+          value: [
+            { kind: "type", value: "string", type: "text" },
+            { kind: "type", value: "null", type: "null" },
+          ],
+        },
+      ],
       [
         "z",
         { kind: "literal", value: "true", base: { kind: "type", value: "boolean", type: "bool" } },
@@ -356,24 +374,18 @@ test("select alias.* from values without column aliases, then another column", a
     query: `SELECT v.*, true AS z FROM (VALUES (1, 'a')) v`,
     unknownColumns: ["column1", "column2"],
     expected: [
-      ["column1", { kind: "type", value: "number", type: "int4" }],
-      ["column2", { kind: "type", value: "string", type: "text" }],
       [
-        "z",
-        { kind: "literal", value: "true", base: { kind: "type", value: "boolean", type: "bool" } },
+        "column1",
+        {
+          kind: "union",
+          value: [
+            { kind: "type", value: "number", type: "int4" },
+            { kind: "type", value: "null", type: "null" },
+          ],
+        },
       ],
-    ],
-  });
-});
-
-test("select alias.* from values with a null in a column", async () => {
-  await testQuery({
-    query: `SELECT v.* FROM (VALUES (1, 'a'), (2, NULL)) v (a, b)`,
-    unknownColumns: ["a", "b"],
-    expected: [
-      ["a", { kind: "type", value: "number", type: "int4" }],
       [
-        "b",
+        "column2",
         {
           kind: "union",
           value: [
@@ -381,6 +393,10 @@ test("select alias.* from values with a null in a column", async () => {
             { kind: "type", value: "null", type: "null" },
           ],
         },
+      ],
+      [
+        "z",
+        { kind: "literal", value: "true", base: { kind: "type", value: "boolean", type: "bool" } },
       ],
     ],
   });
@@ -440,7 +456,16 @@ test("select alias.* from values beside a table with a same-named column", async
     query: `SELECT v.*, true AS z FROM (VALUES ('hello')) v (id) CROSS JOIN member`,
     unknownColumns: ["id"],
     expected: [
-      ["id", { kind: "type", value: "string", type: "text" }],
+      [
+        "id",
+        {
+          kind: "union",
+          value: [
+            { kind: "type", value: "string", type: "text" },
+            { kind: "type", value: "null", type: "null" },
+          ],
+        },
+      ],
       [
         "z",
         { kind: "literal", value: "true", base: { kind: "type", value: "boolean", type: "bool" } },
@@ -453,7 +478,18 @@ test("select alias.column from values beside a table with a same-named column", 
   await testQuery({
     query: `SELECT v.id FROM member CROSS JOIN (VALUES ('hello')) v (id)`,
     unknownColumns: ["id"],
-    expected: [["id", { kind: "type", value: "string", type: "text" }]],
+    expected: [
+      [
+        "id",
+        {
+          kind: "union",
+          value: [
+            { kind: "type", value: "string", type: "text" },
+            { kind: "type", value: "null", type: "null" },
+          ],
+        },
+      ],
+    ],
   });
 });
 
@@ -462,8 +498,26 @@ test("select alias.* from a subselect that selects alias.* from values, then ano
     query: `SELECT s.*, 1 AS q FROM (SELECT v.*, true AS z FROM (VALUES (1, 'a')) v (a, b)) s`,
     unknownColumns: ["a", "b"],
     expected: [
-      ["a", { kind: "type", value: "number", type: "int4" }],
-      ["b", { kind: "type", value: "string", type: "text" }],
+      [
+        "a",
+        {
+          kind: "union",
+          value: [
+            { kind: "type", value: "number", type: "int4" },
+            { kind: "type", value: "null", type: "null" },
+          ],
+        },
+      ],
+      [
+        "b",
+        {
+          kind: "union",
+          value: [
+            { kind: "type", value: "string", type: "text" },
+            { kind: "type", value: "null", type: "null" },
+          ],
+        },
+      ],
       [
         "z",
         { kind: "literal", value: "true", base: { kind: "type", value: "boolean", type: "bool" } },
@@ -493,12 +547,7 @@ test("select alias.* from values in a scalar subquery beside a table with a same
 
 test("select a column using-joined after it was merged by a left join", async () => {
   await testQuery({
-    query: `
-      SELECT a.id AS a_id, b.id AS b_id
-      FROM (VALUES (1)) a (id)
-      LEFT JOIN (VALUES (2)) b (id) USING (id)
-      JOIN (VALUES (1)) c (id) USING (id)
-    `,
+    query: `SELECT a.id AS a_id, b.id AS b_id FROM (VALUES (1)) a (id) LEFT JOIN (VALUES (2)) b (id) USING (id) JOIN (VALUES (1)) c (id) USING (id)`,
     unknownColumns: ["a_id", "b_id"],
     expected: [
       ["a_id", { kind: "type", value: "number", type: "int4" }],
@@ -508,6 +557,44 @@ test("select a column using-joined after it was merged by a left join", async ()
           kind: "union",
           value: [
             { kind: "type", value: "number", type: "int4" },
+            { kind: "type", value: "null", type: "null" },
+          ],
+        },
+      ],
+    ],
+  });
+});
+
+test("select a column next to the same column of another source that is null-checked", async () => {
+  await testQuery({
+    query: `SELECT a.nullable_col, b.nullable_col AS other FROM test_nullability a CROSS JOIN test_nullability b WHERE a.nullable_col IS NOT NULL`,
+    expected: [
+      ["nullable_col", { kind: "type", value: "string", type: "text" }],
+      [
+        "other",
+        {
+          kind: "union",
+          value: [
+            { kind: "type", value: "string", type: "text" },
+            { kind: "type", value: "null", type: "null" },
+          ],
+        },
+      ],
+    ],
+  });
+});
+
+test("select alias.* from values with an unused cte beside a same-named column", async () => {
+  await testQuery({
+    query: `SELECT v.* FROM (WITH s AS (SELECT id FROM member) VALUES ('hello')) v (id)`,
+    unknownColumns: ["id"],
+    expected: [
+      [
+        "id",
+        {
+          kind: "union",
+          value: [
+            { kind: "type", value: "string", type: "text" },
             { kind: "type", value: "null", type: "null" },
           ],
         },

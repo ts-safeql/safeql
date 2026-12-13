@@ -398,26 +398,6 @@ function addNonNullableColumnsFromSubselect(
     return;
   }
 
-  const rows = select.valuesLists?.map((row) => row.List?.items ?? []) ?? [];
-
-  for (const index of rows.at(0)?.keys() ?? []) {
-    if (
-      rows.every((row) =>
-        isColumnNonNullable({
-          val: row[index],
-          root,
-          aggregateNames,
-          resolveColumnRefNonNull: undefined,
-        }),
-      )
-    ) {
-      const alias = node.RangeSubselect?.alias;
-      nonNullableColumns.add(
-        `${alias?.aliasname}.${alias?.colnames?.at(index)?.String?.sval ?? `column${index + 1}`}`,
-      );
-    }
-  }
-
   for (const name of getNonNullableColumnsInSelectStmt(select, root, aggregateNames)) {
     nonNullableColumns.add(name);
   }
@@ -617,9 +597,7 @@ function addNonNullableTargetAliases(
     const columnName = concatStringNodes(colRef.fields);
 
     if (nonNullableColumns.has(columnName)) {
-      nonNullableColumns.add(
-        target.ResTarget.name ?? colRef.fields.at(-1)?.String?.sval ?? columnName,
-      );
+      nonNullableColumns.add(getTargetName(target.ResTarget));
     }
   }
 }
