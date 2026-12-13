@@ -235,7 +235,9 @@ export function getASTDescription(params: ASTDescriptionOptions): {
 
   function getTargetLists(stmt: LibPgQueryAST.SelectStmt): LibPgQueryAST.Node[][] {
     return [
-      ...(stmt.targetList === undefined ? [] : [stmt.targetList]),
+      ...(stmt.targetList === undefined
+        ? []
+        : [stmt.targetList.flatMap((target) => getValuesStarColumns(target, stmt))]),
       ...(stmt.larg === undefined ? [] : getTargetLists(stmt.larg)),
       ...(stmt.rarg === undefined ? [] : getTargetLists(stmt.rarg)),
     ];
@@ -1250,6 +1252,53 @@ function getDescribedJsonBuildObjectFunCall({
       type: describedColumn,
     },
   ];
+}
+
+// A VALUES list in FROM has no target list to describe its `alias.*` from, so each of its columns is referenced
+// instead, as `alias.column`, named by the alias or as PostgreSQL names them (column1, column2, ...).
+function getValuesStarColumns(
+  target: LibPgQueryAST.Node,
+  stmt: LibPgQueryAST.SelectStmt,
+): LibPgQueryAST.Node[] {
+  const resTarget = target.ResTarget;
+  const columnRef = resTarget?.val?.ColumnRef;
+
+  if (
+    resTarget === undefined ||
+    columnRef === undefined ||
+    !isColumnTableStarRef(columnRef.fields)
+  ) {
+    return [target];
+  }
+
+  const subselect = findRangeSubselectByAlias({
+    fromClause: stmt.fromClause,
+    alias: columnRef.fields[0].String.sval,
+  });
+  const firstRow = subselect?.subquery?.SelectStmt?.valuesLists?.at(0)?.List?.items;
+
+  if (subselect === undefined || firstRow === undefined) {
+    return [target];
+  }
+
+  return firstRow.map((_, index) => ({
+    ResTarget: {
+      ...resTarget,
+      val: {
+        ColumnRef: {
+          ...columnRef,
+          fields: [
+            columnRef.fields[0],
+            {
+              String: {
+                sval: subselect.alias?.colnames?.at(index)?.String?.sval ?? `column${index + 1}`,
+              },
+            },
+          ],
+        },
+      },
+    },
+  }));
 }
 
 function findRangeSubselectByAlias(params: {

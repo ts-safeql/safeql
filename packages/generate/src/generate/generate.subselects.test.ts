@@ -335,3 +335,84 @@ test("select col.tbl from cte with array agg and col filter", async () => {
     ],
   });
 });
+
+test("select alias.* from values with column aliases, then another column", async () => {
+  await testQuery({
+    query: `SELECT v.*, true AS z FROM (VALUES (1, 'a')) v (a, b)`,
+    unknownColumns: ["a", "b"],
+    expected: [
+      [
+        "a",
+        {
+          kind: "union",
+          value: [
+            { kind: "type", value: "number", type: "int4" },
+            { kind: "type", value: "null", type: "null" },
+          ],
+        },
+      ],
+      [
+        "b",
+        {
+          kind: "union",
+          value: [
+            { kind: "type", value: "string", type: "text" },
+            { kind: "type", value: "null", type: "null" },
+          ],
+        },
+      ],
+      [
+        "z",
+        { kind: "literal", value: "true", base: { kind: "type", value: "boolean", type: "bool" } },
+      ],
+    ],
+  });
+});
+
+test("select alias.* from values without column aliases, then another column", async () => {
+  await testQuery({
+    query: `SELECT v.*, true AS z FROM (VALUES (1, 'a')) v`,
+    unknownColumns: ["column1", "column2"],
+    expected: [
+      [
+        "column1",
+        {
+          kind: "union",
+          value: [
+            { kind: "type", value: "number", type: "int4" },
+            { kind: "type", value: "null", type: "null" },
+          ],
+        },
+      ],
+      [
+        "column2",
+        {
+          kind: "union",
+          value: [
+            { kind: "type", value: "string", type: "text" },
+            { kind: "type", value: "null", type: "null" },
+          ],
+        },
+      ],
+      [
+        "z",
+        { kind: "literal", value: "true", base: { kind: "type", value: "boolean", type: "bool" } },
+      ],
+    ],
+  });
+});
+
+test("select alias.* from values joined with using, then another column", async () => {
+  await testQuery({
+    query: `
+      SELECT v.*, member.id
+      FROM (VALUES ($1, $2)) v (first_name, last_name)
+      JOIN member USING (first_name, last_name)
+    `,
+    expected: [
+      ["first_name", { kind: "type", value: "string", type: "text" }],
+      ["last_name", { kind: "type", value: "string", type: "text" }],
+      ["id", { kind: "type", value: "number", type: "int4" }],
+    ],
+  });
+});
