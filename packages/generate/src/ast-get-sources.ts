@@ -326,7 +326,9 @@ export function getSources({
       }
     }
 
-    for (const source of sources.values()) {
+    const fieldSource = field.kind === "column" ? sources.get(field.table) : undefined;
+
+    for (const source of fieldSource === undefined ? sources.values() : [fieldSource]) {
       switch (source.kind) {
         case "cte":
         case "subselect": {

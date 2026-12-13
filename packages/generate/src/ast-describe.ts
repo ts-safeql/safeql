@@ -80,7 +80,8 @@ export function getASTDescription(params: ASTDescriptionOptions): {
     nonNullableColumns: Set<string>;
   };
 } {
-  const select = params.parsed.stmts[0]?.stmt?.SelectStmt;
+  const parsed = getParsedWithValuesStarsExpanded(params.parsed);
+  const select = parsed.stmts[0]?.stmt?.SelectStmt;
 
   if (select === undefined) {
     return {
@@ -92,7 +93,7 @@ export function getASTDescription(params: ASTDescriptionOptions): {
     };
   }
 
-  const nonNullableColumns = getNonNullableColumns(params.parsed, {
+  const nonNullableColumns = getNonNullableColumns(parsed, {
     aggregateNames: params.pgAggregateNames,
   });
   const relations = flattenRelationsWithJoinsMap(getRelationsWithJoins(params.parsed));
@@ -235,9 +236,7 @@ export function getASTDescription(params: ASTDescriptionOptions): {
 
   function getTargetLists(stmt: LibPgQueryAST.SelectStmt): LibPgQueryAST.Node[][] {
     return [
-      ...(stmt.targetList === undefined
-        ? []
-        : [stmt.targetList.flatMap((target) => getValuesStarColumns(target, stmt))]),
+      ...(stmt.targetList === undefined ? [] : [stmt.targetList]),
       ...(stmt.larg === undefined ? [] : getTargetLists(stmt.larg)),
       ...(stmt.rarg === undefined ? [] : getTargetLists(stmt.rarg)),
     ];
@@ -248,21 +247,9 @@ export function getASTDescription(params: ASTDescriptionOptions): {
   const resolvedColumnsList: (ASTDescribedColumn | undefined)[][] = [];
 
   for (const [targetListIdx, targetList] of targetLists.entries()) {
-    resolvedColumnsList[targetListIdx] = targetList
-      .map((target) => {
-        const described = getDescribedNode({
-          alias: undefined,
-          node: target,
-          context,
-        });
-
-        if (described.length === 0) {
-          return [undefined];
-        }
-
-        return described;
-      })
-      .flat();
+    resolvedColumnsList[targetListIdx] = targetList.flatMap((target) =>
+      getDescribedTargetSlots(target, context),
+    );
   }
 
   const columnsLength = resolvedColumnsList.reduce((acc, x) => Math.max(acc, x.length), 0);
@@ -1254,8 +1241,51 @@ function getDescribedJsonBuildObjectFunCall({
   ];
 }
 
-// A VALUES list in FROM has no target list to describe its `alias.*` from, so each of its columns is referenced
-// instead, as `alias.column`, named by the alias or as PostgreSQL names them (column1, column2, ...).
+// A star takes one result column per column it stands for, so each of those it can't describe still takes a slot,
+// keeping the columns after it in place.
+function getDescribedTargetSlots(
+  target: LibPgQueryAST.Node,
+  context: ASTDescriptionContext,
+): (ASTDescribedColumn | undefined)[] {
+  const columnRef = target.ResTarget?.val?.ColumnRef;
+  const origins =
+    columnRef !== undefined && isColumnTableStarRef(columnRef.fields)
+      ? getColumnRefOrigins({ alias: undefined, context, node: columnRef })
+      : undefined;
+
+  if (columnRef === undefined || origins === undefined) {
+    const described = getDescribedNode({ alias: undefined, node: target, context });
+    return described.length === 0 ? [undefined] : described;
+  }
+
+  const isNullable = isNullableSubselectColumnRef(context, columnRef);
+
+  return origins
+    .flatMap((origin) =>
+      getDescribedTargetSlots(origin, getContextForColumnRef(context, columnRef)),
+    )
+    .map((column) =>
+      column !== undefined && isNullable
+        ? { ...column, type: resolveType({ context, nullable: true, type: column.type }) }
+        : column,
+    );
+}
+
+// A VALUES list in FROM has no target list to describe its `alias.*` from, so each `alias.*` of one is spelled out
+// as its columns, `alias.column`, named by the alias or as PostgreSQL names them (column1, column2, ...).
+function getParsedWithValuesStarsExpanded(
+  parsed: LibPgQueryAST.ParseResult,
+): LibPgQueryAST.ParseResult {
+  return JSON.parse(JSON.stringify(parsed), (key, value: LibPgQueryAST.SelectStmt) =>
+    key === "SelectStmt" && value.targetList !== undefined
+      ? {
+          ...value,
+          targetList: value.targetList.flatMap((target) => getValuesStarColumns(target, value)),
+        }
+      : value,
+  );
+}
+
 function getValuesStarColumns(
   target: LibPgQueryAST.Node,
   stmt: LibPgQueryAST.SelectStmt,

@@ -398,6 +398,26 @@ function addNonNullableColumnsFromSubselect(
     return;
   }
 
+  const rows = select.valuesLists?.map((row) => row.List?.items ?? []) ?? [];
+
+  for (const index of rows.at(0)?.keys() ?? []) {
+    if (
+      rows.every((row) =>
+        isColumnNonNullable({
+          val: row[index],
+          root,
+          aggregateNames,
+          resolveColumnRefNonNull: undefined,
+        }),
+      )
+    ) {
+      const alias = node.RangeSubselect?.alias;
+      nonNullableColumns.add(
+        `${alias?.aliasname}.${alias?.colnames?.at(index)?.String?.sval ?? `column${index + 1}`}`,
+      );
+    }
+  }
+
   for (const name of getNonNullableColumnsInSelectStmt(select, root, aggregateNames)) {
     nonNullableColumns.add(name);
   }
@@ -427,6 +447,16 @@ function addNonNullableColumnsFromFromNode(
     case LibPgQueryAST.JoinType.JOIN_UNIQUE_INNER:
       if (!isNullable) {
         addColumnRefsFromEqualityExpr(nonNullableColumns, joinExpr.quals);
+
+        // An inner join USING a column keeps only rows where it's equal on both sides, so it's null on neither.
+        for (const column of joinExpr.usingClause ?? []) {
+          for (const source of [
+            ...getFromNodeSourceNames(joinExpr.larg),
+            ...getFromNodeSourceNames(joinExpr.rarg),
+          ]) {
+            nonNullableColumns.add(`${source}.${column.String?.sval}`);
+          }
+        }
       }
 
       if (joinExpr.larg !== undefined) {
@@ -528,6 +558,24 @@ function addNonNullableColumnsFromFromNode(
   }
 }
 
+function getFromNodeSourceNames(node: LibPgQueryAST.Node | undefined): string[] {
+  if (node?.JoinExpr !== undefined) {
+    return [
+      ...(node.JoinExpr.alias?.aliasname === undefined ? [] : [node.JoinExpr.alias.aliasname]),
+      ...getFromNodeSourceNames(node.JoinExpr.larg),
+      ...getFromNodeSourceNames(node.JoinExpr.rarg),
+    ];
+  }
+
+  const name =
+    node?.RangeVar?.alias?.aliasname ??
+    node?.RangeVar?.relname ??
+    node?.RangeSubselect?.alias?.aliasname ??
+    node?.RangeFunction?.alias?.aliasname;
+
+  return name === undefined ? [] : [name];
+}
+
 function addNonNullableTargetAliases(
   nonNullableColumns: Set<string>,
   targetList: LibPgQueryAST.Node[],
@@ -542,7 +590,9 @@ function addNonNullableTargetAliases(
     const columnName = concatStringNodes(colRef.fields);
 
     if (nonNullableColumns.has(columnName)) {
-      nonNullableColumns.add(getTargetName(target.ResTarget));
+      nonNullableColumns.add(
+        target.ResTarget.name ?? colRef.fields.at(-1)?.String?.sval ?? columnName,
+      );
     }
   }
 }
