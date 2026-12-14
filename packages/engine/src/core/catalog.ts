@@ -1,3 +1,4 @@
+import type { RangeVar } from "@pgsql/types";
 import type { ArrayElementPolicy, Oid, StatementKind } from "./types";
 import type { ColumnOrigin, SqlType } from "../render/render";
 import { UNPROVEN, toElementNullability, type Nullability } from "./rules";
@@ -138,9 +139,16 @@ interface IsNotNullEnforcedOptions {
 
 export class CatalogSnapshotAccessor {
   readonly snapshot: CatalogSnapshot;
+  private readonly userOperatorNames: ReadonlySet<string>;
 
   constructor(snapshot: CatalogSnapshot) {
     this.snapshot = snapshot;
+
+    this.userOperatorNames = new Set(snapshot.operators.filter(isUserRow).map((row) => row.name));
+  }
+
+  hasUserOperator(name: string): boolean {
+    return this.userOperatorNames.has(name);
   }
 
   resolveSqlType(oid: Oid, policy: ArrayElementPolicy): SqlType {
@@ -184,6 +192,18 @@ export class CatalogSnapshotAccessor {
   listDomainChain(oid: Oid): readonly CatalogType[] {
     const type = this.snapshot.types.get(oid);
     return type?.kind === "domain" ? [type, ...this.listDomainChain(type.domainBase)] : [];
+  }
+
+  findRangeRelation(rangeVar: RangeVar | undefined): CatalogRelation | null {
+    const schema = rangeVar?.schemaname;
+    const schemas = schema === undefined ? this.snapshot.searchPath : [schema];
+    const name = String(rangeVar?.relname);
+
+    const oid = schemas
+      .map((candidate) => this.snapshot.relationsByName.get(buildRelationKey(candidate, name)))
+      .find((found) => found !== undefined);
+
+    return (oid === undefined ? undefined : this.snapshot.relations.get(oid)) ?? null;
   }
 
   resolveNullability(stored: StoredColumnState | null): Nullability {
@@ -274,9 +294,15 @@ export function toCatalogAccessor(snapshot: CatalogSnapshot): CatalogSnapshotAcc
   return known;
 }
 
+function isUserRow(row: FunctionRow | OperatorRow): boolean {
+  return row.oid >= FIRST_USER_OID;
+}
+
 export function isArrayType(type: CatalogType): boolean {
   return type.element !== 0 && type.name.startsWith("_");
 }
+
+export const FIRST_USER_OID = 16384;
 
 export function buildRelationKey(schema: string, name: string): string {
   return JSON.stringify([schema, name]);

@@ -1,0 +1,464 @@
+import type { ColumnRef, Node } from "@pgsql/types";
+import { ast, type Query } from "./ast";
+import {
+  type CatalogRelation,
+  type CatalogRelationColumn,
+  type CatalogSnapshot,
+  type CatalogSnapshotAccessor,
+  type CatalogType,
+} from "./catalog";
+import { type JoinTypes, joins } from "./joins";
+import type { Oid, StatementKind } from "./types";
+import type { ColumnOrigin } from "../render/render";
+import {
+  type Nullability,
+  UNPROVEN,
+  buildNarrowed,
+  listBuiltins,
+  buildNonnull,
+  buildNullable,
+  removeBuiltins,
+} from "./rules";
+import type { DerivedSource } from "./derived";
+import type { RangeColumn, RangeEntry, Slot, SlotTarget, NamespaceItem } from "./relations";
+
+export type Origin = ColumnOrigin | "computed" | null;
+
+export interface DerivedNullability {
+  resolve(source: DerivedSource): Nullability;
+}
+
+export interface ExpressionScope {
+  readonly snapshot: CatalogSnapshot;
+  readonly catalog: CatalogSnapshotAccessor;
+  readonly derived: DerivedNullability;
+  readonly outer: ExpressionScope | null;
+  readonly depth: number;
+  readonly kind: StatementKind;
+  readonly query: Query;
+  readonly namespace: readonly NamespaceItem[];
+  readonly bodies: readonly ExpressionScope[];
+  readonly narrowed: ReadonlyMap<string, Nullability>;
+  readonly grouped: ReadonlySet<string>;
+  readonly joinTypes: JoinTypes;
+  readonly aggregateInputOf: Query | null;
+}
+
+export type ColumnSource =
+  | {
+      readonly kind: "stored";
+      readonly relation: CatalogRelation;
+      readonly column: CatalogRelationColumn;
+      readonly inherited: boolean;
+    }
+  | { readonly kind: "known"; readonly nullability: Nullability; readonly typeOid?: Oid }
+  | { readonly kind: "slot"; readonly scope: ExpressionScope; readonly slot: Slot }
+  | DerivedSource;
+
+interface Located {
+  readonly scope: ExpressionScope;
+  readonly item: NamespaceItem | null;
+  readonly slot: Slot | "row" | null;
+}
+
+interface ResolveRowNullabilityOptions {
+  readonly scope: ExpressionScope;
+  readonly owner: ExpressionScope;
+  readonly entry: RangeEntry | null;
+}
+
+type Reference =
+  | {
+      readonly kind: "column";
+      readonly key: string;
+      readonly nullability: Nullability;
+      readonly type: CatalogType | undefined;
+    }
+  | { readonly kind: "row"; readonly nullability: Nullability }
+  | { readonly kind: "unresolved" };
+
+interface FindQualifiedOptions {
+  readonly scope: ExpressionScope | null;
+  readonly qualifier: string;
+  readonly name: string | undefined;
+}
+
+interface IsAlwaysGroupedOptions {
+  readonly scope: ExpressionScope;
+  readonly item: Node;
+  readonly key: string;
+}
+
+interface FindOuterJoinNullabilityOptions {
+  readonly scope: ExpressionScope;
+  readonly entry: RangeEntry;
+  readonly joinTypes: JoinTypes;
+}
+
+class ScopeReferenceResolver {
+  resolveOrigin(scope: ExpressionScope, value: Node | undefined): Origin {
+    const [key, body] = ast.getEntry(value);
+
+    switch (key) {
+      case "ColumnRef":
+        return this.getLocatedOrigin(this.findLocated(scope, body));
+      case "A_Const":
+      case "A_Expr":
+        return "computed";
+      case "FuncCall":
+        return ast.hasAggregateSyntax(body) ? "computed" : null;
+      default:
+        return null;
+    }
+  }
+
+  findStarredItems(
+    scope: ExpressionScope,
+    columnRef: ColumnRef | undefined,
+  ): readonly NamespaceItem[] | null {
+    const fields = columnRef?.fields ?? [];
+
+    if (!ast.isStar(fields.at(-1))) {
+      return null;
+    }
+
+    if (fields.length === 1) {
+      return scope.namespace.filter((item) => item.columnsVisible);
+    }
+
+    const [qualifier] = fields;
+    const named = scope.namespace.find((item) => item.name === ast.getSval(qualifier));
+    return [fields.length === 2 ? (named ?? UNKNOWN_ITEM) : UNKNOWN_ITEM];
+  }
+
+  findLocated(scope: ExpressionScope, columnRef: ColumnRef | undefined): Located | null {
+    const fields = columnRef?.fields ?? [];
+    const [first, second] = fields.map((field) => ast.getSval(field));
+
+    if (first === undefined || fields.length > 2) {
+      return null;
+    }
+
+    if (fields.length === 2) {
+      return this.findQualified({ scope, qualifier: first, name: second });
+    }
+
+    const bare = this.findBare(scope, first);
+    return bare === "maybe" ? null : (bare ?? this.findRow(scope, first));
+  }
+
+  hasGroupingSets(query: Query): boolean {
+    return (query.groupClause ?? []).some((item) => ast.unwrap(item, "GroupingSet") !== undefined);
+  }
+
+  toTargetKey({ entry, column }: SlotTarget) {
+    return `${entry.id}:${column.attnum}`;
+  }
+
+  resolveRowNullability({ scope, owner, entry }: ResolveRowNullabilityOptions): Nullability {
+    if (entry === null || this.hasGroupingSets(owner.query)) {
+      return UNPROVEN;
+    }
+
+    return this.findOuterJoinNullability({ scope, entry, joinTypes: owner.joinTypes }) ?? WHOLE_ROW;
+  }
+
+  resolveSourceNullability(scope: ExpressionScope, source: ColumnSource | null): Nullability {
+    if (source === null) {
+      return UNPROVEN;
+    }
+
+    switch (source.kind) {
+      case "stored":
+        return scope.catalog.resolveNullability(source);
+      case "known":
+        return source.nullability;
+      case "slot":
+        return this.resolveSlotNullability(source.scope, source.slot) ?? UNPROVEN;
+      default:
+        return source.scope.derived.resolve(source);
+    }
+  }
+
+  resolveSlotNullability(scope: ExpressionScope, slot: Slot): Nullability | null {
+    return slot.target === null ? null : this.resolveTargetNullability(scope, slot.target);
+  }
+
+  findColumnType(catalog: CatalogSnapshotAccessor, column: RangeColumn): CatalogType | undefined {
+    const traced =
+      typeof column.origin === "object" ? catalog.findStoredColumn(column.origin) : null;
+
+    const oid = (column.stored ?? traced?.column)?.typeOid;
+    return oid === undefined ? undefined : catalog.snapshot.types.get(oid);
+  }
+
+  resolveReference(scope: ExpressionScope, columnRef: ColumnRef | undefined): Reference {
+    if (ast.hasStar(columnRef)) {
+      return ROW;
+    }
+
+    const located = this.findLocated(scope, columnRef);
+
+    if (located?.slot === "row") {
+      const entry = located.item?.entry ?? null;
+
+      return {
+        kind: "row",
+        nullability: this.resolveRowNullability({ scope, owner: located.scope, entry }),
+      };
+    }
+
+    const target = located?.slot?.target;
+
+    if (located === null || target === null || target === undefined) {
+      return UNRESOLVED;
+    }
+
+    const nullability = this.resolveTargetNullability(located.scope, target);
+
+    if (nullability === null) {
+      return UNRESOLVED;
+    }
+
+    const type = this.findColumnType(scope.catalog, target.column);
+    return { kind: "column", key: this.toTargetKey(target), nullability, type };
+  }
+
+  private buildSystemSlot(entry: RangeEntry, name: string): Slot {
+    const attnum = -1 - SYSTEM_COLUMNS.indexOf(name);
+    const column = { name, attnum, origin: null, stored: null, source: SYSTEM_VALUE };
+    return { name, target: { entry, column } };
+  }
+
+  private listExposures(item: NamespaceItem, name: string): readonly (Slot | null)[] | "maybe" {
+    const slots = item.slots.filter((slot) => slot.name === name);
+
+    if (slots.length > 0) {
+      return slots;
+    }
+
+    const { entry } = item;
+
+    if (entry?.relation && SYSTEM_COLUMNS.includes(name)) {
+      return SYSTEM_COLUMN_KINDS.has(entry.relation.kind)
+        ? [this.buildSystemSlot(entry, name)]
+        : "maybe";
+    }
+
+    return item.complete && item.slots.every((slot) => slot.name !== null) ? [] : "maybe";
+  }
+
+  private findBare(scope: ExpressionScope | null, name: string): Located | "maybe" | null {
+    if (scope === null) {
+      return null;
+    }
+
+    const found = scope.namespace
+      .filter((item) => item.columnsVisible)
+      .map((item) => ({ item, slots: this.listExposures(item, name) }));
+
+    const hits = found.flatMap(({ item, slots }) => {
+      return slots === "maybe" ? [] : slots.map((slot) => ({ item, slot }));
+    });
+
+    const [hit, ...others] = hits;
+
+    if (others.length > 0) {
+      return { scope, item: null, slot: null };
+    }
+
+    if (hit !== undefined) {
+      return { scope, ...hit };
+    }
+
+    return found.some(({ slots }) => slots === "maybe")
+      ? "maybe"
+      : this.findBare(scope.outer, name);
+  }
+
+  private findQualified({ scope, qualifier, name }: FindQualifiedOptions): Located | null {
+    if (scope === null) {
+      return null;
+    }
+
+    const items = scope.namespace.filter((item) => item.name === qualifier);
+
+    if (items.length === 0) {
+      return this.findQualified({ scope: scope.outer, qualifier, name });
+    }
+
+    if (items.length > 1) {
+      return { scope, item: null, slot: null };
+    }
+
+    const [item] = items;
+
+    if (name === undefined) {
+      return { scope, item, slot: "row" };
+    }
+
+    const slots = this.listExposures(item, name);
+    const [only = null, ...rest] = slots === "maybe" ? [] : slots;
+    return { scope, item, slot: rest.length === 0 ? only : null };
+  }
+
+  private findRow(scope: ExpressionScope | null, name: string): Located | null {
+    if (scope === null) {
+      return null;
+    }
+
+    const item = scope.namespace.find((candidate) => candidate.name === name);
+
+    if (item === undefined) {
+      return this.findRow(scope.outer, name);
+    }
+
+    return { scope, item, slot: this.findScalarFunctionSlot(item) ?? "row" };
+  }
+
+  private findScalarFunctionSlot({ entry, slots: [only, ...rest] }: NamespaceItem): Slot | null {
+    const functionLike = rest.length === 0 && entry?.body === null && entry.relation === null;
+    const column = functionLike ? only?.target?.column : undefined;
+    return column?.origin === "computed" && column.source !== null ? (only ?? null) : null;
+  }
+
+  private getLocatedOrigin(located: Located | null): Origin {
+    if (located?.slot !== "row") {
+      return located?.slot?.target?.column.origin ?? null;
+    }
+
+    const relation = located.item?.entry?.relation;
+
+    if (relation === null || relation === undefined) {
+      return "computed";
+    }
+
+    return { table: relation.oid, column: 0 };
+  }
+
+  private isAlwaysGrouped({ scope, item, key }: IsAlwaysGroupedOptions): boolean {
+    const set = ast.unwrap(item, "GroupingSet");
+    const row = ast.unwrap(item, "RowExpr");
+
+    if (set !== undefined) {
+      return (
+        set.kind === SETS &&
+        (set.content ?? []).every((member) => this.isAlwaysGrouped({ scope, item: member, key }))
+      );
+    }
+
+    return (row === undefined ? [item] : (row.args ?? [])).some((column) => {
+      const slot = this.findLocated(scope, ast.unwrap(column, "ColumnRef"))?.slot;
+      return slot !== "row" && slot?.target != null && this.toTargetKey(slot.target) === key;
+    });
+  }
+
+  private isNulledByGroupingSets(scope: ExpressionScope, key: string): boolean {
+    if (
+      scope.aggregateInputOf === scope.query ||
+      scope.grouped.has(key) ||
+      !this.hasGroupingSets(scope.query)
+    ) {
+      return false;
+    }
+
+    return !(scope.query.groupClause ?? []).some((item) => {
+      return this.isAlwaysGrouped({ scope, item, key });
+    });
+  }
+
+  private findOuterJoinNullability({
+    scope,
+    entry,
+    joinTypes,
+  }: FindOuterJoinNullabilityOptions): Nullability | null {
+    if (
+      this.findPresentRow(scope, entry) !== undefined ||
+      !joins.isNulled(entry.nulledBy, joinTypes)
+    ) {
+      return null;
+    }
+
+    return { kind: "nullable", reason: { kind: "outer-join", rangeEntry: entry.name } };
+  }
+
+  private findPresentRow(scope: ExpressionScope, entry: RangeEntry) {
+    for (const [key, proof] of scope.narrowed) {
+      if (key.startsWith(`${entry.id}:`)) {
+        return proof;
+      }
+    }
+
+    return undefined;
+  }
+
+  private resolveTargetNullability(
+    scope: ExpressionScope,
+    { entry, column }: SlotTarget,
+  ): Nullability | null {
+    const key = this.toTargetKey({ entry, column });
+
+    if (this.isNulledByGroupingSets(scope, key)) {
+      return GROUPING_SET_NULLED;
+    }
+
+    const joinNulled = this.findOuterJoinNullability({ scope, entry, joinTypes: scope.joinTypes });
+
+    const known = scope.narrowed.get(key) ?? joinNulled;
+
+    const resolved = known ?? this.resolveColumnSourceNullability(scope, column);
+
+    if (
+      resolved?.kind !== "nonnull" ||
+      resolved.proof.kind === "narrowed" ||
+      entry.nulledBy.length === 0
+    ) {
+      return resolved;
+    }
+
+    const present = joins.isNulled(entry.nulledBy, scope.joinTypes)
+      ? this.findPresentRow(scope, entry)
+      : undefined;
+
+    const kept = present
+      ? listBuiltins(present)
+      : entry.nulledBy.flatMap(({ join }) => scope.joinTypes.get(join)?.builtins ?? []);
+
+    return buildNarrowed("outer-join", [...listBuiltins(resolved), ...kept]);
+  }
+
+  private resolveColumnSourceNullability(
+    scope: ExpressionScope,
+    { stored, source }: RangeColumn,
+  ): Nullability | null {
+    const sourced = source === null ? null : this.resolveSourceNullability(scope, source);
+    return sourced === null || stored === null ? sourced : removeBuiltins(sourced);
+  }
+}
+
+export const scopes = new ScopeReferenceResolver();
+
+const UNKNOWN_ITEM: NamespaceItem = {
+  name: null,
+  entry: null,
+  slots: [],
+  complete: false,
+  columnsVisible: false,
+};
+
+const SYSTEM_COLUMNS = ["ctid", "xmin", "cmin", "xmax", "cmax", "tableoid"];
+const SYSTEM_COLUMN_KINDS = new Set(["table", "partitioned", "materialized-view"]);
+
+const SYSTEM_VALUE = {
+  kind: "known",
+  nullability: buildNonnull("system-column-never-null"),
+} as const;
+
+const UNRESOLVED: Reference = { kind: "unresolved" };
+const ROW: Reference = { kind: "row", nullability: UNPROVEN };
+
+export const GROUPING_SET_NULLED = buildNullable("grouping-sets-can-be-null");
+
+const SETS = "GROUPING_SET_SETS";
+
+const WHOLE_ROW = buildNonnull("whole-row-reference-never-null");
