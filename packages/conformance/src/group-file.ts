@@ -114,7 +114,12 @@ export function parseGroup(id: string, text: string): Group {
 
 export const SUITE = {
   safeql: "safeql",
+  matrix: "matrix/nullability",
 } as const;
+
+export function resolveSuite(groupId: string): string {
+  return Object.values(SUITE).find((suite) => `${groupId}/`.startsWith(`${suite}/`)) ?? groupId;
+}
 
 export function buildCaseAddress(group: Group, entry: Case): string {
   return `${group.id} › when ${entry.when} › then ${entry.then}`;

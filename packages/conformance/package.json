@@ -5,9 +5,10 @@
   "license": "MIT",
   "type": "module",
   "scripts": {
+    "corpus:verify": "node scripts/verify.ts",
     "test": "vitest",
-    "lint": "eslint src",
-    "lint!": "eslint src --fix",
+    "lint": "eslint src scripts",
+    "lint!": "eslint src scripts --fix",
     "typecheck": "tsc --noEmit",
     "conformance": "vitest run --config vitest.conformance.ts"
   },

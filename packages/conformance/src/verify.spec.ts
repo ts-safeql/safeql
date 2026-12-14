@@ -12,6 +12,30 @@ afterEach(() => {
   for (const dir of copies.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
 });
 
+describe("checkCorpus", () => {
+  it("should report a case added without raising the count of its suite", () => {
+    // ARRANGE
+    const root = createCorpusCopy();
+    const file = path.join(root, "safeql/basics/select-table-columns.sql");
+
+    fs.appendFileSync(
+      file,
+      `\n${dedent`
+        --# then an added case
+        select 1
+      `}\n`,
+    );
+
+    // ACT
+    const report = checkCorpus(new CorpusDirectoryHandle(root));
+
+    // ASSERT
+    expect(report.problems).toContainEqual(
+      expect.stringMatching(/^safeql statements: \d+, expected \d+$/),
+    );
+  });
+});
+
 describe("checkCorpus on a group's expected lines", () => {
   it("should report a type cut off before ' | '", () => {
     // ARRANGE
