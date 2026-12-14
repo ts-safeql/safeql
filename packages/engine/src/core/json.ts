@@ -1,7 +1,20 @@
 import { FIRST_USER_OID, toJsonLeaf, type CatalogType } from "./catalog";
 import { constantLiterals, expressionNullability } from "./expr";
 import { type ColumnSource, type ExpressionScope, SourceCache, scopes } from "./scope";
-import type { ColumnRef, FuncCall, Node, SubLink, WindowDef } from "@pgsql/types";
+import type {
+  ColumnRef,
+  FuncCall,
+  JsonAggConstructor,
+  JsonArrayAgg,
+  JsonArrayConstructor,
+  JsonKeyValue,
+  JsonObjectConstructor,
+  JsonOutput,
+  JsonValueExpr,
+  Node,
+  SubLink,
+  WindowDef,
+} from "@pgsql/types";
 import { ast } from "./ast";
 import { callRules } from "./calls";
 import { scopeBuilder, type Slot, type NamespaceItem } from "./relations";
@@ -86,6 +99,14 @@ interface BuildObjectOptions {
   readonly values: readonly (Node | undefined)[];
 }
 
+interface StandardConstructor {
+  readonly pairs: readonly JsonKeyValue[];
+  readonly aggregate: JsonAggConstructor | undefined;
+  readonly output: JsonOutput | undefined;
+  readonly absentOnNull: boolean;
+  readonly array: boolean;
+}
+
 export class JsonShapeBuilder {
   private readonly sourceShapes = new SourceCache<JsonShape>();
 
@@ -146,6 +167,12 @@ export class JsonShapeBuilder {
         return this.fromSublink(scope, body);
       case "SQLValueFunction":
         return STRING_LEAF;
+      case "JsonObjectConstructor":
+        return this.fromStandard(scope, toListedConstructor(body, false));
+      case "JsonArrayConstructor":
+        return this.fromStandard(scope, toListedConstructor(body, true));
+      case "JsonArrayAgg":
+        return this.fromStandard(scope, toAggregateConstructor(body));
       case "RowExpr":
         return this.buildRow(scope, body.args ?? []);
       case "A_ArrayExpr": {
@@ -555,6 +582,33 @@ export class JsonShapeBuilder {
     const shape = this.fromNode(nested, value);
     return kind === "EXPR_SUBLINK" ? shape : listOf(shape, this.resolveNullability(nested, value));
   }
+
+  private fromStandard(scope: ExpressionScope, built: StandardConstructor): JsonShape {
+    const { pairs, aggregate } = built;
+    const absent = built.absentOnNull ? removeNulls : (shape: JsonShape) => shape;
+    const inputs = pairs.map((pair) => findJsonInput(pair.value));
+
+    if (inputs.includes(undefined) || !isJsonReturning(built.output)) {
+      return ANY;
+    }
+
+    if (aggregate) {
+      return absent(this.fromAggregate({ scope, call: aggregate, args: inputs }));
+    }
+
+    if (built.array) {
+      const shapes = this.collectShapes(scope, inputs);
+      return absent(this.buildArray({ scope, elements: inputs, shapes }));
+    }
+
+    const keys = pairs.map((pair) => findKeyText(scope, pair.key));
+
+    if (keys.includes(null)) {
+      return ANY;
+    }
+
+    return absent(this.buildObject({ scope, keys: keys.map(String), values: inputs }));
+  }
 }
 
 const STRING_LEAF: JsonShape = { kind: "leaf", leaf: "string", from: null };
@@ -662,6 +716,39 @@ function isFilled(node: Node | undefined) {
 function buildNestedList(list: JsonShape, depth: number): JsonShape {
   const levels = Array.from({ length: depth - 1 });
   return levels.reduce<JsonShape>((element) => ({ ...list, element, elements: BUILT }), list);
+}
+
+function isJsonReturning(output: JsonOutput | undefined): boolean {
+  const target = output?.typeName;
+  return target === undefined || /^jsonb?$/.test(ast.getCastTarget(target) ?? "");
+}
+
+function findJsonInput(value: JsonValueExpr | undefined): Node | undefined {
+  return value?.format?.format_type === "JS_FORMAT_DEFAULT" ? value.raw_expr : undefined;
+}
+
+function toListedConstructor(
+  body: JsonObjectConstructor | JsonArrayConstructor,
+  array: boolean,
+): StandardConstructor {
+  const pairs = (body.exprs ?? []).map((each): JsonKeyValue => {
+    return ast.unwrap(each, "JsonKeyValue") ?? { value: ast.unwrap(each, "JsonValueExpr") };
+  });
+
+  const absentOnNull = body.absent_on_null === true;
+  return { pairs, aggregate: undefined, output: body.output, absentOnNull, array };
+}
+
+function toAggregateConstructor(body: JsonArrayAgg): StandardConstructor {
+  const aggregate = body.constructor;
+
+  return {
+    pairs: aggregate ? [{ value: body.arg }] : [],
+    aggregate,
+    output: aggregate?.output,
+    absentOnNull: body.absent_on_null === true,
+    array: false,
+  };
 }
 
 function removeNulls(shape: JsonShape): JsonShape {
