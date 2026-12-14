@@ -183,6 +183,10 @@ export function isArrayType(type: CatalogType): boolean {
   return type.element !== 0 && type.name.startsWith("_");
 }
 
+export function buildRelationKey(schema: string, name: string): string {
+  return `${schema}.${name}`;
+}
+
 const TS_TYPE_NAMES: Readonly<Record<string, string>> = {
   number: "int2 int4 oid float4 float8",
   boolean: "bool",

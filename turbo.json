@@ -11,7 +11,8 @@
     },
     "test": {
       "dependsOn": ["^build"],
-      "inputs": ["src/**/*.ts", "test/**/*.ts"]
+      "inputs": ["src/**/*.ts", "test/**/*.ts"],
+      "env": ["SAFEQL_TEST_DATABASE_URL"]
     },
     "lint": {
       "dependsOn": ["^build"]

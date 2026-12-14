@@ -32,10 +32,14 @@
     "clean": "rm -rf dist"
   },
   "devDependencies": {
+    "@ts-safeql/test-utils": "workspace:*",
     "@types/node": "catalog:",
     "eslint": "catalog:",
     "typescript": "catalog:",
     "unbuild": "catalog:",
     "vitest": "catalog:"
+  },
+  "dependencies": {
+    "postgres": "catalog:"
   }
 }
