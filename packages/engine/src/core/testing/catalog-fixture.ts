@@ -7,6 +7,7 @@ import type {
   Oid,
   RenderOptions,
 } from "../../index";
+import { buildRelationKey } from "../catalog";
 
 export const OID = {
   bool: 16,
@@ -170,7 +171,9 @@ export const SNAPSHOT: CatalogSnapshot = {
   serverVersion: 170000,
   searchPath: ["public"],
   relations: new Map(RELATIONS.map((entry) => [entry.oid, entry])),
-  relationsByName: new Map(RELATIONS.map((entry) => [`public.${entry.name}`, entry.oid])),
+  relationsByName: new Map(
+    RELATIONS.map((entry) => [buildRelationKey("public", entry.name), entry.oid]),
+  ),
   types: new Map(TYPES.map((entry) => [entry.oid, entry])),
   checks: [],
   functions: [],

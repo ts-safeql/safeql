@@ -16,18 +16,18 @@ services:
   postgres:
     <<: *postgres
     image: postgres:17
-    ports: ["55432:5432"]
+    ports: ["127.0.0.1:55432:5432"]
   pg16:
     <<: *postgres
     image: postgres:16
-    ports: ["55416:5432"]
+    ports: ["127.0.0.1:55416:5432"]
   pg17:
     <<: *postgres
     image: postgres:17
-    ports: ["55417:5432"]
+    ports: ["127.0.0.1:55417:5432"]
   pg18:
     <<: *postgres
     image: postgres:18
-    ports: ["55418:5432"]
+    ports: ["127.0.0.1:55418:5432"]
     tmpfs:
       - /var/lib/postgresql

@@ -184,7 +184,7 @@ export function isArrayType(type: CatalogType): boolean {
 }
 
 export function buildRelationKey(schema: string, name: string): string {
-  return `${schema}.${name}`;
+  return JSON.stringify([schema, name]);
 }
 
 const TS_TYPE_NAMES: Readonly<Record<string, string>> = {
