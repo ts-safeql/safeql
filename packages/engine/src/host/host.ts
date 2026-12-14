@@ -7,6 +7,7 @@ import { readCatalogChecksum, readCatalogWithChecksum, type LoadedCatalog } from
 export const DEFAULT_POOL_SIZE = 10;
 
 const WITHOUT_STATEMENT_TIMEOUT = { statement_timeout: "0" };
+const MAX_REPLIES = 5000;
 
 export interface PostgresDatabaseHostOptions {
   readonly key: string;
@@ -45,12 +46,18 @@ export class PostgresDatabaseHost {
 
   async resolveRequests(requests: readonly HostRequest[]): Promise<HostReplies> {
     const session = this.replies;
-    const missing = requests.filter((request) => !session.has(request.id));
+    const remembered = new Map(requests.map(({ id }) => [id, session.get(id)] as const));
+    const missing = requests.filter(({ id }) => remembered.get(id) === undefined);
+    const described = await this.describeRequests(missing);
 
-    await this.describeInto(session, missing);
+    const replied = requests.map(
+      ({ id }) => [id, remembered.get(id) ?? described.get(id)] as const,
+    );
 
-    const replied = requests.map(({ id }) => [id, session.get(id)] as const);
-    return new Map(replied.flatMap(([id, reply]) => (reply ? [[id, reply]] : [])));
+    const replies = new Map(replied.flatMap(([id, reply]) => (reply ? [[id, reply]] : [])));
+
+    this.recordReplies(session, replies);
+    return replies;
   }
 
   close(): Promise<void> {
@@ -94,16 +101,26 @@ export class PostgresDatabaseHost {
     }
   }
 
-  private async describeInto(
-    session: Map<string, HostReply>,
-    requests: readonly HostRequest[],
-  ): Promise<void> {
+  private recordReplies(session: Map<string, HostReply>, replies: HostReplies): void {
+    for (const [id, reply] of replies) {
+      session.delete(id);
+      session.set(id, reply);
+    }
+
+    for (const oldest of session.keys()) {
+      if (session.size <= MAX_REPLIES) {
+        break;
+      }
+
+      session.delete(oldest);
+    }
+  }
+
+  private async describeRequests(requests: readonly HostRequest[]): Promise<HostReplies> {
     const texts = [...new Set(requests.map((request) => request.sql))];
     const described = await this.describeTexts(texts);
 
-    for (const request of requests) {
-      session.set(request.id, described[texts.indexOf(request.sql)]);
-    }
+    return new Map(requests.map(({ id, sql }) => [id, described[texts.indexOf(sql)]]));
   }
 
   private describeTexts(texts: readonly string[]): Promise<HostReply[]> {

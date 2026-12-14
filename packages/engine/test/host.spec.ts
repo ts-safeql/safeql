@@ -46,6 +46,29 @@ describe("reply", () => {
     expect(countStatements(stats)).toBe(1);
   });
 
+  it("should describe a request again once 5000 newer replies took its place", async () => {
+    // ARRANGE
+    const request = buildDescribeRequest("first", "SELECT id FROM team");
+
+    const newer = Array.from({ length: 5000 }, (_, index) => {
+      return buildDescribeRequest(`newer-${index}`, "SELECT name FROM team");
+    });
+
+    // ACT
+    const { stats } = await runThroughProxy({
+      database: database(),
+      checkUnions: false,
+      run: async (host) => {
+        await host.resolveRequests([request]);
+        await host.resolveRequests(newer);
+        await host.resolveRequests([request]);
+      },
+    });
+
+    // ASSERT
+    expect(countStatements(stats)).toBe(3);
+  });
+
   it("should describe a repeated request again once the snapshot reloads", async () => {
     // ARRANGE
     await database().sql.unsafe("CREATE TABLE reply_profile (id int)");
