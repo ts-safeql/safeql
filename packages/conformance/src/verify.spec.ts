@@ -119,6 +119,24 @@ describe("checkCorpus on a group's titles", () => {
     ]);
   });
 
+  it("should check only the column a then names when another version expects an error", () => {
+    // ARRANGE
+    const root = createCorpus(dedent`
+      --# when a
+      --# then id is non-null
+      select 1
+      --> { id: number; nickname: string | null }
+      --> [pg18] !! undefined-column: column "id" does not exist
+    `);
+
+    // ACT
+    const report = checkCorpus(new CorpusDirectoryHandle(root));
+    const titleProblems = report.problems.filter((problem) => problem.includes("the then says"));
+
+    // ASSERT
+    expect(titleProblems).toEqual([]);
+  });
+
   it("should read a column inside a nested or quoted type as part of its own column", () => {
     // ARRANGE
     const root = createCorpus(dedent`

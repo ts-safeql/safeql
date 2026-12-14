@@ -46,10 +46,11 @@ function checkTitles(groups: readonly Group[]): string[] {
 const MAX_TITLE_LENGTH = 80;
 
 function listTitleProblems(entry: Case): string[] {
-  const types = [...entry.expected, ...entry.versionExpected.map((version) => version.line)];
+  const expected = [...entry.expected, ...entry.versionExpected.map((version) => version.line)];
+  const types = expected.filter((type) => !type.startsWith("!!"));
   const named = types.map((type) => listNamedColumnTypes(type, entry.then));
   const checked = named.every((columns) => columns.length === 1) ? named.flat() : types;
-  const hasNull = checked.some((type) => !type.startsWith("!!") && type.includes("| null"));
+  const hasNull = checked.some((type) => type.includes("| null"));
 
   const checks = [
     ...[`when ${entry.when}`, `then ${entry.then}`].map((title) => ({
