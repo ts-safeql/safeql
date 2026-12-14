@@ -186,6 +186,42 @@ describe("relation columns", () => {
       "nonnull",
     ]);
   });
+
+  it("should type RETURNING through an INSTEAD rule as nullable where unproven", () => {
+    // ARRANGE
+    const cases = [
+      { sql: "insert into ruled_team (id) values (1) returning id, name", names: ["id", "name"] },
+      {
+        sql: "insert into ruled_team (id, name) values (1, default) returning name",
+        names: ["name"],
+      },
+      { sql: "insert into ruled_team default values returning id", names: ["id"] },
+      {
+        sql: "insert into ruled_team (id, name) values (1, 'a') returning new.id as next",
+        names: ["next"],
+      },
+      ...["guarded_team", "audited_team", "twice_team", "filled_team"].map((name) => ({
+        sql: `insert into ${name} (id, name) values (1, 'a') returning id`,
+        names: ["id"],
+      })),
+    ];
+
+    // ACT
+    const result = cases.flatMap(({ sql, names }) => resolveNullabilities(sql, names));
+
+    // ASSERT
+    expect(result).toEqual([
+      "nonnull",
+      "nullable",
+      "nullable",
+      "nullable",
+      "nullable",
+      "nullable",
+      "nullable",
+      "nullable",
+      "nullable",
+    ]);
+  });
 });
 
 interface BuildPricedOptions {
