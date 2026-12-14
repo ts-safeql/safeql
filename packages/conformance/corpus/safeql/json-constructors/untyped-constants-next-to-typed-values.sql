@@ -15,3 +15,10 @@ FROM (VALUES ('1'), (2)) v(n), (SELECT '1' AS n UNION SELECT 2) u
 --# then json_build_array() keeps it as text
 SELECT json_build_array('1', 2) AS mixed
 --> { mixed: ('1' | number)[] }
+
+--# then CASE and COALESCE give it the type of the other results
+SELECT
+  to_json(CASE WHEN true THEN '1' ELSE 2 END) AS from_case,
+  to_json(COALESCE('1', 2)) AS from_coalesce,
+  to_json(CASE WHEN true THEN '{"a": 1}' ELSE jsonb_build_object('b', 1) END) AS parsed
+--> { from_case: number; from_coalesce: number; parsed: any }

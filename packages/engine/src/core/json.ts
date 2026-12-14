@@ -2,6 +2,7 @@ import { FIRST_USER_OID, toJsonLeaf, type CatalogType } from "./catalog";
 import { constantLiterals, expressionNullability } from "./expr";
 import { type ColumnSource, type ExpressionScope, SourceCache, scopes } from "./scope";
 import type {
+  CaseExpr,
   ColumnRef,
   FuncCall,
   JsonAggConstructor,
@@ -166,6 +167,10 @@ export class JsonShapeBuilder {
         return this.fromSourceType(scope, { kind: "expression", scope, node });
       case "SubLink":
         return this.fromSublink(scope, body);
+      case "CoalesceExpr":
+        return this.fromCoalesce(scope, body.args ?? []);
+      case "CaseExpr":
+        return this.fromCases(scope, body);
       case "SQLValueFunction":
         return STRING_LEAF;
       case "JsonObjectConstructor":
@@ -197,6 +202,12 @@ export class JsonShapeBuilder {
 
     if (/^Json(Object|Array)Constructor$/.test(key ?? "")) {
       return BUILT;
+    }
+
+    const defaults = (ast.unwrap(node, "CoalesceExpr")?.args ?? []).slice(1);
+
+    if (defaults.some(isJsonNull)) {
+      return UNPROVEN;
     }
 
     const call = ast.unwrap(node, "FuncCall");
@@ -612,6 +623,50 @@ export class JsonShapeBuilder {
 
     return this.buildObject({ scope, keys: keys.map(String), values: inputs, absentOnNull });
   }
+
+  private fromCases(scope: ExpressionScope, body: CaseExpr): JsonShape {
+    const arms = callRules.listCaseResults(scope, body).filter(([, result]) => isFilled(result));
+    const pgArray = arms.some(([, result]) => isPgArray(result));
+    const empties = arms.map(([, result]) => findEmptyDefault(result, pgArray));
+
+    const typed = this.collectSharedShapes(
+      scope,
+      arms.flatMap(([arm, result]) => listFilledSources(arm, [result])),
+    );
+
+    const shapes = typed.map((shape, index) => empties[index] ?? shape);
+    const built = shapes.filter((_, index) => empties[index] === null);
+    const mixed = new Set(shapes.map((shape) => shape.kind)).size > 1;
+
+    if (mixed || built.length === 0 || built.length === shapes.length) {
+      return buildUnion(shapes);
+    }
+
+    return buildUnion(built.map(setKeysOptional));
+  }
+
+  private fromCoalesce(scope: ExpressionScope, args: readonly Node[]): JsonShape {
+    const kept = args.filter((arg) => isFilled(arg) && !isJsonNull(arg));
+    const [first, ...defaults] = kept;
+    const shapes = this.collectSharedShapes(scope, listFilledSources(scope, kept));
+    const [shape = ANY, ...others] = shapes;
+
+    if (!NESTED_KINDS.has(shape.kind)) {
+      return buildUnion(shapes);
+    }
+
+    if (defaults.length === 0 || this.resolveNullability(scope, first).kind !== "nullable") {
+      return shape;
+    }
+
+    const empties = defaults.map((arg) => findEmptyDefault(arg, isPgArray(first)));
+
+    if (empties.some((empty) => empty?.kind !== shape.kind)) {
+      return buildUnion([shape, ...others.map((other, index) => empties[index] ?? other)]);
+    }
+
+    return setKeysOptional(shape);
+  }
 }
 
 const STRING_LEAF: JsonShape = { kind: "leaf", leaf: "string", from: null };
@@ -637,6 +692,7 @@ const ANY: JsonShape = { kind: "any" };
 const BUILT = buildNonnull("json-built-value-never-null");
 const NUMBER_TYPES = new Set(["int2", "int4", "int8", "float4", "float8", "numeric"]);
 const JSON_TYPES = new Set(["json", "jsonb"]);
+const NESTED_KINDS = new Set<JsonShape["kind"]>(["array", "object"]);
 const TO_JSON = new Set(["to_json", "to_jsonb", "row_to_json", "array_to_json"]);
 
 function findCastName(node: Node | undefined): string | undefined {
@@ -650,6 +706,10 @@ function findCastName(node: Node | undefined): string | undefined {
   }
 
   return builtin && typeName.arrayBounds === undefined ? names.at(-1) : "";
+}
+
+function findConstantText(node: Node | undefined): string | null {
+  return ast.getStringConstant(ast.unwrap(node, "TypeCast")?.arg ?? node);
 }
 
 function findKeyText(scope: ExpressionScope, node: Node | undefined): string | null {
@@ -716,9 +776,35 @@ function isFilled(node: Node | undefined) {
   return node !== undefined && !ast.isNullConstant(node);
 }
 
+function findEmptyDefault(node: Node | undefined, pgArray: boolean): JsonShape | null {
+  const cast = findCastName(node);
+  const json = cast === undefined || JSON_TYPES.has(cast);
+  const text = json ? findConstantText(node)?.trim() : null;
+
+  if (text === "[]" || (pgArray && text === "{}")) {
+    return listOf(ANY, UNPROVEN);
+  }
+
+  return text === "{}" ? { kind: "object", fields: [] } : null;
+}
+
 function buildNestedList(list: JsonShape, depth: number): JsonShape {
   const levels = Array.from({ length: depth - 1 });
   return levels.reduce<JsonShape>((element) => ({ ...list, element, elements: BUILT }), list);
+}
+
+function isPgArray(node: Node | undefined): boolean {
+  const [key, body] = ast.getEntry(node);
+
+  if (key === "SubLink") {
+    return body.subLinkType === "ARRAY_SUBLINK";
+  }
+
+  return key === "A_ArrayExpr" || (key === "FuncCall" && ast.getCalleeName(body) === "array_agg");
+}
+
+function isJsonNull(node: Node) {
+  return JSON_TYPES.has(findCastName(node) ?? "") && findConstantText(node)?.trim() === "null";
 }
 
 function isJsonReturning(scope: ExpressionScope, output: JsonOutput | undefined): boolean {
@@ -762,6 +848,14 @@ function toAbsentOnNull(field: JsonField): JsonField {
   return field.nullability.kind === "nullable"
     ? { ...field, optional: true, nullability: BUILT }
     : field;
+}
+
+function setKeysOptional(shape: JsonShape): JsonShape {
+  if (shape.kind !== "object") {
+    return shape;
+  }
+
+  return { kind: "object", fields: shape.fields.map((each) => ({ ...each, optional: true })) };
 }
 
 function widenShape(shape: JsonShape): JsonShape {
