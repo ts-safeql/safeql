@@ -13,6 +13,186 @@ afterEach(() => {
   for (const dir of copies.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
 });
 
+describe("checkCorpus on a group's expected lines", () => {
+  it("should report a type cut off before ' | '", () => {
+    // ARRANGE
+    const root = createCorpus(dedent`
+      --# when a
+      --# then b
+      select 1
+      --> { n: number[]
+    `);
+
+    // ACT
+    const report = checkCorpus(new CorpusDirectoryHandle(root));
+
+    // ASSERT
+    expect(report.problems).toContain(
+      "safeql/area/base › when a › then b: unbalanced braces, brackets or parentheses: { n: number[]",
+    );
+  });
+
+  it("should report trailing whitespace in any expected type or unchecked reason", () => {
+    // ARRANGE
+    const caseLines = dedent`
+      --# when a
+      --# then b
+      select 1
+      --> { n: number }
+    `;
+
+    const root = createCorpus(`${caseLines}\n--~ [pg18] runtime error: division by zero `);
+
+    // ACT
+    const report = checkCorpus(new CorpusDirectoryHandle(root));
+
+    // ASSERT
+    expect(report.problems).toContain(
+      "safeql/area/base › when a › then b: line ends in whitespace: runtime error: division by zero ",
+    );
+  });
+});
+
+describe("checkCorpus on a group's titles", () => {
+  it("should report a then that calls a column nullable over a type with no | null", () => {
+    // ARRANGE
+    const root = createCorpus(dedent`
+      --# when a
+      --# then the name is nullable
+      select 1
+      --> { name: string }
+    `);
+
+    // ACT
+    const report = checkCorpus(new CorpusDirectoryHandle(root));
+
+    // ASSERT
+    expect(report.problems).toContain(
+      "safeql/area/base › when a › then the name is nullable: the then says nullable, and the type has no | null",
+    );
+  });
+
+  it("should report a then that calls a column non-null over a type with | null", () => {
+    // ARRANGE
+    const root = createCorpus(dedent`
+      --# when a
+      --# then the name is not nullable
+      select 1
+      --> { name: string }
+      --> [pg18] { name: string | null }
+    `);
+
+    // ACT
+    const report = checkCorpus(new CorpusDirectoryHandle(root));
+
+    // ASSERT
+    expect(report.problems).toContain(
+      "safeql/area/base › when a › then the name is not nullable: the then says non-null, and the type has | null",
+    );
+  });
+
+  it("should check only the column a then names, when it names exactly one", () => {
+    // ARRANGE
+    const root = createCorpus(dedent`
+      --# when a
+      --# then id is non-null
+      select 1
+      --> { id: number; nickname: string | null }
+
+      --# then nickname is non-null
+      select 2
+      --> { id: number; nickname: string | null }
+
+      --# then id and nickname are non-null
+      select 3
+      --> { id: number; nickname: string | null }
+    `);
+
+    // ACT
+    const report = checkCorpus(new CorpusDirectoryHandle(root));
+    const titleProblems = report.problems.filter((problem) => problem.includes("the then says"));
+
+    // ASSERT
+    expect(titleProblems).toEqual([
+      "safeql/area/base › when a › then nickname is non-null: the then says non-null, and the type has | null",
+      "safeql/area/base › when a › then id and nickname are non-null: the then says non-null, and the type has | null",
+    ]);
+  });
+
+  it("should check only the column a then names when another version expects an error", () => {
+    // ARRANGE
+    const root = createCorpus(dedent`
+      --# when a
+      --# then id is non-null
+      select 1
+      --> { id: number; nickname: string | null }
+      --> [pg18] !! undefined-column: column "id" does not exist
+    `);
+
+    // ACT
+    const report = checkCorpus(new CorpusDirectoryHandle(root));
+    const titleProblems = report.problems.filter((problem) => problem.includes("the then says"));
+
+    // ASSERT
+    expect(titleProblems).toEqual([]);
+  });
+
+  it("should accept a then that says nullable over a case that only expects an error", () => {
+    // ARRANGE
+    const root = createCorpus(dedent`
+      --# when a
+      --# then a nullable value is rejected
+      select 1
+      --> !! not-null-violation: null value in column "id"
+    `);
+
+    // ACT
+    const report = checkCorpus(new CorpusDirectoryHandle(root));
+    const titleProblems = report.problems.filter((problem) => problem.includes("the then says"));
+
+    // ASSERT
+    expect(titleProblems).toEqual([]);
+  });
+
+  it("should read a column inside a nested or quoted type as part of its own column", () => {
+    // ARRANGE
+    const root = createCorpus(dedent`
+      --# when a
+      --# then j is non-null
+      select 1
+      --> { j: { 'a; b': string | null }; k: number | null }
+    `);
+
+    // ACT
+    const report = checkCorpus(new CorpusDirectoryHandle(root));
+
+    // ASSERT
+    expect(report.problems).toContain(
+      "safeql/area/base › when a › then j is non-null: the then says non-null, and the type has | null",
+    );
+  });
+
+  it("should report a title of 80 characters or more", () => {
+    // ARRANGE
+    const then = "x".repeat(75);
+
+    const root = createCorpus(dedent`
+      --# when a
+      --# then ${then}
+      select 1
+      --> { n: number }
+    `);
+
+    // ACT
+    const report = checkCorpus(new CorpusDirectoryHandle(root));
+
+    // ASSERT
+    expect(report.problems).toContain(
+      `safeql/area/base › when a › then ${then}: title has 80 or more characters: then ${then}`,
+    );
+  });
+});
+
 describe("checkCorpus on a group it cannot read", () => {
   it("should report a column-0 comment inside SQL with its line", () => {
     // ARRANGE

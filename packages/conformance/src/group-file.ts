@@ -116,6 +116,10 @@ export const SUITE = {
   safeql: "safeql",
 } as const;
 
+export function buildCaseAddress(group: Group, entry: Case): string {
+  return `${group.id} › when ${entry.when} › then ${entry.then}`;
+}
+
 class GroupFileParser {
   private readonly header: Header = { minVersion: null, options: null };
   private readonly notes: string[] = [];
