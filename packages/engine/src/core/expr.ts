@@ -11,6 +11,7 @@ import {
   listBuiltins,
   buildNullable,
 } from "./rules";
+import type { SqlType } from "../render/render";
 
 type NodeRules = NodeHandlers<ExpressionScope, Nullability>;
 
@@ -166,3 +167,8 @@ class ExpressionNullabilityResolver {
 }
 
 export const expressionNullability = new ExpressionNullabilityResolver();
+
+export interface TypedExpression {
+  readonly type: SqlType;
+  readonly nullability: Nullability;
+}

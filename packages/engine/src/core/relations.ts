@@ -26,6 +26,7 @@ import {
   scopes,
 } from "./scope";
 import { ast, type Query, type Statement } from "./ast";
+import { type Nullability, UNPROVEN, buildNonnull } from "./rules";
 import type { StatementKind } from "./types";
 import type { ColumnOrigin } from "../render/render";
 
@@ -128,6 +129,19 @@ interface BuildWithQueryOptions {
   readonly build: (self: WithQuery | null) => ExpressionScope;
 }
 
+interface BuildRecursiveQueryColumnsOptions {
+  readonly name: string;
+  readonly body: ExpressionScope;
+  readonly named: readonly RangeColumn[];
+  readonly rebuild: (self: WithQuery) => ExpressionScope;
+}
+
+interface BuildBoundQueryOptions {
+  readonly name: string;
+  readonly columns: readonly RangeColumn[];
+  readonly nullabilities: readonly Nullability[];
+}
+
 type Place = Readonly<{
   nulledBy: readonly Nulling[];
   left: readonly NamespaceItem[];
@@ -208,7 +222,51 @@ class ExpressionScopeBuilder {
   }
 
   buildOutputColumns(scope: ExpressionScope): Output {
-    return this.buildTargetColumns(scope);
+    const { query } = scope;
+
+    if (ast.isSetOperation(query)) {
+      return this.buildSetOperationColumns(scope);
+    }
+
+    const lists = query.valuesLists ?? [];
+
+    return lists.length > 0
+      ? this.buildValuesColumns(scope, lists)
+      : this.buildTargetColumns(scope);
+  }
+
+  private buildSetOperationColumns(scope: ExpressionScope): Output {
+    const left = this.findArmOutput(scope, "larg") ?? { columns: [], complete: false };
+
+    const columns = left.columns.map((found, index) => {
+      return this.buildColumn({
+        name: found.name,
+        index,
+        origin: null,
+        source: { kind: "setop", scope, index },
+      });
+    });
+
+    return { ...left, columns };
+  }
+
+  private buildValuesColumns(scope: ExpressionScope, lists: readonly Node[]): Output {
+    const rows = lists.map((row) => ast.unwrap(row, "List")?.items ?? []);
+
+    const [first = []] = rows;
+
+    const columns = first.map((_, index) => {
+      const nodes = rows.map((row) => row[index]);
+
+      return this.buildColumn({
+        name: `column${index + 1}`,
+        index,
+        origin: "computed",
+        source: { kind: "values", scope, nodes },
+      });
+    });
+
+    return { columns, complete: true };
   }
 
   private buildTargetColumns(scope: ExpressionScope): Output {
@@ -275,7 +333,13 @@ class ExpressionScopeBuilder {
     };
 
     const walk: Walk = { level: { ...level, ...empty }, bodies: [...own.bodies], next: 0 };
+    const inner = { ...base, ctes: own.ctes, depth: base.depth + 1 };
     const { namespace } = this.buildNamespace({ walk, statement: [kind, body] });
+    const arms = kind === "select" && ast.isSetOperation(body) ? [body.larg, body.rarg] : [];
+
+    for (const arm of arms) {
+      walk.bodies.push(this.buildScope(["select", arm ?? {}], inner));
+    }
 
     const scope = { ...level, namespace, bodies: walk.bodies, ...empty };
     return scope;
@@ -342,7 +406,7 @@ class ExpressionScopeBuilder {
     return { ctes: [...own, ...base.ctes], bodies: own.flatMap((cte) => cte.body ?? []) };
   }
 
-  private buildWithQuery({ definition, build }: BuildWithQueryOptions): WithQuery {
+  private buildWithQuery({ definition, recursive, build }: BuildWithQueryOptions): WithQuery {
     const name = String(definition?.ctename);
     const body = build(null);
     const output = this.buildOutputColumns(body);
@@ -354,7 +418,84 @@ class ExpressionScopeBuilder {
       names,
     });
 
-    return { name, columns: named, complete: output.complete, body };
+    const columns = recursive
+      ? this.buildRecursiveQueryColumns({ name, body, named, rebuild: build })
+      : named;
+
+    const added = this.buildTraversalColumns(definition, columns.length);
+    return { name, columns: [...columns, ...added], complete: output.complete, body };
+  }
+
+  private buildRecursiveQueryColumns({
+    name,
+    body,
+    named,
+    rebuild,
+  }: BuildRecursiveQueryColumnsOptions): readonly RangeColumn[] {
+    const anchor = this.findArmOutput(body, "larg");
+
+    if (body.query.op !== "SETOP_UNION") {
+      return named.map((found) => ({ ...found, origin: null }));
+    }
+
+    if (anchor === null || !anchor.complete) {
+      return named.map((found) => ({ ...found, origin: null, source: null }));
+    }
+
+    const resolveStepSources = (bound: readonly Nullability[]) => {
+      return (
+        this.findArmOutput(
+          rebuild(this.buildBoundQuery({ name, columns: named, nullabilities: bound })),
+          "rarg",
+        )?.columns ?? []
+      ).map((found) => found.source);
+    };
+
+    const sources = anchor.columns.map((found) => found.source);
+
+    return named.map((found, index) => ({
+      ...found,
+      origin: null,
+      source: { kind: "recursive", scope: body, anchor: sources, step: resolveStepSources, index },
+    }));
+  }
+
+  private buildBoundQuery({ name, columns, nullabilities }: BuildBoundQueryOptions) {
+    const bound = columns.map((found, index): RangeColumn => {
+      const nullability = nullabilities[index] ?? UNPROVEN;
+      return { ...found, origin: null, stored: null, source: { kind: "known", nullability } };
+    });
+
+    return { name, columns: bound, complete: true, body: null };
+  }
+
+  private findArmOutput(body: ExpressionScope, key: "larg" | "rarg"): Output | null {
+    const arm = scopes.findArmScope(body, key);
+    return arm === undefined ? null : this.buildOutputColumns(arm);
+  }
+
+  private buildTraversalColumns(
+    definition: CommonTableExpr | undefined,
+    width: number,
+  ): readonly RangeColumn[] {
+    const search = definition?.search_clause;
+    const cycle = definition?.cycle_clause;
+    const marks = [cycle?.cycle_mark_value, cycle?.cycle_mark_default];
+
+    const added = [
+      [search?.search_seq_column, NEVER_NULL],
+      [
+        cycle?.cycle_mark_column,
+        marks.some((mark) => ast.isNullConstant(mark)) ? null : NEVER_NULL,
+      ],
+      [cycle?.cycle_path_column, NEVER_NULL],
+    ] as const;
+
+    return added
+      .flatMap(([name, source]) => (typeof name === "string" ? [{ name, source }] : []))
+      .map(({ name, source }, index) => {
+        return this.buildColumn({ name, index: width + index, origin: "computed", source });
+      });
   }
 
   private buildFromItem({ walk, node, place }: BuildFromItemOptions): Placed {
@@ -507,6 +648,11 @@ const MODIFIES_RELATION = new Set<StatementKind>(["update", "delete", "insert"])
 const UNKNOWN_LEAF: Leaf = { relation: null, columns: [], complete: false, body: null };
 
 const TOP: Place = { nulledBy: [], left: [] };
+
+const NEVER_NULL = {
+  kind: "known",
+  nullability: buildNonnull("table-function-column-never-null"),
+} as const;
 
 type FiguredName = readonly [string, number] | null;
 

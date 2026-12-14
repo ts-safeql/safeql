@@ -126,7 +126,10 @@ function resolveColumns(analysis: Analysis, described: readonly DescribedColumn[
     const source = sources[index] ?? null;
     const node = expressions[index] ?? (source?.kind === "expression" ? source.node : undefined);
 
+    const constant = derived.resolveSetOperationColumn({ scope, index, type });
+
     const nullability =
+      constant?.nullability ??
       expressionNullability.resolveExpressionNullability({
         scope,
         expression: node,
