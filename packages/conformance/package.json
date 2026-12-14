@@ -8,12 +8,17 @@
     "test": "vitest",
     "lint": "eslint src",
     "lint!": "eslint src --fix",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "conformance": "vitest run --config vitest.conformance.ts"
   },
   "devDependencies": {
+    "@ts-safeql/engine": "workspace:*",
+    "@ts-safeql/shared": "workspace:*",
     "@types/node": "catalog:",
     "dedent": "catalog:",
     "eslint": "catalog:",
+    "libpg-query": "^18.2.1",
+    "postgres": "catalog:",
     "typescript": "catalog:",
     "vitest": "catalog:",
     "zod": "catalog:"

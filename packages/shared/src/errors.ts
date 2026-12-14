@@ -297,3 +297,17 @@ export function isPostgresError(e: unknown): e is postgres.PostgresError {
 function isPgParserError(error: unknown): error is Error & { cursorPosition: number } {
   return error instanceof Error && "cursorPosition" in error;
 }
+
+export function describeError(error: unknown): string {
+  if (!(error instanceof Error)) {
+    return String(error);
+  }
+
+  if (error instanceof AggregateError) {
+    return error.errors
+      .map((inner) => (inner instanceof Error ? inner.message : String(inner)))
+      .join(", ");
+  }
+
+  return error.message;
+}

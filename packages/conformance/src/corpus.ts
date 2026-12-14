@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { type Group, SUITE, parseGroup, formatGroup } from "./group-file.ts";
 
 export interface Corpus {
@@ -20,6 +21,20 @@ export class CorpusDirectoryHandle {
 
   getGroupFile(groupId: string): string {
     return path.join(this.root, `${groupId}.sql`);
+  }
+
+  loadGroup(groupId: string): Group {
+    return parseGroup(groupId, fs.readFileSync(this.getGroupFile(groupId), "utf8"));
+  }
+
+  loadGroups(): Group[] {
+    return this.listGroupIds().map((groupId) => this.loadGroup(groupId));
+  }
+
+  writeGroup(group: Group): void {
+    const file = this.getGroupFile(group.id);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, formatGroup(group));
   }
 
   loadCorpus(): Corpus {
@@ -67,6 +82,9 @@ export class CorpusDirectoryHandle {
     });
   }
 }
+
+export const PACKAGE_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+export const CORPUS_ROOT = path.join(PACKAGE_ROOT, "corpus");
 
 function listAreas(dir: string): string[] {
   return fs
