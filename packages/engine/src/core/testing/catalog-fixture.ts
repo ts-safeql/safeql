@@ -4,6 +4,7 @@ import type {
   CatalogSnapshot,
   CatalogType,
   EngineOptions,
+  HostRequest,
   Oid,
   RenderOptions,
 } from "../../index";
@@ -187,3 +188,11 @@ export const RENDER_OPTIONS: RenderOptions = {
   overrides: { types: {}, columns: {} },
   fieldTransform: null,
 };
+
+export function buildDescribeRequest(id: string, sql: string): HostRequest {
+  return { id, sql, purpose: "main" };
+}
+
+export function buildDescribeRequests(texts: readonly string[], tag: string): HostRequest[] {
+  return texts.map((text, index) => buildDescribeRequest(`${tag}:${index}`, `${text}\n/*${tag}*/`));
+}

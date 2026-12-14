@@ -1,4 +1,4 @@
-import type { Diagnostic } from "./diagnostics";
+import type { DatabaseError, Diagnostic } from "./diagnostics";
 import type { Column } from "../render/render";
 
 /** Chooses whether array elements count as non-null, since Postgres does not record it. */
@@ -10,8 +10,28 @@ export interface EngineOptions {
   readonly checkUnions: boolean;
 }
 
+/** Asks the host to describe one statement, so the engine core does no I/O. */
+export type HostRequest = Readonly<{ id: string; sql: string; purpose: "main" | "expressions" }>;
+
 /** Identifies a Postgres type, table or function, and keys every catalog row. */
 export type Oid = number;
+
+/** Describes a result column as Postgres reports it, before inference adds nullability. */
+export type DescribedColumn = Readonly<{
+  name: string;
+  typeOid: Oid;
+  tableOid: Oid;
+  columnNumber: number;
+}>;
+
+/** Brings a describe back as plain data, so the engine core runs in tests without a database. */
+export type HostReply = Readonly<
+  | { kind: "described"; params: readonly Oid[]; columns: readonly DescribedColumn[] | null }
+  | { kind: "error"; error: DatabaseError }
+>;
+
+/** Holds the host's replies by request id, so the analysis finds the answer to each request. */
+export type HostReplies = ReadonlyMap<string, HostReply>;
 
 /** Names the statement's kind, since RETURNING columns and write checks depend on it. */
 export type StatementKind = "select" | "insert" | "update" | "delete" | "command";

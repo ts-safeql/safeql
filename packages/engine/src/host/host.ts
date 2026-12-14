@@ -1,8 +1,12 @@
 import postgres, { type Sql } from "postgres";
+import type { HostReply, HostRequest, HostReplies } from "../core/types";
+import type { DatabaseError } from "../core/diagnostics";
 import type { CatalogSnapshot } from "../core/catalog";
 import { readCatalogChecksum, readCatalogWithChecksum, type LoadedCatalog } from "./snapshot";
 
 export const DEFAULT_POOL_SIZE = 10;
+
+const WITHOUT_STATEMENT_TIMEOUT = { statement_timeout: "0" };
 
 export interface PostgresDatabaseHostOptions {
   readonly key: string;
@@ -17,6 +21,7 @@ export class PostgresDatabaseHost {
   private readonly checkUnions: boolean;
   private readonly checkCatalogChanges: boolean;
   private catalog: Promise<LoadedCatalog> | null = null;
+  private replies = new Map<string, HostReply>();
 
   constructor(options: PostgresDatabaseHostOptions) {
     if (options.sql.options.prepare) {
@@ -24,6 +29,8 @@ export class PostgresDatabaseHost {
         "The describe pool needs a connection created with `prepare: false`; otherwise every describe leaves a named statement on the server",
       );
     }
+
+    Object.assign(options.sql.options.connection, WITHOUT_STATEMENT_TIMEOUT);
 
     this.key = options.key;
     this.sql = options.sql;
@@ -34,6 +41,16 @@ export class PostgresDatabaseHost {
   async getSnapshot(): Promise<CatalogSnapshot> {
     const { snapshot } = await this.loadCurrentCatalog();
     return snapshot;
+  }
+
+  async resolveRequests(requests: readonly HostRequest[]): Promise<HostReplies> {
+    const session = this.replies;
+    const missing = requests.filter((request) => !session.has(request.id));
+
+    await this.describeInto(session, missing);
+
+    const replied = requests.map(({ id }) => [id, session.get(id)] as const);
+    return new Map(replied.flatMap(([id, reply]) => (reply ? [[id, reply]] : [])));
   }
 
   close(): Promise<void> {
@@ -56,6 +73,7 @@ export class PostgresDatabaseHost {
   }
 
   private loadCatalog(): Promise<LoadedCatalog> {
+    this.replies = new Map();
     this.catalog = this.readCatalog();
     return this.catalog;
   }
@@ -75,6 +93,60 @@ export class PostgresDatabaseHost {
       throw error;
     }
   }
+
+  private async describeInto(
+    session: Map<string, HostReply>,
+    requests: readonly HostRequest[],
+  ): Promise<void> {
+    const texts = [...new Set(requests.map((request) => request.sql))];
+    const described = await this.describeTexts(texts);
+
+    for (const request of requests) {
+      session.set(request.id, described[texts.indexOf(request.sql)]);
+    }
+  }
+
+  private describeTexts(texts: readonly string[]): Promise<HostReply[]> {
+    return Promise.all(
+      texts.map(async (text): Promise<HostReply> => {
+        try {
+          const statement = await this.sql.unsafe(text).describe();
+
+          const columns = statement.columns.map((column) => ({
+            name: column.name,
+            typeOid: column.type,
+            tableOid: column.table,
+            columnNumber: column.number,
+          }));
+
+          return {
+            kind: "described",
+            params: statement.types,
+            columns: columns.length === 0 ? null : columns,
+          };
+        } catch (error) {
+          if (error instanceof postgres.PostgresError) {
+            return { kind: "error", error: toDatabaseError(error) };
+          }
+
+          throw error;
+        }
+      }),
+    );
+  }
+}
+
+type ServerError = Readonly<{ message: string; code?: string; position?: string; hint?: string }>;
+
+function toDatabaseError(error: ServerError): DatabaseError {
+  const position = Number(error.position);
+
+  return {
+    message: error.message,
+    code: error.code ?? null,
+    position: Number.isInteger(position) && position > 0 ? position : null,
+    hint: error.hint ?? null,
+  };
 }
 
 export interface ConnectDatabaseHostOptions {
