@@ -4,6 +4,7 @@ import type {
   CommonTableExpr,
   JoinExpr,
   Node,
+  ParseResult,
   RangeSubselect,
   RangeVar,
   ResTarget,
@@ -27,8 +28,9 @@ import {
 } from "./scope";
 import { ast, type Query, type Statement } from "./ast";
 import { type Nullability, UNPROVEN, buildNonnull } from "./rules";
-import type { StatementKind } from "./types";
+import type { Oid, StatementKind } from "./types";
 import type { ColumnOrigin } from "../render/render";
+import type { Parser } from "./engine";
 
 export interface RangeColumn {
   readonly name: string | null;
@@ -77,6 +79,7 @@ interface Context {
   readonly snapshot: CatalogSnapshot;
   readonly catalog: CatalogSnapshotAccessor;
   readonly derived: DerivedNullability;
+  readonly parser: Parser | null;
 }
 
 interface BuildExpressionScopeOptions {
@@ -106,6 +109,7 @@ interface Base {
   readonly snapshot: CatalogSnapshot;
   readonly catalog: CatalogSnapshotAccessor;
   readonly derived: DerivedNullability;
+  readonly parser: Parser | null;
   readonly outer: ExpressionScope | null;
   readonly depth: number;
   readonly ctes: readonly WithQuery[];
@@ -172,9 +176,17 @@ interface BuildRangeVarItemOptions {
   readonly kind?: StatementKind;
 }
 
+interface ResolveViewOutputOptions {
+  readonly level: ExpressionScope;
+  readonly relation: CatalogRelation;
+  readonly kind: StatementKind;
+}
+
 interface BuildStoredColumnsOptions {
+  readonly level: ExpressionScope;
   readonly relation: CatalogRelation;
   readonly inherited: boolean;
+  readonly output: Output | null;
 }
 
 interface BuildSubselectItemOptions {
@@ -569,16 +581,82 @@ class ExpressionScopeBuilder {
 
     const relation = level.catalog.findRangeRelation(rangeVar);
     const inherited = rangeVar?.inh === true;
+    const viewed = relation === null ? null : this.resolveViewOutput({ level, relation, kind });
 
-    const columns = relation === null ? [] : this.buildStoredColumns({ relation, inherited });
+    const columns =
+      relation === null
+        ? []
+        : this.buildStoredColumns({ level, relation, inherited, output: viewed });
 
     const entry = { relation, columns, complete: relation !== null, body: null };
     return this.buildLeaf({ walk, name, alias, entry, place });
   }
 
-  private buildStoredColumns({ relation, inherited }: BuildStoredColumnsOptions) {
-    return relation.columns.map((stored): RangeColumn => {
+  private resolveViewOutput({ level, relation, kind }: ResolveViewOutputOptions) {
+    const tree = relation.kind === "table" ? null : this.parseViewTree(level, relation);
+
+    if (tree === null || tree === undefined) {
+      return null;
+    }
+
+    const base = { ...level, outer: null, depth: level.depth + 1, ctes: [] };
+    const output = this.buildOutputColumns(this.buildScope(ast.getFirstStatement(tree), base));
+
+    if (!output.complete || output.columns.length !== relation.columns.length) {
+      return null;
+    }
+
+    if (this.isFilteredByView(kind) || relation.cascadedCheckOption) {
+      return output;
+    }
+
+    const columns = output.columns.map((found) => ({
+      ...found,
+      source: this.findBaseSource(level, found),
+    }));
+
+    return { ...output, columns };
+  }
+
+  private isFilteredByView(kind: StatementKind) {
+    switch (kind) {
+      case "select":
+      case "delete":
+        return true;
+      case "insert":
+      case "update":
+      case "command":
+        return false;
+    }
+  }
+
+  private parseViewTree(level: ExpressionScope, relation: CatalogRelation) {
+    const parsed = PARSED_VIEWS.get(level.snapshot) ?? new Map<Oid, ParseResult | null>();
+    PARSED_VIEWS.set(level.snapshot, parsed);
+
+    if (!parsed.has(relation.oid)) {
+      const definition = relation.viewDefinition;
+      const outcome = definition === null ? null : level.parser?.parse(definition);
+      parsed.set(relation.oid, outcome?.ok === true ? outcome.tree : null);
+    }
+
+    return parsed.get(relation.oid);
+  }
+
+  private findBaseSource(level: ExpressionScope, { origin }: RangeColumn): ColumnSource | null {
+    const stored = typeof origin === "object" ? level.catalog.findStoredColumn(origin) : null;
+
+    if (stored === null) {
+      return null;
+    }
+
+    return { kind: "stored", ...stored, inherited: true };
+  }
+
+  private buildStoredColumns({ relation, inherited, output }: BuildStoredColumnsOptions) {
+    return relation.columns.map((stored, index): RangeColumn => {
       const origin: ColumnOrigin = { table: relation.oid, column: stored.number };
+      const viewed = output?.columns[index]?.source ?? null;
 
       const source = {
         kind: "stored",
@@ -587,7 +665,7 @@ class ExpressionScopeBuilder {
         inherited,
       } as const;
 
-      return { name: stored.name, attnum: stored.number, origin, stored, source };
+      return { name: stored.name, attnum: stored.number, origin, stored, source: viewed ?? source };
     });
   }
 
@@ -648,6 +726,7 @@ const MODIFIES_RELATION = new Set<StatementKind>(["update", "delete", "insert"])
 const UNKNOWN_LEAF: Leaf = { relation: null, columns: [], complete: false, body: null };
 
 const TOP: Place = { nulledBy: [], left: [] };
+const PARSED_VIEWS = new WeakMap<CatalogSnapshot, Map<Oid, ParseResult | null>>();
 
 const NEVER_NULL = {
   kind: "known",
