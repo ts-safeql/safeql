@@ -21,6 +21,22 @@ create table request (
 );
 
 --# when a derived table wraps a LEFT JOIN
+--# then the left joined column is nullable
+select d.number from (select r.number from team h left join item r on r.team_id = h.id) as d
+--> { number: string | null }
+
 --# then a star makes the left joined columns nullable
 select * from (select h.name, r.number, r.kind from team h left join item r on r.team_id = h.id) as d
 --> { name: string; number: string | null; kind: 'single' | 'double' | 'suite' | null }
+
+--# then a domain column from the LEFT JOIN is nullable
+select d.stay from (select b.stay from item r left join request b on b.item_id = r.id) as d
+--> { stay: number | null }
+
+--# then a star over nested derived tables gives a nullable floor and kind
+select * from (select * from (select h.name, r.floor, r.kind from team h left join item r on r.team_id = h.id) as inner_d) as outer_d
+--> { name: string; floor: number | null; kind: 'single' | 'double' | 'suite' | null }
+
+--# then concatenation with a left joined column is nullable
+select d.label from (select h.name || ' #' || r.number as label from team h left join item r on r.team_id = h.id) as d
+--> { label: string | null }
