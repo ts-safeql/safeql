@@ -35,6 +35,15 @@ INSERT INTO item VALUES (-1, -1, 'First', NULL, 'draft', 0);
 INSERT INTO note VALUES (-1, -2, 'Nice');
 
 --# when a WITH query takes part in a join
+--# then the count from a left joined WITH query is nullable
+WITH counts AS (
+  SELECT member_id, count(*) AS items FROM item GROUP BY member_id
+)
+SELECT a.handle, c.items
+FROM member a
+LEFT JOIN counts c ON c.member_id = a.id
+--> { handle: string; items: string | null }
+
 --# then the left side of a RIGHT JOIN of a WITH query to itself is nullable
 WITH published AS (
   SELECT id, member_id, title FROM item WHERE status = 'published'
@@ -43,6 +52,40 @@ SELECT a.title AS first_title, b.title AS second_title
 FROM published a
 RIGHT JOIN published b ON b.member_id = a.member_id AND b.id > a.id
 --> { first_title: string | null; second_title: string }
+
+--# then a star over a left joined WITH query makes every column nullable
+WITH drafts AS (
+  SELECT id, title, body FROM item WHERE status = 'draft'
+)
+SELECT a.id AS member, d.*
+FROM member a
+LEFT JOIN drafts d ON d.id = a.id
+--> { member: number; id: number | null; title: string | null; body: string | null }
+
+--# then a MATERIALIZED WITH query under a LEFT JOIN gives a nullable name
+WITH tag_names AS MATERIALIZED (
+  SELECT pt.item_id, t.name FROM item_tag pt JOIN tag t ON t.id = pt.tag_id
+)
+SELECT p.title, tn.name
+FROM item p
+LEFT JOIN tag_names tn ON tn.item_id = p.id
+--> { title: string; name: string | null }
+
+--# then a NOT MATERIALIZED WITH query under an inner join gives a non-null name
+WITH tag_names AS NOT MATERIALIZED (
+  SELECT pt.item_id, t.name FROM item_tag pt JOIN tag t ON t.id = pt.tag_id
+)
+SELECT p.title, tn.name
+FROM item p
+JOIN tag_names tn ON tn.item_id = p.id
+--> { title: string; name: string }
+
+--# then the merged USING key of a FULL JOIN is a number
+WITH a AS (SELECT id, title FROM item),
+     b AS (SELECT item_id AS id, body FROM note)
+SELECT id, title, body FROM a FULL JOIN b USING (id)
+--> { id: number; title: string | null; body: string | null }
+--~ title is never null: note.item_id is a not-null foreign key to item
 
 --# then a LEFT JOIN LATERAL that reads a WITH query gives a nullable title
 WITH members AS (

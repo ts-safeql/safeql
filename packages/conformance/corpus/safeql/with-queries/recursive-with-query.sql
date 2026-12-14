@@ -50,3 +50,14 @@ WITH RECURSIVE chain AS (
 )
 SELECT id, boss FROM chain
 --> { id: number; boss: number | null }
+
+--# then max() over a recursive WITH in a scalar subquery is nullable
+SELECT e.name,
+  (WITH RECURSIVE up AS (
+     SELECT manager_id, 1 AS hops FROM member WHERE id = e.id
+     UNION ALL
+     SELECT m.manager_id, up.hops + 1 FROM member m JOIN up ON m.id = up.manager_id
+   ) SELECT max(hops) FROM up) AS levels
+FROM member e
+--> { name: string; levels: number | null }
+--~ levels is never null: the WITH query starts with the member's own row, so max() has a row
