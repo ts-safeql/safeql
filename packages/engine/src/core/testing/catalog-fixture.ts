@@ -1,0 +1,186 @@
+import type {
+  CatalogRelation,
+  CatalogRelationColumn,
+  CatalogSnapshot,
+  CatalogType,
+  EngineOptions,
+  Oid,
+  RenderOptions,
+} from "../../index";
+
+export const OID = {
+  bool: 16,
+  int8: 20,
+  int4: 23,
+  text: 25,
+  json: 114,
+  textArray: 1009,
+  varchar: 1043,
+  numeric: 1700,
+  mood: 50_000,
+  moodArray: 50_001,
+  email: 50_002,
+  member: 60_000,
+  team: 60_001,
+} as const;
+
+interface BuildCatalogTypeOptions {
+  readonly oid: Oid;
+  readonly name: string;
+  readonly overrides?: Partial<CatalogType>;
+}
+
+export function buildCatalogType({
+  oid,
+  name,
+  overrides = {},
+}: BuildCatalogTypeOptions): CatalogType {
+  return {
+    oid,
+    schema: "pg_catalog",
+    name,
+    kind: "base",
+    element: 0,
+    domainBase: 0,
+    domainNotNull: false,
+    domainHasDefault: false,
+    relation: 0,
+    enumLabels: [],
+    ...overrides,
+  };
+}
+
+interface BuildColumnOptions {
+  readonly number: number;
+  readonly name: string;
+  readonly typeOid: Oid;
+  readonly notNull?: CatalogRelationColumn["notNull"];
+  readonly overrides?: Partial<CatalogRelationColumn>;
+}
+
+export function buildColumn({
+  number,
+  name,
+  typeOid,
+  notNull = "enforced",
+  overrides = {},
+}: BuildColumnOptions): CatalogRelationColumn {
+  return {
+    number,
+    name,
+    typeOid,
+    notNull,
+    default: "none",
+    identity: "",
+    generated: "",
+    generation: null,
+    ...overrides,
+  };
+}
+
+interface BuildRelationOptions {
+  readonly oid: Oid;
+  readonly name: string;
+  readonly columns: CatalogRelationColumn[];
+  readonly overrides?: Partial<CatalogRelation>;
+}
+
+export function buildRelation({
+  oid,
+  name,
+  columns,
+  overrides = {},
+}: BuildRelationOptions): CatalogRelation {
+  return {
+    oid,
+    schema: "public",
+    name,
+    kind: "table",
+    inheritors: [],
+    beforeInsertRowTrigger: false,
+    insteadOf: [],
+    insertRules: [],
+    columns,
+    keyIndexes: [],
+    foreignKeys: [],
+    viewDefinition: null,
+    cascadedCheckOption: false,
+    ...overrides,
+  };
+}
+
+const TYPES: readonly CatalogType[] = [
+  buildCatalogType({ oid: OID.bool, name: "bool" }),
+  buildCatalogType({ oid: OID.int8, name: "int8" }),
+  buildCatalogType({ oid: OID.int4, name: "int4" }),
+  buildCatalogType({ oid: OID.text, name: "text" }),
+  buildCatalogType({ oid: OID.json, name: "json" }),
+  buildCatalogType({ oid: OID.textArray, name: "_text", overrides: { element: OID.text } }),
+  buildCatalogType({ oid: OID.varchar, name: "varchar" }),
+  buildCatalogType({ oid: OID.numeric, name: "numeric" }),
+  buildCatalogType({
+    oid: OID.mood,
+    name: "mood",
+    overrides: {
+      schema: "public",
+      kind: "enum",
+      enumLabels: ["happy", "sad"],
+    },
+  }),
+  buildCatalogType({
+    oid: OID.moodArray,
+    name: "_mood",
+    overrides: { schema: "public", element: OID.mood },
+  }),
+  buildCatalogType({
+    oid: OID.email,
+    name: "email",
+    overrides: {
+      schema: "public",
+      kind: "domain",
+      domainBase: OID.text,
+      domainNotNull: true,
+    },
+  }),
+];
+
+const RELATIONS: readonly CatalogRelation[] = [
+  buildRelation({
+    oid: OID.member,
+    name: "member",
+    columns: [
+      buildColumn({ number: 1, name: "id", typeOid: OID.int4 }),
+      buildColumn({ number: 2, name: "first_name", typeOid: OID.text }),
+      buildColumn({ number: 3, name: "nickname", typeOid: OID.text, notNull: "none" }),
+      buildColumn({ number: 4, name: "mood", typeOid: OID.mood, notNull: "none" }),
+      buildColumn({ number: 5, name: "email", typeOid: OID.email, notNull: "none" }),
+      buildColumn({ number: 6, name: "moods", typeOid: OID.moodArray }),
+      buildColumn({ number: 7, name: "pending_id", typeOid: OID.int4, notNull: "not-valid" }),
+    ],
+  }),
+  buildRelation({
+    oid: OID.team,
+    name: "team",
+    columns: [buildColumn({ number: 1, name: "id", typeOid: OID.int4 })],
+  }),
+];
+
+export const SNAPSHOT: CatalogSnapshot = {
+  fingerprint: "fixture",
+  serverVersion: 170000,
+  searchPath: ["public"],
+  relations: new Map(RELATIONS.map((entry) => [entry.oid, entry])),
+  relationsByName: new Map(RELATIONS.map((entry) => [`public.${entry.name}`, entry.oid])),
+  types: new Map(TYPES.map((entry) => [entry.oid, entry])),
+  checks: [],
+  functions: [],
+  operators: [],
+  casts: [],
+};
+
+export const OPTIONS: EngineOptions = { arrayElements: "assume-non-null", checkUnions: false };
+
+export const RENDER_OPTIONS: RenderOptions = {
+  overrides: { types: {}, columns: {} },
+  fieldTransform: null,
+};
