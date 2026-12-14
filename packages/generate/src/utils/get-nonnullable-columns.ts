@@ -177,6 +177,11 @@ export function isColumnNonNullable(params: {
   }
 
   if (val.A_Expr?.kind === LibPgQueryAST.AExprKind.AEXPR_OP) {
+    // These return NULL for a missing key, even when both operands are non-null.
+    if (["->>", "#>>"].includes(concatStringNodes(val.A_Expr.name))) {
+      return false;
+    }
+
     return (
       isColumnNonNullable({
         val: val.A_Expr.lexpr,
@@ -240,6 +245,14 @@ export function isColumnNonNullable(params: {
 
   if (val.CoalesceExpr) {
     for (const arg of val.CoalesceExpr.args) {
+      if (isColumnNonNullable({ val: arg, root, aggregateNames, resolveColumnRefNonNull })) {
+        return true;
+      }
+    }
+  }
+
+  if (val.MinMaxExpr) {
+    for (const arg of val.MinMaxExpr.args) {
       if (isColumnNonNullable({ val: arg, root, aggregateNames, resolveColumnRefNonNull })) {
         return true;
       }
@@ -320,6 +333,10 @@ function getNodeName(node: LibPgQueryAST.Node | undefined): string {
 
   if (node?.CoalesceExpr !== undefined) {
     return "coalesce";
+  }
+
+  if (node?.MinMaxExpr !== undefined) {
+    return node.MinMaxExpr.op === LibPgQueryAST.MinMaxOp.IS_GREATEST ? "greatest" : "least";
   }
 
   return "?column?";
