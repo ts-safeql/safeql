@@ -34,6 +34,18 @@ SELECT id, title, body FROM item WHERE status = 'published';
 SELECT id, title, member_handle, editor_handle FROM item_card
 --> { id: number; title: string; member_handle: string; editor_handle: string | null }
 
+--# then a LEFT JOIN to the view makes the view columns nullable
+SELECT a.handle, pc.title, pc.editor_handle
+FROM member a
+LEFT JOIN item_card pc ON pc.member_handle = a.handle
+--> { handle: string; title: string | null; editor_handle: string | null }
+
 --# then the body column is nullable through a view with a WHERE
 SELECT title, body FROM published_item
 --> { title: string; body: string | null }
+
+--# then a FULL JOIN of two views makes both sides nullable
+SELECT pp.title, pc.editor_handle
+FROM published_item pp
+FULL JOIN item_card pc ON pc.id = pp.id
+--> { title: string | null; editor_handle: string | null }

@@ -29,6 +29,10 @@ CREATE VIEW v_join AS
 SELECT id, first_name FROM v_member
 --> { id: number; first_name: string }
 
+--# then a nullable table column is nullable in the view
+SELECT nullable_col FROM v_nullable
+--> { nullable_col: string | null }
+
 --# then an aliased view column is a non-null number under its alias
 SELECT member_id FROM v_member_aliased
 --> { member_id: number }
