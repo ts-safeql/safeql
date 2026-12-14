@@ -316,7 +316,7 @@ class GroupFileParser {
         this.header.minVersion = this.parseNumber(value);
         return;
       case "options": {
-        const parsed = parseObject(JSON.parse(value));
+        const parsed = parseObject(parseJson(value));
 
         if (parsed === undefined) {
           this.assert("--# options holds no JSON object");
@@ -378,4 +378,12 @@ class GroupFileParser {
 
 function mergeText(lines: readonly string[]): string {
   return lines.map((line) => `${line}\n`).join("");
+}
+
+function parseJson(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
 }

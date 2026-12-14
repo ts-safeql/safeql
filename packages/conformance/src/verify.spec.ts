@@ -336,6 +336,17 @@ describe("checkCorpus on a group it cannot read", () => {
     );
   });
 
+  it("should report options that are not JSON with their line", () => {
+    // ARRANGE
+    const root = createCorpus('--# options {"checkUnions":');
+
+    // ACT
+    const report = checkCorpus(new CorpusDirectoryHandle(root));
+
+    // ASSERT
+    expect(report.problems).toContain("safeql/area/base.sql:1: --# options holds no JSON object");
+  });
+
   it("should report an option the runner does not read, which would change nothing", () => {
     // ARRANGE
     const root = createCorpus('--# options {"checkUnion":true}');
