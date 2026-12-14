@@ -1,0 +1,215 @@
+export interface CompareOptions {
+  readonly nullAsOptional: boolean;
+  readonly nullAsUndefined: boolean;
+  readonly inferLiterals: boolean | readonly ("number" | "string" | "boolean")[];
+}
+
+export type Comparison = Readonly<
+  | { kind: "equal" | "unsupported-annotation" }
+  | { kind: "missing"; fixText: string }
+  | { kind: "different"; expectedText: string; actualText: string; fixText: string }
+>;
+
+export type ComparableType = Readonly<
+  | { kind: "type"; value: string }
+  | { kind: "literal"; value: string; base: ComparableType }
+  | { kind: "union"; value: readonly ComparableType[] }
+  | { kind: "array"; value: ComparableType; syntax?: "array-type" | "type-reference" }
+  | {
+      kind: "object";
+      value: readonly (readonly [key: string, type: ComparableType, optional?: boolean])[];
+    }
+>;
+
+type Entry = Extract<ComparableType, { kind: "object" }>["value"][number];
+
+interface CompareParams {
+  readonly actual: ComparableType | null;
+  readonly expected: ComparableType | null;
+  readonly hasAnnotation: boolean;
+}
+
+type Replacer = string | readonly [string, string];
+
+type TypeTransform = string | readonly Replacer[];
+
+export interface RowTypeOptions {
+  readonly nullAsOptional: boolean;
+  readonly nullAsUndefined: boolean;
+  readonly inferLiterals: boolean | readonly ("number" | "string" | "boolean")[];
+  readonly transform?: TypeTransform;
+}
+
+export class AnnotationComparer {
+  private readonly display: TypeTextFormatter;
+  private readonly writtenDisplay: TypeTextFormatter;
+  private readonly comparable: TypeTextFormatter;
+  private readonly writtenComparable: TypeTextFormatter;
+
+  constructor(private readonly options: RowTypeOptions) {
+    const written = { ...options, ...AS_WRITTEN };
+    this.display = new TypeTextFormatter(options, false);
+    this.writtenDisplay = new TypeTextFormatter(written, false);
+    this.comparable = new TypeTextFormatter(options, true);
+    this.writtenComparable = new TypeTextFormatter(written, true);
+  }
+
+  compare({ actual, expected, hasAnnotation }: CompareParams): Comparison {
+    if (!hasAnnotation) {
+      return actual === null ? EQUAL : { kind: "missing", fixText: this.formatFixText(actual) };
+    }
+
+    if (expected === null) {
+      return { kind: "unsupported-annotation" };
+    }
+
+    if (actual !== null && this.isMatch(actual, expected)) {
+      return EQUAL;
+    }
+
+    const fixText = actual === null ? "" : this.formatFixText(actual);
+
+    return {
+      kind: "different",
+      expectedText: this.writtenDisplay.format(expected),
+      actualText: actual === null ? "No result columns" : fixText,
+      fixText,
+    };
+  }
+
+  toComparableText(target: ComparableType): string {
+    return this.comparable.format(target);
+  }
+
+  private isMatch(actual: ComparableType, expected: ComparableType) {
+    const expectedText = this.writtenComparable.format(expected).replace(/'/g, '"');
+    const actualText = this.comparable.format(actual).replace(/'/g, '"');
+    return expectedText === this.toTypeText(actualText);
+  }
+
+  private formatFixText(target: ComparableType): string {
+    return this.toTypeText(this.display.format(target));
+  }
+
+  private toTypeText(text: string): string {
+    const { transform } = this.options;
+
+    if (transform === undefined) {
+      return text;
+    }
+
+    if (typeof transform === "string") {
+      return this.applyReplacer(text, transform);
+    }
+
+    return transform.reduce<string>(
+      (result, replacer) => this.applyReplacer(result, replacer),
+      text,
+    );
+  }
+
+  private applyReplacer(text: string, replacer: Replacer): string {
+    if (typeof replacer === "string") {
+      return replacer.replace("{type}", text);
+    }
+
+    const [pattern, replacement] = replacer;
+    return text.replace(new RegExp(pattern, "g"), replacement);
+  }
+}
+
+const EQUAL: Comparison = { kind: "equal" };
+const AS_WRITTEN = { nullAsOptional: false, nullAsUndefined: false } as const;
+
+class TypeTextFormatter {
+  constructor(
+    private readonly options: CompareOptions,
+    private readonly comparable: boolean,
+  ) {}
+
+  format(target: ComparableType): string {
+    const { comparable } = this;
+
+    switch (target.kind) {
+      case "literal": {
+        const value = this.shouldInferLiteral(target.base)
+          ? target.value
+          : this.format(target.base);
+
+        return value === "null" ? this.getNullText() : value;
+      }
+      case "type":
+        if (isNull(target)) {
+          return this.getNullText();
+        }
+
+        return comparable ? target.value.replace(/"/g, "'") : target.value;
+      case "union": {
+        const members = target.value.map((member) => this.format(member));
+        return [...new Set(comparable ? members.sort() : members)].join(" | ");
+      }
+      case "array": {
+        const element = wrapElement(target.value, this.format(target.value));
+
+        if (comparable && target.syntax === "type-reference") {
+          return `Array<${element}>`;
+        }
+
+        return `${element}[]`;
+      }
+      case "object":
+        return this.formatObject(target.value);
+    }
+  }
+
+  private formatObject(entries: readonly Entry[]): string {
+    if (entries.length === 0) {
+      return "{ }";
+    }
+
+    const { comparable } = this;
+
+    const fields = entries.map((entry) => {
+      const [key, type] = entry;
+      const name = comparable ? key : quoteKey(key);
+      return `${name}${this.getOptionalMark(entry)}: ${this.format(type)}`;
+    });
+
+    return comparable ? `{ ${fields.sort().join(";")} }` : `{ ${fields.join("; ")} }`;
+  }
+
+  private shouldInferLiteral(base: ComparableType) {
+    const { inferLiterals } = this.options;
+
+    if (base.kind !== "type" || inferLiterals === true) {
+      return true;
+    }
+
+    return Array.isArray(inferLiterals) && inferLiterals.some((kind) => kind === base.value);
+  }
+
+  private getNullText() {
+    return this.options.nullAsUndefined ? "undefined" : "null";
+  }
+
+  private getOptionalMark(entry: Entry): string {
+    const [, type, optional] = entry;
+    return optional === true || (this.options.nullAsOptional && isNullable(type)) ? "?" : "";
+  }
+}
+
+function isNull(target: ComparableType) {
+  return target.kind === "type" && target.value === "null";
+}
+
+function isNullable(target: ComparableType): boolean {
+  return target.kind === "union" ? target.value.some(isNull) : isNull(target);
+}
+
+function wrapElement(element: ComparableType, text: string): string {
+  return element.kind === "union" && text.includes("|") ? `(${text})` : text;
+}
+
+export function quoteKey(key: string): string {
+  return /^[A-Za-z_]\w*$/.test(key) ? key : `'${key.replace(/['\\]/g, "\\$&")}'`;
+}
