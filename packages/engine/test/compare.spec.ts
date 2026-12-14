@@ -10,6 +10,7 @@ const OPTIONS: CompareOptions = {
 const NUMBER: ComparableType = { kind: "type", value: "number" };
 const STRING: ComparableType = { kind: "type", value: "string" };
 const NULL: ComparableType = { kind: "type", value: "null" };
+const ANY: ComparableType = { kind: "type", value: "any" };
 
 describe("AnnotationComparer", () => {
   it("should need no annotation for a query without columns", () => {
@@ -141,6 +142,79 @@ describe("AnnotationComparer", () => {
     expect(texts).toEqual(["number[]", "Array<number>"]);
   });
 
+  it("should match the literal of any base to any nested in a literal base", () => {
+    // ARRANGE
+    const expected: ComparableType = { kind: "literal", value: '"a"', base: ANY };
+    const actual: ComparableType = { kind: "literal", value: '"a"', base: STRING };
+
+    // ACT
+    const comparison = new AnnotationComparer(OPTIONS).compare({
+      actual,
+      expected,
+      hasAnnotation: true,
+    });
+
+    // ASSERT
+    expect(comparison.kind).toBe("equal");
+  });
+
+  it("should treat a union containing any as any, as TypeScript collapses any | T", () => {
+    // ARRANGE
+    const actual: ComparableType = { kind: "union", value: [ANY, NULL] };
+
+    // ACT
+    const comparison = new AnnotationComparer(OPTIONS).compare({
+      actual,
+      expected: STRING,
+      hasAnnotation: true,
+    });
+
+    // ASSERT
+    expect(comparison.kind).toBe("equal");
+  });
+
+  it("should report a mismatched union member next to a member containing any", () => {
+    // ARRANGE
+    const expected: ComparableType = {
+      kind: "union",
+      value: [{ kind: "array", value: buildRow(["data", STRING]) }, NUMBER],
+    };
+
+    const actual: ComparableType = {
+      kind: "union",
+      value: [{ kind: "array", value: buildRow(["data", ANY]) }, NULL],
+    };
+
+    // ACT
+    const comparison = new AnnotationComparer(OPTIONS).compare({
+      actual,
+      expected,
+      hasAnnotation: true,
+    });
+
+    // ASSERT
+    expect(comparison.kind).toBe("different");
+  });
+
+  it("should show the types as written in the expected and actual texts", () => {
+    // ARRANGE
+    const actual = buildRow(["data", ANY]);
+    const expected = buildRow(["data", NUMBER], ["x", STRING]);
+
+    // ACT
+    const comparison = new AnnotationComparer(OPTIONS).compare({
+      actual,
+      expected,
+      hasAnnotation: true,
+    });
+
+    // ASSERT
+    expect(comparison).toMatchObject({
+      expectedText: "{ data: number; x: string }",
+      actualText: "{ data: any }",
+    });
+  });
+
   it("should mark only nullable columns optional under nullAsOptional", () => {
     // ARRANGE
     const actual = buildRow(
@@ -177,6 +251,57 @@ describe("AnnotationComparer", () => {
 
     // ASSERT
     expect(comparison).toEqual({ kind: "missing", fixText: "{ id?: number }" });
+  });
+
+  it("should quote a key with characters between Z and a in ASCII in the fix", () => {
+    // ARRANGE
+    const actual = buildRow(["tags[first]", STRING], ["a^b", NUMBER]);
+
+    // ACT
+    const comparison = new AnnotationComparer(OPTIONS).compare({
+      actual,
+      expected: null,
+      hasAnnotation: false,
+    });
+
+    // ASSERT
+    expect(comparison).toEqual({
+      kind: "missing",
+      fixText: "{ 'tags[first]': string; 'a^b': number }",
+    });
+  });
+
+  it("should leave a key with a digit after its first character bare in the fix", () => {
+    // ARRANGE
+    const actual = buildRow(["p90", NUMBER], ["2nd", STRING]);
+
+    // ACT
+    const comparison = new AnnotationComparer(OPTIONS).compare({
+      actual,
+      expected: null,
+      hasAnnotation: false,
+    });
+
+    // ASSERT
+    expect(comparison).toEqual({ kind: "missing", fixText: "{ p90: number; '2nd': string }" });
+  });
+
+  it("should escape a quote or backslash in a key in the fix", () => {
+    // ARRANGE
+    const actual = buildRow(["it's", STRING], ["a\\b", NUMBER]);
+
+    // ACT
+    const comparison = new AnnotationComparer(OPTIONS).compare({
+      actual,
+      expected: null,
+      hasAnnotation: false,
+    });
+
+    // ASSERT
+    expect(comparison).toEqual({
+      kind: "missing",
+      fixText: "{ 'it\\'s': string; 'a\\\\b': number }",
+    });
   });
 });
 
