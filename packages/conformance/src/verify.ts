@@ -58,7 +58,7 @@ function listTitleProblems(entry: Case): string[] {
       problem: `title has ${MAX_TITLE_LENGTH} or more characters: ${title}`,
     })),
     {
-      failed: /(?<!non-|not )\bnullable\b/i.test(entry.then) && !hasNull,
+      failed: /(?<!non-|not )\bnullable\b/i.test(entry.then) && types.length > 0 && !hasNull,
       problem: "the then says nullable, and the type has no | null",
     },
     {

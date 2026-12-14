@@ -137,6 +137,23 @@ describe("checkCorpus on a group's titles", () => {
     expect(titleProblems).toEqual([]);
   });
 
+  it("should accept a then that says nullable over a case that only expects an error", () => {
+    // ARRANGE
+    const root = createCorpus(dedent`
+      --# when a
+      --# then a nullable value is rejected
+      select 1
+      --> !! not-null-violation: null value in column "id"
+    `);
+
+    // ACT
+    const report = checkCorpus(new CorpusDirectoryHandle(root));
+    const titleProblems = report.problems.filter((problem) => problem.includes("the then says"));
+
+    // ASSERT
+    expect(titleProblems).toEqual([]);
+  });
+
   it("should read a column inside a nested or quoted type as part of its own column", () => {
     // ARRANGE
     const root = createCorpus(dedent`
