@@ -1,0 +1,139 @@
+import type {
+  IntoClause,
+  LimitOption,
+  Node,
+  OnConflictClause,
+  OverridingKind,
+  ParseResult,
+  RangeVar,
+  ReturningClause,
+  SelectStmt,
+  SetOperation,
+  WithClause,
+} from "@pgsql/types";
+import type { StatementKind } from "./types";
+
+type KeysOfEach<Union> = Union extends unknown ? keyof Union : never;
+
+type NodeTag = KeysOfEach<Node>;
+
+type NodeOf<Tag extends NodeTag> = Tag extends NodeTag
+  ? Extract<Node, Readonly<Record<Tag, unknown>>>[Tag]
+  : never;
+
+type NodeEntry = { readonly [Tag in NodeTag]: readonly [Tag, NodeOf<Tag>] }[NodeTag];
+
+export interface Query {
+  readonly distinctClause?: Node[];
+  readonly intoClause?: IntoClause;
+  readonly targetList?: Node[];
+  readonly fromClause?: Node[];
+  readonly whereClause?: Node;
+  readonly groupClause?: Node[];
+  readonly groupDistinct?: boolean;
+  readonly havingClause?: Node;
+  readonly windowClause?: Node[];
+  readonly valuesLists?: Node[];
+  readonly sortClause?: Node[];
+  readonly limitOffset?: Node;
+  readonly limitCount?: Node;
+  readonly limitOption?: LimitOption;
+  readonly lockingClause?: Node[];
+  readonly withClause?: WithClause;
+  readonly op?: SetOperation;
+  readonly all?: boolean;
+  readonly larg?: SelectStmt;
+  readonly rarg?: SelectStmt;
+  readonly relation?: RangeVar;
+  readonly cols?: Node[];
+  readonly selectStmt?: Node;
+  readonly onConflictClause?: OnConflictClause;
+  readonly returningClause?: ReturningClause;
+  readonly override?: OverridingKind;
+  readonly usingClause?: Node[];
+  readonly sourceRelation?: Node;
+  readonly joinCondition?: Node;
+  readonly mergeWhenClauses?: Node[];
+}
+
+export type Statement = readonly [StatementKind, Query];
+
+class ParseTreeAccessor {
+  getEntry(node: Node | undefined): NodeEntry | readonly [undefined, undefined] {
+    const [first] = node === undefined ? [] : Object.entries(node);
+    return first === undefined ? NO_ENTRY : (first as NodeEntry);
+  }
+
+  hasNode(value: object | undefined, tag: NodeTag): boolean {
+    return walkObjects(value).some((node) => findOwnValue(node, tag) !== undefined);
+  }
+
+  collectNodes<Tag extends NodeTag>(value: object | undefined, tag: Tag): readonly NodeOf<Tag>[] {
+    return walkObjects(value).flatMap((node) => {
+      const body = findOwnValue(node, tag);
+      return body === undefined ? [] : [body as NodeOf<Tag>];
+    });
+  }
+
+  toStatement(node: Node | undefined): Statement {
+    const [name, body] = this.getEntry(node);
+
+    switch (name) {
+      case "SelectStmt":
+        return ["select", body];
+      case "InsertStmt":
+        return ["insert", body];
+      case "UpdateStmt":
+        return ["update", body];
+      case "DeleteStmt":
+        return ["delete", body];
+      default:
+        return ["command", {}];
+    }
+  }
+
+  getFirstStatement(tree: ParseResult): Statement {
+    return this.toStatement(this.getFirstStatementNode(tree));
+  }
+
+  getFirstStatementNode(tree: ParseResult): Node | undefined {
+    const [first] = tree.stmts ?? [];
+    return first?.stmt;
+  }
+}
+
+export const ast = new ParseTreeAccessor();
+
+const NO_ENTRY = [undefined, undefined] as const;
+
+function findOwnValue(node: object, key: string): unknown {
+  const [, value] = Object.entries(node).find(([name]) => name === key) ?? [];
+  return value;
+}
+
+function listOwnObjects(value: unknown): readonly object[] {
+  if (Array.isArray(value)) {
+    return value.flatMap((item: unknown) => listOwnObjects(item));
+  }
+
+  return typeof value === "object" && value !== null ? [value] : [];
+}
+
+function walkObjects(value: unknown): readonly object[] {
+  const found: object[] = [];
+  const pending: unknown[] = [value];
+
+  while (pending.length > 0) {
+    const next = pending.pop();
+    const [node] = Array.isArray(next) ? [] : listOwnObjects(next);
+    const children: unknown[] = Array.isArray(next) ? next : Object.values(node ?? {});
+
+    if (node !== undefined) {
+      found.push(node);
+    }
+
+    pending.push(...[...children].reverse());
+  }
+
+  return found;
+}

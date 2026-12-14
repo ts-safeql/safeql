@@ -13,3 +13,12 @@ export interface DatabaseError {
   readonly position: number | null;
   readonly hint: string | null;
 }
+
+export function buildPostgresError(error: DatabaseError): Diagnostic {
+  const { message, position, hint } = error;
+  return { code: "postgres-error", message, position, hint };
+}
+
+export function buildInternalError(message: string): Diagnostic {
+  return { code: "internal", message, position: null, hint: null };
+}

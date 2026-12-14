@@ -1,5 +1,32 @@
 import type { DatabaseError, Diagnostic } from "./diagnostics";
-import type { Column } from "../render/render";
+import type { Column, Rendered } from "../render/render";
+
+/** Keeps "unknown" apart from "no": an unresolved TypeScript type proves nothing about null. */
+export type TypeScriptNullable = "yes" | "no" | "unknown";
+
+/** Carries a parameter's TypeScript type, for parameters Postgres cannot type alone. */
+export type ParameterTypeFacts = Readonly<{
+  index: number;
+  pgType: string | null;
+  nullable: TypeScriptNullable;
+}>;
+
+type SourceSpan = Readonly<{ start: number; end: number; text: string }>;
+
+/** Maps the SQL sent to Postgres back to the source, so diagnostics point at what was written. */
+export type QuerySourceMapEntry = Readonly<{
+  original: SourceSpan;
+  generated: SourceSpan;
+  offset: number;
+}>;
+
+/** Carries one query and its source-side facts, so the engine never reads source code. */
+export interface QueryUnit {
+  readonly id: string;
+  readonly sql: string;
+  readonly params: readonly ParameterTypeFacts[];
+  readonly sourcemaps: readonly QuerySourceMapEntry[];
+}
 
 /** Chooses whether array elements count as non-null, since Postgres does not record it. */
 export type ArrayElementPolicy = "assume-non-null" | "strict";
@@ -51,3 +78,9 @@ export interface QueryAnalysis {
   readonly params: readonly Readonly<{ index: number; oid: Oid }>[];
   readonly diagnostics: readonly Diagnostic[];
 }
+
+/** Reports one unit's result: typed columns and their rendered type, or its diagnostics. */
+export type UnitOutcome = Readonly<
+  | { id: string; kind: "ok"; analysis: QueryAnalysis; rendered: Rendered }
+  | { id: string; kind: "diagnostics"; diagnostics: readonly Diagnostic[] }
+>;

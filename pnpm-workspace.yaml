@@ -17,6 +17,7 @@ allowBuilds:
 
 catalog:
   "@changesets/cli": "^3.0.3"
+  "@pgsql/types": "^18.0.0"
   "@eslint/js": "^10.0.1"
   "@types/node": "^24.12.0"
   "@typescript-eslint/eslint-plugin": "^8.72.0"

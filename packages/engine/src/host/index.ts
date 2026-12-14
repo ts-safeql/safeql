@@ -1,3 +1,5 @@
+export { ResultCache } from "./cache";
+
 export {
   connectDatabaseHost,
   PostgresDatabaseHost,

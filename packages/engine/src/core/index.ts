@@ -16,3 +16,5 @@ export type {
 export type { DatabaseError, Diagnostic, DiagnosticCode } from "./diagnostics";
 
 export { type BuiltinCall, type Nullability, type Proof } from "./rules";
+
+export * from "./engine";

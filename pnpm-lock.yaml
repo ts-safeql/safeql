@@ -12,6 +12,9 @@ catalogs:
     '@eslint/js':
       specifier: ^10.0.1
       version: 10.0.1
+    '@pgsql/types':
+      specifier: ^18.0.0
+      version: 18.0.0
     '@types/node':
       specifier: ^24.12.0
       version: 24.12.0
@@ -778,6 +781,9 @@ importers:
 
   packages/engine:
     dependencies:
+      '@pgsql/types':
+        specifier: 'catalog:'
+        version: 18.0.0
       postgres:
         specifier: 'catalog:'
         version: 3.4.9
@@ -2119,6 +2125,9 @@ packages:
 
   '@pgsql/types@17.6.2':
     resolution: {integrity: sha512-1UtbELdbqNdyOShhrVfSz3a1gDi0s9XXiQemx+6QqtsrXe62a6zOGU+vjb2GRfG5jeEokI1zBBcfD42enRv0Rw==}
+
+  '@pgsql/types@18.0.0':
+    resolution: {integrity: sha512-jtAY4JU7jdVYZ/Vv3zlZqVP+FRWZokyCLKPPCnAApiaJAElpyyiMC3HRiquBu29kSrVs+rkqZD50SUIb/zyEGw==}
 
   '@pkgr/core@0.3.6':
     resolution: {integrity: sha512-SEeaJLb3qBNF/OaXnaR1NmmBbFYk1zC0ZH/52fATcRPLFg/p791YrcyFFy44Bo9sLaGuSuLp5Q6axbb/O+v/RA==}
@@ -5858,6 +5867,8 @@ snapshots:
   '@oxc-project/types@0.155.0': {}
 
   '@pgsql/types@17.6.2': {}
+
+  '@pgsql/types@18.0.0': {}
 
   '@pkgr/core@0.3.6': {}
 
