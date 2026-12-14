@@ -577,7 +577,7 @@ function isNullableResolvedTarget(target: ResolvedTarget): boolean {
     case "union":
       return target.value.some(isNullableResolvedTarget);
     case "array":
-      return isNullableResolvedTarget(target.value);
+      return true;
     case "object":
       return target.value.some(([, value]) => isNullableResolvedTarget(value));
     case "literal":

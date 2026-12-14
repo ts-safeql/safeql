@@ -40,3 +40,28 @@ test("uses described types as nullable when the parser cannot parse an upsert", 
     unknownColumns: ["id", "name"],
   });
 });
+
+test("keeps described arrays nullable when the element type is any", async () => {
+  vi.spyOn(parser, "parse").mockRejectedValue(new Error("unsupported syntax"));
+
+  await testQuery({
+    schema: "CREATE TEMP TABLE parser_fallback (id INTEGER);",
+    query: "SELECT NULL::json[] AS payload",
+    expected: [
+      [
+        "payload",
+        {
+          kind: "union",
+          value: [
+            {
+              kind: "array",
+              value: { kind: "type", value: "any", type: "json" },
+            },
+            { kind: "type", value: "null", type: "null" },
+          ],
+        },
+      ],
+    ],
+    unknownColumns: ["payload"],
+  });
+});
