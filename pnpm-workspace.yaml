@@ -24,6 +24,7 @@ catalog:
   "@typescript-eslint/rule-tester": "^8.72.0"
   "@typescript-eslint/typescript-estree": "^8.72.0"
   "@typescript-eslint/utils": "^8.72.0"
+  "dedent": "^1.7.2"
   "eslint": "^10.13.0"
   "libpg-query": "^17.8.1"
   "postgres": "^3.4.9"
@@ -36,6 +37,7 @@ catalog:
   "unbuild": "^3.6.1"
   "vite": "^8.3.5"
   "vitest": "^5.0.5"
+  "zod": "^4.6.7"
 
 overrides:
   rollup-plugin-dts: "6.2.3"
