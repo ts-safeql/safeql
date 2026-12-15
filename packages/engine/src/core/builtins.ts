@@ -530,6 +530,12 @@ export class CatalogBuiltinResolver {
     return element !== undefined && target.element !== 0 && this.canReach(element, target.element);
   }
 
+  canMergeSafely(types: readonly ArgType[]): boolean {
+    const typed = types.filter((type) => type !== "unknown-literal");
+    const distinct = new Set(typed.map((type) => type?.oid));
+    return distinct.size <= 1 || typed.every((type) => this.canCoerceSafely(type));
+  }
+
   private canCoerceSafely(type: ArgType): boolean {
     return (
       !isType(type) ||

@@ -351,13 +351,16 @@ export class DerivedNullabilityResolver implements DerivedNullability {
   }
 
   private resolveArmElements(scope: ExpressionScope, index: number): Nullability {
-    return mergeItems(
-      (["larg", "rarg"] as const).map((key) => {
-        const arm = scopes.findArmScope(scope, key);
-        const source = arm === undefined ? null : (this.listOutputSources(arm)[index] ?? null);
-        return this.resolveSourceElements(source);
-      }),
-    );
+    const sources = (["larg", "rarg"] as const).map((key) => {
+      const arm = scopes.findArmScope(scope, key);
+      return arm === undefined ? null : (this.listOutputSources(arm)[index] ?? null);
+    });
+
+    const types = sources.map((source) => scope.builtins.resolveSourceType(source));
+
+    return scope.builtins.canMergeSafely(types)
+      ? mergeItems(sources.map((source) => this.resolveSourceElements(source)))
+      : this.declared;
   }
 
   private resolveItem(scope: ExpressionScope, node: Node | undefined): Nullability {
@@ -369,7 +372,11 @@ export class DerivedNullabilityResolver implements DerivedNullability {
   }
 
   private mergeElements({ scope, nodes, each }: MergeElementsOptions) {
-    return mergeItems(nodes.map((node) => each(scope, node)));
+    const types = nodes.map((node) => scope.builtins.resolveType(scope, node));
+
+    return scope.builtins.canMergeSafely(types)
+      ? mergeItems(nodes.map((node) => each(scope, node)))
+      : this.declared;
   }
 
   private buildElementRules(): ElementRules {
@@ -400,7 +407,8 @@ export class DerivedNullabilityResolver implements DerivedNullability {
       CollateClause: (scope, body) => this.resolveElements(scope, body.arg),
       A_Indirection: (scope, body) => {
         const subscripts = (body.indirection ?? []).map((step) => ast.unwrap(step, "A_Indices"));
-        const sliced = subscripts.every((subscript) => subscript !== undefined);
+        const only = subscripts.every((subscript) => subscript !== undefined);
+        const sliced = only && subscripts.some((subscript) => subscript.is_slice === true);
         return sliced ? this.resolveElements(scope, body.arg) : this.declared;
       },
       TypeCast: (scope, cast) => {
