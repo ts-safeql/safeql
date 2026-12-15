@@ -35,7 +35,13 @@ class CallRuleResolver {
     const args = call.args ?? [];
     const [first] = args;
     const name = ast.getCalleeName(call) ?? "";
-    return args.length === 1 && !WHOLE_ROW_FUNCTIONS.has(name) && this.isRowValue(scope, first);
+
+    return (
+      args.length === 1 &&
+      !WHOLE_ROW_FUNCTIONS.has(name) &&
+      this.isRowValue(scope, first) &&
+      scope.builtins.isBuiltinCall(scope, call)
+    );
   }
 
   resolvePlainFunctionRule(scope: ExpressionScope, call: FuncCall): FunctionRule | string {
