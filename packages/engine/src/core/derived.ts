@@ -346,11 +346,15 @@ export class DerivedNullabilityResolver implements DerivedNullability {
           : this.declared;
       },
       SubLink: (scope, sublink) => {
-        const { value, single, inner } = scopeBuilder.getSubqueryTarget(scope, sublink);
+        const { inner, source } = findSubqueryColumn(scope, sublink);
 
-        const each = sublink.subLinkType === "ARRAY_SUBLINK" ? resolveItem : resolveElements;
+        if (sublink.subLinkType !== "ARRAY_SUBLINK") {
+          return this.resolveSourceElements(source);
+        }
 
-        return single ? each(inner(), value) : NULL_ELEMENTS;
+        return this.depths.resolveSourceDepth(inner, source) !== 0
+          ? this.resolveSourceElements(source)
+          : scopes.resolveSourceNullability(inner, source);
       },
       FuncCall: (scope, call) => {
         const name = ast.getBuiltinName(call.funcname);
@@ -447,8 +451,8 @@ class ArrayDepthResolver {
   }
 
   private resolveSubqueryDepth(scope: ExpressionScope, sublink: SubLink): Depth {
-    const { value, single, inner } = scopeBuilder.getSubqueryTarget(scope, sublink);
-    return single ? this.resolveDepth(inner(), value) : null;
+    const { inner, source } = findSubqueryColumn(scope, sublink);
+    return this.resolveSourceDepth(inner, source);
   }
 
   private buildDepthRules(): DepthRules {
@@ -523,7 +527,17 @@ class ArrayDepthResolver {
       },
       A_Expr: resolveDepthByType,
       ParamRef: resolveDepthByType,
-      A_Indirection: () => null,
+      A_Indirection: ({ scope }, body) => {
+        const subscripts = (body.indirection ?? []).map((step) => ast.unwrap(step, "A_Indices"));
+
+        if (subscripts.includes(undefined)) {
+          return null;
+        }
+
+        return subscripts.some((subscript) => subscript?.is_slice === true)
+          ? this.resolveDepth(scope, body.arg)
+          : 0;
+      },
     };
   }
 }
@@ -562,6 +576,12 @@ function resolveRecursiveColumns(
 
   const isSettled = next.every((nullability, index) => nullability.kind === bound[index]?.kind);
   return isSettled ? next : resolveRecursiveColumns(next, recursiveArm);
+}
+
+function findSubqueryColumn(scope: ExpressionScope, sublink: SubLink) {
+  const inner = scopeBuilder.getSubqueryTarget(scope, sublink).inner();
+  const [column] = scopeBuilder.buildOutputColumns(inner).columns;
+  return { inner, source: column?.source ?? null };
 }
 
 function resolveNodeNullability(scope: ExpressionScope, node: Node | undefined): Nullability {
