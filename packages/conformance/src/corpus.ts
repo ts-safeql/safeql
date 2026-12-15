@@ -16,7 +16,7 @@ export class CorpusDirectoryHandle {
   }
 
   listGroupIds(): string[] {
-    return this.listSafeqlGroupIds();
+    return [...this.listSafeqlGroupIds(), SUITE.matrix];
   }
 
   getGroupFile(groupId: string): string {

@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { CORPUS_ROOT, CorpusDirectoryHandle } from "./corpus.ts";
+import { SUITE } from "./group-file.ts";
 import { checkCorpus } from "./verify.ts";
 
 const copies: string[] = [];
@@ -13,6 +14,8 @@ afterEach(() => {
 });
 
 describe("checkCorpus", () => {
+  const MATRIX_FILE = `${SUITE.matrix}.sql`;
+
   it("should find no problems in the corpus", () => {
     // ACT
     const report = checkCorpus(new CorpusDirectoryHandle(CORPUS_ROOT));
@@ -42,6 +45,53 @@ describe("checkCorpus", () => {
     expect(report.problems).toContain(
       `safeql statements: ${counts.safeql + 1}, expected ${counts.safeql}`,
     );
+  });
+
+  it("should report a column-0 comment inside SQL, which would end the statement early", () => {
+    // ARRANGE
+    const root = createCorpusCopy();
+    const file = path.join(root, MATRIX_FILE);
+    const text = fs.readFileSync(file, "utf8");
+
+    fs.writeFileSync(file, text.replace(/^--# then .*\n/m, "$&-- edited\n"));
+
+    // ACT
+    const report = checkCorpus(new CorpusDirectoryHandle(root));
+
+    // ASSERT
+    expect(report.problems.join("\n")).toContain(
+      "a line starting with -- at column 0 ends the SQL; indent comments inside SQL",
+    );
+  });
+
+  it("should report a group file in another form than formatGroup writes", () => {
+    // ARRANGE
+    const root = createCorpusCopy();
+    const file = path.join(root, MATRIX_FILE);
+
+    fs.writeFileSync(
+      file,
+      fs.readFileSync(file, "utf8").replace("\n\n--# then ", "\n\n\n--# then "),
+    );
+
+    // ACT
+    const report = checkCorpus(new CorpusDirectoryHandle(root));
+
+    // ASSERT
+    expect(report.problems).toContain(`${SUITE.matrix}.sql: not in the form formatGroup writes`);
+  });
+
+  it("should report a file that is not a group", () => {
+    // ARRANGE
+    const root = createCorpusCopy();
+    fs.mkdirSync(path.join(root, SUITE.matrix), { recursive: true });
+    fs.writeFileSync(path.join(root, SUITE.matrix, "setup.sql"), "select 1\n");
+
+    // ACT
+    const report = checkCorpus(new CorpusDirectoryHandle(root));
+
+    // ASSERT
+    expect(report.problems).toContain(`${SUITE.matrix}/setup.sql: not a group file`);
   });
 });
 
