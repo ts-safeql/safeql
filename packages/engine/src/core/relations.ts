@@ -4,9 +4,13 @@ import type {
   CommonTableExpr,
   FuncCall,
   JoinExpr,
+  JsonTable,
+  JsonTableColumn,
   Node,
   ParseResult,
+  RangeFunction,
   RangeSubselect,
+  RangeTableFunc,
   RangeVar,
   ResTarget,
   SubLink,
@@ -29,7 +33,7 @@ import {
 } from "./scope";
 import { ast, type Query, type Statement } from "./ast";
 import { callRules } from "./calls";
-import { aggregates } from "./aggregates";
+import { SINGLE_ROW, aggregates } from "./aggregates";
 import { SET_RETURNING, type Nullability, UNPROVEN, buildNonnull } from "./rules";
 import type { CatalogBuiltinResolver } from "./builtins";
 import type { Oid, ParameterTypeFacts, StatementKind } from "./types";
@@ -203,9 +207,57 @@ interface BuildStoredColumnsOptions {
   readonly output: Output | null;
 }
 
+interface FindGenerationProofOptions {
+  readonly level: ExpressionScope;
+  readonly relation: CatalogRelation | undefined;
+  readonly name: string;
+  readonly inherited: boolean;
+}
+
+interface ResolveGenerationNullabilityOptions {
+  readonly level: ExpressionScope;
+  readonly relation: CatalogRelation;
+  readonly column: CatalogRelationColumn;
+}
+
 interface BuildSubselectItemOptions {
   readonly walk: Walk;
   readonly subselect: RangeSubselect;
+  readonly place: Place;
+}
+
+interface BuildFunctionItemOptions {
+  readonly walk: Walk;
+  readonly body: RangeFunction;
+  readonly place: Place;
+}
+
+interface BuildFunctionColumnsOptions {
+  readonly scope: ExpressionScope;
+  readonly body: RangeFunction;
+  readonly calls: readonly (FuncCall | undefined)[];
+  readonly name: string | null;
+}
+
+interface ResolveProducedColumnsOptions {
+  readonly scope: ExpressionScope;
+  readonly call: FuncCall | undefined;
+  readonly name: string | null;
+}
+
+type Produced = readonly (readonly [name: string | null, source: ColumnSource | null])[];
+
+interface IsKeyedRowsOptions {
+  readonly scope: ExpressionScope;
+  readonly call: FuncCall;
+  readonly name: string | null;
+}
+
+type TableFunction = RangeTableFunc | JsonTable | JsonTableColumn;
+
+interface BuildTableFunctionItemOptions {
+  readonly walk: Walk;
+  readonly body: RangeTableFunc | JsonTable;
   readonly place: Place;
 }
 
@@ -609,10 +661,13 @@ class ExpressionScopeBuilder {
         return this.toPlacedLeaf(this.buildRangeVarItem({ walk, rangeVar: body, place }));
       case "RangeSubselect":
         return this.toPlacedLeaf(this.buildSubselectItem({ walk, subselect: body, place }));
+      case "RangeTableFunc":
+      case "JsonTable":
+        return this.toPlacedLeaf(this.buildTableFunctionItem({ walk, body, place }));
+      case "RangeFunction":
+        return this.toPlacedLeaf(this.buildFunctionItem({ walk, body, place }));
       default:
-        return this.toPlacedLeaf(
-          this.buildLeaf({ walk, name: null, alias: undefined, entry: UNKNOWN_LEAF, place }),
-        );
+        return this.toPlacedLeaf(this.buildFunctionItem({ walk, body: {}, place }));
     }
   }
 
@@ -752,10 +807,10 @@ class ExpressionScopeBuilder {
       return null;
     }
 
-    return { kind: "stored", ...stored, inherited: true };
+    return { kind: "stored", ...stored, inherited: true, generation: null };
   }
 
-  private buildStoredColumns({ relation, inherited, output }: BuildStoredColumnsOptions) {
+  private buildStoredColumns({ level, relation, inherited, output }: BuildStoredColumnsOptions) {
     return relation.columns.map((stored, index): RangeColumn => {
       const origin: ColumnOrigin = { table: relation.oid, column: stored.number };
       const viewed = output?.columns[index]?.source ?? null;
@@ -765,10 +820,90 @@ class ExpressionScopeBuilder {
         relation,
         column: stored,
         inherited,
+        generation: () => {
+          return this.findGenerationProof({ level, relation, name: stored.name, inherited });
+        },
       } as const;
 
       return { name: stored.name, attnum: stored.number, origin, stored, source: viewed ?? source };
     });
+  }
+
+  private findGenerationProof({
+    level,
+    relation,
+    name,
+    inherited,
+  }: FindGenerationProofOptions): Nullability | null {
+    const column = relation?.columns.find((candidate) => candidate.name === name);
+
+    if (
+      relation === undefined ||
+      column === undefined ||
+      column.generation === null ||
+      !GENERATING_KINDS.has(relation.kind)
+    ) {
+      return null;
+    }
+
+    const nullability = this.resolveGenerationNullability({ level, relation, column });
+
+    if (nullability.kind !== "nonnull") {
+      return null;
+    }
+
+    const inheritors = inherited ? relation.inheritors : [];
+
+    const proven = inheritors.every((oid) => {
+      const inheritor = level.snapshot.relations.get(oid);
+      return this.findGenerationProof({ level, relation: inheritor, name, inherited }) !== null;
+    });
+
+    return proven ? nullability : null;
+  }
+
+  private resolveGenerationNullability({
+    level,
+    relation,
+    column,
+  }: ResolveGenerationNullabilityOptions): Nullability {
+    const known = GENERATIONS.get(level.builtins) ?? new Map<string, Nullability>();
+    GENERATIONS.set(level.builtins, known);
+    const key = `${relation.oid}:${column.number}`;
+
+    if (!known.has(key)) {
+      known.set(key, UNPROVEN);
+      known.set(key, this.evaluateGeneration({ level, relation, column }));
+    }
+
+    return known.get(key) ?? UNPROVEN;
+  }
+
+  private evaluateGeneration({ level, relation, column }: ResolveGenerationNullabilityOptions) {
+    const tree = this.parseGenerationTree({ level, relation, column });
+
+    if (tree === null || tree === undefined) {
+      return UNPROVEN;
+    }
+
+    const base = { ...level, outer: null, depth: level.depth + 1, ctes: [] };
+    const scope = this.buildScope(ast.getFirstStatement(tree), base);
+    const [found] = this.buildOutputColumns(scope).columns;
+    return scopes.resolveSourceNullability(scope, found?.source ?? null);
+  }
+
+  private parseGenerationTree({ level, relation, column }: ResolveGenerationNullabilityOptions) {
+    const parsed = PARSED_GENERATIONS.get(level.snapshot) ?? new Map<string, ParseResult | null>();
+    PARSED_GENERATIONS.set(level.snapshot, parsed);
+    const key = `${relation.oid}:${column.number}`;
+
+    if (!parsed.has(key)) {
+      const table = [relation.schema, relation.name].map(quoteIdentifier).join(".");
+      const outcome = level.parser?.parse(`SELECT ${column.generation} FROM ONLY ${table}`);
+      parsed.set(key, outcome?.ok === true ? outcome.tree : null);
+    }
+
+    return parsed.get(key);
   }
 
   private buildSubselectItem({ walk, subselect, place }: BuildSubselectItemOptions) {
@@ -781,6 +916,144 @@ class ExpressionScopeBuilder {
     const { alias } = subselect;
     const entry = { relation: null, body, ...this.buildOutputColumns(body) };
     return this.buildLeaf({ walk, name: this.getAliasName(alias), alias, entry, place });
+  }
+
+  private buildFunctionItem({ walk, body, place }: BuildFunctionItemOptions) {
+    const scope = { ...walk.level, namespace: place.left };
+
+    const calls = (body.functions ?? []).map((fn) => {
+      const [first] = ast.unwrap(fn, "List")?.items ?? [];
+      return ast.unwrap(first, "FuncCall");
+    });
+
+    const single = calls.length === 1 && body.is_rowsfrom !== true;
+    const { alias } = body;
+    const [call] = calls;
+    const name = this.getAliasName(alias) ?? (single ? (ast.getCalleeName(call) ?? null) : null);
+    const columns = this.buildFunctionColumns({ scope, body, calls, name });
+    const entry = { relation: null, columns, complete: columns.length > 0, body: null };
+    return this.buildLeaf({ walk, name, alias, entry, place });
+  }
+
+  private buildFunctionColumns({ scope, body, calls, name }: BuildFunctionColumnsOptions) {
+    const defined = ast
+      .collectNodes(body.coldeflist, "ColumnDef")
+      .flatMap((definition) => definition.colname ?? []);
+
+    const listed = defined.map((each, index) => {
+      return this.buildColumn({ name: each, index, origin: "computed", source: null });
+    });
+
+    const outputs = calls.map((call) => {
+      return this.resolveProducedColumns({ scope, call, name: calls.length === 1 ? name : null });
+    });
+
+    const known = defined.length === 0 && outputs.every((found) => found !== null);
+    const sources = known ? outputs.flatMap((found) => found ?? []) : [];
+
+    const own = sources.map(([each, source], index) => {
+      return this.buildColumn({
+        name: each,
+        index,
+        origin: "computed",
+        source: calls.length === 1 ? source : null,
+      });
+    });
+
+    const ordinality = body.ordinality === true ? ["ordinality"] : [];
+
+    const numbered = ordinality.map((each) => {
+      return this.buildColumn({
+        name: each,
+        index: own.length,
+        origin: "computed",
+        source: ORDINALITY,
+      });
+    });
+
+    return known ? [...own, ...numbered] : listed;
+  }
+
+  private resolveProducedColumns({
+    scope,
+    call,
+    name,
+  }: ResolveProducedColumnsOptions): Produced | null {
+    if (call === undefined) {
+      return null;
+    }
+
+    const callee = ast.getBuiltinName(call.funcname);
+
+    if (this.isKeyedRows({ scope, call, name: callee })) {
+      return [
+        ["key", NEVER_NULL],
+        ["value", null],
+      ];
+    }
+
+    const source = this.resolveFunctionSource(scope, call);
+
+    if (source !== null) {
+      return [[JSON_ELEMENTS.has(callee ?? "") ? "value" : name, source]];
+    }
+
+    const scalar =
+      SINGLE_ROW.has(callee) && typeof callRules.resolvePlainFunctionRule(scope, call) !== "string";
+
+    return scalar ? [[name, { kind: "expression", scope, node: { FuncCall: call } }]] : null;
+  }
+
+  private isKeyedRows({ scope, call, name }: IsKeyedRowsOptions) {
+    const args = call.args ?? [];
+
+    if (name !== "each" || args.length !== 1) {
+      return KEYED.has(name ?? "") && scope.builtins.isBuiltinCall(scope, call);
+    }
+
+    const [only, ...more] = scope.builtins.findOnlyOverload(name) ?? [];
+    return more.length === 0 && scope.snapshot.types.get(only ?? 0)?.name === "hstore";
+  }
+
+  private buildTableFunctionItem({ walk, body, place }: BuildTableFunctionItemOptions) {
+    const { alias } = body;
+
+    const columns = this.listTableFunctionColumns(body).map(([name, source], index) => {
+      return this.buildColumn({ name, index, origin: "computed", source });
+    });
+
+    const entry = { relation: null, columns, complete: true, body: null };
+    return this.buildLeaf({ walk, name: this.getAliasName(alias), alias, entry, place });
+  }
+
+  private listTableFunctionColumns(body: TableFunction): Produced {
+    return (body.columns ?? []).flatMap((node): Produced => {
+      const [key, definition] = ast.getEntry(node);
+
+      switch (key) {
+        case "RangeTableFuncCol": {
+          const never = definition.for_ordinality === true || definition.is_not_null === true;
+          return [[String(definition.colname), never ? NEVER_NULL : null]];
+        }
+        case "JsonTableColumn":
+          return this.listJsonTableColumns(definition);
+        default:
+          return [];
+      }
+    });
+  }
+
+  private listJsonTableColumns(definition: JsonTableColumn): Produced {
+    const type = definition.coltype;
+
+    if (type === "JTC_NESTED") {
+      return this.listTableFunctionColumns(definition).map(([name]) => [name, null]);
+    }
+
+    const failure = definition.on_error?.btype;
+    const exists = type === "JTC_EXISTS" && failure !== "JSON_BEHAVIOR_UNKNOWN";
+    const never = exists || type === "JTC_FOR_ORDINALITY";
+    return [[String(definition.name), never ? NEVER_NULL : null]];
   }
 
   private buildLeaf({ walk, name, alias, entry, place }: BuildLeafOptions): NamespaceItem {
@@ -830,13 +1103,23 @@ const UNKNOWN_LEAF: Leaf = { relation: null, columns: [], complete: false, body:
 const TOP: Place = { nulledBy: [], left: [] };
 const PARSED_VIEWS = new WeakMap<CatalogSnapshot, Map<Oid, ParseResult | null>>();
 const VIEW_OUTPUTS = new WeakMap<DerivedNullability, Map<Oid, Output | null>>();
+const PARSED_GENERATIONS = new WeakMap<CatalogSnapshot, Map<string, ParseResult | null>>();
+const GENERATIONS = new WeakMap<CatalogBuiltinResolver, Map<string, Nullability>>();
+const GENERATING_KINDS = new Set<CatalogRelation["kind"]>(["table", "partitioned"]);
 
 const NEVER_NULL = {
   kind: "known",
   nullability: buildNonnull("table-function-column-never-null"),
 } as const;
 
+const ORDINALITY = { ...NEVER_NULL, typeOid: 20 } as const;
+const JSON_ELEMENTS = new Set(["json_array_elements", "jsonb_array_elements"]);
+const KEYED = new Set(["json_each", "jsonb_each", "json_each_text", "jsonb_each_text"]);
 const ROWS = new Set(["json_object_keys", "jsonb_object_keys", "regexp_split_to_table"]);
+
+function quoteIdentifier(name: string) {
+  return `"${name.replaceAll('"', '""')}"`;
+}
 
 type FiguredName = readonly [string, number] | null;
 
