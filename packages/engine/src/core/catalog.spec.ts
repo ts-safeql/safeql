@@ -56,4 +56,12 @@ describe("toTsTypeName", () => {
     // ASSERT
     expect(mapped).toBe(tsType);
   });
+
+  it("should not map a name found only on the object prototype", () => {
+    // ACT
+    const mapped = toTsTypeName("constructor");
+
+    // ASSERT
+    expect(mapped).toBeNull();
+  });
 });
