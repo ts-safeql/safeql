@@ -3,8 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { CorpusDirectoryHandle } from "./corpus.ts";
-import { SUITE } from "./group-file.ts";
+import { CORPUS_ROOT, CorpusDirectoryHandle } from "./corpus.ts";
 import { checkCorpus } from "./verify.ts";
 
 const copies: string[] = [];
@@ -405,7 +404,7 @@ function createCorpus(group: string): string {
 
 function createCorpusCopy(): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "safeql-corpus-"));
-  fs.mkdirSync(path.join(dir, SUITE.safeql));
+  fs.cpSync(CORPUS_ROOT, dir, { recursive: true });
   copies.push(dir);
   return dir;
 }
