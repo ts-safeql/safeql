@@ -515,7 +515,7 @@ class ExpressionNullabilityResolver {
           return this.evaluateCast(scope, { arg, typeName, location: body.location });
         }
 
-        if (aggregates.isAggregateOrWindowCall(body)) {
+        if (aggregates.isAggregateOrWindowCall(body) && scope.builtins.isBuiltinCall(scope, body)) {
           return aggregates.resolveAggregateOrWindowCall(scope, body);
         }
 
