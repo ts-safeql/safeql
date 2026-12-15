@@ -402,55 +402,38 @@ type ComparableTarget =
   | { kind: "array"; value: ComparableTarget; syntax?: "array-type" | "type-reference" }
   | { kind: "object"; value: [string, ComparableTarget][] };
 
-function isFullyParenthesized(type: string): boolean {
-  const trimmed = type.trim();
-
-  if (!trimmed.startsWith("(")) return false;
-
-  let depth = 0;
-  let quote: string | undefined;
-  let escaped = false;
-
-  for (let index = 0; index < trimmed.length; index += 1) {
-    const character = trimmed[index];
-
-    if (quote !== undefined) {
-      if (escaped) {
-        escaped = false;
-      } else if (character === "\\") {
-        escaped = true;
-      } else if (character === quote) {
-        quote = undefined;
-      }
-
-      continue;
-    }
-
-    if (character === "'" || character === '"' || character === "`") {
-      quote = character;
-    } else if (character === "(") {
-      depth += 1;
-    } else if (character === ")") {
-      depth -= 1;
-      if (depth === 0) return index === trimmed.length - 1;
-    }
-  }
-
-  return false;
-}
-
 function hasTopLevelCompoundTypeOperator(type: string): boolean {
-  if (isFullyParenthesized(type)) return false;
+  type TypeScannerFrame =
+    { kind: "normal"; interpolationBraceDepth?: number } | { kind: "template" };
 
+  const frames: TypeScannerFrame[] = [{ kind: "normal" }];
   let parentheses = 0;
   let brackets = 0;
   let braces = 0;
   let generics = 0;
   let quote: string | undefined;
   let escaped = false;
+  let lineComment = false;
+  let blockComment = false;
 
   for (let index = 0; index < type.length; index += 1) {
     const character = type[index];
+    const frame = frames.at(-1)!;
+
+    if (frame.kind === "template") {
+      if (escaped) {
+        escaped = false;
+      } else if (character === "\\") {
+        escaped = true;
+      } else if (character === "`") {
+        frames.pop();
+      } else if (character === "$" && type[index + 1] === "{") {
+        frames.push({ kind: "normal", interpolationBraceDepth: 0 });
+        index += 1;
+      }
+
+      continue;
+    }
 
     if (quote !== undefined) {
       if (escaped) {
@@ -464,8 +447,49 @@ function hasTopLevelCompoundTypeOperator(type: string): boolean {
       continue;
     }
 
-    if (character === "'" || character === '"' || character === "`") {
+    if (lineComment) {
+      if (character === "\n") lineComment = false;
+      continue;
+    }
+
+    if (blockComment) {
+      if (character === "*" && type[index + 1] === "/") {
+        blockComment = false;
+        index += 1;
+      }
+      continue;
+    }
+
+    if (character === "/" && type[index + 1] === "/") {
+      lineComment = true;
+      index += 1;
+      continue;
+    }
+
+    if (character === "/" && type[index + 1] === "*") {
+      blockComment = true;
+      index += 1;
+      continue;
+    }
+
+    if (character === "'" || character === '"') {
       quote = character;
+      continue;
+    }
+
+    if (character === "`") {
+      frames.push({ kind: "template" });
+      continue;
+    }
+
+    if (frame.interpolationBraceDepth !== undefined) {
+      if (character === "{") {
+        frame.interpolationBraceDepth += 1;
+      } else if (character === "}") {
+        if (frame.interpolationBraceDepth === 0) frames.pop();
+        else frame.interpolationBraceDepth -= 1;
+      }
+
       continue;
     }
 
@@ -473,6 +497,18 @@ function hasTopLevelCompoundTypeOperator(type: string): boolean {
 
     if (isTopLevel && (character === "|" || character === "&")) return true;
     if (isTopLevel && character === "=" && type[index + 1] === ">") return true;
+    if (isTopLevel && character === "?") return true;
+
+    if (isTopLevel && /[A-Za-z_$]/.test(character)) {
+      const word = type.slice(index).match(/^[A-Za-z_$][A-Za-z0-9_$]*/)?.[0];
+
+      if (
+        word !== undefined &&
+        ["extends", "keyof", "readonly", "typeof", "unique"].includes(word)
+      ) {
+        return true;
+      }
+    }
 
     if (character === "(") parentheses += 1;
     else if (character === ")") parentheses -= 1;
