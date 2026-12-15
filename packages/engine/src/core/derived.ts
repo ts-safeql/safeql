@@ -1,5 +1,5 @@
 import { aggregates } from "./aggregates";
-import type { Node, SubLink, TypeName } from "@pgsql/types";
+import type { FuncCall, Node, SubLink, TypeName } from "@pgsql/types";
 import { ast, type NodeHandlers } from "./ast";
 import {
   type Constant,
@@ -25,6 +25,7 @@ import {
   toElementNullability,
   buildNullable,
   buildNonnull,
+  buildCitedNonnull,
 } from "./rules";
 import type { ArrayElementPolicy, Oid } from "./types";
 import type { SqlType } from "../render/render";
@@ -479,12 +480,22 @@ export class DerivedNullabilityResolver implements DerivedNullability {
           return aggregates.resolveAggregatedElements(scope, call) ?? this.declared;
         }
 
-        if (!COMBINERS.has(name)) {
-          return this.declared;
+        if (name === "array_cat") {
+          return this.mergeElements({ scope, nodes: args, each: resolveElements });
         }
 
-        const each = name === "array_cat" ? resolveElements : resolveArgument;
-        return this.mergeElements({ scope, nodes: args, each });
+        const sources = listElementSources(scope, call);
+
+        if (sources.length > 0) {
+          return this.mergeElements({ scope, nodes: sources, each: resolveArgument });
+        }
+
+        return isNonnullElements(name, args)
+          ? buildCitedNonnull(
+              "array-function-elements-never-null",
+              scope.builtins.listCallBuiltins(scope, call),
+            )
+          : UNPROVEN;
       },
       A_Const: (_, body) => resolveLiteralElements(body.sval?.sval ?? "{}", this.declared),
       A_Expr: (scope, body) => {
@@ -620,6 +631,13 @@ class ArrayDepthResolver {
           return findDeepest(args.map((arg) => this.resolveDepth(scope, arg)));
         }
 
+        const sources = builtin && name !== "array_fill" ? listElementSources(scope, body) : [];
+
+        if (sources.length > 0) {
+          const arrays = sources.filter((source) => isArrayArgument(scope, source));
+          return this.mergeNodeDepths(scope, arrays) ?? resolveTypedDepth(scope, node);
+        }
+
         if (scopeBuilder.resolveFunctionSource(scope, body)?.kind === "elements") {
           return 0;
         }
@@ -663,9 +681,13 @@ class ArrayDepthResolver {
       A_Expr: ({ scope, node }, body) => {
         const call = callRules.findArrayConcatCall(scope, body);
 
-        return call === undefined
-          ? resolveTypedDepth(scope, node)
-          : this.resolveDepth(scope, { FuncCall: call });
+        if (call !== undefined) {
+          return this.resolveDepth(scope, { FuncCall: call });
+        }
+
+        return body.kind === "AEXPR_NULLIF"
+          ? this.resolveDepth(scope, body.lexpr)
+          : resolveTypedDepth(scope, node);
       },
       ParamRef: resolveDepthByType,
       A_Indirection: ({ scope }, body) => {
@@ -698,6 +720,35 @@ const UNKNOWN_COLUMN: RecursiveColumn = { nullability: UNPROVEN, elements: UNPRO
 const NULL_ELEMENTS = buildNullable("array-elements-nonnull-with-nonnull-items");
 
 const COMBINERS = new Set<string | null>(["array_append", "array_prepend", "array_cat"]);
+
+const ELEMENTS_FROM_ARGS = new Map<string | null, readonly number[]>([
+  ["array_append", [0, 1]],
+  ["array_prepend", [0, 1]],
+  ["array_remove", [0]],
+  ["array_replace", [0, 2]],
+  ["array_fill", [0]],
+  ["trim_array", [0]],
+  ["array_shuffle", [0]],
+  ["array_sample", [0]],
+  ["array_larger", [0, 1]],
+  ["array_smaller", [0, 1]],
+  ["percentile_cont", [0]],
+  ["percentile_disc", [0]],
+]);
+
+const NONNULL_ELEMENTS = new Set<string | null>([
+  "string_to_array",
+  "regexp_split_to_array",
+  "array_positions",
+  "enum_range",
+  "current_schemas",
+  "parse_ident",
+  "tsvector_to_array",
+  "ts_lexize",
+  "xpath",
+  "pg_blocking_pids",
+  "pg_safe_snapshot_blocking_pids",
+]);
 
 const SUBARRAYS = buildNonnull("nested-array-subarrays-never-null");
 
@@ -787,6 +838,24 @@ function filterDistinctLiterals(literals: readonly SqlType[]): readonly SqlType[
   return literals.filter(
     (type, index) => literals.findIndex((other) => valueOf(other) === valueOf(type)) === index,
   );
+}
+
+function listElementSources(scope: ExpressionScope, call: FuncCall): readonly Node[] {
+  const args = call.args ?? [];
+  const [first] = args;
+  const ordered = aggregates.findOrderedSetTypingArgs(scope, call) ?? [];
+
+  if (ordered.length > 0 && !isArrayArgument(scope, first)) {
+    return ordered;
+  }
+
+  const indexes = ELEMENTS_FROM_ARGS.get(ast.getBuiltinName(call.funcname)) ?? [];
+  return indexes.flatMap((index) => args[index] ?? []);
+}
+
+function isNonnullElements(name: string | null, args: readonly Node[]): boolean {
+  const nullString = name === "string_to_array" && args.length > 2;
+  return NONNULL_ELEMENTS.has(name) && !nullString;
 }
 
 function resolveLiteralElements(text: string, declared: Nullability): Nullability {
