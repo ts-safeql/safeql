@@ -41,6 +41,7 @@ jobs:
       TURBO_TEAM: ${{ vars.TURBO_TEAM }}
     steps:
       - uses: actions/checkout@v6
+      - run: docker compose up -d --wait postgres pg${{ matrix.postgres-version }}
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v6
         with:
@@ -62,3 +63,5 @@ jobs:
       - run: pnpm lint
       - run: pnpm format
       - run: pnpm test
+        env:
+          SAFEQL_TEST_DATABASE_URL: postgres://postgres:postgres@localhost:554${{ matrix.postgres-version }}/postgres
