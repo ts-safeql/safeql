@@ -147,7 +147,8 @@ function resolveColumns(analysis: Analysis, described: readonly DescribedColumn[
     const source = sources[index] ?? null;
     const node = expressions[index] ?? (source?.kind === "expression" ? source.node : undefined);
 
-    const json = shapes.resolveColumn({ scope, node: expressions[index], source, type });
+    const depth = type.kind === "array" ? derived.resolveArrayDepth({ scope, source, node }) : 0;
+    const json = shapes.resolveColumn({ scope, node: expressions[index], source, type, depth });
 
     const constant =
       derived.resolveSetOperationColumn({ scope, index, type: json.type }) ??
@@ -170,6 +171,7 @@ function resolveColumns(analysis: Analysis, described: readonly DescribedColumn[
       source,
       node,
       described: constant?.type ?? json.type,
+      depth,
     });
 
     return { name: column.name, type: refined, nullability, origin };

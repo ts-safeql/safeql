@@ -48,11 +48,18 @@ export type DerivedSource =
       readonly index: number;
     };
 
+interface ResolveArrayDepthOptions {
+  readonly scope: ExpressionScope;
+  readonly source: ColumnSource | null;
+  readonly node: Node | undefined;
+}
+
 interface ResolveOutputTypeOptions {
   readonly scope: ExpressionScope;
   readonly source: ColumnSource | null;
   readonly node: Node | undefined;
   readonly described: SqlType;
+  readonly depth: number;
 }
 
 interface ResolveSetOperationColumnOptions {
@@ -115,7 +122,7 @@ export class DerivedNullabilityResolver implements DerivedNullability {
     return output.complete ? output.columns.map((found) => found.source) : [];
   }
 
-  resolveOutputType({ scope, source, node, described }: ResolveOutputTypeOptions): SqlType {
+  resolveOutputType({ scope, source, node, described, depth }: ResolveOutputTypeOptions): SqlType {
     const type = this.findCarriedLiteral(source, described) ?? described;
 
     if (type.kind !== "array") {
@@ -124,7 +131,12 @@ export class DerivedNullabilityResolver implements DerivedNullability {
 
     const traced = source ?? { kind: "expression", scope, node };
     const leaf = { ...type, elements: this.resolveSourceElements(traced) };
-    return buildNestedArray(leaf, this.depths.resolveSourceDepth(scope, traced) ?? 1);
+    return buildNestedArray(leaf, depth);
+  }
+
+  resolveArrayDepth({ scope, source, node }: ResolveArrayDepthOptions): number {
+    const traced = source ?? { kind: "expression", scope, node };
+    return this.depths.resolveSourceDepth(scope, traced) ?? 1;
   }
 
   resolveOutputNullability(scope: ExpressionScope, source: ColumnSource | null) {
