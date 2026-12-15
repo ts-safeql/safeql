@@ -77,6 +77,7 @@ interface MergeElementsOptions {
   readonly scope: ExpressionScope;
   readonly nodes: readonly Node[];
   readonly each: Elements;
+  readonly replacement?: Nullability;
 }
 
 type Constants = readonly Constant[] | null;
@@ -356,11 +357,13 @@ export class DerivedNullabilityResolver implements DerivedNullability {
       return arm === undefined ? null : (this.listOutputSources(arm)[index] ?? null);
     });
 
-    const types = sources.map((source) => scope.builtins.resolveSourceType(source));
-
-    return scope.builtins.canMergeSafely(types)
-      ? mergeItems(sources.map((source) => this.resolveSourceElements(source)))
-      : this.declared;
+    return mergeItems(
+      scope.builtins.replaceUserCastArms({
+        types: sources.map((source) => scope.builtins.resolveSourceType(source)),
+        arms: sources.map((source) => this.resolveSourceElements(source)),
+        replacement: this.declared,
+      }),
+    );
   }
 
   private resolveItem(scope: ExpressionScope, node: Node | undefined): Nullability {
@@ -371,12 +374,14 @@ export class DerivedNullabilityResolver implements DerivedNullability {
     return expressionNullability.resolveNullability(scope, node);
   }
 
-  private mergeElements({ scope, nodes, each }: MergeElementsOptions) {
-    const types = nodes.map((node) => scope.builtins.resolveType(scope, node));
-
-    return scope.builtins.canMergeSafely(types)
-      ? mergeItems(nodes.map((node) => each(scope, node)))
-      : this.declared;
+  private mergeElements({ scope, nodes, each, replacement }: MergeElementsOptions) {
+    return mergeItems(
+      scope.builtins.replaceUserCastArms({
+        types: nodes.map((node) => scope.builtins.resolveType(scope, node)),
+        arms: nodes.map((node) => each(scope, node)),
+        replacement: replacement ?? this.declared,
+      }),
+    );
   }
 
   private buildElementRules(): ElementRules {
@@ -391,7 +396,12 @@ export class DerivedNullabilityResolver implements DerivedNullability {
 
     return {
       A_ArrayExpr: (scope, body) => {
-        return this.mergeElements({ scope, nodes: body.elements ?? [], each: resolveItem });
+        return this.mergeElements({
+          scope,
+          nodes: body.elements ?? [],
+          each: resolveItem,
+          replacement: UNPROVEN,
+        });
       },
       CoalesceExpr: (scope, body) => {
         return this.mergeElements({ scope, nodes: body.args ?? [], each: resolveElements });

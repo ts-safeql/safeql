@@ -18,7 +18,7 @@ import {
   type FunctionRow,
   type OperatorRow,
 } from "./catalog";
-import type { BuiltinCall } from "./rules";
+import type { BuiltinCall, Nullability } from "./rules";
 import type { Oid, ResolvedCall } from "./types";
 
 type OverloadRow = FunctionRow | OperatorRow;
@@ -67,6 +67,12 @@ type RecordCallOptions = {
   kind: ResolvedCall["kind"];
   levelsUp?: number;
 };
+
+interface ReplaceUserCastArmsOptions {
+  readonly types: readonly ArgType[];
+  readonly arms: readonly Nullability[];
+  readonly replacement: Nullability;
+}
 
 export class CatalogBuiltinResolver {
   private readonly catalog: CatalogSnapshotAccessor;
@@ -530,10 +536,13 @@ export class CatalogBuiltinResolver {
     return element !== undefined && target.element !== 0 && this.canReach(element, target.element);
   }
 
-  canMergeSafely(types: readonly ArgType[]): boolean {
+  replaceUserCastArms({ types, arms, replacement }: ReplaceUserCastArmsOptions) {
     const typed = types.filter((type) => type !== "unknown-literal");
-    const distinct = new Set(typed.map((type) => type?.oid));
-    return distinct.size <= 1 || typed.every((type) => this.canCoerceSafely(type));
+    const shared = new Set(typed.map((type) => type?.oid)).size <= 1;
+
+    return arms.map((arm, index) => {
+      return shared || this.canCoerceSafely(types[index] ?? null) ? arm : replacement;
+    });
   }
 
   private canCoerceSafely(type: ArgType): boolean {
