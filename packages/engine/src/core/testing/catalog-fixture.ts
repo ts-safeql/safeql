@@ -3,7 +3,9 @@ import type {
   CatalogRelationColumn,
   CatalogSnapshot,
   CatalogType,
+  DescribedColumn,
   EngineOptions,
+  HostReply,
   HostRequest,
   Oid,
   RenderOptions,
@@ -188,6 +190,10 @@ export const RENDER_OPTIONS: RenderOptions = {
   overrides: { types: {}, columns: {} },
   fieldTransform: null,
 };
+
+export function buildDescribedReply(...columns: DescribedColumn[]): HostReply {
+  return { kind: "described", params: [], columns };
+}
 
 export function buildDescribeRequest(id: string, sql: string): HostRequest {
   return { id, sql, purpose: "main" };

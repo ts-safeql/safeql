@@ -1,0 +1,123 @@
+import type { ParseResult } from "@pgsql/types";
+import { toCatalogAccessor, type CatalogSnapshot, type CatalogSnapshotAccessor } from "./catalog";
+import { UNPROVEN } from "./rules";
+import { CheckedTypeResolver } from "./checks";
+import {
+  buildInternalError,
+  buildPostgresError,
+  type DatabaseError,
+  type Diagnostic,
+} from "./diagnostics";
+import { ast } from "./ast";
+import { hasNullingClause } from "./expr";
+import type {
+  DescribedColumn,
+  EngineOptions,
+  HostReplies,
+  HostRequest,
+  QueryAnalysis,
+  QueryUnit,
+  StatementKind,
+} from "./types";
+import type { Column } from "../render/render";
+
+export type ParseOutcome = Readonly<
+  { ok: true; tree: ParseResult } | { ok: false; error: DatabaseError }
+>;
+
+export interface ParsedUnit {
+  readonly unit: QueryUnit;
+  readonly parsed: ParseOutcome;
+  readonly describes: readonly HostRequest[];
+}
+
+export interface ResolveAnalysisParams {
+  readonly parsedUnit: ParsedUnit;
+  readonly snapshot: CatalogSnapshot;
+  readonly replies: HostReplies;
+  readonly options: EngineOptions;
+}
+
+export interface Engine {
+  parseUnit(unit: QueryUnit): ParsedUnit;
+  resolveAnalysis(params: ResolveAnalysisParams): QueryAnalysis;
+}
+
+export interface Parser {
+  parse(sql: string): ParseOutcome;
+}
+
+interface Analysis {
+  readonly tree: ParseResult;
+  readonly catalog: CatalogSnapshotAccessor;
+  readonly options: EngineOptions;
+  readonly parser: Parser;
+}
+
+export function createEngine(parser: Parser): Engine {
+  return {
+    parseUnit(unit) {
+      const parsed = parser.parse(unit.sql);
+      const describes = [buildMainDescribe(unit.sql)];
+      return { unit, parsed, describes };
+    },
+
+    resolveAnalysis({ parsedUnit, snapshot, replies, options }) {
+      const { unit, parsed } = parsedUnit;
+      const reply = replies.get(buildMainDescribe(unit.sql).id);
+      const [kind] = parsed.ok ? ast.getFirstStatement(parsed.tree) : (["command"] as const);
+
+      if (reply === undefined) {
+        return buildFailed(kind, [buildInternalError("the main describe got no reply")]);
+      }
+
+      if (reply.kind === "error") {
+        return buildFailed(kind, [buildPostgresError(reply.error)]);
+      }
+
+      if (!parsed.ok) {
+        return buildFailed(kind, [buildPostgresError(parsed.error)]);
+      }
+
+      const catalog = toCatalogAccessor(snapshot);
+
+      const analysis = {
+        tree: parsed.tree,
+        catalog,
+        options,
+        parser,
+      };
+
+      const columns = reply.columns === null ? null : resolveColumns(analysis, reply.columns);
+
+      const params = reply.params.map((oid, index) => ({ index: index + 1, oid }));
+      return { kind, columns, params, diagnostics: [], calls: [] };
+    },
+  };
+}
+
+function buildMainDescribe(sql: string): HostRequest {
+  return { id: `main:${sql}`, sql, purpose: "main" };
+}
+
+function resolveColumns(analysis: Analysis, described: readonly DescribedColumn[]): Column[] {
+  const { tree, catalog, options, parser } = analysis;
+  const catalogApplies = !hasNullingClause(tree);
+  const checked = new CheckedTypeResolver({ catalog, options, parser });
+
+  return described.map((column) => {
+    const origin =
+      column.tableOid === 0 ? null : { table: column.tableOid, column: column.columnNumber };
+
+    const stored = catalog.findStoredColumn(origin);
+    const type = checked.resolve(column, stored);
+
+    const nullability = catalogApplies ? catalog.resolveNullability(stored) : UNPROVEN;
+
+    return { name: column.name, type, nullability, origin };
+  });
+}
+
+function buildFailed(kind: StatementKind, diagnostics: readonly Diagnostic[]): QueryAnalysis {
+  return { kind, columns: null, params: [], diagnostics, calls: [] };
+}

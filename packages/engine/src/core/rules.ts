@@ -27,6 +27,8 @@ export type Nullability = Readonly<
   | { kind: "nullable"; reason: NullReason }
 >;
 
+export const UNPROVEN: Nullability = { kind: "nullable", reason: { kind: "no-rule" } };
+
 export function buildNullable(rule: string): Nullability {
   return { kind: "nullable", reason: { kind: "rule", rule } };
 }

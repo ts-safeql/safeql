@@ -1,0 +1,199 @@
+import { describe, expect, it } from "vitest";
+import {
+  ResultCache,
+  createEngine,
+  runBatch,
+  type RunBatchParams,
+  type Engine,
+  type HostRequest,
+  type QueryAnalysis,
+  type QueryUnit,
+  type UnitOutcome,
+} from "../src/index";
+import {
+  OPTIONS,
+  RENDER_OPTIONS,
+  SNAPSHOT,
+  buildDescribedReply,
+  buildDescribeRequest,
+} from "../src/core/testing/catalog-fixture";
+
+describe("runBatch", () => {
+  it("should skip the engine and the host for a unit an earlier batch finished", async () => {
+    // ARRANGE
+    const cache = new ResultCache();
+    const { host, calls } = createRecordingHost();
+    const { engine, analyzed } = createRecordingEngine();
+    const batch = buildUnits(["select 0", "select 1"]);
+    await run({ engine, host, batch, cache });
+    calls.length = 0;
+    analyzed.length = 0;
+
+    // ACT
+    const outcomes = await run({ engine, host, batch, cache });
+    const ids = outcomes.map((outcome) => outcome.id);
+
+    // ASSERT
+    expect(calls).toEqual([]);
+    expect(analyzed).toEqual([]);
+    expect(ids).toEqual(["q0", "q1"]);
+  });
+
+  it("should send every unit's describes to the host in one call, once per statement", async () => {
+    // ARRANGE
+    const { host, calls } = createRecordingHost();
+    const engine = createEngine({ parse: () => ({ ok: true, tree: {} }) });
+    const batch = buildUnits(["select 0", "select 1", "select 0"]);
+
+    // ACT
+    const outcomes = await run({ engine, host, batch });
+    const requestIds = calls.map((requests) => requests.map((request) => request.id));
+    const ids = outcomes.map((outcome) => outcome.id);
+
+    // ASSERT
+    expect(requestIds).toEqual([["main:select 0", "main:select 1"]]);
+    expect(ids).toEqual(["q0", "q1", "q2"]);
+  });
+
+  it("should parse each unit it analyzes once", async () => {
+    // ARRANGE
+    const { host } = createRecordingHost();
+    const parsed: string[] = [];
+
+    const engine = createEngine({
+      parse(sql) {
+        parsed.push(sql);
+        return { ok: true, tree: {} };
+      },
+    });
+
+    // ACT
+    await run({ engine, host, batch: buildUnits(["select 0", "select 1"]) });
+
+    // ASSERT
+    expect(parsed).toEqual(["select 0", "select 1"]);
+  });
+
+  it("should say what was thrown when a query cannot be analyzed", async () => {
+    // ARRANGE
+    const { host } = createRecordingHost();
+    const { engine } = createRecordingEngine({ failing: "select 0" });
+
+    // ACT
+    const [failed, normal] = await run({
+      engine,
+      host,
+      batch: buildUnits(["select 0", "select 1"]),
+    });
+
+    // ASSERT
+    expect(failed).toEqual(
+      buildFailedOutcome("q0", "SafeQL could not analyze this query: unexpected node"),
+    );
+
+    expect(normal.kind).toBe("ok");
+  });
+
+  it("should analyze a failed query again in a later batch", async () => {
+    // ARRANGE
+    const cache = new ResultCache();
+    const { host } = createRecordingHost();
+    const { engine, analyzed } = createRecordingEngine({ failing: "select 0" });
+    const batch = buildUnits(["select 0"]);
+    await run({ engine, host, batch, cache });
+
+    // ACT
+    await run({ engine, host, batch, cache });
+
+    // ASSERT
+    expect(analyzed).toEqual(["q0", "q0"]);
+  });
+
+  it("should fail the whole batch when the host fails", async () => {
+    // ARRANGE
+    const { host } = createRecordingHost();
+    const { engine } = createRecordingEngine();
+
+    host.resolveRequests = async () => {
+      throw new Error("connection lost");
+    };
+
+    // ACT
+    const outcomes = run({ engine, host, batch: buildUnits(["select 0"]) });
+
+    // ASSERT
+    await expect(outcomes).rejects.toThrow("connection lost");
+  });
+});
+
+function buildFailedOutcome(id: string, message: string): UnitOutcome {
+  const diagnostics = [{ code: "internal", message, position: null, hint: null }] as const;
+  return { id, kind: "diagnostics", diagnostics };
+}
+
+function buildUnits(texts: readonly string[]): QueryUnit[] {
+  return texts.map((sql, index) => ({ id: `q${index}`, sql, params: [], sourcemaps: [] }));
+}
+
+function buildAnalysis(): QueryAnalysis {
+  return { kind: "select", columns: [], params: [], calls: [], diagnostics: [] };
+}
+
+function createRecordingHost() {
+  const calls: HostRequest[][] = [];
+
+  const host: RunBatchParams["host"] = {
+    getSnapshot: async () => SNAPSHOT,
+    async resolveRequests(requests) {
+      calls.push([...requests]);
+      return new Map(requests.map((request) => [request.id, buildDescribedReply()]));
+    },
+  };
+
+  return { host, calls };
+}
+
+interface RecordingEngineOptions {
+  readonly failing: string;
+}
+
+function createRecordingEngine(options?: RecordingEngineOptions) {
+  const analyzed: string[] = [];
+
+  const engine: Engine = {
+    parseUnit: (unit) => ({
+      unit,
+      parsed: { ok: true, tree: {} },
+      describes: [buildDescribeRequest(`main:${unit.sql}`, unit.sql)],
+    }),
+    resolveAnalysis({ parsedUnit }) {
+      analyzed.push(parsedUnit.unit.id);
+
+      if (parsedUnit.unit.sql === options?.failing) {
+        throw new Error("unexpected node");
+      }
+
+      return buildAnalysis();
+    },
+  };
+
+  return { engine, analyzed };
+}
+
+interface RunOptions {
+  readonly engine: Engine;
+  readonly host: RunBatchParams["host"];
+  readonly batch: QueryUnit[];
+  readonly cache?: ResultCache;
+}
+
+function run({ engine, host, batch, cache = new ResultCache() }: RunOptions) {
+  return runBatch({
+    engine,
+    host,
+    cache,
+    units: batch,
+    options: OPTIONS,
+    renderOptions: RENDER_OPTIONS,
+  });
+}

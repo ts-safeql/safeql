@@ -1,6 +1,7 @@
 import type { ArrayElementPolicy, Oid, StatementKind } from "./types";
 import type { ColumnOrigin, SqlType } from "../render/render";
-import { toElementNullability } from "./rules";
+import { UNPROVEN, toElementNullability, type Nullability } from "./rules";
+import type { ColumnWrite } from "./writes";
 
 export interface CatalogRelationColumn {
   readonly number: number;
@@ -109,10 +110,30 @@ export interface StoredColumn {
   readonly column: CatalogRelationColumn;
 }
 
+interface StoredColumnState {
+  readonly relation: CatalogRelation;
+  readonly column: CatalogRelationColumn;
+  readonly inherited?: boolean;
+  readonly write?: ColumnWrite;
+}
+
+interface ResolveDescribedTypeOptions {
+  readonly describedOid: Oid;
+  readonly stored: StoredColumn | null;
+  readonly policy: ArrayElementPolicy;
+}
+
 interface ResolveBaseSqlTypeOptions {
   readonly oid: Oid;
   readonly type: CatalogType;
   readonly policy: ArrayElementPolicy;
+}
+
+interface IsNotNullEnforcedOptions {
+  readonly relation: CatalogRelation | undefined;
+  readonly name: string;
+  readonly inherited: boolean;
+  readonly write: ColumnWrite;
 }
 
 export class CatalogSnapshotAccessor {
@@ -141,6 +162,15 @@ export class CatalogSnapshotAccessor {
     }
   }
 
+  resolveDescribedType({ describedOid, stored, policy }: ResolveDescribedTypeOptions): SqlType {
+    const declared = stored === null ? null : this.snapshot.types.get(stored.column.typeOid);
+
+    const declaredIsDomainOfDescribed =
+      declared?.kind === "domain" && this.resolveBaseTypeOid(declared.oid) === describedOid;
+
+    return this.resolveSqlType(declaredIsDomainOfDescribed ? declared.oid : describedOid, policy);
+  }
+
   findStoredColumn(origin: ColumnOrigin | null): StoredColumn | null {
     if (origin === null) {
       return null;
@@ -149,6 +179,28 @@ export class CatalogSnapshotAccessor {
     const relation = this.snapshot.relations.get(origin.table);
     const column = relation?.columns.find((candidate) => candidate.number === origin.column);
     return relation === undefined || column === undefined ? null : { relation, column };
+  }
+
+  listDomainChain(oid: Oid): readonly CatalogType[] {
+    const type = this.snapshot.types.get(oid);
+    return type?.kind === "domain" ? [type, ...this.listDomainChain(type.domainBase)] : [];
+  }
+
+  resolveNullability(stored: StoredColumnState | null): Nullability {
+    if (stored === null) {
+      return UNPROVEN;
+    }
+
+    const { relation, column, inherited = true, write = "none" } = stored;
+
+    if (this.isNotNullEnforced({ relation, name: column.name, inherited, write })) {
+      return {
+        kind: "nonnull",
+        proof: { kind: "catalog-not-null", table: relation.oid, column: column.number },
+      };
+    }
+
+    return { kind: "nullable", reason: { kind: "catalog-nullable" } };
   }
 
   private resolveBaseSqlType({ oid, type, policy }: ResolveBaseSqlTypeOptions): SqlType {
@@ -168,6 +220,49 @@ export class CatalogSnapshotAccessor {
       default:
         return { kind: "scalar", oid, name: type.name, domain: null };
     }
+  }
+
+  resolveBaseTypeOid(oid: Oid): Oid {
+    return this.listDomainChain(oid).at(-1)?.domainBase ?? oid;
+  }
+
+  private isNotNullEnforced({
+    relation,
+    name,
+    inherited,
+    write,
+  }: IsNotNullEnforcedOptions): boolean {
+    const column = relation?.columns.find((candidate) => candidate.name === name);
+
+    if (relation === undefined || !ENFORCING_KINDS.has(relation.kind)) {
+      return false;
+    }
+
+    if (column === undefined || !this.isNullRefused(column, write)) {
+      return false;
+    }
+
+    return (
+      !inherited ||
+      relation.inheritors.every((oid) => {
+        return this.isNotNullEnforced({
+          relation: this.snapshot.relations.get(oid),
+          name,
+          inherited: true,
+          write,
+        });
+      })
+    );
+  }
+
+  private isNullRefused(column: CatalogRelationColumn, write: ColumnWrite) {
+    const domains = this.listDomainChain(column.typeOid);
+
+    if (write === "value" && domains.some((domain) => domain.domainNotNull)) {
+      return true;
+    }
+
+    return column.notNull === "enforced" || (write !== "none" && column.notNull !== "none");
   }
 }
 
@@ -212,3 +307,5 @@ const TS_TYPES: Readonly<Record<string, string>> = Object.fromEntries(
 export function toTsTypeName(typeName: string): string | null {
   return TS_TYPES[typeName] ?? null;
 }
+
+const ENFORCING_KINDS = new Set<CatalogRelation["kind"]>(["table", "partitioned", "sequence"]);
