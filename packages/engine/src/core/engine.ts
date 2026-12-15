@@ -107,7 +107,14 @@ export function createEngine(parser: Parser): Engine {
       const columns = reply.columns === null ? null : resolveColumns(analysis, reply.columns);
 
       const params = reply.params.map((oid, index) => ({ index: index + 1, oid }));
-      return { kind, columns, params, diagnostics: [], calls: [] };
+
+      return {
+        kind,
+        columns,
+        params,
+        diagnostics: [],
+        calls: builtins.listResolvedCalls(parsed.tree),
+      };
     },
   };
 }

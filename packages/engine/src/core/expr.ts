@@ -420,7 +420,7 @@ class ExpressionNullabilityResolver {
       by: "and-guard",
     });
 
-    return narrowed;
+    return { ...narrowed, windowInput: scope.windowInput ?? scope };
   }
 
   private listOperandNullabilities(scope: ExpressionScope, node: Node): readonly Nullability[] {
@@ -513,6 +513,10 @@ class ExpressionNullabilityResolver {
           const [arg] = body.args ?? [];
           const typeName = { names: body.funcname };
           return this.evaluateCast(scope, { arg, typeName, location: body.location });
+        }
+
+        if (aggregates.isAggregateOrWindowCall(body) && scope.builtins.isBuiltinCall(scope, body)) {
+          return aggregates.resolveAggregateOrWindowCall(scope, body);
         }
 
         return this.evaluateFunction(scope, body);

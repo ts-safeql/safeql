@@ -1,4 +1,4 @@
-import type { A_Expr, FuncCall, Node, TypeCast } from "@pgsql/types";
+import type { A_Expr, FuncCall, Node, ParseResult, TypeCast } from "@pgsql/types";
 import { type ArgType, type ExpressionScope, scopes } from "./scope";
 import { ast } from "./ast";
 import { expressionNullability } from "./expr";
@@ -12,7 +12,7 @@ import {
   type OperatorRow,
 } from "./catalog";
 import type { BuiltinCall } from "./rules";
-import type { Oid } from "./types";
+import type { Oid, ResolvedCall } from "./types";
 
 type OverloadRow = FunctionRow | OperatorRow;
 type Oids = readonly Oid[];
@@ -54,10 +54,18 @@ interface ResolveOverloadOptions {
   readonly exactTypes: readonly ArgType[];
 }
 
+type RecordCallOptions = {
+  scope: ExpressionScope;
+  call: FuncCall;
+  kind: ResolvedCall["kind"];
+  levelsUp?: number;
+};
+
 export class CatalogBuiltinResolver {
   private readonly catalog: CatalogSnapshotAccessor;
   private readonly params: Oids;
   private readonly callTypes = new Map<FuncCall, ArgType>();
+  private readonly calls = new Map<FuncCall, ResolvedCall>();
   private readonly cited = new Map<CitedNode, readonly BuiltinCall[]>();
 
   constructor(options: CatalogBuiltinResolverOptions) {
@@ -115,6 +123,20 @@ export class CatalogBuiltinResolver {
     return type;
   }
 
+  recordCall({ scope, call, kind, levelsUp }: RecordCallOptions) {
+    const [builtin] = this.listCallBuiltins(scope, call);
+    const previous = this.calls.get(call);
+    this.calls.set(call, { ...builtin, kind, levelsUp: levelsUp ?? previous?.levelsUp });
+  }
+
+  listResolvedCalls(tree: ParseResult): ResolvedCall[] {
+    if (this.calls.size === 0) {
+      return [];
+    }
+
+    return ast.collectNodes(tree, "FuncCall").flatMap((call) => this.calls.get(call) ?? []);
+  }
+
   listOperationBuiltins(scope: ExpressionScope, expression: A_Expr): readonly BuiltinCall[] {
     return this.findCited(expression, () => this.resolveOperationBuiltins(scope, expression));
   }
@@ -170,11 +192,7 @@ export class CatalogBuiltinResolver {
       rows: this.catalog.findFunctionRows(ast.getBuiltinName(call.funcname) ?? ""),
     });
 
-    const ordered = call.agg_within_group
-      ? ast.collectNodes(call.agg_order, "SortBy").flatMap((sort) => sort.node ?? [])
-      : [];
-
-    const types = [...(call.args ?? []), ...ordered].map((arg) => this.resolveType(scope, arg));
+    const types = listArguments(call).map((arg) => this.resolveType(scope, arg));
     const overloads = rows.map(toFunctionOverload);
     const id = this.findBuiltinOverload({ overloads, types, exactTypes: types });
     return [{ location: Number(call.location), id }];
@@ -223,7 +241,7 @@ export class CatalogBuiltinResolver {
     const name = ast.getBuiltinName(call.funcname) ?? "";
     const shadowed = this.catalog.hasUserFunction(name);
 
-    const types = (call.args ?? []).map((arg) => {
+    const types = listArguments(call).map((arg) => {
       return shadowed ? this.resolveType(scope, arg) : scopes.resolveArgType(scope, arg);
     });
 
@@ -509,6 +527,14 @@ export class CatalogBuiltinResolver {
       .filter((oid) => this.catalog.hasUserCast(oid))
       .flatMap((oid) => this.catalog.findCastRows(oid));
   }
+}
+
+function listArguments(call: FuncCall): readonly Node[] {
+  const ordered = call.agg_within_group
+    ? ast.collectNodes(call.agg_order, "SortBy").flatMap((sort) => sort.node ?? [])
+    : [];
+
+  return [...(call.args ?? []), ...ordered];
 }
 
 function isType(type: ArgType): type is CatalogType {
