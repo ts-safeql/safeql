@@ -2,7 +2,8 @@ import type { A_Const, A_Expr, FuncCall, Node, TypeCast } from "@pgsql/types";
 import { ast } from "./ast";
 import { toCatalogAccessor, type CatalogSnapshot, type CatalogSnapshotAccessor } from "./catalog";
 import { constantLiterals } from "./expr";
-import { type Nullability, buildNonnull } from "./rules";
+import { type Nullability, buildNonnull, buildNullable } from "./rules";
+import type { TypedExpression } from "./expr";
 
 type Key = string | number;
 type Evaluated = { readonly value: unknown } | null;
@@ -211,6 +212,25 @@ export function resolveConstantPathNullability(
   return found === null || found.value === undefined || found.value === null ? null : PROVEN;
 }
 
+export function findJsonNullCastName(
+  snapshot: CatalogSnapshot,
+  expression: Node | undefined,
+): string | null {
+  const cast = ast.unwrap(expression, "TypeCast");
+  const target = cast === undefined ? "" : findCastTypeName(snapshot, cast);
+  const name = JSONB_SCALAR_CAST_NAMES.get(target) ?? null;
+  const evaluated = evaluateJsonb(snapshot, cast?.arg);
+  return evaluated?.value === null ? name : null;
+}
+
+export function resolveJsonNullCast(
+  snapshot: CatalogSnapshot,
+  expression: Node | undefined,
+): TypedExpression | null {
+  const returnsNull = snapshot.serverVersion >= 180000;
+  return returnsNull && findJsonNullCastName(snapshot, expression) !== null ? JSON_NULL : null;
+}
+
 export const JSONB_SCALAR_CAST_NAMES: ReadonlyMap<string, string> = new Map([
   ["bool", "boolean"],
   ["numeric", "numeric"],
@@ -220,6 +240,24 @@ export const JSONB_SCALAR_CAST_NAMES: ReadonlyMap<string, string> = new Map([
   ["float4", "real"],
   ["float8", "double precision"],
 ]);
+
+const JSONB_OPERATORS = new Set(["->", "#>"]);
+
+const JSON_NULL: TypedExpression = {
+  type: { kind: "null" },
+  nullability: buildNullable("jsonb-null-cast-null"),
+};
+
+function evaluateJsonb(snapshot: CatalogSnapshot, node: Node | undefined): Evaluated {
+  const operation = ast.unwrap(node, "A_Expr");
+  const operator = ast.getOperatorName(operation) ?? "";
+
+  if (operation !== undefined && JSONB_OPERATORS.has(operator)) {
+    return evaluatePath(snapshot, operation);
+  }
+
+  return evaluateDocument(snapshot, node);
+}
 
 function evaluatePath(snapshot: CatalogSnapshot, expression: A_Expr): Evaluated {
   const operator = ast.getOperatorName(expression) ?? "";

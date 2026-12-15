@@ -12,6 +12,7 @@ import {
   SNAPSHOT,
   buildComputedColumn,
   buildDescribedReply,
+  buildCatalog,
 } from "../src/core/testing/catalog-fixture";
 import { resolveAnalysis } from "../src/core/testing/engine";
 
@@ -64,6 +65,23 @@ describe("arrays", () => {
 
     // ASSERT
     expect(result).toEqual(["assumed", "nullable", "nonnull", "nullable", "assumed", "nullable"]);
+  });
+
+  it("should type a jsonb null cast into a number array as a NULL element on PG 18", () => {
+    // ARRANGE
+    const postgres18 = buildCatalog({ serverVersion: 180000 });
+
+    const cases: ResolveElementsOptions[] = [
+      { sql: "select array['null'::jsonb]::int4[]", policy: "strict", snapshot: SNAPSHOT },
+      { sql: "select array['null'::jsonb]::int4[]", policy: "strict", snapshot: postgres18 },
+      { sql: "select array[m.id]::int8[] from member m", policy: "strict", snapshot: postgres18 },
+    ];
+
+    // ACT
+    const result = cases.map((options) => resolveElements(options));
+
+    // ASSERT
+    expect(result).toEqual(["nonnull", "nullable", "nonnull"]);
   });
 
   it("should nest built arrays one array per dimension", () => {
