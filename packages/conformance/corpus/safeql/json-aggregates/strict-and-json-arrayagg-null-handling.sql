@@ -20,3 +20,8 @@ FROM member c
 SELECT JSON_ARRAYAGG(p.title ORDER BY p.title) AS titles
 FROM item p
 --> { titles: string[] | null }
+
+--# then only NULL ON NULL makes JSON_ARRAYAGG() elements nullable
+SELECT JSON_ARRAYAGG(c.name NULL ON NULL) AS with_nulls, JSON_ARRAYAGG(c.name) AS without_nulls
+FROM member c
+--> { with_nulls: (string | null)[] | null; without_nulls: string[] | null }
