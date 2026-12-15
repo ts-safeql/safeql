@@ -448,7 +448,14 @@ function hasTopLevelCompoundTypeOperator(type: string): boolean {
     }
 
     if (lineComment) {
-      if (character === "\n") lineComment = false;
+      if (
+        character === "\n" ||
+        character === "\r" ||
+        character === "\u2028" ||
+        character === "\u2029"
+      ) {
+        lineComment = false;
+      }
       continue;
     }
 
