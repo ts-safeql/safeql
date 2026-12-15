@@ -25,6 +25,7 @@ import {
   expressionClasses,
   type Nullability,
   LITERAL,
+  USER_CAST,
   UNPROVEN,
   buildCitedNonnull,
   buildNonnull,
@@ -401,15 +402,19 @@ class ExpressionNullabilityResolver {
   }
 
   private evaluateCase(scope: ExpressionScope, caseExpr: CaseExpr): Nullability {
-    const results = callRules.listCaseResults(scope, caseExpr).map(([arm, result]) => {
-      return this.resolveNullability(arm, result);
-    });
+    const results = callRules.listCaseResults(scope, caseExpr);
+
+    const arms = results.map(([arm, result]) => this.resolveNullability(arm, result));
+    const types = results.map(([arm, result]) => scope.builtins.resolveType(arm, result));
 
     if (caseExpr.defresult === undefined) {
       return this.applyRule("case-without-else-can-be-null", []);
     }
 
-    return this.applyRule("case-nonnull-with-nonnull-results", results);
+    return this.applyRule(
+      "case-nonnull-with-nonnull-results",
+      scope.builtins.replaceUserCastArms({ types, arms, replacement: USER_CAST }),
+    );
   }
 
   private applyAndGuards(scope: ExpressionScope, args: readonly Node[]): ExpressionScope {
@@ -433,7 +438,13 @@ class ExpressionNullabilityResolver {
   }
 
   private evaluateArgs(scope: ExpressionScope, body: CoalesceExpr | MinMaxExpr) {
-    return (body.args ?? []).map((arg) => this.resolveNullability(scope, arg));
+    const args = body.args ?? [];
+
+    return scope.builtins.replaceUserCastArms({
+      types: args.map((arg) => scope.builtins.resolveType(scope, arg)),
+      arms: args.map((arg) => this.resolveNullability(scope, arg)),
+      replacement: USER_CAST,
+    });
   }
 
   private buildNodeRules(): NodeRules {

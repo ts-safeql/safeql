@@ -101,6 +101,8 @@ export function toElementNullability(policy: ArrayElementPolicy): Nullability {
   return policy === "assume-non-null" ? ASSUMED_ELEMENTS : UNPROVEN_ELEMENTS;
 }
 
+export const USER_CAST = buildNotBuiltin("cast");
+
 const ASSUMED_ELEMENTS: Nullability = { kind: "assumed", policy: "array-elements" };
 const UNPROVEN_ELEMENTS = buildNullable("array-elements-can-be-null");
 
