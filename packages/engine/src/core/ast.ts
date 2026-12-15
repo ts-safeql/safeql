@@ -145,7 +145,7 @@ class ParseTreeAccessor {
     const cast = this.unwrap(node, "TypeCast");
 
     if (cast !== undefined) {
-      const kept = INTEGER_TYPES.has(this.getCastTarget(cast.typeName) ?? "");
+      const kept = INTEGER_TYPES.has(this.getBuiltinName(cast.typeName?.names) ?? "");
       return kept ? this.getIntegerConstant(cast.arg) : null;
     }
 
