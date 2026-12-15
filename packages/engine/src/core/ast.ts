@@ -145,7 +145,8 @@ class ParseTreeAccessor {
     const cast = this.unwrap(node, "TypeCast");
 
     if (cast !== undefined) {
-      return this.getIntegerConstant(cast.arg);
+      const kept = INTEGER_TYPES.has(this.getCastTarget(cast.typeName) ?? "");
+      return kept ? this.getIntegerConstant(cast.arg) : null;
     }
 
     const ival = this.unwrap(node, "A_Const")?.ival;
@@ -248,6 +249,7 @@ const AGGREGATE_SYNTAX = [
 ] as const satisfies readonly (keyof FuncCall)[];
 
 const ESCAPE_FUNCTIONS = new Set(["like_escape", "similar_to_escape"]);
+const INTEGER_TYPES = new Set(["int2", "int4", "int8"]);
 
 function findEntryHandler<Context, Result, Tag extends NodeTag>(
   handlers: NodeHandlers<Context, Result>,

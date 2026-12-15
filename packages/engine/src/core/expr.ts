@@ -420,7 +420,7 @@ class ExpressionNullabilityResolver {
       by: "and-guard",
     });
 
-    return narrowed;
+    return { ...narrowed, windowInput: scope.windowInput ?? scope };
   }
 
   private listOperandNullabilities(scope: ExpressionScope, node: Node): readonly Nullability[] {
