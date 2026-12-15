@@ -734,6 +734,14 @@ const ELEMENTS_FROM_ARGS = new Map<string | null, readonly number[]>([
   ["array_smaller", [0, 1]],
   ["percentile_cont", [0]],
   ["percentile_disc", [0]],
+  ["max", [0]],
+  ["min", [0]],
+  ["any_value", [0]],
+  ["first_value", [0]],
+  ["last_value", [0]],
+  ["nth_value", [0]],
+  ["lag", [0, 2]],
+  ["lead", [0, 2]],
 ]);
 
 const NONNULL_ELEMENTS = new Set<string | null>([
