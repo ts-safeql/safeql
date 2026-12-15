@@ -450,13 +450,14 @@ export class DerivedNullabilityResolver implements DerivedNullability {
           return built && nested ? this.resolveElements(scope, arg) : this.declared;
         }
 
-        const scalar = { ...typeName, arrayBounds: undefined };
+        const scalar = buildElementTypeName(scope, typeName);
+        const arrayBounds = typeName?.arrayBounds ?? [];
 
         const items = (array.elements ?? []).map((node) => ({
           TypeCast: {
             arg: node,
             location: array?.location,
-            typeName: isArrayValued(scope, node) ? typeName : scalar,
+            typeName: isArrayValued(scope, node) ? { ...scalar, arrayBounds } : scalar,
           },
         }));
 
@@ -674,8 +675,10 @@ class ArrayDepthResolver {
       TypeCast: ({ scope }, body) => {
         const { typeName, arg } = body;
 
-        if (typeName?.arrayBounds === undefined) {
-          return resolveNamedDepth(scope, typeName);
+        const declared = typeName?.arrayBounds ? 1 : resolveNamedDepth(scope, typeName);
+
+        if (declared !== 1) {
+          return declared;
         }
 
         const text = ast.getStringConstant(arg);
@@ -933,6 +936,21 @@ function mergeDepths(depths: readonly Depth[]): Depth {
 
 function findDeepest(depths: readonly Depth[]): Depth {
   return depths.includes(null) ? null : Math.max(...depths.filter((depth) => depth !== null));
+}
+
+function buildElementTypeName(scope: ExpressionScope, typeName: TypeName | undefined): TypeName {
+  if (typeName?.arrayBounds !== undefined) {
+    return { ...typeName, arrayBounds: undefined };
+  }
+
+  const { types } = scope.snapshot;
+  const named = scope.catalog.findCastType(typeName);
+  const array = types.get(scope.catalog.resolveBaseTypeOid(named?.oid ?? 0));
+  const element = types.get(array?.element ?? 0);
+
+  return element === undefined
+    ? { ...typeName }
+    : { names: [element.schema, element.name].map((sval) => ({ String: { sval } })) };
 }
 
 function resolveOidDepth(scope: ExpressionScope, oid: Oid) {
