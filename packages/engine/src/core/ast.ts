@@ -115,6 +115,10 @@ class ParseTreeAccessor {
     return this.listNames(typeName?.names).at(-1) ?? null;
   }
 
+  isNullConstant(node: Node | undefined): boolean {
+    return this.unwrap(node, "A_Const")?.isnull === true;
+  }
+
   isStar(field: Node | undefined) {
     return this.unwrap(field, "A_Star") !== undefined;
   }
