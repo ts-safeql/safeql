@@ -451,7 +451,12 @@ export class DerivedNullabilityResolver implements DerivedNullability {
       A_Const: (_, body) => resolveLiteralElements(body.sval?.sval ?? "{}", this.declared),
       A_Expr: (scope, body) => {
         const call = callRules.findArrayConcatCall(scope, body);
-        return call === undefined ? this.declared : this.resolveElements(scope, { FuncCall: call });
+
+        if (call !== undefined) {
+          return this.resolveElements(scope, { FuncCall: call });
+        }
+
+        return scope.builtins.isBuiltinOperation(scope, body) ? UNPROVEN : this.declared;
       },
       ColumnRef: (scope, body) => {
         const slot = scopes.findLocated(scope, body)?.slot;
