@@ -33,6 +33,46 @@ INSERT INTO member VALUES (-2, 'b@b.c', 'b', 'c', -1, NULL);
 INSERT INTO member VALUES (1, 'c@b.c', 'c', 'd', NULL, NULL);
 
 --# when a WHERE clause tests the right side of a LEFT JOIN
+--# then an equality on note makes note non-null
+WITH x AS (SELECT id, email FROM member)
+SELECT x.email, o.note
+FROM x
+LEFT JOIN request o ON o.member_id = x.id
+WHERE o.note = 'gift'
+--> { email: string; note: string }
+
+--# then a comparison on the joined id makes the joined columns non-null
+WITH x AS (SELECT id FROM member)
+SELECT o.id, o.state
+FROM x
+LEFT JOIN request o ON o.member_id = x.id
+WHERE o.id > 10
+--> { id: number; state: 'cart' | 'placed' | 'shipped' | 'cancelled' }
+
+--# then IS NOT NULL on motto makes every team column non-null
+SELECT m.id, t.id AS team, t.name FROM member m LEFT JOIN team t ON t.id = m.team_id WHERE t.motto IS NOT NULL
+--> { id: number; team: number; name: string }
+
+--# then a strict function on motto makes the team columns non-null
+SELECT m.id, t.name, t.motto FROM member m LEFT JOIN team t ON t.id = m.team_id WHERE length(t.motto) > 2
+--> { id: number; name: string; motto: string }
+
+--# then a correlated EXISTS on the joined id gives a non-null id
+WITH x AS (SELECT id, email FROM member)
+SELECT x.email, o.id
+FROM x
+LEFT JOIN request o ON o.member_id = x.id
+WHERE EXISTS (SELECT 1 FROM request_change r WHERE r.request_id = o.id)
+--> { email: string; id: number }
+
+--# then IS NULL on the joined id gives a nullable id
+WITH x AS (SELECT id, email FROM member)
+SELECT x.email, o.id
+FROM x
+LEFT JOIN request o ON o.member_id = x.id
+WHERE o.id IS NULL
+--> { email: string; id: number | null }
+
 --# then an OR across both sides gives a nullable note
 WITH x AS (SELECT id, email FROM member)
 SELECT o.note
