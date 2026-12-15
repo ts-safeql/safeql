@@ -182,7 +182,7 @@ describe("JSON shapes", () => {
       "(number | string)[]",
       "(number | string | null)[]",
       "(string)[]",
-      "{ o: any | null }",
+      "{ o: any }",
       "no shape",
     ]);
   });
@@ -198,7 +198,7 @@ describe("JSON shapes", () => {
     const result = queries.map((sql) => resolveShape({ sql, snapshot: EXTENDED }));
 
     // ASSERT
-    expect(result).toEqual(["{ ids: (number)[] }", "{ ids: any | null }"]);
+    expect(result).toEqual(["{ ids: (number)[] }", "{ ids: any }"]);
   });
 
   it("should give no shape to to_jsonb of a row a user to_jsonb can take", () => {

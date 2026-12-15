@@ -20,7 +20,7 @@ import { callRules } from "./calls";
 import { scopeBuilder, type Slot, type NamespaceItem } from "./relations";
 import { findConstructorName } from "./json-paths";
 import type { ArrayElementPolicy, Oid } from "./types";
-import type { SqlType } from "../render/render";
+import type { ColumnOrigin, SqlType } from "../render/render";
 import { type Nullability, UNPROVEN, toElementNullability, buildNonnull } from "./rules";
 
 interface ShapeInputs {
@@ -39,8 +39,10 @@ type ResolvedJsonColumn = { readonly type: SqlType; readonly nullability: Nullab
 
 export type JsonLeaf = "string" | "number" | "boolean";
 
+export type SqlSource = Readonly<{ type: Oid; column: ColumnOrigin | null }>;
+
 export type JsonShape = Readonly<
-  | { kind: "leaf"; leaf: JsonLeaf; from: Oid | null }
+  | { kind: "leaf"; leaf: JsonLeaf; from: SqlSource | null }
   | { kind: "literal"; value: string | number | boolean }
   | { kind: "null" }
   | {
@@ -52,15 +54,17 @@ export type JsonShape = Readonly<
         optional?: boolean;
       }>[];
     }
-  | { kind: "array"; element: JsonShape; elements: Nullability }
+  | { kind: "array"; element: JsonShape; elements: Nullability; from: SqlSource | null }
   | { kind: "record"; value: JsonShape }
   | { kind: "union"; members: readonly JsonShape[] }
-  | { kind: "any" }
+  | { kind: "any"; from: SqlSource | null }
 >;
 
 export type JsonField = Extract<JsonShape, { kind: "object" }>["fields"][number];
 
 type SetOperationSource = Extract<ColumnSource, { kind: "setop" }>;
+
+type StoredSource = Extract<ColumnSource, { kind: "stored" }>;
 
 type Located = readonly [ExpressionScope, NamespaceItem];
 
@@ -230,7 +234,7 @@ export class JsonShapeBuilder {
       case "expression":
         return this.fromNode(source.scope, source.node);
       case "stored":
-        return this.fromType(scope, scope.snapshot.types.get(source.column.typeOid));
+        return this.fromStoredColumn(scope, source);
       case "known":
         return this.fromType(scope, scope.snapshot.types.get(source.typeOid ?? 0));
       case "setop":
@@ -248,6 +252,11 @@ export class JsonShapeBuilder {
       default:
         return ANY;
     }
+  }
+
+  private fromStoredColumn(scope: ExpressionScope, { relation, column }: StoredSource): JsonShape {
+    const shape = this.fromType(scope, scope.snapshot.types.get(column.typeOid));
+    return setColumn(shape, { table: relation.oid, column: column.number });
   }
 
   private resolveValueNullability(scope: ExpressionScope, node: Node | undefined): Nullability {
@@ -280,33 +289,33 @@ export class JsonShapeBuilder {
   }
 
   private fromType(scope: ExpressionScope, type: CatalogType | undefined): JsonShape {
-    if (
-      type === undefined ||
-      type.kind === "pseudo" ||
-      JSON_TYPES.has(scope.catalog.toTypeName(type))
-    ) {
+    if (type === undefined || type.kind === "pseudo") {
       return ANY;
     }
 
-    switch (type.kind) {
-      case "domain":
-        return this.fromType(scope, scope.snapshot.types.get(type.domainBase));
-      case "composite":
-        return this.fromCompositeType(scope, type);
-      default:
-        return this.fromPlainType(scope, type);
+    const shape = this.fromBaseType(scope, scope.catalog.findBaseType(type));
+    return "from" in shape ? { ...shape, from: { type: type.oid, column: null } } : shape;
+  }
+
+  private fromBaseType(scope: ExpressionScope, type: CatalogType): JsonShape {
+    if (JSON_TYPES.has(scope.catalog.toTypeName(type))) {
+      return ANY;
     }
+
+    return type.kind === "composite"
+      ? this.fromCompositeType(scope, type)
+      : this.fromPlainType(scope, type);
   }
 
   private fromCompositeType(scope: ExpressionScope, type: CatalogType): JsonShape {
     const columns = scope.snapshot.relations.get(type.relation)?.columns ?? [];
 
     const fields = columns.map(({ name, typeOid }) => {
-      return buildField({
+      return {
         key: name,
         shape: this.fromType(scope, scope.snapshot.types.get(typeOid)),
         nullability: UNPROVEN,
-      });
+      };
     });
 
     return { kind: "object", fields };
@@ -321,12 +330,12 @@ export class JsonShapeBuilder {
     }
 
     if (type.oid >= FIRST_USER_OID && type.kind === "base") {
-      return EXTENSION_LEAVES.get(type.name) ?? { kind: "leaf", leaf: "string", from: type.oid };
+      return EXTENSION_LEAVES.get(type.name) ?? STRING_LEAF;
     }
 
     const name = scope.catalog.toTypeName(type);
     const named = NUMBER_TYPES.has(name) ? "number" : name === "bool" ? "boolean" : null;
-    return { kind: "leaf", leaf: named ?? "string", from: type.oid };
+    return { kind: "leaf", leaf: named ?? "string", from: null };
   }
 
   private fromConstant(scope: ExpressionScope, node: Node): JsonShape {
@@ -359,7 +368,8 @@ export class JsonShapeBuilder {
     }
 
     const traced = this.fromSource(scope, this.resolveSource(scope, columnRef));
-    return traced.kind === "any" ? this.fromType(scope, reference.type) : traced;
+    const unknown = traced.kind === "any" && traced.from === null;
+    return unknown ? this.fromType(scope, reference.type) : traced;
   }
 
   private resolveSource(
@@ -431,7 +441,7 @@ export class JsonShapeBuilder {
   private listRowValues(scope: ExpressionScope, arg: Node): readonly JsonField[] | null {
     if (!isStarred(arg)) {
       const shape = this.fromNode(scope, arg);
-      return [buildField({ key: "", shape, nullability: this.resolveNullability(scope, arg) })];
+      return [{ key: "", shape, nullability: this.resolveNullability(scope, arg) }];
     }
 
     const starred = scopes.findStarredItems(scope, ast.unwrap(arg, "ColumnRef")) ?? [];
@@ -448,7 +458,7 @@ export class JsonShapeBuilder {
       const { name, target } = slot;
 
       if (target === null) {
-        return buildField({ key: name ?? "", shape: ANY, nullability: UNPROVEN });
+        return { key: name ?? "", shape: ANY, nullability: UNPROVEN };
       }
 
       const { source } = target.column;
@@ -458,7 +468,7 @@ export class JsonShapeBuilder {
         scope.narrowed.get(scopes.toTargetKey(target)) ??
         scopes.resolveSourceNullability(scope, present ? source : joined);
 
-      return buildField({ key: name ?? "", shape: this.fromSource(scope, source), nullability });
+      return { key: name ?? "", shape: this.fromSource(scope, source), nullability };
     });
   }
 
@@ -542,11 +552,11 @@ export class JsonShapeBuilder {
 
   private buildObject({ scope, keys, values, absentOnNull }: BuildObjectOptions) {
     const fields = values.map((value, index) => {
-      return buildField({
+      return {
         key: keys[index],
         shape: this.fromNode(scope, value),
         nullability: this.resolveNullability(scope, value),
-      });
+      };
     });
 
     const present = absentOnNull ? fields.map(toAbsentOnNull) : fields;
@@ -642,7 +652,7 @@ export class JsonShapeBuilder {
       const source = sources[index];
       const constant = findPlainJson(source, json);
       const empty = constant !== null || isEmptyArray(source, shape);
-      return { shape: constant ?? shape, constant: empty };
+      return { shape: constant ?? setColumn(shape, null), constant: empty };
     });
   }
 
@@ -671,7 +681,7 @@ const EXTENSION_LEAVES: ReadonlyMap<string, JsonShape> = new Map(
   }),
 );
 
-const ANY: JsonShape = { kind: "any" };
+const ANY: JsonShape = { kind: "any", from: null };
 const NULL_SHAPE: JsonShape = { kind: "null" };
 const BUILT = buildNonnull("json-built-value-never-null");
 const NUMBER_TYPES = new Set(["int2", "int4", "int8", "float4", "float8", "numeric"]);
@@ -755,18 +765,14 @@ function buildUnion(shapes: readonly JsonShape[]): JsonShape {
   return kept.length === 1 ? only : { kind: "union", members: kept };
 }
 
-interface BuildFieldOptions {
-  readonly key: string;
-  readonly shape: JsonShape;
-  readonly nullability: Nullability;
-}
-
-function buildField({ key, shape, nullability }: BuildFieldOptions) {
-  return { key, shape, nullability: shape.kind === "any" ? UNPROVEN : nullability };
-}
-
 function listOf(element: JsonShape, elements: Nullability): JsonShape {
-  return { kind: "array", element, elements: element.kind === "any" ? UNPROVEN : elements };
+  return { kind: "array", element, elements, from: null };
+}
+
+function setColumn(shape: JsonShape, column: ColumnOrigin | null): JsonShape {
+  return "from" in shape && shape.from !== null
+    ? { ...shape, from: { ...shape.from, column } }
+    : shape;
 }
 
 function isFilled(node: Node | undefined) {
