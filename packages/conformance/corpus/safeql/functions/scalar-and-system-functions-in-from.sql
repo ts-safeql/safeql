@@ -7,7 +7,7 @@ CREATE TABLE item (
 --# when a string function returns rows in FROM
 --# then regexp_matches() gives a nullable text array per match
 SELECT m FROM item e, regexp_matches(e.name, '([a-z]+)', 'g') AS m
---> { m: string[] | null }
+--> { m: (string | null)[] | null }
 --~ m is never null: regexp_matches() returns one array per match
 
 --# then regexp_split_to_table() gives non-null text parts

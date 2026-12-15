@@ -25,6 +25,7 @@ import {
   toElementNullability,
   buildNullable,
   buildNonnull,
+  buildCitedNonnull,
 } from "./rules";
 import type { ArrayElementPolicy, Oid } from "./types";
 import type { SqlType } from "../render/render";
@@ -479,12 +480,22 @@ export class DerivedNullabilityResolver implements DerivedNullability {
           return aggregates.resolveAggregatedElements(scope, call) ?? this.declared;
         }
 
-        if (!COMBINERS.has(name)) {
-          return this.declared;
+        if (name === "array_cat") {
+          return this.mergeElements({ scope, nodes: args, each: resolveElements });
         }
 
-        const each = name === "array_cat" ? resolveElements : resolveArgument;
-        return this.mergeElements({ scope, nodes: args, each });
+        const from = ELEMENTS_FROM_ARGS.get(name)?.flatMap((index) => args[index] ?? []);
+
+        if (from !== undefined) {
+          return this.mergeElements({ scope, nodes: from, each: resolveArgument });
+        }
+
+        return isNonnullElements(name, args)
+          ? buildCitedNonnull(
+              "array-function-elements-never-null",
+              scope.builtins.listCallBuiltins(scope, call),
+            )
+          : UNPROVEN;
       },
       A_Const: (_, body) => resolveLiteralElements(body.sval?.sval ?? "{}", this.declared),
       A_Expr: (scope, body) => {
@@ -699,6 +710,35 @@ const NULL_ELEMENTS = buildNullable("array-elements-nonnull-with-nonnull-items")
 
 const COMBINERS = new Set<string | null>(["array_append", "array_prepend", "array_cat"]);
 
+const ELEMENTS_FROM_ARGS = new Map<string | null, readonly number[]>([
+  ["array_append", [0, 1]],
+  ["array_prepend", [0, 1]],
+  ["array_remove", [0]],
+  ["array_replace", [0, 2]],
+  ["array_fill", [0]],
+  ["trim_array", [0]],
+  ["array_shuffle", [0]],
+  ["array_sample", [0]],
+  ["array_larger", [0, 1]],
+  ["array_smaller", [0, 1]],
+  ["percentile_cont", [0]],
+  ["percentile_disc", [0]],
+]);
+
+const NONNULL_ELEMENTS = new Set<string | null>([
+  "string_to_array",
+  "regexp_split_to_array",
+  "array_positions",
+  "enum_range",
+  "current_schemas",
+  "parse_ident",
+  "tsvector_to_array",
+  "ts_lexize",
+  "xpath",
+  "pg_blocking_pids",
+  "pg_safe_snapshot_blocking_pids",
+]);
+
 const SUBARRAYS = buildNonnull("nested-array-subarrays-never-null");
 
 const ARRAY_OF_UNKNOWN_DEPTH = Number.NaN;
@@ -787,6 +827,11 @@ function filterDistinctLiterals(literals: readonly SqlType[]): readonly SqlType[
   return literals.filter(
     (type, index) => literals.findIndex((other) => valueOf(other) === valueOf(type)) === index,
   );
+}
+
+function isNonnullElements(name: string | null, args: readonly Node[]): boolean {
+  const nullString = name === "string_to_array" && args.length > 2;
+  return NONNULL_ELEMENTS.has(name) && !nullString;
 }
 
 function resolveLiteralElements(text: string, declared: Nullability): Nullability {

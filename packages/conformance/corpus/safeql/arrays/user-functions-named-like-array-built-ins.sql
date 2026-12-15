@@ -14,6 +14,8 @@ CREATE FUNCTION array_agg(text) RETURNS text[]
   LANGUAGE sql AS $$ SELECT CASE WHEN $1 = 'lamp' THEN NULL ELSE ARRAY[$1] END $$;
 CREATE FUNCTION array_cat(integer[], integer[]) RETURNS integer[]
   LANGUAGE sql AS $$ SELECT ARRAY[NULL::integer] $$;
+CREATE FUNCTION regexp_match(integer) RETURNS text[]
+  LANGUAGE sql AS $$ SELECT ARRAY['a'] $$;
 
 --# when a user function matches the arguments exactly
 --# then array_agg() calls it, so the elements and dimensions are its own
@@ -30,6 +32,11 @@ SELECT array_cat(ARRAY[[1]], ARRAY[[2]]) AS list
 --# then array_agg() over a group calls it and can return NULL
 SELECT array_agg(title) AS titles FROM item GROUP BY title
 --> { titles: string[] | null }
+
+--# then regexp_match() calls it, so the elements are its own
+SELECT regexp_match(1) AS matched
+--> { matched: string[] | null }
+--~ matched is never null: the user function returns an array
 
 --# when no user function matches the arguments exactly
 --# then the built-ins are called and keep their array rules

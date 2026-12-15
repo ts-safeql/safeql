@@ -34,7 +34,7 @@ import {
   scopes,
 } from "./scope";
 import { ast, type Query, type Statement } from "./ast";
-import { callRules } from "./calls";
+import { callRules, isArrayValued } from "./calls";
 import { SINGLE_ROW, aggregates } from "./aggregates";
 import { SET_RETURNING, type Nullability, UNPROVEN, buildNonnull } from "./rules";
 import type { CatalogBuiltinResolver } from "./builtins";
@@ -1012,7 +1012,9 @@ class ExpressionScopeBuilder {
     const scalar =
       SINGLE_ROW.has(callee) && typeof callRules.resolvePlainFunctionRule(scope, call) !== "string";
 
-    return scalar ? [[name, { kind: "expression", scope, node: { FuncCall: call } }]] : null;
+    return scalar || isArrayValued(scope, { FuncCall: call })
+      ? [[name, { kind: "expression", scope, node: { FuncCall: call } }]]
+      : null;
   }
 
   private isKeyedRows({ scope, call, name }: IsKeyedRowsOptions) {
