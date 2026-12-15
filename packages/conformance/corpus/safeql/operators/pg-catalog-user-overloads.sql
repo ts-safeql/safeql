@@ -16,3 +16,7 @@ CREATE OPERATOR pg_catalog.|| (LEFTARG = text[], RIGHTARG = text, FUNCTION = pg_
 --# then the user cardinality() is nullable and the built-in one is a number
 SELECT cardinality(tags) AS n, cardinality(ARRAY[id]) AS builtin_n FROM member
 --> { n: number | null; builtin_n: number }
+
+--# then the user || on text[] is nullable and the built-in || is an array
+SELECT tags || first_name AS more, ARRAY[id] || id AS builtin_more FROM member
+--> { more: string[] | null; builtin_more: number[] }
