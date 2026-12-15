@@ -129,6 +129,33 @@ describe("JSON shapes", () => {
     expect(result).toEqual([`(${row})[]`, `(${row})[]`, `(${row})[]`, `(${row} | null)[]`]);
   });
 
+  it("should build SQL-standard JSON constructors as jsonb_build_*, minus ABSENT NULLs", () => {
+    // ARRANGE
+    const queries = [
+      "select JSON_OBJECT('id': m.id, 'nick': m.nickname) from member m",
+      "select JSON_OBJECT('id': m.id, 'nick': m.nickname ABSENT ON NULL) from member m",
+      "select JSON_ARRAY(m.id, m.nickname) from member m",
+      "select JSON_ARRAY(m.id, m.nickname NULL ON NULL) from member m",
+      "select JSON_ARRAYAGG(m.nickname) from member m",
+      "select jsonb_build_object('o', JSON_OBJECT('id': m.id RETURNING text)) from member m",
+      "select JSON_ARRAY(m.first_name FORMAT JSON) from member m",
+    ];
+
+    // ACT
+    const result = queries.map((sql) => resolveShape({ sql }));
+
+    // ASSERT
+    expect(result).toEqual([
+      "{ id: number; nick: string | null }",
+      "{ id: number; nick?: string }",
+      "(number | string)[]",
+      "(number | string | null)[]",
+      "(string)[]",
+      "{ o: any | null }",
+      "no shape",
+    ]);
+  });
+
   it("should keep a recursive WITH array's element type and give a JSON array no shape", () => {
     // ARRANGE
     const queries = [

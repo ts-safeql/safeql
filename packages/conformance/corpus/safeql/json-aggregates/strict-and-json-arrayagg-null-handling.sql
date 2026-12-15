@@ -15,3 +15,8 @@ CREATE TABLE item (
 SELECT jsonb_agg_strict(c.phone) AS phones, json_agg_strict(c.name) AS names
 FROM member c
 --> { phones: string[] | null; names: string[] | null }
+
+--# then JSON_ARRAYAGG() comes back as a nullable array
+SELECT JSON_ARRAYAGG(p.title ORDER BY p.title) AS titles
+FROM item p
+--> { titles: string[] | null }
