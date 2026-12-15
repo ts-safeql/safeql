@@ -205,10 +205,10 @@ export class CatalogSnapshotAccessor {
 
     switch (type.kind) {
       case "enum":
-        return { kind: "enum", oid, name: type.name, labels: type.enumLabels };
+        return { kind: "enum", oid, name: type.name, labels: type.enumLabels, domain: null };
       case "domain": {
         const base = this.resolveSqlType(type.domainBase, policy);
-        return base.kind === "scalar" ? { ...base, domain: { oid, name: type.name } } : base;
+        return "domain" in base ? { ...base, domain: { oid, name: type.name } } : base;
       }
       default:
         return this.resolveBaseSqlType({ oid, type, policy });
@@ -331,13 +331,14 @@ export class CatalogSnapshotAccessor {
         oid,
         element: this.resolveSqlType(type.element, policy),
         elements: toElementNullability(policy),
+        domain: null,
       };
     }
 
     switch (type.name) {
       case "json":
       case "jsonb":
-        return { kind: "json", oid, shape: null };
+        return { kind: "json", oid, shape: null, domain: null };
       default:
         return { kind: "scalar", oid, name: type.name, domain: null };
     }

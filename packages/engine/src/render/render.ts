@@ -36,13 +36,15 @@ export interface RenderOptions {
   readonly fieldTransform: IdentifierCase | null;
 }
 
+type Domain = Readonly<{ oid: Oid; name: string }> | null;
+
 export type SqlType = Readonly<
-  | { kind: "scalar"; oid: Oid; name: string; domain: Readonly<{ oid: Oid; name: string }> | null }
-  | { kind: "enum"; oid: Oid; name: string; labels: readonly string[] }
+  | { kind: "scalar"; oid: Oid; name: string; domain: Domain }
+  | { kind: "enum"; oid: Oid; name: string; labels: readonly string[]; domain: Domain }
   | { kind: "literal"; value: string | number | boolean; base: SqlType }
   | { kind: "union"; members: readonly SqlType[] }
-  | { kind: "array"; oid: Oid; element: SqlType; elements: Nullability }
-  | { kind: "json"; oid: Oid; shape: JsonShape | null }
+  | { kind: "array"; oid: Oid; element: SqlType; elements: Nullability; domain: Domain }
+  | { kind: "json"; oid: Oid; shape: JsonShape | null; domain: Domain }
   | {
       kind: "record";
       oid: Oid | null;
@@ -100,11 +102,15 @@ class TypeRenderer {
   private readonly catalog: CatalogSnapshotAccessor;
   private readonly arrayElements: ArrayElementPolicy;
   private readonly options: RenderOptions;
+  private readonly typeOverrides: ReadonlyMap<string, TypeOverride>;
+  private readonly columnOverrides: ReadonlyMap<string, string>;
 
   constructor({ snapshot, arrayElements, options }: TypeRendererOptions) {
     this.catalog = toCatalogAccessor(snapshot);
     this.arrayElements = arrayElements;
     this.options = options;
+    this.typeOverrides = new Map(Object.entries(options.overrides.types));
+    this.columnOverrides = new Map(Object.entries(options.overrides.columns));
   }
 
   renderColumn(column: Column): TsType {
@@ -129,7 +135,11 @@ class TypeRenderer {
       case "array":
         return this.renderArray(type);
       case "json":
-        return this.findOverride(this.findTypeName(type.oid)) ?? ANY_TYPE;
+        return (
+          this.findOverride(type.domain?.name) ??
+          this.findOverride(this.findTypeName(type.oid)) ??
+          ANY_TYPE
+        );
       case "null":
         return NULL_TYPE;
       case "record":
@@ -151,6 +161,7 @@ class TypeRenderer {
 
   private renderEnum(type: SqlTypeOf<"enum">): TsType {
     return (
+      this.findOverride(type.domain?.name) ??
       this.findOverride(type.name) ?? {
         kind: "union",
         value: type.labels.map((label) => ({
@@ -166,6 +177,7 @@ class TypeRenderer {
     const element = this.renderType(type.element);
 
     return (
+      this.findOverride(type.domain?.name) ??
       this.findOverride(this.findTypeName(type.oid)) ?? {
         kind: "array",
         value: applyNullability(type.elements, element),
@@ -182,7 +194,7 @@ class TypeRenderer {
       return null;
     }
 
-    const override = this.options.overrides.types[typeName];
+    const override = this.typeOverrides.get(typeName);
 
     if (override === undefined) {
       return null;
@@ -199,7 +211,7 @@ class TypeRenderer {
       return null;
     }
 
-    const value = this.options.overrides.columns[`${stored.relation.name}.${stored.column.name}`];
+    const value = this.columnOverrides.get(`${stored.relation.name}.${stored.column.name}`);
 
     if (value === undefined) {
       return null;
