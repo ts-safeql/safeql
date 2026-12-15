@@ -591,7 +591,7 @@ export class JsonShapeBuilder {
     const absent = absentOnNull ? removeNulls : (shape: JsonShape) => shape;
     const inputs = pairs.map((pair) => findJsonInput(pair.value));
 
-    if (inputs.includes(undefined) || !isJsonReturning(built.output)) {
+    if (inputs.includes(undefined) || !isJsonReturning(scope, built.output)) {
       return ANY;
     }
 
@@ -721,9 +721,9 @@ function buildNestedList(list: JsonShape, depth: number): JsonShape {
   return levels.reduce<JsonShape>((element) => ({ ...list, element, elements: BUILT }), list);
 }
 
-function isJsonReturning(output: JsonOutput | undefined): boolean {
+function isJsonReturning(scope: ExpressionScope, output: JsonOutput | undefined): boolean {
   const target = output?.typeName;
-  return target === undefined || /^jsonb?$/.test(ast.getCastTarget(target) ?? "");
+  return target === undefined || JSON_TYPES.has(scope.catalog.findCastTypeName(target) ?? "");
 }
 
 function findJsonInput(value: JsonValueExpr | undefined): Node | undefined {
