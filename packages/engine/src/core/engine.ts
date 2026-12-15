@@ -123,7 +123,7 @@ function resolveColumns(analysis: Analysis, described: readonly DescribedColumn[
   const [, body] = statement;
   const expressions = listTargetExpressions(body);
   const catalogApplies = !hasNullingClause(tree);
-  const derived = new DerivedNullabilityResolver();
+  const derived = new DerivedNullabilityResolver(options.arrayElements);
   const context = { snapshot, catalog, params: unit.params, builtins, derived, parser };
   const scope = scopeBuilder.buildExpressionScope({ statement, context });
   const sources = derived.listOutputSources(scope);
@@ -153,7 +153,14 @@ function resolveColumns(analysis: Analysis, described: readonly DescribedColumn[
       derived.resolveOutputNullability(scope, source) ??
       (catalogApplies ? catalog.resolveNullability(stored) : UNPROVEN);
 
-    return { name: column.name, type: constant?.type ?? type, nullability, origin };
+    const refined = derived.resolveOutputType({
+      scope,
+      source,
+      node,
+      described: constant?.type ?? type,
+    });
+
+    return { name: column.name, type: refined, nullability, origin };
   });
 }
 

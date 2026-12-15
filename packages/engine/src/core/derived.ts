@@ -1,5 +1,9 @@
-import type { Node } from "@pgsql/types";
+import { isArrayType } from "./catalog";
+import { aggregates } from "./aggregates";
+import type { Node, SubLink, TypeName } from "@pgsql/types";
+import { ast, type NodeHandlers } from "./ast";
 import {
+  type Constant,
   type TypedExpression,
   listTargetExpressions,
   constantLiterals,
@@ -7,7 +11,16 @@ import {
 } from "./expr";
 import { type ColumnSource, type ExpressionScope, type DerivedNullability, scopes } from "./scope";
 import { scopeBuilder } from "./relations";
-import { type NullClass, type Nullability, UNPROVEN } from "./rules";
+import {
+  type NullClass,
+  type Nullability,
+  LITERAL,
+  UNPROVEN,
+  toElementNullability,
+  buildNullable,
+  buildNonnull,
+} from "./rules";
+import type { ArrayElementPolicy, Oid } from "./types";
 import type { SqlType } from "../render/render";
 
 export type DerivedSource =
@@ -18,6 +31,7 @@ export type DerivedSource =
     }
   | { readonly kind: "setop"; readonly scope: ExpressionScope; readonly index: number }
   | { readonly kind: "values"; readonly scope: ExpressionScope; readonly nodes: readonly Node[] }
+  | { readonly kind: "elements"; readonly scope: ExpressionScope; readonly array: Node }
   | {
       readonly kind: "recursive";
       readonly scope: ExpressionScope;
@@ -26,11 +40,30 @@ export type DerivedSource =
       readonly index: number;
     };
 
+interface ResolveOutputTypeOptions {
+  readonly scope: ExpressionScope;
+  readonly source: ColumnSource | null;
+  readonly node: Node | undefined;
+  readonly described: SqlType;
+}
+
 interface ResolveSetOperationColumnOptions {
   readonly scope: ExpressionScope;
   readonly index: number;
   readonly type: SqlType;
 }
+
+type Elements = (scope: ExpressionScope, node: Node | undefined) => Nullability;
+
+type ElementRules = NodeHandlers<ExpressionScope, Nullability>;
+
+interface MergeElementsOptions {
+  readonly scope: ExpressionScope;
+  readonly nodes: readonly Node[];
+  readonly each: Elements;
+}
+
+type Constants = readonly Constant[] | null;
 
 interface ArmColumn {
   readonly nullability: Nullability;
@@ -40,6 +73,14 @@ interface ArmColumn {
 export class DerivedNullabilityResolver implements DerivedNullability {
   private readonly known = new WeakMap<DerivedSource, Nullability>();
   private readonly solved = new WeakMap<object, readonly Nullability[]>();
+  private readonly declared: Nullability;
+  private readonly depths = new ArrayDepthResolver();
+  private readonly elements: ElementRules;
+
+  constructor(policy: ArrayElementPolicy) {
+    this.declared = toElementNullability(policy);
+    this.elements = this.buildElementRules();
+  }
 
   resolve(source: DerivedSource): Nullability {
     const found = this.known.get(source) ?? this.buildNullability(source);
@@ -50,6 +91,18 @@ export class DerivedNullabilityResolver implements DerivedNullability {
   listOutputSources(scope: ExpressionScope): readonly (ColumnSource | null)[] {
     const output = scopeBuilder.buildOutputColumns(scope);
     return output.complete ? output.columns.map((found) => found.source) : [];
+  }
+
+  resolveOutputType({ scope, source, node, described }: ResolveOutputTypeOptions): SqlType {
+    const type = this.findCarriedLiteral(source, described) ?? described;
+
+    if (type.kind !== "array") {
+      return type;
+    }
+
+    const traced = source ?? { kind: "expression", scope, node };
+    const leaf = { ...type, elements: this.resolveSourceElements(traced) };
+    return buildNestedArray(leaf, this.depths.resolveSourceDepth(scope, traced) ?? 1);
   }
 
   resolveOutputNullability(scope: ExpressionScope, source: ColumnSource | null) {
@@ -95,6 +148,8 @@ export class DerivedNullabilityResolver implements DerivedNullability {
           rule: "values-nonnull-with-nonnull-rows",
           inputs: source.nodes.map((node) => resolveNodeNullability(source.scope, node)),
         });
+      case "elements":
+        return this.resolveElements(source.scope, source.array);
       case "recursive":
         return this.resolveRecursive(source);
     }
@@ -113,6 +168,67 @@ export class DerivedNullabilityResolver implements DerivedNullability {
 
     this.solved.set(source.anchor, solution);
     return solution[source.index] ?? UNPROVEN;
+  }
+
+  private findCarriedLiteral(source: ColumnSource | null, described: SqlType): SqlType | null {
+    const constants =
+      source?.kind === "expression"
+        ? this.collectReferencedConstants(source.scope, source.node)
+        : this.collectSourceConstants(source);
+
+    const type =
+      constants === null ? null : constantLiterals.buildTypedConstants(constants, described).type;
+
+    return type?.kind === "literal" || type?.kind === "union" ? type : null;
+  }
+
+  private collectReferencedConstants(scope: ExpressionScope, node: Node | undefined): Constants {
+    const slot = scopes.findLocated(scope, ast.unwrap(node, "ColumnRef"))?.slot;
+
+    if (typeof slot !== "object") {
+      return null;
+    }
+
+    return this.collectSourceConstants(slot?.target?.column.source ?? null);
+  }
+
+  private collectNodeConstants(scope: ExpressionScope, node: Node | undefined): Constants {
+    if (ast.unwrap(node, "ColumnRef") === undefined) {
+      return constantLiterals.collectConstants(node);
+    }
+
+    return this.collectReferencedConstants(scope, node);
+  }
+
+  private collectArmConstants(scope: ExpressionScope, index: number): Constants {
+    const arms = (["larg", "rarg"] as const).map((key) => scopes.findArmScope(scope, key));
+
+    return mergeConstants(
+      arms.map((arm) => {
+        if (arm === undefined) {
+          return null;
+        }
+
+        return this.collectSourceConstants(this.listOutputSources(arm)[index] ?? null);
+      }),
+    );
+  }
+
+  private collectSourceConstants(given: ColumnSource | null): Constants {
+    const source = scopes.resolveSlotSource(given);
+
+    switch (source?.kind) {
+      case "expression":
+        return this.collectNodeConstants(source.scope, source.node);
+      case "values":
+        return mergeConstants(
+          source.nodes.map((node) => this.collectNodeConstants(source.scope, node)),
+        );
+      case "setop":
+        return this.collectArmConstants(source.scope, source.index);
+      default:
+        return null;
+    }
   }
 
   private resolveArmColumn({ scope, index, type }: ResolveSetOperationColumnOptions): ArmColumn {
@@ -160,6 +276,256 @@ export class DerivedNullabilityResolver implements DerivedNullability {
 
     return { ...UNKNOWN_ARM, nullability };
   }
+
+  private resolveElements(scope: ExpressionScope, node: Node | undefined): Nullability {
+    const elements = ast.findHandler(this.elements, node);
+    return elements === undefined ? this.declared : elements(scope);
+  }
+
+  private resolveSourceElements(source: ColumnSource | null): Nullability {
+    const found = scopes.resolveSlotSource(source);
+
+    if (found?.kind !== "expression") {
+      return this.declared;
+    }
+
+    return this.resolveElements(found.scope, found.node);
+  }
+
+  private resolveItem(scope: ExpressionScope, node: Node | undefined): Nullability {
+    if (isArrayValued(scope, node)) {
+      return this.resolveElements(scope, node);
+    }
+
+    return expressionNullability.resolveNullability(scope, node);
+  }
+
+  private mergeElements({ scope, nodes, each }: MergeElementsOptions) {
+    const inputs = nodes.map((node) => each(scope, node));
+
+    return expressionNullability.mergeNullability({
+      nullClass: "all-args",
+      rule: "array-elements-nonnull-with-nonnull-items",
+      inputs,
+    });
+  }
+
+  private buildElementRules(): ElementRules {
+    const resolveItem: Elements = (scope, node) => this.resolveItem(scope, node);
+    const resolveElements: Elements = (scope, node) => this.resolveElements(scope, node);
+
+    return {
+      A_ArrayExpr: (scope, body) => {
+        return this.mergeElements({ scope, nodes: body.elements ?? [], each: resolveItem });
+      },
+      CoalesceExpr: (scope, body) => {
+        return this.mergeElements({ scope, nodes: body.args ?? [], each: resolveElements });
+      },
+      TypeCast: (scope, cast) => {
+        const { arg, typeName } = cast;
+        const text = ast.getStringConstant(arg);
+
+        if (text !== null) {
+          return resolveLiteralElements(text, this.declared);
+        }
+
+        const array = ast.unwrap(arg, "A_ArrayExpr");
+        const built = array !== undefined && scope.builtins.isBuiltinCast(scope, cast);
+        const scalar = { ...typeName, arrayBounds: undefined };
+
+        const items = (array?.elements ?? []).map((node) => ({
+          TypeCast: {
+            arg: node,
+            location: array?.location,
+            typeName: isArrayValued(scope, node) ? typeName : scalar,
+          },
+        }));
+
+        return built
+          ? this.mergeElements({ scope, nodes: items, each: resolveItem })
+          : this.declared;
+      },
+      SubLink: (scope, sublink) => {
+        const { value, single, inner } = scopeBuilder.getSubqueryTarget(scope, sublink);
+
+        const each = sublink.subLinkType === "ARRAY_SUBLINK" ? resolveItem : resolveElements;
+
+        return single ? each(inner(), value) : NULL_ELEMENTS;
+      },
+      FuncCall: (scope, call) => {
+        const name = ast.getBuiltinName(call.funcname);
+        const args = call.args ?? [];
+        const [first] = args;
+
+        if (name === "array_agg" && this.depths.resolveDepth(scope, first) !== 0) {
+          return this.resolveElements(scope, first);
+        }
+
+        if (name === "array_agg") {
+          return aggregates.resolveAggregatedElements(scope, call) ?? this.declared;
+        }
+
+        const combines = COMBINERS.has(name) && scope.builtins.isBuiltinCall(scope, call);
+
+        if (!combines) {
+          return this.declared;
+        }
+
+        return this.mergeElements({ scope, nodes: args, each: resolveItem });
+      },
+      ColumnRef: (scope, body) => {
+        const slot = scopes.findLocated(scope, body)?.slot;
+        const found = typeof slot === "object" && slot !== null;
+        return this.resolveSourceElements(found ? { kind: "slot", scope, slot } : null);
+      },
+    };
+  }
+}
+
+interface DepthContext {
+  readonly scope: ExpressionScope;
+  readonly node: Node | undefined;
+}
+
+type Depth = number | null;
+
+type DepthRules = NodeHandlers<DepthContext, Depth>;
+
+interface ResolveArmDepthOptions {
+  readonly scope: ExpressionScope;
+  readonly key: "larg" | "rarg";
+  readonly index: number;
+}
+
+class ArrayDepthResolver {
+  private readonly rules: DepthRules = this.buildDepthRules();
+
+  resolveSourceDepth(scope: ExpressionScope, given: ColumnSource | null): Depth {
+    const source = scopes.resolveSlotSource(given);
+
+    switch (source?.kind) {
+      case "expression":
+        return this.resolveDepth(source.scope, source.node);
+      case "values":
+        return this.mergeNodeDepths(source.scope, source.nodes);
+      case "setop":
+        return mergeDepths(
+          (["larg", "rarg"] as const).map((key) => {
+            return this.resolveArmDepth({ scope: source.scope, key, index: source.index });
+          }),
+        );
+      case "stored":
+        return resolveOidDepth(scope, source.column.typeOid);
+      case "elements":
+        return 0;
+      default:
+        return null;
+    }
+  }
+
+  resolveDepth(scope: ExpressionScope, node: Node | undefined): Depth {
+    const rule = ast.findHandler(this.rules, node);
+    return rule === undefined ? 0 : rule({ scope, node });
+  }
+
+  private mergeNodeDepths(scope: ExpressionScope, nodes: readonly (Node | undefined)[]) {
+    return mergeDepths(nodes.map((node) => this.resolveDepth(scope, node)));
+  }
+
+  private resolveArmDepth({ scope, key, index }: ResolveArmDepthOptions): Depth {
+    const arm = scopes.findArmScope(scope, key);
+
+    if (arm === undefined) {
+      return null;
+    }
+
+    const output = scopeBuilder.buildOutputColumns(arm);
+
+    return output.complete
+      ? this.resolveSourceDepth(scope, output.columns[index]?.source ?? null)
+      : null;
+  }
+
+  private resolveSubqueryDepth(scope: ExpressionScope, sublink: SubLink): Depth {
+    const { value, single, inner } = scopeBuilder.getSubqueryTarget(scope, sublink);
+    return single ? this.resolveDepth(inner(), value) : null;
+  }
+
+  private buildDepthRules(): DepthRules {
+    return {
+      A_ArrayExpr: ({ scope }, body) => addLevel(this.mergeNodeDepths(scope, body.elements ?? [])),
+      CoalesceExpr: ({ scope }, body) => this.mergeNodeDepths(scope, body.args ?? []),
+      CaseExpr: ({ scope }, body) => {
+        const arms = (body.args ?? []).map((arm) => ast.unwrap(arm, "CaseWhen")?.result);
+        return this.mergeNodeDepths(scope, [...arms, body.defresult]);
+      },
+      SubLink: ({ scope }, body) => {
+        switch (body.subLinkType) {
+          case "ARRAY_SUBLINK":
+            return addLevel(this.resolveSubqueryDepth(scope, body));
+          case "EXPR_SUBLINK":
+            return this.resolveSubqueryDepth(scope, body);
+          default:
+            return 0;
+        }
+      },
+      FuncCall: ({ scope, node }, body) => {
+        const name = ast.getBuiltinName(body.funcname);
+        const args = body.args ?? [];
+
+        if (name === "array_agg" && args.length === 1) {
+          return addLevel(this.mergeNodeDepths(scope, args));
+        }
+
+        if (COMBINERS.has(name)) {
+          return this.mergeNodeDepths(scope, args);
+        }
+
+        if (scopeBuilder.resolveFunctionSource(scope, body)?.kind === "elements") {
+          return 0;
+        }
+
+        const aggregated = aggregates.isAggregateOrWindowCall(body)
+          ? this.mergeNodeDepths(scope, args.slice(0, 1))
+          : null;
+
+        return resolveTypedDepth(scope, node) ?? aggregated;
+      },
+      TypeCast: ({ scope }, body) => {
+        const { typeName, arg } = body;
+
+        if (typeName?.arrayBounds === undefined) {
+          return resolveNamedDepth(scope, typeName);
+        }
+
+        const text = ast.getStringConstant(arg);
+
+        return Math.max(
+          1,
+          (text === null ? this.resolveDepth(scope, arg) : countLiteralDepth(text)) ?? 1,
+        );
+      },
+      ColumnRef: ({ scope, node }, body) => {
+        const slot = scopes.findLocated(scope, body)?.slot;
+
+        if (slot === "row") {
+          return 0;
+        }
+
+        if (typeof slot !== "object" || slot === null) {
+          return resolveTypedDepth(scope, node);
+        }
+
+        return (
+          this.resolveSourceDepth(scope, { kind: "slot", scope, slot }) ??
+          resolveTypedDepth(scope, node)
+        );
+      },
+      A_Expr: resolveDepthByType,
+      ParamRef: resolveDepthByType,
+      A_Indirection: () => null,
+    };
+  }
 }
 
 const UNTYPED: SqlType = { kind: "unknown", oid: null };
@@ -171,6 +537,14 @@ const NULL_CLASS: Readonly<Record<string, NullClass>> = {
 };
 
 const UNKNOWN_ARM: ArmColumn = { nullability: UNPROVEN, literals: null };
+
+const NULL_ELEMENTS = buildNullable("array-elements-nonnull-with-nonnull-items");
+
+const COMBINERS = new Set<string | null>(["array_append", "array_prepend", "array_cat"]);
+
+const SUBARRAYS = buildNonnull("nested-array-subarrays-never-null");
+
+const ARRAY_OF_UNKNOWN_DEPTH = Number.NaN;
 
 function resolveRecursiveColumns(
   bound: readonly Nullability[],
@@ -193,6 +567,10 @@ function resolveRecursiveColumns(
 function resolveNodeNullability(scope: ExpressionScope, node: Node | undefined): Nullability {
   const options = { scope, expression: node, describedAsColumn: false };
   return expressionNullability.resolveExpressionNullability(options) ?? UNPROVEN;
+}
+
+function mergeConstants(lists: readonly Constants[]): Constants {
+  return lists.every((list) => list !== null) ? lists.flat() : null;
 }
 
 function collectLiterals(
@@ -220,4 +598,81 @@ function filterDistinctLiterals(literals: readonly SqlType[]): readonly SqlType[
   return literals.filter(
     (type, index) => literals.findIndex((other) => valueOf(other) === valueOf(type)) === index,
   );
+}
+
+function resolveLiteralElements(text: string, declared: Nullability): Nullability {
+  const items = text.trim().replace(/"(?:[^"\\]|\\.)*"/g, "x");
+
+  if (!items.startsWith("{") || items.includes("\\")) {
+    return declared;
+  }
+
+  return /[{,]\s*null\s*[,}]/i.test(items) ? NULL_ELEMENTS : LITERAL;
+}
+
+function isArrayValued(scope: ExpressionScope, node: Node | undefined): boolean {
+  const [key, body] = ast.getEntry(node);
+
+  switch (key) {
+    case "A_ArrayExpr":
+      return true;
+    case "SubLink":
+      return body.subLinkType === "ARRAY_SUBLINK";
+    case "TypeCast":
+      return body.typeName?.arrayBounds !== undefined;
+    default: {
+      const type = scopes.resolveArgType(scope, node);
+      return typeof type === "object" && type !== null && isArrayType(type);
+    }
+  }
+}
+
+function buildNestedArray(leaf: Extract<SqlType, { kind: "array" }>, depth: number): SqlType {
+  if (Number.isNaN(depth)) {
+    return { ...leaf, element: { kind: "unknown", oid: null } };
+  }
+
+  if (depth <= 1) {
+    return leaf;
+  }
+
+  return { ...leaf, element: buildNestedArray(leaf, depth - 1), elements: SUBARRAYS };
+}
+
+function addLevel(depth: Depth) {
+  return depth === null ? ARRAY_OF_UNKNOWN_DEPTH : depth + 1;
+}
+
+function mergeDepths(depths: readonly Depth[]): Depth {
+  const [first = 0, ...rest] = new Set(depths.filter((depth) => depth !== 0));
+  return rest.length > 0 ? null : first;
+}
+
+function resolveOidDepth(scope: ExpressionScope, oid: Oid) {
+  const type = scope.catalog.resolveSqlType(oid, "strict");
+  return type.kind === "array" ? 1 : 0;
+}
+
+function resolveTypedDepth(scope: ExpressionScope, node: Node | undefined): Depth {
+  const type = scope.builtins.resolveType(scope, node);
+
+  if (type === null) {
+    return null;
+  }
+
+  return type === "unknown-literal" ? 0 : resolveOidDepth(scope, type.oid);
+}
+
+function resolveDepthByType({ scope, node }: DepthContext): Depth {
+  return resolveTypedDepth(scope, node);
+}
+
+function resolveNamedDepth(scope: ExpressionScope, typeName: TypeName | undefined): Depth {
+  const type = scope.catalog.findCastType(typeName);
+  return type === null ? null : resolveOidDepth(scope, type.oid);
+}
+
+function countLiteralDepth(text: string) {
+  const [braces = ""] = text.replaceAll(/\s/g, "").match(/^\{*/) ?? [];
+  return braces.length;
 }

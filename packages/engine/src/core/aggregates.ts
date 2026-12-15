@@ -1,6 +1,9 @@
-import { SET_RETURNING, aggregateRules, functionRules } from "./rules";
+import { SET_RETURNING, aggregateRules, functionRules, type Nullability } from "./rules";
 import type { FuncCall, Node } from "@pgsql/types";
+import { type ExpressionScope, scopes } from "./scope";
 import { ast } from "./ast";
+import { callRules } from "./calls";
+import { expressionNullability } from "./expr";
 
 class AggregateNullabilityResolver {
   findOrderedSetTypingArgs(call: FuncCall | undefined): readonly Node[] | null {
@@ -14,6 +17,29 @@ class AggregateNullabilityResolver {
 
   isAggregateOrWindowCall(call: FuncCall): boolean {
     return ast.hasAggregateSyntax(call) || this.findBuiltinAggregate(call) !== undefined;
+  }
+
+  resolveAggregatedElements(scope: ExpressionScope, call: FuncCall): Nullability | null {
+    const [arg, ...rest] = call.args ?? [];
+
+    if (
+      this.findBuiltinAggregate(call)?.name !== "array_agg" ||
+      arg === undefined ||
+      rest.length > 0
+    ) {
+      return null;
+    }
+
+    const filtered = callRules.listNullRejected(scope, call.agg_filter);
+
+    return expressionNullability.resolveNullability(
+      scopes.addNarrowedKeys({
+        scope: this.toAggregateInput(scope, call),
+        keys: filtered,
+        by: "filter",
+      }),
+      arg,
+    );
   }
 
   listSetReturningCalls(node: object | undefined): readonly FuncCall[] {
@@ -45,6 +71,14 @@ class AggregateNullabilityResolver {
 
   private listOrderedNodes(call: FuncCall): readonly Node[] {
     return ast.collectNodes(call.agg_order, "SortBy").flatMap((sort) => sort.node ?? []);
+  }
+
+  private toAggregateInput(scope: ExpressionScope, call: FuncCall): ExpressionScope {
+    if (call.over !== undefined) {
+      return scope.windowInput ?? scope;
+    }
+
+    return { ...scope, aggregateInputOf: scope.query };
   }
 }
 
