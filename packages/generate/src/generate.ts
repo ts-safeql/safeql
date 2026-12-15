@@ -610,6 +610,34 @@ function containsUnknownType(type: ASTDescribedColumnType): boolean {
   }
 }
 
+function replaceUnknownTypes(
+  type: ASTDescribedColumnType,
+  replacement: ResolvedTarget,
+): ResolvedTarget {
+  switch (type.kind) {
+    case "type":
+      return type.value === "unknown" || type.type === "unknown" ? replacement : type;
+    case "array":
+      return { kind: "array", value: replaceUnknownTypes(type.value, replacement) };
+    case "union":
+      return {
+        kind: "union",
+        value: type.value.map((value) => replaceUnknownTypes(value, replacement)),
+      };
+    case "object":
+      return {
+        kind: "object",
+        value: type.value.map(([key, value]) => [key, replaceUnknownTypes(value, replacement)]),
+      };
+    case "literal":
+      return {
+        kind: "literal",
+        value: type.value,
+        base: replaceUnknownTypes(type.base, replacement),
+      };
+  }
+}
+
 function isKnownDescribedType(oid: number, pgTypes: PgTypesMap): boolean {
   const name = pgTypes.get(oid)?.name;
 
@@ -644,7 +672,10 @@ function inferredTypeMatchesDescribed(params: {
   }
 
   if (containsUnknownType(params.inferred)) {
-    return !isKnownDescribedType(params.describedOid, params.pgTypes);
+    return (
+      (isDescribedArray && hasArrayAlternative(params.inferred)) ||
+      !isKnownDescribedType(params.describedOid, params.pgTypes)
+    );
   }
 
   return isDescribedArray || !hasArrayAlternative(params.inferred);
@@ -664,10 +695,18 @@ function getResolvedTargetEntry(params: {
       pgTypes: params.context.pgTypes,
     })
   ) {
-    return [
-      toCase(params.col.described.name, params.context.fieldTransform),
-      params.col.astDescribed.type,
-    ];
+    const describedPgType = params.context.pgTypes.get(describedOid);
+    const elementOid = describedPgType?.typelem ?? 0;
+    const inferredType = params.col.astDescribed.type;
+    const resolvedType =
+      elementOid !== 0 && hasArrayAlternative(inferredType)
+        ? replaceUnknownTypes(
+            inferredType,
+            getResolvedTargetFromPgTypeOid(elementOid, params.context),
+          )
+        : inferredType;
+
+    return [toCase(params.col.described.name, params.context.fieldTransform), resolvedType];
   }
 
   const pgTypeOid = describedOid;
@@ -774,6 +813,38 @@ function getTsTypeFromPgTypeOid(params: {
   }
 
   return getTsTypeFromPgType({ pgTypeName: pgType.name });
+}
+
+function getResolvedTargetFromPgTypeOid(
+  pgTypeOid: number,
+  context: GenerateContext,
+): ResolvedTarget {
+  const pgType = context.pgTypes.get(pgTypeOid);
+
+  if (pgType === undefined) {
+    return getTsTypeFromPgTypeOid({ pgTypeOid, pgTypes: context.pgTypes });
+  }
+
+  const override = context.overrides?.types.get(pgType.name);
+
+  if (override?.override) {
+    return { kind: "type", value: override.value, type: pgType.name };
+  }
+
+  const pgEnum = context.pgEnums.get(pgTypeOid);
+
+  if (pgEnum !== undefined) {
+    return {
+      kind: "union",
+      value: pgEnum.values.map((value) => ({
+        kind: "type",
+        value: `'${escapeStringLiteral(value)}'`,
+        type: pgEnum.name,
+      })),
+    };
+  }
+
+  return getTsTypeFromPgTypeOid({ pgTypeOid, pgTypes: context.pgTypes });
 }
 
 function getTsTypeFromPgType(params: { pgTypeName: ColType | `_${ColType}` }): ResolvedTarget {

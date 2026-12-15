@@ -99,6 +99,61 @@ test("preserves known fields of JSON objects with unknown fields", async () => {
   });
 });
 
+test("replaces unknown array leaves without dropping dimensions or null elements", async () => {
+  await testQuery({
+    schema: `
+      CREATE FUNCTION dbg_identity(uuid) RETURNS uuid
+      LANGUAGE sql AS $$ SELECT $1 $$;
+    `,
+    query: `SELECT ARRAY[ARRAY[dbg_identity(gen_random_uuid()), NULL::uuid]] AS ids`,
+    expected: [
+      [
+        "ids",
+        {
+          kind: "array",
+          value: {
+            kind: "array",
+            value: {
+              kind: "union",
+              value: [
+                { kind: "type", value: "string", type: "uuid" },
+                { kind: "type", value: "null", type: "null" },
+                { kind: "type", value: "string", type: "uuid" },
+              ],
+            },
+          },
+        },
+      ],
+    ],
+  });
+});
+
+test("uses the element type override when replacing unknown array leaves", async () => {
+  await testQuery({
+    schema: `
+      CREATE FUNCTION dbg_identity(uuid) RETURNS uuid
+      LANGUAGE sql AS $$ SELECT $1 $$;
+    `,
+    overrides: { types: { uuid: "UUID" } },
+    query: `SELECT ARRAY[dbg_identity(gen_random_uuid())] AS ids`,
+    expected: [
+      [
+        "ids",
+        {
+          kind: "array",
+          value: {
+            kind: "union",
+            value: [
+              { kind: "type", value: "UUID", type: "uuid" },
+              { kind: "type", value: "null", type: "null" },
+            ],
+          },
+        },
+      ],
+    ],
+  });
+});
+
 test("falls back to the scalar type when a subquery infers a nullable array", async () => {
   await testQuery({
     query: `SELECT (SELECT 'x:' || gen_random_uuid() FROM member LIMIT 1) AS key`,
