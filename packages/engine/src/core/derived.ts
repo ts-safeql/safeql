@@ -77,6 +77,7 @@ interface MergeElementsOptions {
   readonly scope: ExpressionScope;
   readonly nodes: readonly Node[];
   readonly each: Elements;
+  readonly replacement?: Nullability;
 }
 
 type Constants = readonly Constant[] | null;
@@ -351,11 +352,16 @@ export class DerivedNullabilityResolver implements DerivedNullability {
   }
 
   private resolveArmElements(scope: ExpressionScope, index: number): Nullability {
+    const sources = (["larg", "rarg"] as const).map((key) => {
+      const arm = scopes.findArmScope(scope, key);
+      return arm === undefined ? null : (this.listOutputSources(arm)[index] ?? null);
+    });
+
     return mergeItems(
-      (["larg", "rarg"] as const).map((key) => {
-        const arm = scopes.findArmScope(scope, key);
-        const source = arm === undefined ? null : (this.listOutputSources(arm)[index] ?? null);
-        return this.resolveSourceElements(source);
+      scope.builtins.replaceUserCastArms({
+        types: sources.map((source) => scope.builtins.resolveSourceType(source)),
+        arms: sources.map((source) => this.resolveSourceElements(source)),
+        replacement: this.declared,
       }),
     );
   }
@@ -368,8 +374,14 @@ export class DerivedNullabilityResolver implements DerivedNullability {
     return expressionNullability.resolveNullability(scope, node);
   }
 
-  private mergeElements({ scope, nodes, each }: MergeElementsOptions) {
-    return mergeItems(nodes.map((node) => each(scope, node)));
+  private mergeElements({ scope, nodes, each, replacement }: MergeElementsOptions) {
+    return mergeItems(
+      scope.builtins.replaceUserCastArms({
+        types: nodes.map((node) => scope.builtins.resolveType(scope, node)),
+        arms: nodes.map((node) => each(scope, node)),
+        replacement: replacement ?? this.declared,
+      }),
+    );
   }
 
   private buildElementRules(): ElementRules {
@@ -384,10 +396,30 @@ export class DerivedNullabilityResolver implements DerivedNullability {
 
     return {
       A_ArrayExpr: (scope, body) => {
-        return this.mergeElements({ scope, nodes: body.elements ?? [], each: resolveItem });
+        return this.mergeElements({
+          scope,
+          nodes: body.elements ?? [],
+          each: resolveItem,
+          replacement: UNPROVEN,
+        });
       },
       CoalesceExpr: (scope, body) => {
         return this.mergeElements({ scope, nodes: body.args ?? [], each: resolveElements });
+      },
+      MinMaxExpr: (scope, body) => {
+        return this.mergeElements({ scope, nodes: body.args ?? [], each: resolveElements });
+      },
+      CaseExpr: (scope, body) => {
+        const arms = (body.args ?? []).map((arm) => ast.unwrap(arm, "CaseWhen")?.result);
+        const nodes = [...arms, body.defresult].filter((node) => node !== undefined);
+        return this.mergeElements({ scope, nodes, each: resolveElements });
+      },
+      CollateClause: (scope, body) => this.resolveElements(scope, body.arg),
+      A_Indirection: (scope, body) => {
+        const subscripts = (body.indirection ?? []).map((step) => ast.unwrap(step, "A_Indices"));
+        const only = subscripts.every((subscript) => subscript !== undefined);
+        const sliced = only && subscripts.some((subscript) => subscript.is_slice === true);
+        return sliced ? this.resolveElements(scope, body.arg) : this.declared;
       },
       TypeCast: (scope, cast) => {
         const { arg, typeName } = cast;
@@ -398,10 +430,16 @@ export class DerivedNullabilityResolver implements DerivedNullability {
         }
 
         const array = ast.unwrap(arg, "A_ArrayExpr");
-        const built = array !== undefined && scope.builtins.isBuiltinCast(scope, cast);
+        const built = scope.builtins.isBuiltinCast(scope, cast);
+
+        if (array === undefined) {
+          const nested = this.depths.resolveDepth(scope, arg) !== 0;
+          return built && nested ? this.resolveElements(scope, arg) : this.declared;
+        }
+
         const scalar = { ...typeName, arrayBounds: undefined };
 
-        const items = (array?.elements ?? []).map((node) => ({
+        const items = (array.elements ?? []).map((node) => ({
           TypeCast: {
             arg: node,
             location: array?.location,
@@ -456,7 +494,11 @@ export class DerivedNullabilityResolver implements DerivedNullability {
           return this.resolveElements(scope, { FuncCall: call });
         }
 
-        return scope.builtins.isBuiltinOperation(scope, body) ? UNPROVEN : this.declared;
+        if (!scope.builtins.isBuiltinOperation(scope, body)) {
+          return this.declared;
+        }
+
+        return body.kind === "AEXPR_NULLIF" ? this.resolveElements(scope, body.lexpr) : UNPROVEN;
       },
       ColumnRef: (scope, body) => {
         const slot = scopes.findLocated(scope, body)?.slot;
@@ -549,6 +591,8 @@ class ArrayDepthResolver {
     return {
       A_ArrayExpr: ({ scope }, body) => addLevel(this.mergeNodeDepths(scope, body.elements ?? [])),
       CoalesceExpr: ({ scope }, body) => this.mergeNodeDepths(scope, body.args ?? []),
+      MinMaxExpr: ({ scope }, body) => this.mergeNodeDepths(scope, body.args ?? []),
+      CollateClause: ({ scope }, body) => this.resolveDepth(scope, body.arg),
       CaseExpr: ({ scope }, body) => {
         const arms = (body.args ?? []).map((arm) => ast.unwrap(arm, "CaseWhen")?.result);
         return this.mergeNodeDepths(scope, [...arms, body.defresult]);
