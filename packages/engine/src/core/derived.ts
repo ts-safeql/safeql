@@ -1,5 +1,10 @@
 import type { Node } from "@pgsql/types";
-import { type TypedExpression, listTargetExpressions, expressionNullability } from "./expr";
+import {
+  type TypedExpression,
+  listTargetExpressions,
+  constantLiterals,
+  expressionNullability,
+} from "./expr";
 import { type ColumnSource, type ExpressionScope, type DerivedNullability, scopes } from "./scope";
 import { scopeBuilder } from "./relations";
 import { type NullClass, type Nullability, UNPROVEN } from "./rules";
@@ -137,12 +142,20 @@ export class DerivedNullabilityResolver implements DerivedNullability {
     return { nullability, literals: filterDistinctLiterals(literals.flat()) };
   }
 
-  private resolveLeafColumn({ scope: arm, index }: ResolveSetOperationColumnOptions) {
+  private resolveLeafColumn({ scope: arm, index, type }: ResolveSetOperationColumnOptions) {
+    const expression = listTargetExpressions(arm.query)[index];
+    const constant = constantLiterals.resolveTypedConstant(expression, type);
+
+    if (constant !== null) {
+      const nullability = scopes.findGroupingNull(arm, expression) ?? constant.nullability;
+      return { nullability, literals: collectLiterals(expression, constant) };
+    }
+
     const source = this.listOutputSources(arm)[index];
 
     const nullability =
       source === undefined
-        ? resolveNodeNullability(arm, listTargetExpressions(arm.query)[index])
+        ? resolveNodeNullability(arm, expression)
         : scopes.resolveSourceNullability(arm, source);
 
     return { ...UNKNOWN_ARM, nullability };
@@ -180,6 +193,25 @@ function resolveRecursiveColumns(
 function resolveNodeNullability(scope: ExpressionScope, node: Node | undefined): Nullability {
   const options = { scope, expression: node, describedAsColumn: false };
   return expressionNullability.resolveExpressionNullability(options) ?? UNPROVEN;
+}
+
+function collectLiterals(
+  expression: Node | undefined,
+  { type }: TypedExpression,
+): readonly SqlType[] | null {
+  switch (type.kind) {
+    case "literal":
+      return [type];
+    case "union":
+      return type.members;
+    default: {
+      const allNull = constantLiterals
+        .collectConstants(expression)
+        ?.every((constant) => constant.kind === "null");
+
+      return allNull ? [] : null;
+    }
+  }
 }
 
 function filterDistinctLiterals(literals: readonly SqlType[]): readonly SqlType[] {

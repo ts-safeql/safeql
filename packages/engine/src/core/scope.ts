@@ -370,6 +370,12 @@ class ScopeReferenceResolver {
       return this.findTypeByName(scope.catalog, "bool");
     }
 
+    const decimal = constant?.fval?.fval;
+
+    if (decimal !== undefined) {
+      return this.findTypeByName(scope.catalog, toDecimalTypeName(decimal));
+    }
+
     const cast = ast.unwrap(node, "TypeCast");
 
     if (cast !== undefined) {
@@ -712,3 +718,13 @@ function toShape(node: Node | undefined): string | undefined {
 const SETS = "GROUPING_SET_SETS";
 
 const WHOLE_ROW = buildNonnull("whole-row-reference-never-null");
+
+const LARGEST_BIGINT = 9223372036854775807n;
+
+function toDecimalTypeName(text: string): string | undefined {
+  if (/^\d+$/.test(text)) {
+    return BigInt(text) <= LARGEST_BIGINT ? "int8" : "numeric";
+  }
+
+  return /^[\d.]+(e[+-]?\d+)?$/i.test(text) ? "numeric" : undefined;
+}

@@ -18,3 +18,7 @@ SELECT col FROM test_quoted_enum
 --# then enum labels with newline, tab and carriage return are escaped
 SELECT col FROM test_control_enum
 --> { col: 'line\nbreak' | 'tab\tchar' | 'carriage\rreturn' }
+
+--# then string literals with a quote or backslash are escaped
+SELECT 'it''s' AS quoted, 'a\b' AS path
+--> { quoted: 'it\'s'; path: 'a\\b' }

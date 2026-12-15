@@ -9,9 +9,15 @@ import {
   type Diagnostic,
 } from "./diagnostics";
 import { ast } from "./ast";
-import { hasNullingClause, listTargetExpressions, expressionNullability } from "./expr";
+import {
+  hasNullingClause,
+  listTargetExpressions,
+  constantLiterals,
+  expressionNullability,
+} from "./expr";
 import { DerivedNullabilityResolver } from "./derived";
 import { scopeBuilder } from "./relations";
+import { scopes } from "./scope";
 import { CatalogBuiltinResolver } from "./builtins";
 import type {
   DescribedColumn,
@@ -132,9 +138,12 @@ function resolveColumns(analysis: Analysis, described: readonly DescribedColumn[
     const source = sources[index] ?? null;
     const node = expressions[index] ?? (source?.kind === "expression" ? source.node : undefined);
 
-    const constant = derived.resolveSetOperationColumn({ scope, index, type });
+    const constant =
+      derived.resolveSetOperationColumn({ scope, index, type }) ??
+      constantLiterals.resolveTypedConstant(expressions[index], type);
 
     const nullability =
+      scopes.findGroupingNull(scope, node) ??
       constant?.nullability ??
       expressionNullability.resolveExpressionNullability({
         scope,
@@ -144,7 +153,7 @@ function resolveColumns(analysis: Analysis, described: readonly DescribedColumn[
       derived.resolveOutputNullability(scope, source) ??
       (catalogApplies ? catalog.resolveNullability(stored) : UNPROVEN);
 
-    return { name: column.name, type, nullability, origin };
+    return { name: column.name, type: constant?.type ?? type, nullability, origin };
   });
 }
 
