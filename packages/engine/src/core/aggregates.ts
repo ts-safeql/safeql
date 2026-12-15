@@ -5,8 +5,10 @@ import {
   functionRules,
   windowRules,
   type Nullability,
+  buildCitedNonnull,
   buildNonnull,
   buildNullable,
+  listBuiltins,
 } from "./rules";
 import type { FuncCall, Node, SelectStmt, SubLink, WindowDef } from "@pgsql/types";
 import { type ExpressionScope, scopes } from "./scope";
@@ -175,7 +177,8 @@ class AggregateNullabilityResolver {
       return column;
     }
 
-    return buildNonnull("single-row-subquery-nonnull-with-nonnull-value");
+    const cited = listBuiltins(column);
+    return buildCitedNonnull("single-row-subquery-nonnull-with-nonnull-value", cited);
   }
 
   private getFunctionName(call: FuncCall): string {

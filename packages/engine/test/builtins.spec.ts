@@ -90,6 +90,37 @@ describe("built-in resolution", () => {
     ]);
   });
 
+  it("should cite the built-in call a scalar subquery's value rests on", () => {
+    // ARRANGE
+    const lower = buildFunctionRow({
+      name: "lower",
+      schema: "pg_catalog",
+      oid: 870,
+      args: [OID.text],
+      result: OID.text,
+    });
+
+    const snapshot = buildCatalog({ functions: [lower] });
+    const sql = "select (select lower(first_name)) as a from member";
+    const main = buildDescribedReply(buildComputedColumn("a", OID.text));
+
+    // ACT
+    const columns = resolveAnalysis({ sql, main, settings: { snapshot } }).columns ?? [];
+    const nullabilities = columns.map((column) => column.nullability);
+
+    // ASSERT
+    expect(nullabilities).toEqual([
+      {
+        kind: "nonnull",
+        proof: {
+          kind: "rule",
+          rule: "single-row-subquery-nonnull-with-nonnull-value",
+          builtins: [{ location: sql.indexOf("lower"), id: 870 }],
+        },
+      },
+    ]);
+  });
+
   it("should treat a one-argument call with no exact candidate as a possible cast", () => {
     // ARRANGE
     const named = [
