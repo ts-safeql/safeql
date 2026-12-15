@@ -128,6 +128,7 @@ interface Base {
   readonly depth: number;
   readonly ctes: readonly WithQuery[];
   readonly aggregateInputOf?: Query | null;
+  readonly countedGroup?: Query | null;
 }
 
 interface Walk {
@@ -453,6 +454,7 @@ class ExpressionScopeBuilder {
       windowInput: null,
       joinTypes: new Map(),
       aggregateInputOf: base.aggregateInputOf ?? null,
+      countedGroup: base.countedGroup ?? null,
     };
 
     const walk: Walk = { level: { ...level, ...empty }, bodies: [...own.bodies], next: 0 };
