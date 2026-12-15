@@ -663,16 +663,6 @@ function buildNestedList(list: JsonShape, depth: number): JsonShape {
   return levels.reduce<JsonShape>((element) => ({ ...list, element, elements: BUILT }), list);
 }
 
-function isPgArray(node: Node | undefined): boolean {
-  const [key, body] = ast.getEntry(node);
-
-  if (key === "SubLink") {
-    return body.subLinkType === "ARRAY_SUBLINK";
-  }
-
-  return key === "A_ArrayExpr" || (key === "FuncCall" && ast.getCalleeName(body) === "array_agg");
-}
-
 function removeNulls(shape: JsonShape): JsonShape {
   switch (shape.kind) {
     case "array":
