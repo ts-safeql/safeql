@@ -137,6 +137,10 @@ class ParseTreeAccessor {
     return this.listNames(typeName?.names).at(-1) ?? null;
   }
 
+  getBuiltinCastTarget(typeName: TypeName | undefined): string | null {
+    return this.getCastTarget(typeName) === null ? null : this.getBuiltinName(typeName?.names);
+  }
+
   isNullConstant(node: Node | undefined): boolean {
     return this.unwrap(node, "A_Const")?.isnull === true;
   }
@@ -145,7 +149,7 @@ class ParseTreeAccessor {
     const cast = this.unwrap(node, "TypeCast");
 
     if (cast !== undefined) {
-      const kept = INTEGER_TYPES.has(this.getBuiltinName(cast.typeName?.names) ?? "");
+      const kept = INTEGER_TYPES.has(this.getBuiltinCastTarget(cast.typeName) ?? "");
       return kept ? this.getIntegerConstant(cast.arg) : null;
     }
 
