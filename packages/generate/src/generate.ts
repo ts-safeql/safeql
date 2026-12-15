@@ -625,16 +625,30 @@ function replaceUnknownTypes(
         value: type.value.map((value) => replaceUnknownTypes(value, replacement)),
       };
     case "object":
-      return {
-        kind: "object",
-        value: type.value.map(([key, value]) => [key, replaceUnknownTypes(value, replacement)]),
-      };
+      return type;
     case "literal":
       return {
         kind: "literal",
         value: type.value,
         base: replaceUnknownTypes(type.base, replacement),
       };
+  }
+}
+
+function replaceUnknownArrayElements(
+  type: ASTDescribedColumnType,
+  replacement: ResolvedTarget,
+): ResolvedTarget {
+  switch (type.kind) {
+    case "array":
+      return { kind: "array", value: replaceUnknownTypes(type.value, replacement) };
+    case "union":
+      return {
+        kind: "union",
+        value: type.value.map((value) => replaceUnknownArrayElements(value, replacement)),
+      };
+    default:
+      return type;
   }
 }
 
@@ -700,7 +714,7 @@ function getResolvedTargetEntry(params: {
     const inferredType = params.col.astDescribed.type;
     const resolvedType =
       elementOid !== 0 && hasArrayAlternative(inferredType)
-        ? replaceUnknownTypes(
+        ? replaceUnknownArrayElements(
             inferredType,
             getResolvedTargetFromPgTypeOid(elementOid, params.context),
           )
@@ -809,6 +823,10 @@ function getTsTypeFromPgTypeOid(params: {
   const pgType = params.pgTypes.get(params.pgTypeOid);
 
   if (pgType === undefined) {
+    return { kind: "type", value: "unknown", type: "unknown" };
+  }
+
+  if (!defaultTypesMap.has(parsePgType(pgType.name).pgType)) {
     return { kind: "type", value: "unknown", type: "unknown" };
   }
 

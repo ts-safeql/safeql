@@ -154,6 +154,130 @@ test("uses the element type override when replacing unknown array leaves", async
   });
 });
 
+test("keeps a root unknown alternative when the described result is an array", async () => {
+  await testQuery({
+    schema: `
+      CREATE FUNCTION dbg_array() RETURNS int[]
+      LANGUAGE sql AS $$ SELECT ARRAY[2] $$;
+    `,
+    query: `SELECT CASE WHEN random() > 0.5 THEN ARRAY[1] ELSE dbg_array() END AS vals`,
+    expected: [
+      [
+        "vals",
+        {
+          kind: "union",
+          value: [
+            {
+              kind: "array",
+              value: {
+                kind: "literal",
+                value: "1",
+                base: { kind: "type", value: "number", type: "int4" },
+              },
+            },
+            { kind: "type", value: "unknown", type: "unknown" },
+            { kind: "type", value: "null", type: "null" },
+          ],
+        },
+      ],
+    ],
+  });
+});
+
+test("does not apply a JSON array element type to unknown object fields", async () => {
+  await testQuery({
+    schema: `
+      CREATE FUNCTION dbg_identity(uuid) RETURNS uuid
+      LANGUAGE sql AS $$ SELECT $1 $$;
+    `,
+    query: `SELECT ARRAY[json_build_object('id', 1, 'v', dbg_identity(gen_random_uuid()))] AS objs`,
+    expected: [
+      [
+        "objs",
+        {
+          kind: "array",
+          value: {
+            kind: "object",
+            value: [
+              [
+                "id",
+                {
+                  kind: "literal",
+                  value: "1",
+                  base: { kind: "type", value: "number", type: "int4" },
+                },
+              ],
+              [
+                "v",
+                {
+                  kind: "union",
+                  value: [
+                    { kind: "type", value: "unknown", type: "unknown" },
+                    { kind: "type", value: "null", type: "null" },
+                  ],
+                },
+              ],
+            ],
+          },
+        },
+      ],
+    ],
+  });
+});
+
+test("keeps unsupported composite array elements as unknown", async () => {
+  await testQuery({
+    schema: `
+      CREATE TYPE dbg_pair AS (id int, label text);
+      CREATE FUNCTION dbg_pair_fn() RETURNS dbg_pair
+      LANGUAGE sql AS $$ SELECT ROW(1, 'pair')::dbg_pair $$;
+    `,
+    query: `SELECT ARRAY[dbg_pair_fn()] AS vals`,
+    expected: [
+      [
+        "vals",
+        {
+          kind: "array",
+          value: {
+            kind: "union",
+            value: [
+              { kind: "type", value: "unknown", type: "unknown" },
+              { kind: "type", value: "null", type: "null" },
+            ],
+          },
+        },
+      ],
+    ],
+  });
+});
+
+test("uses explicit overrides for unsupported composite array elements", async () => {
+  await testQuery({
+    schema: `
+      CREATE TYPE dbg_pair AS (id int, label text);
+      CREATE FUNCTION dbg_pair_fn() RETURNS dbg_pair
+      LANGUAGE sql AS $$ SELECT ROW(1, 'pair')::dbg_pair $$;
+    `,
+    overrides: { types: { dbg_pair: "Pair" } },
+    query: `SELECT ARRAY[dbg_pair_fn()] AS vals`,
+    expected: [
+      [
+        "vals",
+        {
+          kind: "array",
+          value: {
+            kind: "union",
+            value: [
+              { kind: "type", value: "Pair", type: "dbg_pair" },
+              { kind: "type", value: "null", type: "null" },
+            ],
+          },
+        },
+      ],
+    ],
+  });
+});
+
 test("falls back to the scalar type when a subquery infers a nullable array", async () => {
   await testQuery({
     query: `SELECT (SELECT 'x:' || gen_random_uuid() FROM member LIMIT 1) AS key`,
