@@ -1,10 +1,11 @@
 import { aggregates } from "./aggregates";
-import { type CatalogSnapshotAccessor, type CatalogType } from "./catalog";
+import { toTsTypeName, type CatalogSnapshotAccessor, type CatalogType } from "./catalog";
 import { scopeBuilder } from "./relations";
 import { joins } from "./joins";
 import { type ExpressionScope, scopes } from "./scope";
 import { callRules } from "./calls";
 import type {
+  A_Const,
   A_Expr,
   CaseExpr,
   CoalesceExpr,
@@ -22,6 +23,7 @@ import {
   type NullClass,
   expressionClasses,
   type Nullability,
+  LITERAL,
   UNPROVEN,
   buildCitedNonnull,
   buildNonnull,
@@ -520,10 +522,137 @@ class ExpressionNullabilityResolver {
 
 export const expressionNullability = new ExpressionNullabilityResolver();
 
+type JsValue = string | number | boolean;
+
+export type Constant =
+  | { readonly kind: "value"; readonly value: JsValue; readonly lossless: boolean }
+  | { readonly kind: "null" };
+
 export interface TypedExpression {
   readonly type: SqlType;
   readonly nullability: Nullability;
 }
+
+class ConstantLiteralReader {
+  parseConstant(node: A_Const | undefined): Constant | undefined {
+    if (node === undefined) {
+      return undefined;
+    }
+
+    if (node.isnull === true) {
+      return { kind: "null" };
+    }
+
+    if (node.ival !== undefined) {
+      return { kind: "value", value: Number(node.ival.ival ?? 0), lossless: true };
+    }
+
+    if (node.boolval !== undefined) {
+      return { kind: "value", value: node.boolval.boolval === true, lossless: true };
+    }
+
+    const decimal = node.fval?.fval;
+
+    if (decimal !== undefined) {
+      return { kind: "value", value: Number(decimal), lossless: false };
+    }
+
+    const text = node.sval?.sval;
+    return text === undefined ? undefined : { kind: "value", value: text, lossless: true };
+  }
+
+  collectConstants(expression: Node | undefined): readonly Constant[] | null {
+    const arms = this.findCaseArms(expression);
+
+    if (arms === null) {
+      const constant = this.findConstant(expression);
+      return constant === null ? null : [constant];
+    }
+
+    const nested = arms.map((arm) => this.collectConstants(arm));
+    return nested.every((arm) => arm !== null) ? nested.flat() : null;
+  }
+
+  resolveTypedConstant(expression: Node | undefined, described: SqlType): TypedExpression | null {
+    const constants = this.collectConstants(expression);
+    return constants === null ? null : this.buildTypedConstants(constants, described);
+  }
+
+  buildTypedConstants(constants: readonly Constant[], described: SqlType): TypedExpression {
+    const values = constants.flatMap((constant) => (constant.kind === "value" ? [constant] : []));
+    const nullability = values.length === constants.length ? LITERAL : NULL_CONSTANT;
+    const baseKind = described.kind === "scalar" ? toTsTypeName(described.name) : null;
+
+    const keepsLiterals = values.every(
+      (constant) => constant.lossless && typeof constant.value === baseKind,
+    );
+
+    if (values.length === 0 || !keepsLiterals) {
+      return { type: described, nullability };
+    }
+
+    const members = values.map((constant): SqlType => ({
+      kind: "literal",
+      value: constant.value,
+      base: described,
+    }));
+
+    const [only] = members;
+    const type: SqlType = members.length === 1 ? only : { kind: "union", members };
+    return { type, nullability };
+  }
+
+  private findConstant(expression: Node | undefined): Constant | null {
+    const plain = this.parseConstant(ast.unwrap(expression, "A_Const"));
+
+    if (plain !== undefined) {
+      return plain;
+    }
+
+    const cast = ast.unwrap(expression, "TypeCast");
+    const inner = this.parseConstant(ast.unwrap(cast?.arg, "A_Const"));
+
+    if (inner === undefined) {
+      return null;
+    }
+
+    if (inner.kind === "null") {
+      return inner;
+    }
+
+    const target = ast.getCastTarget(cast?.typeName);
+
+    const lossless =
+      inner.lossless && target !== null && LOSSLESS_CAST_TARGETS[target] === typeof inner.value;
+
+    return { ...inner, lossless };
+  }
+
+  private findCaseArms(expression: Node | undefined): readonly (Node | undefined)[] | null {
+    const caseExpr = ast.unwrap(expression, "CaseExpr");
+
+    if (caseExpr === undefined) {
+      return null;
+    }
+
+    const results = (caseExpr.args ?? []).map((arm) => ast.unwrap(arm, "CaseWhen")?.result);
+    return [...results, caseExpr.defresult ?? { A_Const: { isnull: true } }];
+  }
+}
+
+export const constantLiterals = new ConstantLiteralReader();
+
+const LOSSLESS_CAST_TARGETS: Readonly<Record<string, "string" | "number" | "boolean">> = {
+  text: "string",
+  varchar: "string",
+  citext: "string",
+  int2: "number",
+  int4: "number",
+  float8: "number",
+  bool: "boolean",
+};
+
+const NULL_CONSTANT = buildNullable("constants-with-null-can-be-null");
 
 const A_EXPR_RULES: Readonly<Record<string, string>> = {
   AEXPR_DISTINCT: "distinct-test-never-null",

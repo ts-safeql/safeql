@@ -53,6 +53,7 @@ export interface OperatorRule {
 }
 
 export const UNPROVEN: Nullability = { kind: "nullable", reason: { kind: "no-rule" } };
+export const LITERAL: Nullability = { kind: "nonnull", proof: { kind: "literal" } };
 
 export function buildNonnull(rule: string): Nullability {
   return buildCitedNonnull(rule, []);

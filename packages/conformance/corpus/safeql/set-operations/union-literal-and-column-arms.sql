@@ -23,6 +23,12 @@ CREATE TABLE request_change (
 );
 
 --# when UNION arms mix literals and columns
+--# then two literal arms give a union of the literals
+SELECT 'low' AS band
+UNION ALL
+SELECT 'high'
+--> { band: 'low' | 'high' }
+
 --# then a literal first arm with a text column arm gives a string
 SELECT 'none' AS label
 UNION ALL
@@ -34,3 +40,7 @@ SELECT sku, title FROM item
 UNION ALL
 VALUES ('gift', 'Gift card')
 --> { sku: string; title: string }
+
+--# then a NULL arm makes the literal column b nullable
+SELECT 1 as a, 'b' as b UNION SELECT 2 as x, null as y
+--> { a: number; b: 'b' | null }

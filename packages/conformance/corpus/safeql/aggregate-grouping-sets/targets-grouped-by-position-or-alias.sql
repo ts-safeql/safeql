@@ -18,3 +18,8 @@ select 1 as kind, team_id from member group by 1, rollup (team_id)
 --# then a literal grouped by its alias is nullable
 select 1 as kind from member group by grouping sets ((kind), ())
 --> { kind: number | null }
+
+--# when a literal grouped by position is read from outside its query
+--# then it is nullable through a UNION ALL arm
+select 1 as kind from member group by rollup (1) union all select 2
+--> { kind: number | null }
