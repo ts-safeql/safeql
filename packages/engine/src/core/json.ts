@@ -227,7 +227,7 @@ export class JsonShapeBuilder {
   }
 
   private fromType(scope: ExpressionScope, type: CatalogType | undefined): JsonShape {
-    if (type === undefined || JSON_TYPES.has(type.name)) {
+    if (type === undefined || JSON_TYPES.has(scope.catalog.toTypeName(type))) {
       return ANY;
     }
 
@@ -267,12 +267,13 @@ export class JsonShapeBuilder {
       return EXTENSION_LEAVES.get(type.name) ?? { kind: "leaf", leaf: "string", from: type.oid };
     }
 
-    const named = NUMBER_TYPES.has(type.name) ? "number" : type.name === "bool" ? "boolean" : null;
+    const name = scope.catalog.toTypeName(type);
+    const named = NUMBER_TYPES.has(name) ? "number" : name === "bool" ? "boolean" : null;
     return { kind: "leaf", leaf: named ?? "string", from: type.oid };
   }
 
   private fromConstant(scope: ExpressionScope, node: Node): JsonShape {
-    const [constant] = constantLiterals.collectConstants(node) ?? [];
+    const [constant] = constantLiterals.collectConstants(scope.catalog, node) ?? [];
     const value = constant?.kind === "value" ? constant : null;
 
     if (value?.lossless) {
@@ -429,7 +430,7 @@ export class JsonShapeBuilder {
       return ANY;
     }
 
-    const keys = args.filter((_, index) => index % 2 === 0).map((key) => findKeyText(key));
+    const keys = args.filter((_, index) => index % 2 === 0).map((key) => findKeyText(scope, key));
 
     if (keys.includes(null)) {
       return ANY;
@@ -545,8 +546,8 @@ function findCastName(node: Node | undefined): string | undefined {
   return builtin && typeName.arrayBounds === undefined ? names.at(-1) : "";
 }
 
-function findKeyText(node: Node | undefined): string | null {
-  const [constant, ...rest] = constantLiterals.collectConstants(node) ?? [];
+function findKeyText(scope: ExpressionScope, node: Node | undefined): string | null {
+  const [constant, ...rest] = constantLiterals.collectConstants(scope.catalog, node) ?? [];
   const keepsText = constant?.kind === "value" && constant.lossless && rest.length === 0;
   return keepsText ? String(constant.value) : null;
 }

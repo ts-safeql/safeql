@@ -241,7 +241,8 @@ class TypeRenderer {
   }
 
   private findTypeName(oid: Oid | null): string | undefined {
-    return oid === null ? undefined : this.catalog.snapshot.types.get(oid)?.name;
+    const type = oid === null ? undefined : this.catalog.snapshot.types.get(oid);
+    return type === undefined ? undefined : this.catalog.toTypeName(type);
   }
 
   private findOverride(typeName: string | undefined): TsType | null {
