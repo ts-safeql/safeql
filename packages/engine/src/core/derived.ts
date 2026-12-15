@@ -505,7 +505,7 @@ class ArrayDepthResolver {
           return 0;
         }
 
-        const aggregated = aggregates.isAggregateOrWindowCall(body)
+        const aggregated = aggregates.isAggregateOrWindowCall(scope, body)
           ? this.mergeNodeDepths(scope, args.slice(0, 1))
           : null;
 

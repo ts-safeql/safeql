@@ -55,8 +55,14 @@ interface HasOwnedSubqueryAggregateOptions {
 }
 
 class AggregateNullabilityResolver {
-  findOrderedSetTypingArgs(call: FuncCall | undefined): readonly Node[] | null {
-    if (call?.agg_within_group === undefined || this.findBuiltinAggregate(call) === undefined) {
+  findOrderedSetTypingArgs(
+    scope: ExpressionScope,
+    call: FuncCall | undefined,
+  ): readonly Node[] | null {
+    if (
+      call?.agg_within_group === undefined ||
+      this.findBuiltinAggregate(scope, call) === undefined
+    ) {
       return null;
     }
 
@@ -64,8 +70,8 @@ class AggregateNullabilityResolver {
     return typedByOrder ? this.listOrderedNodes(call) : [];
   }
 
-  isAggregateOrWindowCall(call: FuncCall): boolean {
-    return ast.hasAggregateSyntax(call) || this.findBuiltinAggregate(call) !== undefined;
+  isAggregateOrWindowCall(scope: ExpressionScope, call: FuncCall): boolean {
+    return ast.hasAggregateSyntax(call) || this.findBuiltinAggregate(scope, call) !== undefined;
   }
 
   findCountedGroup(scope: ExpressionScope, condition: Node): Query | undefined {
@@ -102,7 +108,7 @@ class AggregateNullabilityResolver {
       return windowed;
     }
 
-    const rule = this.findAggregateRule(call);
+    const rule = this.findAggregateRule(scope, call);
 
     if (rule === undefined) {
       return buildNullable("unlisted-function-can-be-null");
@@ -127,7 +133,7 @@ class AggregateNullabilityResolver {
     const [arg, ...rest] = call.args ?? [];
 
     if (
-      this.findBuiltinAggregate(call)?.name !== "array_agg" ||
+      this.findBuiltinAggregate(scope, call)?.name !== "array_agg" ||
       arg === undefined ||
       rest.length > 0
     ) {
@@ -146,28 +152,30 @@ class AggregateNullabilityResolver {
     );
   }
 
-  listSetReturningCalls(node: object | undefined): readonly FuncCall[] {
+  listSetReturningCalls(scope: ExpressionScope, node: object | undefined): readonly FuncCall[] {
     return ast.listEntries(node).flatMap(([key, value]) => {
       switch (key) {
         case "SubLink":
           return [];
         case "FuncCall": {
           const singleRow =
-            this.isAggregateOrWindowCall(value) || SINGLE_ROW.has(this.getFunctionName(value));
+            this.isAggregateOrWindowCall(scope, value) ||
+            (SINGLE_ROW.has(this.getFunctionName(value)) &&
+              scope.builtins.isBuiltinCall(scope, value));
 
-          return singleRow ? this.listSetReturningCalls(value) : [value];
+          return singleRow ? this.listSetReturningCalls(scope, value) : [value];
         }
         default:
-          return this.listSetReturningCalls(value);
+          return this.listSetReturningCalls(scope, value);
       }
     });
   }
 
   resolveScalarSubquery(scope: ExpressionScope, sublink: SubLink): Nullability {
-    const { select, value, single, inner } = scopeBuilder.getSubqueryTarget(scope, sublink);
+    const { value, single, inner } = scopeBuilder.getSubqueryTarget(scope, sublink);
     const nested = inner();
 
-    if (!single || !this.hasExactlyOneRow(nested, select)) {
+    if (!single || !this.hasExactlyOneRow(nested)) {
       return buildNullable("subquery-can-return-no-row");
     }
 
@@ -185,14 +193,15 @@ class AggregateNullabilityResolver {
     return ast.getBuiltinName(call.funcname) ?? "";
   }
 
-  private findBuiltinAggregate(call: FuncCall) {
+  private findBuiltinAggregate(scope: ExpressionScope, call: FuncCall) {
     const name = this.getFunctionName(call);
     const ordered = call.agg_within_group !== undefined;
-    return ORDERED_SET.has(name) === ordered ? AGGREGATES.get(name) : undefined;
+    const rule = ORDERED_SET.has(name) === ordered ? AGGREGATES.get(name) : undefined;
+    return rule !== undefined && scope.builtins.isBuiltinCall(scope, call) ? rule : undefined;
   }
 
-  private isAggregateCall(call: FuncCall): boolean {
-    return call.over === undefined && this.isAggregateOrWindowCall(call);
+  private isAggregateCall(scope: ExpressionScope, call: FuncCall): boolean {
+    return call.over === undefined && this.isAggregateOrWindowCall(scope, call);
   }
 
   private findNearestOwner(
@@ -210,7 +219,7 @@ class AggregateNullabilityResolver {
   private findAggregateLevel(scope: ExpressionScope, call: FuncCall): ExpressionScope | null {
     const level = this.findOwner(scope, call);
 
-    if (level !== null && this.findBuiltinAggregate(call) !== undefined) {
+    if (level !== null && this.findBuiltinAggregate(scope, call) !== undefined) {
       scope.builtins.recordCall({
         scope,
         call,
@@ -302,7 +311,7 @@ class AggregateNullabilityResolver {
     const [item, ...rest] = level.namespace;
     const derived = item?.entry?.body;
     const isSelect = derived?.kind === "select" && rest.length === 0;
-    const unfilteredRow = isSelect && this.isYieldingRow(derived.query);
+    const unfilteredRow = isSelect && this.isYieldingRow(derived);
 
     if (unfilteredRow && level.query.whereClause === undefined) {
       return null;
@@ -387,9 +396,9 @@ class AggregateNullabilityResolver {
     return has(start) && has(end) && !has(EXCLUDES_CURRENT_ROW);
   }
 
-  private findAggregateRule(call: FuncCall): FunctionRule | undefined {
+  private findAggregateRule(scope: ExpressionScope, call: FuncCall): FunctionRule | undefined {
     if (call.over === undefined) {
-      return this.findBuiltinAggregate(call);
+      return this.findBuiltinAggregate(scope, call);
     }
 
     return AGGREGATES.get(this.getFunctionName(call));
@@ -445,7 +454,7 @@ class AggregateNullabilityResolver {
       switch (key) {
         case "FuncCall":
           return (
-            (this.isAggregateCall(value) &&
+            (this.isAggregateCall(written, value) &&
               this.findAggregateLevel(written, value)?.query === owner.query) ||
             this.hasOwnedAggregate({ owner, written, node: value })
           );
@@ -481,16 +490,15 @@ class AggregateNullabilityResolver {
     return countKeeps && (isUnlimited(offset) || ast.getIntegerConstant(offset) === 0);
   }
 
-  private isOneRowKept(select: SelectStmt | undefined): boolean {
-    const grouped = (select?.groupClause ?? []).length > 0 || select?.havingClause !== undefined;
-
-    const targets = select?.targetList;
+  private isOneRowKept(scope: ExpressionScope): boolean {
+    const select = scope.query;
+    const grouped = (select.groupClause ?? []).length > 0 || select.havingClause !== undefined;
 
     return (
       !ast.isSetOperation(select) &&
       !grouped &&
       this.isEveryRowKept(select) &&
-      this.listSetReturningCalls(targets).length === 0
+      scope.setReturningCalls.length === 0
     );
   }
 
@@ -498,12 +506,14 @@ class AggregateNullabilityResolver {
     return select?.fromClause === undefined && select?.whereClause === undefined;
   }
 
-  private isYieldingRow(select: SelectStmt | undefined): boolean {
-    if (!ast.isSetOperation(select)) {
-      return this.isOneRowKept(select) && this.isUnfiltered(select);
+  private isYieldingRow(scope: ExpressionScope | undefined): boolean {
+    const select = scope?.query;
+
+    if (scope === undefined || !ast.isSetOperation(select)) {
+      return scope !== undefined && this.isOneRowKept(scope) && this.isUnfiltered(select);
     }
 
-    const arms = [select?.larg, select?.rarg];
+    const arms = (["larg", "rarg"] as const).map((key) => scopes.findArmScope(scope, key));
 
     return (
       select?.op === "SETOP_UNION" &&
@@ -512,14 +522,14 @@ class AggregateNullabilityResolver {
     );
   }
 
-  private hasExactlyOneRow(scope: ExpressionScope, select: SelectStmt | undefined): boolean {
-    if (!this.isOneRowKept(select)) {
+  private hasExactlyOneRow(scope: ExpressionScope): boolean {
+    if (!this.isOneRowKept(scope)) {
       return false;
     }
 
     return (
-      this.hasOwnedAggregate({ owner: scope, written: scope, node: select?.targetList }) ||
-      this.isUnfiltered(select)
+      this.hasOwnedAggregate({ owner: scope, written: scope, node: scope.query.targetList }) ||
+      this.isUnfiltered(scope.query)
     );
   }
 }
