@@ -286,13 +286,6 @@ async function generate(
     return either.right({ ...cached, query });
   }
 
-  const cacheResult = (value: CachedQueryResult): CachedQueryResult => {
-    if (resultCache !== undefined) {
-      setCachedResult(resultCache, resultKey, value);
-    }
-    return value;
-  };
-
   try {
     const [describeOutcome, parseOutcome] = await Promise.allSettled([
       sql.unsafe(query.text, [], { prepare: true }).describe(),
@@ -301,6 +294,13 @@ async function generate(
     if (describeOutcome.status === "rejected") throw describeOutcome.reason;
     const result = describeOutcome.value;
     const parsed = parseOutcome.status === "fulfilled" ? parseOutcome.value : undefined;
+
+    const cacheResult = (value: CachedQueryResult): CachedQueryResult => {
+      if (parsed !== undefined && resultCache !== undefined) {
+        setCachedResult(resultCache, resultKey, value);
+      }
+      return value;
+    };
 
     if (parsed !== undefined && isParsedInsertResult(parsed)) {
       validateInsertResult(parsed, pgColsBySchemaAndTableName, query);
@@ -677,6 +677,18 @@ function getResolvedTargetEntry(params: {
         value: typeOverride.value,
         type: pgType.name,
       } satisfies ResolvedTarget;
+    }
+
+    if (!params.context.canInferNullability && pgType.typelem !== 0) {
+      const elementType = params.context.pgTypes.get(pgType.typelem);
+      const elementOverride = elementType && params.context.overrides?.types.get(elementType.name);
+
+      if (elementType && elementOverride !== undefined) {
+        return {
+          kind: "array",
+          value: { kind: "type", value: elementOverride.value, type: elementType.name },
+        } satisfies ResolvedTarget;
+      }
     }
 
     return undefined;
