@@ -243,9 +243,8 @@ export class CatalogBuiltinResolver {
 
   isBuiltinCast(scope: ExpressionScope, cast: TypeCast): boolean {
     const { arg } = cast;
-    const typedInput = ast.unwrap(arg, "ParamRef") !== undefined;
 
-    if (typedInput || scopes.resolveArgType(scope, arg) === "unknown-literal") {
+    if (scopes.resolveArgType(scope, arg) === "unknown-literal") {
       return true;
     }
 
@@ -485,7 +484,7 @@ export class CatalogBuiltinResolver {
     }
 
     const source = sourceOf();
-    return isType(source) && hasNoUserCasts({ casts, source, implicitOnly: false });
+    return isType(source) && hasNoUserCasts({ casts, source, target, implicitOnly: false });
   }
 
   private canRelabel(source: CatalogType, target: CatalogType): boolean {
@@ -525,19 +524,24 @@ function listFamilyOids(type: CatalogType): Oids {
 interface HasNoUserCastsOptions {
   readonly casts: readonly CastRow[];
   readonly source: CatalogType;
+  readonly target?: CatalogType;
   readonly implicitOnly: boolean;
 }
 
-function hasNoUserCasts({ casts, source, implicitOnly }: HasNoUserCastsOptions): boolean {
+function hasNoUserCasts({ casts, source, target, implicitOnly }: HasNoUserCastsOptions): boolean {
   const sources = new Set(listFamilyOids(source));
+  const targets = target === undefined ? null : new Set(listFamilyOids(target));
 
-  const isUserCastFromSource = (cast: CastRow) => {
+  const isUserCastBetween = (cast: CastRow) => {
     return (
-      isUserCast(cast) && (!implicitOnly || cast.context === "i") && sources.has(cast.sourceType)
+      isUserCast(cast) &&
+      (!implicitOnly || cast.context === "i") &&
+      sources.has(cast.sourceType) &&
+      (targets === null || targets.has(cast.targetType))
     );
   };
 
-  return !casts.some(isUserCastFromSource);
+  return !casts.some(isUserCastBetween);
 }
 
 function isSameSignature(overload: Overload, oids: readonly Oid[]): boolean {

@@ -295,7 +295,7 @@ class ScopeReferenceResolver {
     const cast = ast.unwrap(node, "TypeCast");
 
     if (cast !== undefined) {
-      return this.findTypeByName(scope.catalog, ast.getCastTarget(cast.typeName) ?? "");
+      return scope.catalog.findCastType(cast.typeName);
     }
 
     const array = ast.unwrap(node, "A_ArrayExpr");

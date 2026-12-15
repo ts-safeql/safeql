@@ -348,7 +348,10 @@ class ExpressionNullabilityResolver {
     expression,
     kind,
   }: ResolveOperationNullabilityOptions): Nullability {
-    const inputs = ast.listOperands(expression).map((node) => this.resolveNullability(scope, node));
+    const inputs = ast.listOperands(expression).flatMap((node) => {
+      return this.listOperandNullabilities(scope, node);
+    });
+
     const rule = A_EXPR_RULES[kind];
 
     const operator =
@@ -384,6 +387,14 @@ class ExpressionNullabilityResolver {
       inputs,
       builtins,
     });
+  }
+
+  private listOperandNullabilities(scope: ExpressionScope, node: Node): readonly Nullability[] {
+    const fields = ast.unwrap(node, "RowExpr")?.args;
+
+    return fields === undefined
+      ? [this.resolveNullability(scope, node)]
+      : fields.flatMap((field) => this.listOperandNullabilities(scope, field));
   }
 
   private evaluateArgs(scope: ExpressionScope, body: CoalesceExpr | MinMaxExpr) {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { CatalogSnapshot } from "../src/index";
+import type { CatalogSnapshot, HostReply } from "../src/index";
 import {
   OID,
   buildCatalogType,
@@ -123,6 +123,39 @@ describe("built-in resolution", () => {
     // ASSERT
     expect(function_.kind).toBe("nonnull");
     expect(castToType.kind).toBe("nullable");
+  });
+
+  it("should type a parameter cast as nullable through a user cast from its type", () => {
+    // ARRANGE
+    const userCast = buildCastRow({
+      source: OID.text,
+      target: OID.int4,
+      context: "e",
+      method: "f",
+      oid: USER_OID + 2,
+      functionOid: USER_OID + 3,
+    });
+
+    const main: HostReply = {
+      kind: "described",
+      params: [OID.text],
+      columns: [buildComputedColumn("kept", OID.text), buildComputedColumn("converted", OID.int4)],
+    };
+
+    // ACT
+    const { columns } = resolveAnalysis({
+      sql: "select $1::text as kept, $1::int4 as converted",
+      main,
+      settings: {
+        snapshot: buildCatalog({ casts: [userCast] }),
+        params: [{ index: 1, nullable: "no" }],
+      },
+    });
+
+    const kinds = columns?.map((column) => column.nullability.kind);
+
+    // ASSERT
+    expect(kinds).toEqual(["nonnull", "nullable"]);
   });
 });
 
