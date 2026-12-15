@@ -237,8 +237,8 @@ export class JsonShapeBuilder {
     };
 
     const isElement = (operand: Node | undefined) => {
-      const untyped = ast.unwrap(operand, "A_Const")?.sval !== undefined;
-      return !untyped && widenShape(this.fromNode(scope, operand)).kind === "leaf";
+      const type = operand && this.resolveType(scope, operand);
+      return this.fromType(scope, type).kind === "leaf";
     };
 
     const expression = ast.unwrap(node, "A_Expr");
@@ -258,12 +258,14 @@ export class JsonShapeBuilder {
   }
 
   private fromRecursiveAnchor(scope: ExpressionScope, anchor: ColumnSource | null): JsonShape {
-    const shape = widenShape(this.fromSource(scope, anchor));
-    const element = shape.kind === "array" ? widenShape(shape.element) : ANY;
+    const typed = this.fromSourceType(scope, anchor);
 
-    if (shape.kind === "leaf") {
-      return shape;
+    if (typed.kind === "leaf") {
+      return typed;
     }
+
+    const shape = this.fromSource(scope, anchor);
+    const element = shape.kind === "array" ? widenShape(shape.element) : ANY;
 
     if (element.kind !== "leaf" || !isPgArraySource(scope, anchor)) {
       return ANY;
@@ -302,7 +304,11 @@ export class JsonShapeBuilder {
   }
 
   private fromType(scope: ExpressionScope, type: CatalogType | undefined): JsonShape {
-    if (type === undefined || JSON_TYPES.has(scope.catalog.toTypeName(type))) {
+    if (
+      type === undefined ||
+      type.kind === "pseudo" ||
+      JSON_TYPES.has(scope.catalog.toTypeName(type))
+    ) {
       return ANY;
     }
 
