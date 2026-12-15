@@ -1,8 +1,13 @@
 import postgres, { type Sql } from "postgres";
+import type { HostReply, HostRequest, HostReplies } from "../core/types";
+import type { DatabaseError } from "../core/diagnostics";
 import type { CatalogSnapshot } from "../core/catalog";
 import { readCatalogChecksum, readCatalogWithChecksum, type LoadedCatalog } from "./snapshot";
 
 export const DEFAULT_POOL_SIZE = 10;
+
+const WITHOUT_STATEMENT_TIMEOUT = { statement_timeout: "0" };
+const MAX_REPLIES = 5000;
 
 export interface PostgresDatabaseHostOptions {
   readonly key: string;
@@ -17,6 +22,7 @@ export class PostgresDatabaseHost {
   private readonly checkUnions: boolean;
   private readonly checkCatalogChanges: boolean;
   private catalog: Promise<LoadedCatalog> | null = null;
+  private replies = new Map<string, HostReply>();
 
   constructor(options: PostgresDatabaseHostOptions) {
     if (options.sql.options.prepare) {
@@ -24,6 +30,8 @@ export class PostgresDatabaseHost {
         "The describe pool needs a connection created with `prepare: false`; otherwise every describe leaves a named statement on the server",
       );
     }
+
+    Object.assign(options.sql.options.connection, WITHOUT_STATEMENT_TIMEOUT);
 
     this.key = options.key;
     this.sql = options.sql;
@@ -34,6 +42,22 @@ export class PostgresDatabaseHost {
   async getSnapshot(): Promise<CatalogSnapshot> {
     const { snapshot } = await this.loadCurrentCatalog();
     return snapshot;
+  }
+
+  async resolveRequests(requests: readonly HostRequest[]): Promise<HostReplies> {
+    const session = this.replies;
+    const remembered = new Map(requests.map(({ id }) => [id, session.get(id)] as const));
+    const missing = requests.filter(({ id }) => remembered.get(id) === undefined);
+    const described = await this.describeRequests(missing);
+
+    const replied = requests.map(
+      ({ id }) => [id, remembered.get(id) ?? described.get(id)] as const,
+    );
+
+    const replies = new Map(replied.flatMap(([id, reply]) => (reply ? [[id, reply]] : [])));
+
+    this.recordReplies(session, replies);
+    return replies;
   }
 
   close(): Promise<void> {
@@ -56,6 +80,7 @@ export class PostgresDatabaseHost {
   }
 
   private loadCatalog(): Promise<LoadedCatalog> {
+    this.replies = new Map();
     this.catalog = this.readCatalog();
     return this.catalog;
   }
@@ -75,6 +100,76 @@ export class PostgresDatabaseHost {
       throw error;
     }
   }
+
+  private recordReplies(session: Map<string, HostReply>, replies: HostReplies): void {
+    for (const [id, reply] of replies) {
+      session.delete(id);
+      session.set(id, reply);
+    }
+
+    for (const oldest of session.keys()) {
+      if (session.size <= MAX_REPLIES) {
+        break;
+      }
+
+      session.delete(oldest);
+    }
+  }
+
+  private async describeRequests(requests: readonly HostRequest[]): Promise<HostReplies> {
+    const texts = [...new Set(requests.map((request) => request.sql))];
+    const described = await this.describeTexts(texts);
+
+    return new Map(requests.map(({ id, sql }) => [id, described[texts.indexOf(sql)]]));
+  }
+
+  private describeTexts(texts: readonly string[]): Promise<HostReply[]> {
+    return Promise.all(
+      texts.map(async (text): Promise<HostReply> => {
+        try {
+          const statement = await this.sql.unsafe(text).describe();
+
+          const columns = statement.columns.map((column) => ({
+            name: column.name,
+            typeOid: column.type,
+            tableOid: column.table,
+            columnNumber: column.number,
+          }));
+
+          return {
+            kind: "described",
+            params: statement.types,
+            columns: columns.length === 0 ? null : columns,
+          };
+        } catch (error) {
+          if (error instanceof postgres.PostgresError && !isServerStateError(error)) {
+            return { kind: "error", error: toDatabaseError(error) };
+          }
+
+          throw error;
+        }
+      }),
+    );
+  }
+}
+
+const SERVER_STATE_CODE_PREFIXES = ["08", "40", "53", "55P03", "57", "58"];
+
+function isServerStateError(error: postgres.PostgresError): boolean {
+  return SERVER_STATE_CODE_PREFIXES.some((prefix) => error.code.startsWith(prefix));
+}
+
+type ServerError = Readonly<{ message: string; code?: string; position?: string; hint?: string }>;
+
+function toDatabaseError(error: ServerError): DatabaseError {
+  const position = Number(error.position);
+
+  return {
+    message: error.message,
+    code: error.code ?? null,
+    position: Number.isInteger(position) && position > 0 ? position : null,
+    hint: error.hint ?? null,
+  };
 }
 
 export interface ConnectDatabaseHostOptions {
