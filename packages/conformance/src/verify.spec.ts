@@ -13,6 +13,14 @@ afterEach(() => {
 });
 
 describe("checkCorpus", () => {
+  it("should find no problems in the corpus", () => {
+    // ACT
+    const report = checkCorpus(new CorpusDirectoryHandle(CORPUS_ROOT));
+
+    // ASSERT
+    expect(report.problems).toEqual([]);
+  });
+
   it("should report a case added without raising the count of its suite", () => {
     // ARRANGE
     const root = createCorpusCopy();
