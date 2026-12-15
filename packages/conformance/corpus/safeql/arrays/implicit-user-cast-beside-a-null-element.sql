@@ -7,3 +7,8 @@ CREATE CAST (int[] AS text[]) WITH FUNCTION int_list_to_names(int[]) AS IMPLICIT
 --# then the elements are nullable
 SELECT CASE WHEN false THEN ARRAY[1] ELSE ARRAY[NULL::text] END AS names
 --> { names: (string | null)[] }
+
+--# when a built-in conversion applies although the array also has a user cast
+--# then its NULL element keeps the elements nullable
+SELECT COALESCE(ARRAY[NULL::int], ARRAY[1::bigint]) AS ids
+--> { ids: (string | null)[] }

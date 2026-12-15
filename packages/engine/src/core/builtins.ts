@@ -541,7 +541,8 @@ export class CatalogBuiltinResolver {
     const shared = new Set(typed.map((type) => type?.oid)).size <= 1;
 
     return arms.map((arm, index) => {
-      return shared || this.canCoerceSafely(types[index] ?? null) ? arm : replacement;
+      const kept = arm.kind === "nullable" || this.canCoerceSafely(types[index] ?? null);
+      return shared || kept ? arm : replacement;
     });
   }
 
