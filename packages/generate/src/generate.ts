@@ -622,6 +622,14 @@ function isKnownDescribedType(oid: number, pgTypes: PgTypesMap): boolean {
   return defaultTypesMap.has(base);
 }
 
+function hasArrayAlternative(type: ASTDescribedColumnType): boolean {
+  return type.kind === "array" || (type.kind === "union" && type.value.some(hasArrayAlternative));
+}
+
+function hasObjectAlternative(type: ASTDescribedColumnType): boolean {
+  return type.kind === "object" || (type.kind === "union" && type.value.some(hasObjectAlternative));
+}
+
 function inferredTypeMatchesDescribed(params: {
   inferred: ASTDescribedColumnType;
   describedOid: number;
@@ -629,16 +637,17 @@ function inferredTypeMatchesDescribed(params: {
 }): boolean {
   const described = params.pgTypes.get(params.describedOid);
   const isDescribedArray = (described?.typelem ?? 0) !== 0;
+  const isJson = described?.name === "json" || described?.name === "jsonb";
+
+  if (isJson && (hasObjectAlternative(params.inferred) || hasArrayAlternative(params.inferred))) {
+    return true;
+  }
 
   if (containsUnknownType(params.inferred)) {
     return !isKnownDescribedType(params.describedOid, params.pgTypes);
   }
 
-  if (params.inferred.kind === "array" && !isDescribedArray) {
-    return described?.name === "json" || described?.name === "jsonb";
-  }
-
-  return true;
+  return isDescribedArray || !hasArrayAlternative(params.inferred);
 }
 
 function getResolvedTargetEntry(params: {

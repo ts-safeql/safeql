@@ -60,3 +60,59 @@ test("falls back to the described type for functions outside pg_catalog", async 
     ],
   });
 });
+
+test("preserves known fields of JSON objects with unknown fields", async () => {
+  await testQuery({
+    schema: `
+      CREATE FUNCTION dbg_json_identity(uuid) RETURNS uuid
+      LANGUAGE sql AS $$ SELECT $1 $$;
+    `,
+    query: `SELECT json_build_object('n', 1, 'id', dbg_json_identity(gen_random_uuid())) AS payload`,
+    expected: [
+      [
+        "payload",
+        {
+          kind: "object",
+          value: [
+            [
+              "n",
+              {
+                kind: "literal",
+                value: "1",
+                base: { kind: "type", value: "number", type: "int4" },
+              },
+            ],
+            [
+              "id",
+              {
+                kind: "union",
+                value: [
+                  { kind: "type", value: "unknown", type: "unknown" },
+                  { kind: "type", value: "null", type: "null" },
+                ],
+              },
+            ],
+          ],
+        },
+      ],
+    ],
+  });
+});
+
+test("falls back to the scalar type when a subquery infers a nullable array", async () => {
+  await testQuery({
+    query: `SELECT (SELECT 'x:' || gen_random_uuid() FROM member LIMIT 1) AS key`,
+    expected: [
+      [
+        "key",
+        {
+          kind: "union",
+          value: [
+            { kind: "type", value: "string", type: "text" },
+            { kind: "type", value: "null", type: "null" },
+          ],
+        },
+      ],
+    ],
+  });
+});
