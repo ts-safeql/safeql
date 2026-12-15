@@ -14,6 +14,7 @@ export type {
 } from "./catalog";
 
 export type { DatabaseError, Diagnostic, DiagnosticCode } from "./diagnostics";
+export type { JsonField, JsonLeaf, JsonShape } from "./json";
 
 export { type BuiltinCall, type Nullability, type Proof } from "./rules";
 
