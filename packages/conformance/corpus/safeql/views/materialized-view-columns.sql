@@ -38,6 +38,11 @@ SELECT it.item_id, t.tableoid AS tag_table
 FROM item_tag it
 LEFT JOIN tag t ON t.id = it.tag_id;
 
+CREATE MATERIALIZED VIEW kept_item_tag_table AS
+SELECT t.tableoid AS tag_table
+FROM (SELECT tag_id FROM item_tag WHERE tag_id IS NOT NULL) it
+LEFT JOIN tag t ON t.id = it.tag_id;
+
 CREATE MATERIALIZED VIEW saved_newest_tag AS
 SELECT id FROM newest_tag;
 
@@ -73,6 +78,10 @@ SELECT label FROM tag_name
 --# when a materialized view joins by a foreign key added after the refresh
 --# then a system column of the joined table is nullable
 SELECT tag_table FROM item_tag_table
+--> { tag_table: number | null }
+
+--# then it stays nullable when the view keeps only rows that have a tag_id
+SELECT tag_table FROM kept_item_tag_table
 --> { tag_table: number | null }
 
 --# when a materialized view column is proven by its own expression

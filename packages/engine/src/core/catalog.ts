@@ -400,6 +400,7 @@ const SAVED_ROWS_SNAPSHOTS = new WeakMap<CatalogSnapshot, CatalogSnapshot>();
 export function toSavedRowsSnapshot(snapshot: CatalogSnapshot): CatalogSnapshot {
   const known = SAVED_ROWS_SNAPSHOTS.get(snapshot) ?? buildSavedRowsSnapshot(snapshot);
   SAVED_ROWS_SNAPSHOTS.set(snapshot, known);
+  SAVED_ROWS_SNAPSHOTS.set(known, known);
   return known;
 }
 
@@ -421,7 +422,7 @@ function toSavedRowsRelation(relation: CatalogRelation): CatalogRelation {
   });
 
   const viewDefinition = relation.kind === "view" ? null : relation.viewDefinition;
-  return { ...relation, columns, viewDefinition };
+  return { ...relation, columns, foreignKeys: [], viewDefinition };
 }
 
 function isElementOf(type: CatalogType): boolean {
