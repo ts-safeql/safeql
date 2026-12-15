@@ -827,3 +827,83 @@ test("select a union subquery's column that one branch makes null", async () => 
     ],
   });
 });
+
+test("select an intersect subquery's column that one branch only claims is non-null", async () => {
+  await testQuery({
+    query: `SELECT s.x FROM (SELECT NULL::int AS x INTERSECT SELECT length(NULL::text) AS y) s`,
+    unknownColumns: ["x"],
+    expected: [
+      [
+        "x",
+        {
+          kind: "union",
+          value: [
+            { kind: "type", value: "number", type: "int4" },
+            { kind: "type", value: "null", type: "null" },
+          ],
+        },
+      ],
+    ],
+  });
+});
+
+test("select an intersect subquery's column that both branches make non-null", async () => {
+  await testQuery({
+    query: `SELECT s.x FROM (SELECT 1 AS x INTERSECT SELECT 2 AS x) s`,
+    unknownColumns: ["x"],
+    expected: [["x", { kind: "type", value: "number", type: "int4" }]],
+  });
+});
+
+test("select a column whose name an aliased USING join hides", async () => {
+  await testQuery({
+    query: `
+      SELECT b.id AS leaked
+      FROM ((VALUES (1)) a (id) JOIN (VALUES (1)) b (id) USING (id)) j
+      CROSS JOIN (VALUES (NULL::int)) b (id)
+    `,
+    unknownColumns: ["leaked"],
+    expected: [
+      [
+        "leaked",
+        {
+          kind: "union",
+          value: [
+            { kind: "type", value: "number", type: "int4" },
+            { kind: "type", value: "null", type: "null" },
+          ],
+        },
+      ],
+    ],
+  });
+});
+
+test("select a column joined USING an aliased join", async () => {
+  await testQuery({
+    query: `
+      SELECT a.id
+      FROM (VALUES (NULL::int)) a (id)
+      JOIN ((VALUES (1)) b (id) JOIN (VALUES (1)) c (id) USING (id)) j USING (id)
+    `,
+    unknownColumns: ["id"],
+    expected: [["id", { kind: "type", value: "number", type: "int4" }]],
+  });
+});
+
+test("select an outer query's star in a subquery", async () => {
+  await testQuery({
+    query: `SELECT (SELECT s.id FROM (SELECT m.*) s) AS value FROM member m`,
+    expected: [
+      [
+        "value",
+        {
+          kind: "union",
+          value: [
+            { kind: "type", value: "number", type: "int4" },
+            { kind: "type", value: "null", type: "null" },
+          ],
+        },
+      ],
+    ],
+  });
+});

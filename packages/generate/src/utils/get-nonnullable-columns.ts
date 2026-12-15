@@ -403,22 +403,32 @@ function addNonNullableColumnsFromSubselect(
     return;
   }
 
+  const nonNullableSelectColumns = isSetOperation(select)
+    ? undefined
+    : getNonNullableColumnsInSelectStmt(select, root, aggregateNames);
+
   // Only the subquery's own output columns reach the parent scope, under their output names, never a fact about one of
   // its sources.
-  for (const output of getSelectOutputs(select, root, aggregateNames)) {
+  for (const output of nonNullableSelectColumns === undefined
+    ? getSelectOutputs(select, root, aggregateNames)
+    : getPlainSelectOutputs(select, nonNullableSelectColumns)) {
     if (output.isNonNull && output.name !== undefined) {
       nonNullableColumns.add(output.name);
     }
   }
 
   // A star's output names aren't known here, so with a star every unqualified name may be one.
-  if (select.targetList?.some(isStarTarget) === true) {
-    for (const name of getNonNullableColumnsInSelectStmt(select, root, aggregateNames)) {
+  if (nonNullableSelectColumns !== undefined && select.targetList?.some(isStarTarget) === true) {
+    for (const name of nonNullableSelectColumns) {
       if (!name.includes(".")) {
         nonNullableColumns.add(name);
       }
     }
   }
+}
+
+function isSetOperation(select: LibPgQueryAST.SelectStmt): boolean {
+  return select.larg !== undefined && select.rarg !== undefined;
 }
 
 function isStarTarget(target: LibPgQueryAST.Node): boolean {
@@ -427,30 +437,19 @@ function isStarTarget(target: LibPgQueryAST.Node): boolean {
   );
 }
 
-// A select's output columns by position. A set operation's are matched by position across its branches: a `UNION`
-// column is non-null when it is in both branches, an `INTERSECT` one when it is in either, and an `EXCEPT` one when it
-// is in the first. With a star in a branch, the positions aren't known, so none is non-null.
+// A select's output columns by position. A set operation's are matched by position across its branches: an `EXCEPT`
+// column is non-null when it is in the first branch, and a `UNION` or `INTERSECT` one when it is in both. With a star in
+// a branch, the positions aren't known, so none is non-null.
 function getSelectOutputs(
   select: LibPgQueryAST.SelectStmt,
   root: LibPgQueryAST.ParseResult,
   aggregateNames: Set<string> | undefined,
-): { name: string | undefined; isNonNull: boolean; isStar: boolean }[] {
+): SelectOutput[] {
   if (select.larg === undefined || select.rarg === undefined) {
-    const nonNullableSelectColumns = getNonNullableColumnsInSelectStmt(
+    return getPlainSelectOutputs(
       select,
-      root,
-      aggregateNames,
+      getNonNullableColumnsInSelectStmt(select, root, aggregateNames),
     );
-
-    return (select.targetList ?? []).map((target) => ({
-      name:
-        target.ResTarget &&
-        (getTargetOutputName(target.ResTarget) ?? getTargetName(target.ResTarget)),
-      isNonNull:
-        target.ResTarget !== undefined &&
-        nonNullableSelectColumns.has(getTargetName(target.ResTarget)),
-      isStar: isStarTarget(target),
-    }));
   }
 
   const left = getSelectOutputs(select.larg, root, aggregateNames);
@@ -463,9 +462,24 @@ function getSelectOutputs(
       !hasStar &&
       (select.op === LibPgQueryAST.SetOperation.SETOP_EXCEPT
         ? output.isNonNull
-        : select.op === LibPgQueryAST.SetOperation.SETOP_INTERSECT
-          ? output.isNonNull || right[index]?.isNonNull === true
-          : output.isNonNull && right[index]?.isNonNull === true),
+        : output.isNonNull && right[index]?.isNonNull === true),
+  }));
+}
+
+type SelectOutput = { name: string | undefined; isNonNull: boolean; isStar: boolean };
+
+function getPlainSelectOutputs(
+  select: LibPgQueryAST.SelectStmt,
+  nonNullableSelectColumns: Set<string>,
+): SelectOutput[] {
+  return (select.targetList ?? []).map((target) => ({
+    name:
+      target.ResTarget &&
+      (getTargetOutputName(target.ResTarget) ?? getTargetName(target.ResTarget)),
+    isNonNull:
+      target.ResTarget !== undefined &&
+      nonNullableSelectColumns.has(getTargetName(target.ResTarget)),
+    isStar: isStarTarget(target),
   }));
 }
 
@@ -483,6 +497,32 @@ function addNonNullableColumnsFromFromNode(
   const joinExpr = node.JoinExpr;
 
   if (joinExpr === undefined) {
+    return;
+  }
+
+  // An aliased join hides its inputs' names, so a fact about one of its sources is about that column of the alias, or
+  // of nothing nameable when the alias renames its columns.
+  if (joinExpr.alias !== undefined) {
+    const joinColumns = new Set<string>();
+
+    addNonNullableColumnsFromFromNode(
+      joinColumns,
+      { JoinExpr: { ...joinExpr, alias: undefined } },
+      root,
+      isNullable,
+      aggregateNames,
+    );
+
+    for (const name of joinColumns) {
+      if (!name.includes(".")) {
+        nonNullableColumns.add(name);
+      } else if (joinExpr.alias.colnames === undefined) {
+        nonNullableColumns.add(
+          `${joinExpr.alias.aliasname}.${name.slice(name.lastIndexOf(".") + 1)}`,
+        );
+      }
+    }
+
     return;
   }
 
@@ -612,12 +652,11 @@ function getUsingColumnSourceNames(node: LibPgQueryAST.Node | undefined, column:
   const joinExpr = node?.JoinExpr;
 
   if (joinExpr !== undefined) {
-    return [
-      ...(joinExpr.alias?.aliasname === undefined ? [] : [joinExpr.alias.aliasname]),
-      ...getUsingColumnSides(joinExpr, column).flatMap((side) =>
-        getUsingColumnSourceNames(side, column),
-      ),
-    ];
+    return joinExpr.alias === undefined
+      ? getUsingColumnSides(joinExpr, column).flatMap((side) =>
+          getUsingColumnSourceNames(side, column),
+        )
+      : [joinExpr.alias.aliasname];
   }
 
   const name =
