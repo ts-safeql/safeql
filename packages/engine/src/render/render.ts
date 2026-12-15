@@ -36,13 +36,15 @@ export interface RenderOptions {
   readonly fieldTransform: IdentifierCase | null;
 }
 
+type Domain = Readonly<{ oid: Oid; name: string }> | null;
+
 export type SqlType = Readonly<
-  | { kind: "scalar"; oid: Oid; name: string; domain: Readonly<{ oid: Oid; name: string }> | null }
-  | { kind: "enum"; oid: Oid; name: string; labels: readonly string[] }
+  | { kind: "scalar"; oid: Oid; name: string; domain: Domain }
+  | { kind: "enum"; oid: Oid; name: string; labels: readonly string[]; domain: Domain }
   | { kind: "literal"; value: string | number | boolean; base: SqlType }
   | { kind: "union"; members: readonly SqlType[] }
-  | { kind: "array"; oid: Oid; element: SqlType; elements: Nullability }
-  | { kind: "json"; oid: Oid; shape: JsonShape | null }
+  | { kind: "array"; oid: Oid; element: SqlType; elements: Nullability; domain: Domain }
+  | { kind: "json"; oid: Oid; shape: JsonShape | null; domain: Domain }
   | {
       kind: "record";
       oid: Oid | null;
@@ -129,7 +131,11 @@ class TypeRenderer {
       case "array":
         return this.renderArray(type);
       case "json":
-        return this.findOverride(this.findTypeName(type.oid)) ?? ANY_TYPE;
+        return (
+          this.findOverride(type.domain?.name) ??
+          this.findOverride(this.findTypeName(type.oid)) ??
+          ANY_TYPE
+        );
       case "null":
         return NULL_TYPE;
       case "record":
@@ -151,6 +157,7 @@ class TypeRenderer {
 
   private renderEnum(type: SqlTypeOf<"enum">): TsType {
     return (
+      this.findOverride(type.domain?.name) ??
       this.findOverride(type.name) ?? {
         kind: "union",
         value: type.labels.map((label) => ({
@@ -166,6 +173,7 @@ class TypeRenderer {
     const element = this.renderType(type.element);
 
     return (
+      this.findOverride(type.domain?.name) ??
       this.findOverride(this.findTypeName(type.oid)) ?? {
         kind: "array",
         value: applyNullability(type.elements, element),
