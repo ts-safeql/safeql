@@ -271,7 +271,7 @@ class ExpressionNullabilityResolver {
 
     const inputs =
       commonTyped === undefined
-        ? aggregates.findOrderedSetTypingArgs(ast.unwrap(node, "FuncCall"))
+        ? aggregates.findOrderedSetTypingArgs(scope, ast.unwrap(node, "FuncCall"))
         : null;
 
     const typedBy = commonTyped === undefined ? inputs : (commonTyped.args ?? []);
@@ -483,6 +483,10 @@ class ExpressionNullabilityResolver {
       },
       CaseExpr: (scope, body) => this.evaluateCase(scope, body),
       SubLink: (scope, body) => {
+        if (body.subLinkType === "EXPR_SUBLINK") {
+          return aggregates.resolveScalarSubquery(scope, body);
+        }
+
         const rule = SUBLINK_RULES[String(body.subLinkType)];
         return rule === undefined ? UNPROVEN : this.applyRule(rule, []);
       },
@@ -517,7 +521,10 @@ class ExpressionNullabilityResolver {
           return this.evaluateCast(scope, { arg, typeName, location: body.location });
         }
 
-        if (aggregates.isAggregateOrWindowCall(body) && scope.builtins.isBuiltinCall(scope, body)) {
+        if (
+          aggregates.isAggregateOrWindowCall(scope, body) &&
+          scope.builtins.isBuiltinCall(scope, body)
+        ) {
           return aggregates.resolveAggregateOrWindowCall(scope, body);
         }
 

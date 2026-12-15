@@ -443,7 +443,7 @@ class ExpressionScopeBuilder {
       ctes: own.ctes,
       kind,
       query: body,
-      setReturningCalls: aggregates.listSetReturningCalls(body.targetList),
+      setReturningCalls: [],
       namespace: [],
       bodies: [],
     };
@@ -466,8 +466,9 @@ class ExpressionScopeBuilder {
       walk.bodies.push(this.buildScope(["select", arm ?? {}], inner));
     }
 
-    const scope = { ...level, namespace, bodies: walk.bodies, ...empty };
-    return this.applyNullRejections({ scope, trees, kind });
+    const built = { ...level, namespace, bodies: walk.bodies, ...empty };
+    const setReturningCalls = aggregates.listSetReturningCalls(built, body.targetList);
+    return this.applyNullRejections({ scope: { ...built, setReturningCalls }, trees, kind });
   }
 
   private buildNamespace({ walk, statement }: WalkedStatement) {
