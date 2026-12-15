@@ -41,16 +41,18 @@ export class PostgresDatabaseHost {
   }
 
   private async loadCurrentCatalog(): Promise<LoadedCatalog> {
-    if (this.catalog === null) {
+    const { catalog } = this;
+
+    if (catalog === null) {
       return this.loadCatalog();
     }
 
     if (!this.checkCatalogChanges) {
-      return this.catalog;
+      return catalog;
     }
 
-    const changed = await this.hasCatalogChanged(this.catalog);
-    return changed ? this.loadCatalog() : this.catalog;
+    const changed = await this.hasCatalogChanged(catalog);
+    return changed ? this.loadCatalog() : catalog;
   }
 
   private loadCatalog(): Promise<LoadedCatalog> {
