@@ -9,7 +9,13 @@ import {
   constantLiterals,
   expressionNullability,
 } from "./expr";
-import { type ColumnSource, type ExpressionScope, type DerivedNullability, scopes } from "./scope";
+import {
+  type ColumnSource,
+  type ExpressionScope,
+  type DerivedNullability,
+  SourceCache,
+  scopes,
+} from "./scope";
 import { scopeBuilder } from "./relations";
 import {
   type NullClass,
@@ -36,7 +42,7 @@ export type DerivedSource =
       readonly kind: "recursive";
       readonly scope: ExpressionScope;
       readonly anchor: readonly (ColumnSource | null)[];
-      readonly step: (bound: readonly Nullability[]) => readonly (ColumnSource | null)[];
+      readonly step: (bound: readonly (ColumnSource | null)[]) => readonly (ColumnSource | null)[];
       readonly index: number;
     };
 
@@ -52,6 +58,16 @@ interface ResolveSetOperationColumnOptions {
   readonly index: number;
   readonly type: SqlType;
 }
+
+type RecursiveSource = Extract<DerivedSource, { kind: "recursive" }>;
+
+interface RecursiveColumn {
+  readonly nullability: Nullability;
+  readonly elements: Nullability;
+  readonly depth: Depth;
+}
+
+type ResolveRecursiveColumns = (source: RecursiveSource) => readonly RecursiveColumn[];
 
 type Elements = (scope: ExpressionScope, node: Node | undefined) => Nullability;
 
@@ -72,13 +88,16 @@ interface ArmColumn {
 
 export class DerivedNullabilityResolver implements DerivedNullability {
   private readonly known = new WeakMap<DerivedSource, Nullability>();
-  private readonly solved = new WeakMap<object, readonly Nullability[]>();
+  private readonly solved = new WeakMap<object, readonly RecursiveColumn[]>();
+  private readonly sourceConstants = new SourceCache<Constants>();
+  private readonly sourceElements = new SourceCache<Nullability>();
   private readonly declared: Nullability;
-  private readonly depths = new ArrayDepthResolver();
+  private readonly depths: ArrayDepthResolver;
   private readonly elements: ElementRules;
 
   constructor(policy: ArrayElementPolicy) {
     this.declared = toElementNullability(policy);
+    this.depths = new ArrayDepthResolver((source) => this.resolveRecursiveColumns(source));
     this.elements = this.buildElementRules();
   }
 
@@ -155,19 +174,41 @@ export class DerivedNullabilityResolver implements DerivedNullability {
     }
   }
 
-  private resolveRecursive(source: Extract<DerivedSource, { kind: "recursive" }>) {
+  private resolveRecursive(source: RecursiveSource) {
+    return this.resolveRecursiveColumns(source)[source.index]?.nullability ?? UNPROVEN;
+  }
+
+  private resolveRecursiveColumns(source: RecursiveSource): readonly RecursiveColumn[] {
+    const { scope, anchor } = source;
+    const known = this.solved.get(anchor);
+
+    if (known !== undefined) {
+      return known;
+    }
+
+    const typeOids = anchor.map((found) => {
+      const type = scope.builtins.resolveSourceType(found);
+      return typeof type === "object" ? type?.oid : undefined;
+    });
+
     const resolveAll = (sources: readonly (ColumnSource | null)[]) => {
-      return sources.map((found) => scopes.resolveSourceNullability(source.scope, found));
+      return sources.map((found) => ({
+        nullability: scopes.resolveSourceNullability(scope, found),
+        elements: this.resolveSourceElements(found),
+        depth: this.depths.resolveSourceDepth(scope, found),
+      }));
     };
 
-    const solution =
-      this.solved.get(source.anchor) ??
-      resolveRecursiveColumns(resolveAll(source.anchor), (bound) => {
-        return resolveAll(source.step(bound));
-      });
+    const solution = runRecursiveSteps(resolveAll(anchor), (bound) => {
+      return resolveAll(
+        source.step(
+          bound.map((column, index) => ({ kind: "known", ...column, typeOid: typeOids[index] })),
+        ),
+      );
+    });
 
-    this.solved.set(source.anchor, solution);
-    return solution[source.index] ?? UNPROVEN;
+    this.solved.set(anchor, solution);
+    return solution;
   }
 
   private findCarriedLiteral(source: ColumnSource | null, described: SqlType): SqlType | null {
@@ -215,8 +256,10 @@ export class DerivedNullabilityResolver implements DerivedNullability {
   }
 
   private collectSourceConstants(given: ColumnSource | null): Constants {
-    const source = scopes.resolveSlotSource(given);
+    return this.sourceConstants.resolve(given, (source) => this.buildSourceConstants(source));
+  }
 
+  private buildSourceConstants(source: ColumnSource | null): Constants {
     switch (source?.kind) {
       case "expression":
         return this.collectNodeConstants(source.scope, source.node);
@@ -282,9 +325,11 @@ export class DerivedNullabilityResolver implements DerivedNullability {
     return elements === undefined ? this.declared : elements(scope);
   }
 
-  private resolveSourceElements(source: ColumnSource | null): Nullability {
-    const found = scopes.resolveSlotSource(source);
+  private resolveSourceElements(given: ColumnSource | null): Nullability {
+    return this.sourceElements.resolve(given, (found) => this.buildSourceElements(found));
+  }
 
+  private buildSourceElements(found: ColumnSource | null): Nullability {
     switch (found?.kind) {
       case "expression":
         return this.resolveElements(found.scope, found.node);
@@ -296,6 +341,10 @@ export class DerivedNullabilityResolver implements DerivedNullability {
         });
       case "setop":
         return this.resolveArmElements(found.scope, found.index);
+      case "recursive":
+        return this.resolveRecursiveColumns(found)[found.index]?.elements ?? this.declared;
+      case "known":
+        return found.elements ?? this.declared;
       default:
         return this.declared;
     }
@@ -418,10 +467,15 @@ interface ResolveArmDepthOptions {
 
 class ArrayDepthResolver {
   private readonly rules: DepthRules = this.buildDepthRules();
+  private readonly sourceDepths = new SourceCache<Depth>();
+
+  constructor(private readonly resolveRecursiveColumns: ResolveRecursiveColumns) {}
 
   resolveSourceDepth(scope: ExpressionScope, given: ColumnSource | null): Depth {
-    const source = scopes.resolveSlotSource(given);
+    return this.sourceDepths.resolve(given, (source) => this.buildSourceDepth(scope, source));
+  }
 
+  private buildSourceDepth(scope: ExpressionScope, source: ColumnSource | null): Depth {
     switch (source?.kind) {
       case "expression":
         return this.resolveDepth(source.scope, source.node);
@@ -435,6 +489,10 @@ class ArrayDepthResolver {
         );
       case "stored":
         return resolveOidDepth(scope, source.column.typeOid);
+      case "recursive":
+        return this.resolveRecursiveColumns(source)[source.index]?.depth ?? null;
+      case "known":
+        return source.depth ?? null;
       case "elements":
         return 0;
       default:
@@ -568,6 +626,8 @@ const NULL_CLASS: Readonly<Record<string, NullClass>> = {
 
 const UNKNOWN_ARM: ArmColumn = { nullability: UNPROVEN, literals: null };
 
+const UNKNOWN_COLUMN: RecursiveColumn = { nullability: UNPROVEN, elements: UNPROVEN, depth: null };
+
 const NULL_ELEMENTS = buildNullable("array-elements-nonnull-with-nonnull-items");
 
 const COMBINERS = new Set<string | null>(["array_append", "array_prepend", "array_cat"]);
@@ -576,22 +636,40 @@ const SUBARRAYS = buildNonnull("nested-array-subarrays-never-null");
 
 const ARRAY_OF_UNKNOWN_DEPTH = Number.NaN;
 
-function resolveRecursiveColumns(
-  bound: readonly Nullability[],
-  recursiveArm: (bound: readonly Nullability[]) => readonly Nullability[],
-): readonly Nullability[] {
+function runRecursiveSteps(
+  bound: readonly RecursiveColumn[],
+  recursiveArm: (bound: readonly RecursiveColumn[]) => readonly RecursiveColumn[],
+): readonly RecursiveColumn[] {
   const step = recursiveArm(bound);
 
-  const next = bound.map((nullability, index) => {
-    return expressionNullability.mergeNullability({
-      nullClass: "all-args",
-      rule: "recursive-nonnull-with-nonnull-iterations",
-      inputs: [nullability, step[index] ?? UNPROVEN],
-    });
+  const next = bound.map((column, index) => {
+    const stepped = step[index] ?? UNKNOWN_COLUMN;
+
+    return {
+      nullability: mergeIterations(column.nullability, stepped.nullability),
+      elements: mergeIterations(column.elements, stepped.elements),
+      depth: mergeDepths([column.depth, stepped.depth]),
+    };
   });
 
-  const isSettled = next.every((nullability, index) => nullability.kind === bound[index]?.kind);
-  return isSettled ? next : resolveRecursiveColumns(next, recursiveArm);
+  const isSettled = next.every((column, index) => isSameColumn(column, bound[index]));
+  return isSettled ? next : runRecursiveSteps(next, recursiveArm);
+}
+
+function mergeIterations(first: Nullability, next: Nullability): Nullability {
+  return expressionNullability.mergeNullability({
+    nullClass: "all-args",
+    rule: "recursive-nonnull-with-nonnull-iterations",
+    inputs: [first, next],
+  });
+}
+
+function isSameColumn(column: RecursiveColumn, other: RecursiveColumn | undefined): boolean {
+  return (
+    column.nullability.kind === other?.nullability.kind &&
+    column.elements.kind === other.elements.kind &&
+    Object.is(column.depth, other.depth)
+  );
 }
 
 function findSubqueryColumn(scope: ExpressionScope, sublink: SubLink) {
@@ -665,7 +743,7 @@ function isArrayValued(scope: ExpressionScope, node: Node | undefined): boolean 
     case "TypeCast":
       return body.typeName?.arrayBounds !== undefined;
     default: {
-      const type = scopes.resolveArgType(scope, node);
+      const type = scope.builtins.resolveType(scope, node);
       return typeof type === "object" && type !== null && isArrayType(type);
     }
   }

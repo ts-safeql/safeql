@@ -121,6 +121,36 @@ describe("built-in resolution", () => {
     ]);
   });
 
+  it("should cite a built-in call once when a query reads its column twice", () => {
+    // ARRANGE
+    const lower = buildFunctionRow({
+      name: "lower",
+      schema: "pg_catalog",
+      oid: 870,
+      args: [OID.text],
+      result: OID.text,
+    });
+
+    const snapshot = buildCatalog({ functions: [lower] });
+
+    const sql = "select coalesce(m.a, m.a) as a from (select lower(first_name) as a from member) m";
+
+    // ACT
+    const result = resolveNullability(sql, snapshot);
+
+    // ASSERT
+    expect(result).toEqual([
+      {
+        kind: "nonnull",
+        proof: {
+          kind: "rule",
+          rule: "coalesce-nonnull-with-any-nonnull-arg",
+          builtins: [{ location: sql.indexOf("lower"), id: 870 }],
+        },
+      },
+    ]);
+  });
+
   it("should treat a one-argument call with no exact candidate as a possible cast", () => {
     // ARRANGE
     const named = [
