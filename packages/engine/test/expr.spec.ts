@@ -136,8 +136,8 @@ describe("expression nullability", () => {
   it("should type a parameter as non-null only when its TypeScript type is non-null", () => {
     // ARRANGE
     const sql = "select id = $1 as v from member";
-    const nonNullParam: ParameterTypeFacts = { index: 1, pgType: "int4", nullable: "no" };
-    const unknownParam: ParameterTypeFacts = { index: 1, pgType: "int4", nullable: "unknown" };
+    const nonNullParam: ParameterTypeFacts = { index: 1, nullable: "no" };
+    const unknownParam: ParameterTypeFacts = { index: 1, nullable: "unknown" };
 
     // ACT
     const result = [
