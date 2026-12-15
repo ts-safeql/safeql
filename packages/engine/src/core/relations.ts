@@ -593,16 +593,9 @@ class ExpressionScopeBuilder {
   }
 
   private resolveViewOutput({ level, relation, kind }: ResolveViewOutputOptions) {
-    const tree = relation.kind === "table" ? null : this.parseViewTree(level, relation);
+    const output = this.findViewOutput(level, relation);
 
-    if (tree === null || tree === undefined) {
-      return null;
-    }
-
-    const base = { ...level, outer: null, depth: level.depth + 1, ctes: [] };
-    const output = this.buildOutputColumns(this.buildScope(ast.getFirstStatement(tree), base));
-
-    if (!output.complete || output.columns.length !== relation.columns.length) {
+    if (output?.complete !== true || output.columns.length !== relation.columns.length) {
       return null;
     }
 
@@ -628,6 +621,28 @@ class ExpressionScopeBuilder {
       case "command":
         return false;
     }
+  }
+
+  private findViewOutput(level: ExpressionScope, relation: CatalogRelation): Output | null {
+    const built = VIEW_OUTPUTS.get(level.derived) ?? new Map<Oid, Output | null>();
+    VIEW_OUTPUTS.set(level.derived, built);
+
+    if (!built.has(relation.oid)) {
+      built.set(relation.oid, this.buildViewOutput(level, relation));
+    }
+
+    return built.get(relation.oid) ?? null;
+  }
+
+  private buildViewOutput(level: ExpressionScope, relation: CatalogRelation): Output | null {
+    const tree = relation.kind === "view" ? this.parseViewTree(level, relation) : null;
+
+    if (tree === null || tree === undefined) {
+      return null;
+    }
+
+    const base = { ...level, outer: null, depth: level.depth + 1, ctes: [] };
+    return this.buildOutputColumns(this.buildScope(ast.getFirstStatement(tree), base));
   }
 
   private parseViewTree(level: ExpressionScope, relation: CatalogRelation) {
@@ -727,6 +742,7 @@ const UNKNOWN_LEAF: Leaf = { relation: null, columns: [], complete: false, body:
 
 const TOP: Place = { nulledBy: [], left: [] };
 const PARSED_VIEWS = new WeakMap<CatalogSnapshot, Map<Oid, ParseResult | null>>();
+const VIEW_OUTPUTS = new WeakMap<DerivedNullability, Map<Oid, Output | null>>();
 
 const NEVER_NULL = {
   kind: "known",
