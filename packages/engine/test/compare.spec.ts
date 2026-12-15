@@ -125,6 +125,21 @@ describe("AnnotationComparer", () => {
     expect(comparison).toEqual({ kind: "missing", fixText: "{ id: number }[]" });
   });
 
+  it("should keep a dollar sign in a column name when wrapping in a template transform", () => {
+    // ARRANGE
+    const options = { ...OPTIONS, transform: "{type}[]" };
+
+    // ACT
+    const comparison = new AnnotationComparer(options).compare({
+      actual: buildRow(["a$", NUMBER]),
+      expected: null,
+      hasAnnotation: false,
+    });
+
+    // ASSERT
+    expect(comparison).toEqual({ kind: "missing", fixText: "{ 'a$': number }[]" });
+  });
+
   it("should keep the array syntax as written when comparing", () => {
     // ARRANGE
     const syntaxes = ["array-type", "type-reference"] as const;
