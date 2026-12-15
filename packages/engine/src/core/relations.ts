@@ -1,12 +1,15 @@
 import type {
   Alias,
   CaseExpr,
+  CommonTableExpr,
   JoinExpr,
   Node,
+  RangeSubselect,
   RangeVar,
   ResTarget,
   SubLink,
   TypeCast,
+  WithClause,
 } from "@pgsql/types";
 import {
   type CatalogRelation,
@@ -54,6 +57,13 @@ export interface Slot {
   readonly target: SlotTarget | null;
 }
 
+export interface WithQuery {
+  readonly name: string;
+  readonly columns: readonly RangeColumn[];
+  readonly complete: boolean;
+  readonly body: ExpressionScope | null;
+}
+
 export interface NamespaceItem {
   readonly name: string | null;
   readonly entry: RangeEntry | null;
@@ -97,6 +107,7 @@ interface Base {
   readonly derived: DerivedNullability;
   readonly outer: ExpressionScope | null;
   readonly depth: number;
+  readonly ctes: readonly WithQuery[];
   readonly aggregateInputOf?: Query | null;
 }
 
@@ -110,6 +121,12 @@ type WalkedStatement = {
   walk: Walk;
   statement: Statement;
 };
+
+interface BuildWithQueryOptions {
+  readonly definition: CommonTableExpr | undefined;
+  readonly recursive: boolean;
+  readonly build: (self: WithQuery | null) => ExpressionScope;
+}
 
 type Place = Readonly<{
   nulledBy: readonly Nulling[];
@@ -138,11 +155,18 @@ interface BuildRangeVarItemOptions {
   readonly walk: Walk;
   readonly rangeVar: RangeVar | undefined;
   readonly place: Place;
+  readonly kind?: StatementKind;
 }
 
 interface BuildStoredColumnsOptions {
   readonly relation: CatalogRelation;
   readonly inherited: boolean;
+}
+
+interface BuildSubselectItemOptions {
+  readonly walk: Walk;
+  readonly subselect: RangeSubselect;
+  readonly place: Place;
 }
 
 interface Leaf {
@@ -180,7 +204,7 @@ class ExpressionScopeBuilder {
     outer = null,
   }: BuildExpressionScopeOptions): ExpressionScope {
     const depth = outer === null ? 0 : outer.depth + 1;
-    return this.buildScope(statement, { ...context, outer, depth });
+    return this.buildScope(statement, { ...context, outer, depth, ctes: outer?.ctes ?? [] });
   }
 
   buildOutputColumns(scope: ExpressionScope): Output {
@@ -232,8 +256,11 @@ class ExpressionScopeBuilder {
   }
 
   private buildScope([kind, body]: Statement, base: Base): ExpressionScope {
+    const own = this.buildWithQueries(body.withClause, base);
+
     const level = {
       ...base,
+      ctes: own.ctes,
       kind,
       query: body,
       namespace: [],
@@ -247,7 +274,7 @@ class ExpressionScopeBuilder {
       aggregateInputOf: base.aggregateInputOf ?? null,
     };
 
-    const walk: Walk = { level: { ...level, ...empty }, bodies: [], next: 0 };
+    const walk: Walk = { level: { ...level, ...empty }, bodies: [...own.bodies], next: 0 };
     const { namespace } = this.buildNamespace({ walk, statement: [kind, body] });
 
     const scope = { ...level, namespace, bodies: walk.bodies, ...empty };
@@ -266,7 +293,7 @@ class ExpressionScopeBuilder {
     }
 
     for (const node of this.listFromItems(kind, body)) {
-      const placed = this.buildFromItem({ walk, node, place: { ...TOP, left: namespace } });
+      const placed = this.buildFromItem({ walk, node, place: { ...TOP, left: [...namespace] } });
       namespace.push(placed.item, ...placed.members);
       trees.push(placed.tree);
     }
@@ -287,6 +314,49 @@ class ExpressionScopeBuilder {
     }
   }
 
+  private buildWithQueries(withClause: WithClause | undefined, base: Base) {
+    const definitions = (withClause?.ctes ?? []).map((cte) => ast.unwrap(cte, "CommonTableExpr"));
+    const recursive = withClause?.recursive === true;
+
+    const placeholders = (recursive ? definitions : []).map((definition) => ({
+      name: String(definition?.ctename),
+      columns: [],
+      complete: false,
+      body: null,
+    }));
+
+    const own: WithQuery[] = [];
+
+    for (const definition of definitions) {
+      const statement = ast.toStatement(definition?.ctequery);
+      const visible = [...own];
+
+      const build = (self: WithQuery | null) => {
+        const ctes = [...(self === null ? [] : [self]), ...visible, ...placeholders, ...base.ctes];
+        return this.buildScope(statement, { ...base, ctes, depth: base.depth + 1 });
+      };
+
+      own.push(this.buildWithQuery({ definition, recursive, build }));
+    }
+
+    return { ctes: [...own, ...base.ctes], bodies: own.flatMap((cte) => cte.body ?? []) };
+  }
+
+  private buildWithQuery({ definition, build }: BuildWithQueryOptions): WithQuery {
+    const name = String(definition?.ctename);
+    const body = build(null);
+    const output = this.buildOutputColumns(body);
+    const names = ast.listNames(definition?.aliascolnames);
+
+    const named = this.applyColumnNames({
+      columns: output.columns,
+      complete: output.complete,
+      names,
+    });
+
+    return { name, columns: named, complete: output.complete, body };
+  }
+
   private buildFromItem({ walk, node, place }: BuildFromItemOptions): Placed {
     const [key, body] = ast.getEntry(node);
 
@@ -297,6 +367,8 @@ class ExpressionScopeBuilder {
         return this.buildFromItem({ walk, node: body.relation, place });
       case "RangeVar":
         return this.toPlacedLeaf(this.buildRangeVarItem({ walk, rangeVar: body, place }));
+      case "RangeSubselect":
+        return this.toPlacedLeaf(this.buildSubselectItem({ walk, subselect: body, place }));
       default:
         return this.toPlacedLeaf(
           this.buildLeaf({ walk, name: null, alias: undefined, entry: UNKNOWN_LEAF, place }),
@@ -342,11 +414,18 @@ class ExpressionScopeBuilder {
     return { item, members, tree };
   }
 
-  private buildRangeVarItem({ walk, rangeVar, place }: BuildRangeVarItemOptions) {
+  private buildRangeVarItem({ walk, rangeVar, place, kind = "select" }: BuildRangeVarItemOptions) {
     const { level } = walk;
     const relname = String(rangeVar?.relname);
     const alias = rangeVar?.alias;
     const name = this.getAliasName(alias) ?? relname;
+    const visible = rangeVar?.schemaname === undefined && kind === "select";
+    const cte = visible ? level.ctes.find((found) => found.name === relname) : undefined;
+
+    if (cte !== undefined) {
+      return this.buildLeaf({ walk, name, alias, entry: { ...cte, relation: null }, place });
+    }
+
     const relation = level.catalog.findRangeRelation(rangeVar);
     const inherited = rangeVar?.inh === true;
 
@@ -369,6 +448,18 @@ class ExpressionScopeBuilder {
 
       return { name: stored.name, attnum: stored.number, origin, stored, source };
     });
+  }
+
+  private buildSubselectItem({ walk, subselect, place }: BuildSubselectItemOptions) {
+    const { level } = walk;
+    const lateral = subselect.lateral === true;
+    const outer = lateral ? { ...level, namespace: place.left } : level.outer;
+    const base = { ...level, outer, depth: level.depth + 1 };
+    const body = this.buildScope(ast.toStatement(subselect.subquery), base);
+    walk.bodies.push(body);
+    const { alias } = subselect;
+    const entry = { relation: null, body, ...this.buildOutputColumns(body) };
+    return this.buildLeaf({ walk, name: this.getAliasName(alias), alias, entry, place });
   }
 
   private buildLeaf({ walk, name, alias, entry, place }: BuildLeafOptions): NamespaceItem {

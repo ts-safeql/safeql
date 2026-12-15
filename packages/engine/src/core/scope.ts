@@ -20,7 +20,14 @@ import {
   removeBuiltins,
 } from "./rules";
 import type { DerivedSource } from "./derived";
-import type { RangeColumn, RangeEntry, Slot, SlotTarget, NamespaceItem } from "./relations";
+import type {
+  RangeColumn,
+  RangeEntry,
+  Slot,
+  SlotTarget,
+  NamespaceItem,
+  WithQuery,
+} from "./relations";
 
 export type Origin = ColumnOrigin | "computed" | null;
 
@@ -34,6 +41,7 @@ export interface ExpressionScope {
   readonly derived: DerivedNullability;
   readonly outer: ExpressionScope | null;
   readonly depth: number;
+  readonly ctes: readonly WithQuery[];
   readonly kind: StatementKind;
   readonly query: Query;
   readonly namespace: readonly NamespaceItem[];
@@ -174,6 +182,10 @@ class ScopeReferenceResolver {
 
   toTargetKey({ entry, column }: SlotTarget) {
     return `${entry.id}:${column.attnum}`;
+  }
+
+  findArmScope(scope: ExpressionScope, key: "larg" | "rarg") {
+    return scope.bodies.find((body) => body.query === scope.query[key]);
   }
 
   resolveRowNullability({ scope, owner, entry }: ResolveRowNullabilityOptions): Nullability {
