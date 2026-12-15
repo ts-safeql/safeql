@@ -179,6 +179,39 @@ test("preserves the nested array shape of visible custom function returns", asyn
   });
 });
 
+test("uses the complete described array type for unknown union alternatives", async () => {
+  await testQuery({
+    schema: `
+      CREATE FUNCTION dbg_array() RETURNS int[]
+      LANGUAGE sql AS $$ SELECT ARRAY[2] $$;
+    `,
+    query: `SELECT CASE WHEN random() > 0.5 THEN ARRAY[1] ELSE dbg_array() END AS vals`,
+    expected: [
+      [
+        "vals",
+        {
+          kind: "union",
+          value: [
+            {
+              kind: "array",
+              value: {
+                kind: "literal",
+                value: "1",
+                base: { kind: "type", value: "number", type: "int4" },
+              },
+            },
+            {
+              kind: "array",
+              value: { kind: "type", value: "number", type: "int4" },
+            },
+            { kind: "type", value: "null", type: "null" },
+          ],
+        },
+      ],
+    ],
+  });
+});
+
 test("uses the qualified schema when same-named functions return different shapes", async () => {
   await testQuery({
     schema: `
