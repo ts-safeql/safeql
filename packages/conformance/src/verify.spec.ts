@@ -24,6 +24,7 @@ describe("checkCorpus", () => {
   it("should report a case added without raising the count of its suite", () => {
     // ARRANGE
     const root = createCorpusCopy();
+    const { counts } = checkCorpus(new CorpusDirectoryHandle(root));
     const file = path.join(root, "safeql/basics/select-table-columns.sql");
 
     fs.appendFileSync(
@@ -38,8 +39,8 @@ describe("checkCorpus", () => {
     const report = checkCorpus(new CorpusDirectoryHandle(root));
 
     // ASSERT
-    expect(report.problems).toContainEqual(
-      expect.stringMatching(/^safeql statements: \d+, expected \d+$/),
+    expect(report.problems).toContain(
+      `safeql statements: ${counts.safeql + 1}, expected ${counts.safeql}`,
     );
   });
 });
