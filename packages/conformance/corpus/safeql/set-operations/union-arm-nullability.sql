@@ -21,6 +21,12 @@ CREATE TABLE request_change (
 );
 
 --# when UNION arms differ in nullability
+--# then a nullable full_name arm makes the name column nullable
+SELECT full_name AS name FROM member
+UNION
+SELECT title FROM item
+--> { name: string | null }
+
 --# then a NULL::text arm and a nullable arm give a nullable reason
 SELECT email, NULL::text AS reason FROM member
 UNION ALL
@@ -32,3 +38,12 @@ SELECT id, note FROM request
 UNION ALL
 SELECT id, NULL FROM request
 --> { id: number; note: string | null }
+
+--# then both columns are nullable when the nullable arm comes second
+WITH labels AS (
+  SELECT email AS a, email AS b FROM member
+  UNION
+  SELECT full_name, full_name FROM member
+)
+SELECT a, b FROM labels
+--> { a: string | null; b: string | null }
