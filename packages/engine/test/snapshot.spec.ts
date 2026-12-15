@@ -51,6 +51,10 @@ describe("snapshot", () => {
     // ARRANGE
     const checkUnions = false;
 
+    await database().sql.unsafe(
+      "CREATE TABLE snapshot_note (body varchar(10) DEFAULT NULL::varchar(10))",
+    );
+
     // ACT
     const snapshot = await loadFreshSnapshot(checkUnions);
 
@@ -92,6 +96,10 @@ describe("snapshot", () => {
         },
       ],
     });
+
+    expect(findRelationNamed(snapshot, "snapshot_note")?.columns).toMatchObject([
+      { name: "body", default: "null" },
+    ]);
 
     expect(snapshot.serverVersion).toBeGreaterThanOrEqual(130000);
     expect(snapshot.searchPath).toContain("public");

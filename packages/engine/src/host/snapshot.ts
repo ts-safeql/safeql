@@ -214,7 +214,7 @@ SELECT
         ELSE 'enforced'
       END,
       'default', CASE WHEN NOT a.atthasdef THEN 'none'
-        WHEN pg_get_expr(d.adbin, d.adrelid) ~ '^NULL::[^()]*$' THEN 'null' ELSE 'expression' END,
+        WHEN pg_get_expr(d.adbin, d.adrelid) ~ '^NULL::[^()]*(\\([0-9,]+\\)[^()]*)?$' THEN 'null' ELSE 'expression' END,
       'identity', a.attidentity::text,
       'generated', a.attgenerated::text,
       'generation', CASE WHEN a.attgenerated <> '' THEN pg_get_expr(d.adbin, d.adrelid) END
