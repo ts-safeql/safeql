@@ -163,6 +163,11 @@ export class CatalogBuiltinResolver {
         );
       case "recursive":
         return this.resolveSourceType(source.anchor[source.index] ?? null);
+      case "elements": {
+        const array = this.resolveType(source.scope, source.array);
+        const element = typeof array === "object" ? array?.element : undefined;
+        return this.catalog.snapshot.types.get(element ?? 0) ?? null;
+      }
       case "known":
         return this.catalog.snapshot.types.get(source.typeOid ?? 0) ?? null;
       default:

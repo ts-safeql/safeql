@@ -11,12 +11,45 @@ import {
   OID,
   SNAPSHOT,
   buildCatalogType,
+  buildColumn,
   buildComputedColumn,
   buildDescribedReply,
   buildFunctionRow,
+  buildRelation,
   buildCatalog,
 } from "../src/core/testing/catalog-fixture";
 import { resolveAnalysis } from "../src/core/testing/engine";
+
+const HSTORE = 70_000;
+const CUBE = 70_001;
+const INT_ARRAY = 1007;
+
+const EXTENDED = buildCatalog({
+  types: [
+    buildCatalogType({ oid: HSTORE, name: "hstore", overrides: { schema: "public" } }),
+    buildCatalogType({ oid: CUBE, name: "cube", overrides: { schema: "public" } }),
+    buildCatalogType({ oid: INT_ARRAY, name: "_int4", overrides: { element: OID.int4 } }),
+  ],
+  relations: [
+    buildRelation({
+      oid: 70_002,
+      name: "settings",
+      columns: [
+        buildColumn({ number: 1, name: "prefs", typeOid: HSTORE }),
+        buildColumn({ number: 2, name: "c", typeOid: CUBE }),
+      ],
+    }),
+    buildRelation({
+      oid: 70_003,
+      name: "member_rows",
+      columns: [buildColumn({ number: 1, name: "m", typeOid: 0 })],
+      overrides: {
+        kind: "view",
+        viewDefinition: "SELECT m.*::member AS m FROM member m",
+      },
+    }),
+  ],
+});
 
 const MEMBER_ROW = 70_100;
 const MEMBER_ROW_DOMAIN = 70_101;
@@ -68,6 +101,46 @@ describe("JSON shapes", () => {
 
     // ASSERT
     expect(result).toEqual(["nonnull", "nonnull", "nullable", "nullable"]);
+  });
+
+  it("should keep a whole row read through a derived table, WITH or view non-null", () => {
+    // ARRANGE
+    const row =
+      "{ id: number; first_name: string; nickname: string | null; mood: string | null; email: string | null; moods: (string)[]; pending_id: number | null }";
+
+    // ACT
+    const result = [
+      resolveShape({
+        sql: "select jsonb_agg(x.m) from (select m from member m) x",
+        snapshot: EXTENDED,
+      }),
+      resolveShape({
+        sql: "with w as (select m from member m) select jsonb_agg(w.m) from w",
+        snapshot: EXTENDED,
+      }),
+      resolveShape({ sql: "select jsonb_agg(v.m) from member_rows v", snapshot: EXTENDED }),
+      resolveShape({
+        sql: "select jsonb_agg(x.m) from team t left join (select m from member m) x on true",
+        snapshot: EXTENDED,
+      }),
+    ];
+
+    // ASSERT
+    expect(result).toEqual([`(${row})[]`, `(${row})[]`, `(${row})[]`, `(${row} | null)[]`]);
+  });
+
+  it("should keep a recursive WITH array's element type and give a JSON array no shape", () => {
+    // ARRANGE
+    const queries = [
+      "with recursive c as (select array[m.id] as ids from member m union all select c.ids || 1 from c) select jsonb_build_object('ids', c.ids) from c",
+      "with recursive c as (select jsonb_build_array(m.id) as ids from member m union all select c.ids || '\"x\"' from c) select jsonb_build_object('ids', c.ids) from c",
+    ];
+
+    // ACT
+    const result = queries.map((sql) => resolveShape({ sql, snapshot: EXTENDED }));
+
+    // ASSERT
+    expect(result).toEqual(["{ ids: (number)[] }", "{ ids: any | null }"]);
   });
 
   it("should give no shape to to_jsonb of a row a user to_jsonb can take", () => {

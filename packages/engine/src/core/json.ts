@@ -1,8 +1,9 @@
 import { FIRST_USER_OID, toJsonLeaf, type CatalogType } from "./catalog";
 import { constantLiterals, expressionNullability } from "./expr";
 import { type ColumnSource, type ExpressionScope, SourceCache, scopes } from "./scope";
-import type { ColumnRef, FuncCall, Node, SubLink } from "@pgsql/types";
+import type { ColumnRef, FuncCall, Node, SubLink, WindowDef } from "@pgsql/types";
 import { ast } from "./ast";
+import { callRules } from "./calls";
 import { scopeBuilder, type Slot, type NamespaceItem } from "./relations";
 import { findConstructorName } from "./json-paths";
 import type { ArrayElementPolicy, Oid } from "./types";
@@ -53,6 +54,18 @@ interface FromCallOptions {
   readonly scope: ExpressionScope;
   readonly call: FuncCall;
   readonly args: readonly Node[];
+}
+
+interface AggregateSyntax {
+  readonly over?: WindowDef;
+  readonly agg_filter?: Node;
+  readonly agg_within_group?: boolean;
+}
+
+interface FromAggregateOptions {
+  readonly scope: ExpressionScope;
+  readonly call: AggregateSyntax;
+  readonly args: readonly (Node | undefined)[];
 }
 
 interface ListRowFieldsOptions {
@@ -119,7 +132,7 @@ export class JsonShapeBuilder {
         const shape = this.fromCall({ scope, call: body, args: body.args ?? [] });
 
         if (shape === null) {
-          return this.fromType(scope, this.resolveType(scope, node));
+          return this.fromSourceType(scope, { kind: "expression", scope, node });
         }
 
         const aggregate = /_agg(_strict)?$/.test(ast.getCalleeName(body) ?? "");
@@ -128,7 +141,7 @@ export class JsonShapeBuilder {
         return shape;
       }
       case "A_Expr":
-        return this.fromType(scope, this.resolveType(scope, node));
+        return this.fromSourceType(scope, { kind: "expression", scope, node });
       case "SubLink":
         return this.fromSublink(scope, body);
       case "SQLValueFunction":
@@ -192,6 +205,8 @@ export class JsonShapeBuilder {
         const array = this.fromNode(source.scope, source.array);
         return array.kind === "array" && array.element.kind !== "array" ? array.element : ANY;
       }
+      case "recursive":
+        return this.fromSourceType(source.scope, source);
       default:
         return ANY;
     }
@@ -227,7 +242,11 @@ export class JsonShapeBuilder {
   }
 
   private fromType(scope: ExpressionScope, type: CatalogType | undefined): JsonShape {
-    if (type === undefined || JSON_TYPES.has(scope.catalog.toTypeName(type))) {
+    if (
+      type === undefined ||
+      type.kind === "pseudo" ||
+      JSON_TYPES.has(scope.catalog.toTypeName(type))
+    ) {
       return ANY;
     }
 
@@ -284,8 +303,8 @@ export class JsonShapeBuilder {
       return { kind: "leaf", leaf: "number", from: null };
     }
 
-    const typeName = ast.unwrap(node, "TypeCast")?.typeName;
-    return this.fromType(scope, scope.catalog.findCastType(typeName) ?? undefined);
+    const source = { kind: "expression", scope, node } as const;
+    return ast.unwrap(node, "TypeCast") === undefined ? ANY : this.fromSourceType(scope, source);
   }
 
   private fromReference(scope: ExpressionScope, columnRef: ColumnRef): JsonShape {
@@ -405,11 +424,6 @@ export class JsonShapeBuilder {
     });
   }
 
-  private resolveType(scope: ExpressionScope, node: Node): CatalogType | undefined {
-    const type = scope.builtins.resolveType(scope, node);
-    return type === null || type === "unknown-literal" ? undefined : type;
-  }
-
   private fromCall({ scope, call, args }: FromCallOptions): JsonShape | null {
     const name = findBuiltinConstructor(scope, call) ?? "";
     const [first] = args;
@@ -420,6 +434,14 @@ export class JsonShapeBuilder {
 
     if (/^jsonb?_build_array$/.test(name)) {
       return this.buildArray({ scope, elements: args, shapes: this.collectShapes(scope, args) });
+    }
+
+    if (/^jsonb?_agg_strict$/.test(name)) {
+      return removeNulls(this.fromAggregate({ scope, call, args }));
+    }
+
+    if (/^(jsonb?|array)_agg$/.test(name)) {
+      return this.fromAggregate({ scope, call, args });
     }
 
     return /^jsonb?_build_object$/.test(name) ? this.buildKeyedObject(scope, args) : null;
@@ -462,7 +484,21 @@ export class JsonShapeBuilder {
 
   private fromSourceType(scope: ExpressionScope, source: ColumnSource | null): JsonShape {
     const type = scope.builtins.resolveSourceType(source);
-    return type === "unknown-literal" ? STRING_LEAF : this.fromType(scope, type ?? undefined);
+
+    if (type === "unknown-literal") {
+      return STRING_LEAF;
+    }
+
+    const shape = this.fromType(scope, type ?? undefined);
+
+    if (shape.kind !== "array") {
+      return shape;
+    }
+
+    const elements = scope.derived.resolveSourceElements(source);
+    const depth = scope.derived.resolveSourceDepth(scope, source);
+    const isKnown = depth !== null && !Number.isNaN(depth);
+    return isKnown ? buildNestedList({ ...shape, elements }, depth) : ANY;
   }
 
   private buildObject({ scope, keys, values }: BuildObjectOptions) {
@@ -488,6 +524,19 @@ export class JsonShapeBuilder {
         inputs: nullabilities,
       }),
     );
+  }
+
+  private fromAggregate({ scope, call, args }: FromAggregateOptions): JsonShape {
+    const [arg] = args;
+
+    if (args.length !== 1 || call.agg_within_group !== undefined) {
+      return ANY;
+    }
+
+    const rows = toRowsBeforeGrouping(scope, call);
+    const proven = callRules.listNullRejected(rows, call.agg_filter);
+    const filtered = scopes.addNarrowedKeys({ scope: rows, keys: proven, by: "filter" });
+    return listOf(this.fromNode(filtered, arg), this.resolveNullability(filtered, arg));
   }
 
   private fromSublink(scope: ExpressionScope, sublink: SubLink): JsonShape {
@@ -610,6 +659,31 @@ function isFilled(node: Node | undefined) {
   return node !== undefined && !ast.isNullConstant(node);
 }
 
+function buildNestedList(list: JsonShape, depth: number): JsonShape {
+  const levels = Array.from({ length: depth - 1 });
+  return levels.reduce<JsonShape>((element) => ({ ...list, element, elements: BUILT }), list);
+}
+
+function removeNulls(shape: JsonShape): JsonShape {
+  switch (shape.kind) {
+    case "array":
+      return { ...shape, elements: BUILT };
+    case "object": {
+      const fields = shape.fields.map((each) => {
+        if (each.nullability.kind !== "nullable") {
+          return each;
+        }
+
+        return { ...each, optional: true, nullability: BUILT };
+      });
+
+      return { kind: "object", fields };
+    }
+    default:
+      return shape;
+  }
+}
+
 function widenShape(shape: JsonShape): JsonShape {
   switch (shape.kind) {
     case "union":
@@ -638,6 +712,20 @@ function findOutward<T>(
   }
 
   return null;
+}
+
+function toRowsBeforeGrouping(scope: ExpressionScope, call: AggregateSyntax): ExpressionScope {
+  const { query } = scope;
+
+  if (call.over !== undefined) {
+    return scope;
+  }
+
+  const groupClause = (query.groupClause ?? []).filter((by) => {
+    return ast.unwrap(by, "GroupingSet") === undefined;
+  });
+
+  return { ...scope, query: { ...query, groupClause } };
 }
 
 function findBuiltinConstructor(scope: ExpressionScope, call: FuncCall) {

@@ -38,6 +38,8 @@ export type Origin = ColumnOrigin | "computed" | null;
 
 export interface DerivedNullability {
   resolve(source: DerivedSource): Nullability;
+  resolveSourceElements(source: ColumnSource | null): Nullability;
+  resolveSourceDepth(scope: ExpressionScope, source: ColumnSource | null): number | null;
 }
 
 export interface ExpressionScope {
@@ -706,9 +708,12 @@ class ScopeReferenceResolver {
   }
 
   private findArrayType(scope: ExpressionScope, elements: readonly Node[]): ArgType {
-    const [first, ...rest] = elements.map((element) => this.resolveArgType(scope, element));
+    const types = elements.map((element) => this.resolveArgType(scope, element));
+    const typed = types.filter((type) => type !== "unknown-literal");
+    const untyped = types.length > 0 ? this.findTypeByName(scope.catalog, "text") : null;
+    const [first = untyped, ...rest] = typed;
 
-    if (typeof first !== "object" || first === null || rest.some((type) => type !== first)) {
+    if (first === null || rest.some((type) => type !== first)) {
       return null;
     }
 
