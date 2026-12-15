@@ -2,6 +2,7 @@ import type {
   Alias,
   CaseExpr,
   CommonTableExpr,
+  FuncCall,
   JoinExpr,
   Node,
   ParseResult,
@@ -29,7 +30,7 @@ import {
 import { ast, type Query, type Statement } from "./ast";
 import { callRules } from "./calls";
 import { aggregates } from "./aggregates";
-import { type Nullability, UNPROVEN, buildNonnull } from "./rules";
+import { SET_RETURNING, type Nullability, UNPROVEN, buildNonnull } from "./rules";
 import type { CatalogBuiltinResolver } from "./builtins";
 import type { Oid, ParameterTypeFacts, StatementKind } from "./types";
 import type { ColumnOrigin } from "../render/render";
@@ -279,6 +280,26 @@ class ExpressionScopeBuilder {
     return lists.length > 0
       ? this.buildValuesColumns(scope, lists)
       : this.buildTargetColumns(scope);
+  }
+
+  resolveFunctionSource(scope: ExpressionScope, call: FuncCall): ColumnSource | null {
+    const name = ast.getBuiltinName(call.funcname);
+    const args = call.args ?? [];
+    const [array] = args;
+
+    if (name === null || !scope.builtins.isBuiltinCall(scope, call)) {
+      return null;
+    }
+
+    if (SET_RETURNING.has(name)) {
+      return { kind: "expression", scope, node: { FuncCall: call } };
+    }
+
+    if (name !== "unnest") {
+      return ROWS.has(name) ? NEVER_NULL : null;
+    }
+
+    return args.length === 1 ? { kind: "elements", scope, array } : null;
   }
 
   private buildSetOperationColumns(scope: ExpressionScope): Output {
@@ -814,6 +835,8 @@ const NEVER_NULL = {
   kind: "known",
   nullability: buildNonnull("table-function-column-never-null"),
 } as const;
+
+const ROWS = new Set(["json_object_keys", "jsonb_object_keys", "regexp_split_to_table"]);
 
 type FiguredName = readonly [string, number] | null;
 

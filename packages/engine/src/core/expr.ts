@@ -222,6 +222,12 @@ class ExpressionNullabilityResolver {
       return buildNullable("set-returning-calls-pad-with-null");
     }
 
+    const unnested = scopeBuilder.resolveFunctionSource(scope, call);
+
+    if (unnested?.kind === "elements") {
+      return scope.derived.resolve(unnested);
+    }
+
     const rule = callRules.resolvePlainFunctionRule(scope, call);
 
     if (typeof rule === "string") {
