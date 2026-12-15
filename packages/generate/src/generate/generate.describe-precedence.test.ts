@@ -169,7 +169,16 @@ test("preserves the nested array shape of visible custom function returns", asyn
           value: {
             kind: "union",
             value: [
-              { kind: "array", value: { kind: "type", value: "number", type: "int4" } },
+              {
+                kind: "array",
+                value: {
+                  kind: "union",
+                  value: [
+                    { kind: "type", value: "unknown", type: "unknown" },
+                    { kind: "type", value: "null", type: "null" },
+                  ],
+                },
+              },
               { kind: "type", value: "null", type: "null" },
             ],
           },
@@ -179,7 +188,332 @@ test("preserves the nested array shape of visible custom function returns", asyn
   });
 });
 
-test("uses the complete described array type for unknown union alternatives", async () => {
+test("keeps a domain override for a domain over an array", async () => {
+  await testQuery({
+    schema: `
+      CREATE DOMAIN dbg_scores AS integer[];
+      CREATE TABLE dbg_domain_scores (scores dbg_scores NOT NULL);
+    `,
+    overrides: { types: { dbg_scores: "Scores" } },
+    query: `SELECT scores FROM dbg_domain_scores`,
+    expected: [["scores", { kind: "type", value: "Scores", type: "dbg_scores" }]],
+  });
+});
+
+test("keeps builtin JSON inference when a visible overload rejects the call arity", async () => {
+  await testQuery({
+    schema: `
+      CREATE FUNCTION public.json_build_object(uuid) RETURNS integer[]
+      LANGUAGE sql AS $$ SELECT ARRAY[1] $$;
+    `,
+    query: `SELECT json_build_object('id', 1) AS payload`,
+    expected: [
+      [
+        "payload",
+        {
+          kind: "object",
+          value: [
+            [
+              "id",
+              {
+                kind: "literal",
+                value: "1",
+                base: { kind: "type", value: "number", type: "int4" },
+              },
+            ],
+          ],
+        },
+      ],
+    ],
+  });
+});
+
+test("uses PostgreSQL's overload for an uncast floating-point literal", async () => {
+  await testQuery({
+    schema: `
+      CREATE FUNCTION dbg_pick(numeric) RETURNS text
+      LANGUAGE sql AS $$ SELECT 'numeric'::text $$;
+      CREATE FUNCTION dbg_pick(double precision) RETURNS boolean
+      LANGUAGE sql AS $$ SELECT true $$;
+    `,
+    query: `SELECT dbg_pick(1.5) AS value`,
+    expected: [
+      [
+        "value",
+        {
+          kind: "union",
+          value: [
+            { kind: "type", value: "string", type: "text" },
+            { kind: "type", value: "null", type: "null" },
+          ],
+        },
+      ],
+    ],
+  });
+});
+
+test("keeps explicit casts exact when resolving overloads", async () => {
+  await testQuery({
+    schema: `
+      CREATE FUNCTION dbg_pick(numeric) RETURNS text
+      LANGUAGE sql AS $$ SELECT 'numeric'::text $$;
+      CREATE FUNCTION dbg_pick(double precision) RETURNS boolean
+      LANGUAGE sql AS $$ SELECT true $$;
+    `,
+    query: `SELECT dbg_pick(1.5::double precision) AS value`,
+    expected: [
+      [
+        "value",
+        {
+          kind: "union",
+          value: [
+            { kind: "type", value: "boolean", type: "bool" },
+            { kind: "type", value: "null", type: "null" },
+          ],
+        },
+      ],
+    ],
+  });
+});
+
+test("rejects polymorphic overloads with conflicting shared bindings", async () => {
+  await testQuery({
+    schema: `
+      CREATE FUNCTION dbg_poly(anyelement, anyelement) RETURNS boolean
+      LANGUAGE sql AS $$ SELECT true $$;
+      CREATE FUNCTION dbg_poly(bigint, text) RETURNS text
+      LANGUAGE sql AS $$ SELECT 'concrete'::text $$;
+    `,
+    query: `SELECT dbg_poly(1, 'x'::text) AS value`,
+    expected: [
+      [
+        "value",
+        {
+          kind: "union",
+          value: [
+            { kind: "type", value: "string", type: "text" },
+            { kind: "type", value: "null", type: "null" },
+          ],
+        },
+      ],
+    ],
+  });
+});
+
+test("does not prefer a defaulted overload over an exact-arity overload", async () => {
+  await testQuery({
+    schema: `
+      CREATE SCHEMA dbg_a;
+      CREATE SCHEMA dbg_b;
+      CREATE FUNCTION dbg_a.dbg_pick(integer) RETURNS boolean
+      LANGUAGE sql AS $$ SELECT true $$;
+      CREATE FUNCTION dbg_b.dbg_pick(integer, integer DEFAULT 0) RETURNS text
+      LANGUAGE sql AS $$ SELECT 'defaulted'::text $$;
+      SET search_path TO dbg_b, dbg_a, public;
+    `,
+    query: `SELECT dbg_pick(1) AS value`,
+    expected: [
+      [
+        "value",
+        {
+          kind: "union",
+          value: [
+            { kind: "type", value: "string", type: "text" },
+            { kind: "type", value: "null", type: "null" },
+          ],
+        },
+      ],
+    ],
+  });
+});
+
+test("allows heterogeneous arguments for any variadic functions in JSON", async () => {
+  await testQuery({
+    query: `SELECT json_build_object('value', concat(1, true)) AS payload`,
+    expected: [
+      [
+        "payload",
+        {
+          kind: "object",
+          value: [
+            [
+              "value",
+              {
+                kind: "union",
+                value: [
+                  { kind: "type", value: "string", type: "text" },
+                  { kind: "type", value: "null", type: "null" },
+                ],
+              },
+            ],
+          ],
+        },
+      ],
+    ],
+  });
+});
+
+test("keeps array function inference safe for overridden internal array casts", async () => {
+  await testQuery({
+    overrides: { types: { _int4: "Ints" } },
+    query: `SELECT json_build_object(
+      'values', array_append(ARRAY[1]::pg_catalog._int4, 2)
+    ) AS payload`,
+    expected: [
+      [
+        "payload",
+        {
+          kind: "object",
+          value: [
+            [
+              "values",
+              {
+                kind: "union",
+                value: [
+                  {
+                    kind: "array",
+                    value: { kind: "type", value: "unknown", type: "unknown" },
+                  },
+                  { kind: "type", value: "null", type: "null" },
+                ],
+              },
+            ],
+          ],
+        },
+      ],
+    ],
+  });
+});
+
+test("uses array_fill's element argument and explicit dimensions", async () => {
+  await testQuery({
+    query: `
+      SELECT json_build_object(
+        'items', array_fill('x'::text, ARRAY[2, 2])
+      ) AS payload
+    `,
+    expected: [
+      [
+        "payload",
+        {
+          kind: "object",
+          value: [
+            [
+              "items",
+              {
+                kind: "union",
+                value: [
+                  {
+                    kind: "array",
+                    value: {
+                      kind: "array",
+                      value: { kind: "type", value: "string", type: "text" },
+                    },
+                  },
+                  { kind: "type", value: "null", type: "null" },
+                ],
+              },
+            ],
+          ],
+        },
+      ],
+    ],
+  });
+});
+
+test("does not treat uncast string literals as exact overload argument types", async () => {
+  await testQuery({
+    schema: `
+      CREATE FUNCTION dbg_string(text) RETURNS boolean
+      LANGUAGE sql AS $$ SELECT true $$;
+      CREATE FUNCTION dbg_string(uuid) RETURNS text
+      LANGUAGE sql AS $$ SELECT 'uuid'::text $$;
+    `,
+    query: `
+      SELECT
+        dbg_string('00000000-0000-0000-0000-000000000000') AS plain,
+        dbg_string('00000000-0000-0000-0000-000000000000'::uuid) AS casted
+    `,
+    expected: [
+      [
+        "plain",
+        {
+          kind: "union",
+          value: [
+            { kind: "type", value: "boolean", type: "bool" },
+            { kind: "type", value: "null", type: "null" },
+          ],
+        },
+      ],
+      [
+        "casted",
+        {
+          kind: "union",
+          value: [
+            { kind: "type", value: "string", type: "text" },
+            { kind: "type", value: "null", type: "null" },
+          ],
+        },
+      ],
+    ],
+  });
+});
+
+test("preserves JSON aggregate payloads in SQL array constructors", async () => {
+  await testQuery({
+    query: `SELECT ARRAY[json_agg(1)] AS vals`,
+    expected: [
+      [
+        "vals",
+        {
+          kind: "array",
+          value: {
+            kind: "union",
+            value: [
+              {
+                kind: "array",
+                value: {
+                  kind: "literal",
+                  value: "1",
+                  base: { kind: "type", value: "number", type: "int4" },
+                },
+              },
+              { kind: "type", value: "null", type: "null" },
+            ],
+          },
+        },
+      ],
+    ],
+  });
+});
+
+test("applies scalar type overrides to uniquely named calls in arrays", async () => {
+  await testQuery({
+    schema: `
+      CREATE FUNCTION public.dbg_one_uuid(x uuid) RETURNS uuid
+      LANGUAGE sql AS $$ SELECT x $$;
+    `,
+    overrides: { types: { uuid: "UUID" } },
+    query: `SELECT ARRAY[public.dbg_one_uuid(x => gen_random_uuid())] AS ids`,
+    expected: [
+      [
+        "ids",
+        {
+          kind: "array",
+          value: {
+            kind: "union",
+            value: [
+              { kind: "type", value: "UUID", type: "uuid" },
+              { kind: "type", value: "null", type: "null" },
+            ],
+          },
+        },
+      ],
+    ],
+  });
+});
+
+test("keeps array-return alternatives conservative in CASE unions", async () => {
   await testQuery({
     schema: `
       CREATE FUNCTION dbg_array() RETURNS int[]
@@ -202,7 +536,13 @@ test("uses the complete described array type for unknown union alternatives", as
             },
             {
               kind: "array",
-              value: { kind: "type", value: "number", type: "int4" },
+              value: {
+                kind: "union",
+                value: [
+                  { kind: "type", value: "unknown", type: "unknown" },
+                  { kind: "type", value: "null", type: "null" },
+                ],
+              },
             },
             { kind: "type", value: "null", type: "null" },
           ],
@@ -230,7 +570,16 @@ test("uses the qualified schema when same-named functions return different shape
           value: {
             kind: "union",
             value: [
-              { kind: "array", value: { kind: "type", value: "number", type: "int4" } },
+              {
+                kind: "array",
+                value: {
+                  kind: "union",
+                  value: [
+                    { kind: "type", value: "unknown", type: "unknown" },
+                    { kind: "type", value: "null", type: "null" },
+                  ],
+                },
+              },
               { kind: "type", value: "null", type: "null" },
             ],
           },
@@ -257,7 +606,16 @@ test("matches function overloads with array arguments by argument type OID", asy
           value: {
             kind: "union",
             value: [
-              { kind: "array", value: { kind: "type", value: "number", type: "int4" } },
+              {
+                kind: "array",
+                value: {
+                  kind: "union",
+                  value: [
+                    { kind: "type", value: "unknown", type: "unknown" },
+                    { kind: "type", value: "null", type: "null" },
+                  ],
+                },
+              },
               { kind: "type", value: "null", type: "null" },
             ],
           },
@@ -370,7 +728,10 @@ test("widens literals for polymorphic functions that can replace array elements"
           value: {
             kind: "union",
             value: [
-              { kind: "array", value: { kind: "type", value: "number", type: "int4" } },
+              {
+                kind: "array",
+                value: { kind: "type", value: "number", type: "int4" },
+              },
               { kind: "type", value: "null", type: "null" },
             ],
           },
@@ -474,7 +835,16 @@ test("does not treat a same-named user function as a pg_catalog special form", a
           value: {
             kind: "union",
             value: [
-              { kind: "array", value: { kind: "type", value: "number", type: "int4" } },
+              {
+                kind: "array",
+                value: {
+                  kind: "union",
+                  value: [
+                    { kind: "type", value: "unknown", type: "unknown" },
+                    { kind: "type", value: "null", type: "null" },
+                  ],
+                },
+              },
               { kind: "type", value: "null", type: "null" },
             ],
           },

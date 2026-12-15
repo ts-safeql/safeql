@@ -738,9 +738,11 @@ function getResolvedTargetEntry(params: {
   ) {
     const describedPgType = params.context.pgTypes.get(describedOid);
     const elementOid = describedPgType?.typeCategory === "A" ? describedPgType.typelem : 0;
+    const describedElement = params.context.pgTypes.get(elementOid);
+    const isJsonElement = describedElement?.name === "json" || describedElement?.name === "jsonb";
     const inferredType = params.col.astDescribed.type;
     const resolvedType =
-      elementOid !== 0 && hasArrayAlternative(inferredType)
+      elementOid !== 0 && hasArrayAlternative(inferredType) && !isJsonElement
         ? alignArrayElementTypes(
             inferredType,
             getResolvedTargetFromPgTypeOid(elementOid, params.context),
@@ -1041,6 +1043,7 @@ export interface PgFnRow {
   isVisible: boolean;
   name: string;
   argumentTypeOids: number[];
+  defaultArgumentCount: number;
   variadicTypeOid: number;
   returnType: string;
   returnTypeOid: number;
@@ -1064,6 +1067,7 @@ async function getPgFunctions(sql: Sql) {
       isVisible: boolean;
       name: string;
       argumentTypeOids: number[];
+      defaultArgumentCount: number;
       variadicTypeOid: number;
       returnType: string;
       returnTypeOid: number;
@@ -1075,6 +1079,7 @@ async function getPgFunctions(sql: Sql) {
           pg_catalog.pg_function_is_visible(pg_proc.oid) AS "isVisible",
           pg_proc.proname AS "name",
           array_to_json(pg_proc.proargtypes::oid[]::int[]) AS "argumentTypeOids",
+          pg_proc.pronargdefaults AS "defaultArgumentCount",
           pg_proc.provariadic AS "variadicTypeOid",
           pg_type.typname AS "returnType",
           pg_proc.prorettype AS "returnTypeOid",
@@ -1094,6 +1099,7 @@ async function getPgFunctions(sql: Sql) {
     isVisible: row.isVisible,
     name: row.name,
     argumentTypeOids: row.argumentTypeOids,
+    defaultArgumentCount: row.defaultArgumentCount,
     variadicTypeOid: row.variadicTypeOid,
     returnType: row.returnType,
     returnTypeOid: row.returnTypeOid,

@@ -104,7 +104,7 @@ export function getASTDescription(params: ASTDescriptionOptions): {
       return { isArray: false, override: false, value: "unknown" };
     }
 
-    const isArray = pgType.typeCategory === "A";
+    const isArray = pgType.typeCategory === "A" && pgType.typelem !== 0;
     const typeName = isArray ? params.pgTypes.get(pgType.typelem)?.name : pgType.name;
 
     const resolvedTypeName =
@@ -993,10 +993,13 @@ function isPgCatalogBuiltinCall(
   }
 
   const visibleFunctions = (context.pgFns.get(functionName) ?? []).filter((fn) => fn.isVisible);
+  const visibleUserOverloadMayMatch = visibleFunctions.some(
+    (fn) =>
+      fn.schemaName !== "pg_catalog" && functionAcceptsArgumentCount(fn, node.args?.length ?? 0),
+  );
 
   return (
-    visibleFunctions.some((fn) => fn.schemaName === "pg_catalog") &&
-    visibleFunctions.every((fn) => fn.schemaName === "pg_catalog")
+    visibleFunctions.some((fn) => fn.schemaName === "pg_catalog") && !visibleUserOverloadMayMatch
   );
 }
 
@@ -1106,7 +1109,7 @@ function getDescribedFuncCallByPgFn({
       const argPosition = namedArg?.argnumber ?? position;
       const described = getDescribedNode({ alias: undefined, node: argNode, context }).at(0);
 
-      return { position: argPosition, type: described?.type };
+      return { position: argPosition, type: described?.type, node: argNode };
     })
     .sort((left, right) => left.position - right.position);
   const argTypeOids = args.map((arg) =>
@@ -1117,32 +1120,56 @@ function getDescribedFuncCallByPgFn({
   const runtimeFuncVariadic = (node as LibPgQueryAST.FuncCall & { func_variadic?: boolean })
     .func_variadic;
   const canResolveSignature = !hasNamedArgs && !node.funcVariadic && runtimeFuncVariadic !== true;
-  const matchingFunctions = canResolveSignature
-    ? (context.pgFns.get(functionName) ?? []).filter((fn) =>
-        schemaName === undefined ? fn.isVisible : fn.schemaName === schemaName,
-      )
-    : [];
-  const exactMatches = matchingFunctions
+  const matchingFunctions = (context.pgFns.get(functionName) ?? []).filter((fn) =>
+    schemaName === undefined ? fn.isVisible : fn.schemaName === schemaName,
+  );
+  const arityMatches = matchingFunctions.filter((fn) =>
+    functionAcceptsArgumentCount(fn, args.length),
+  );
+  const signatureCandidates = canResolveSignature ? arityMatches : [];
+  const exactMatches = signatureCandidates
     .filter((fn) => functionSignatureMatches(fn, argTypeOids, context))
     .sort(
       (left, right) =>
-        functionSignatureScore(right, context) - functionSignatureScore(left, context),
+        functionSignatureScore(right, args.length, context) -
+        functionSignatureScore(left, args.length, context),
     );
   const pgFn = exactMatches[0];
   const sameScoreMatches = exactMatches.filter(
-    (fn) => functionSignatureScore(fn, context) === functionSignatureScore(pgFn, context),
+    (fn) =>
+      functionSignatureScore(fn, args.length, context) ===
+      functionSignatureScore(pgFn, args.length, context),
   );
   const unambiguousFunction =
     sameScoreMatches.length === 1 ||
     sameScoreMatches.every((fn) => sameReturnShape(fn) === sameReturnShape(pgFn));
+  const namedScalarCandidates = arityMatches.filter((fn) => {
+    const returnType = context.pgTypes.get(fn.returnTypeOid);
+    return fn.returnTypeIsConcrete && returnType?.typeCategory !== "A";
+  });
+  const unambiguousNamedScalarFunction =
+    namedScalarCandidates.length > 0 &&
+    namedScalarCandidates.length === arityMatches.length &&
+    namedScalarCandidates.every(
+      (fn) => sameReturnShape(fn) === sameReturnShape(namedScalarCandidates[0]),
+    )
+      ? namedScalarCandidates[0]
+      : undefined;
+  const resolvedFunction =
+    pgFn !== undefined && unambiguousFunction
+      ? pgFn
+      : hasNamedArgs
+        ? unambiguousNamedScalarFunction
+        : undefined;
 
   const inferredType =
-    pgFn !== undefined && unambiguousFunction
+    resolvedFunction !== undefined
       ? getFunctionReturnType(
-          pgFn,
+          resolvedFunction,
           args.flatMap((arg) => (arg.type === undefined ? [] : [arg.type])),
           argTypeOids,
           context,
+          args.map((arg) => arg.node),
         )
       : context.toTypeScriptType({ name: "unknown" });
 
@@ -1163,6 +1190,10 @@ function getPgTypeOidFromDescribedType(
   context: ASTDescriptionContext,
 ): number | undefined {
   if (type.kind === "literal") {
+    if (type.base.kind === "type" && ["float8", "text"].includes(type.base.type)) {
+      return undefined;
+    }
+
     return getPgTypeOidFromDescribedType(type.base, context);
   }
 
@@ -1230,18 +1261,18 @@ function functionSignatureMatches(
   argTypeOids: Array<number | undefined>,
   context: ASTDescriptionContext,
 ): boolean {
-  const hasVariadic = fn.variadicTypeOid !== 0;
-  const fixedArgCount = hasVariadic ? fn.argumentTypeOids.length - 1 : fn.argumentTypeOids.length;
-
-  if (hasVariadic ? argTypeOids.length < fixedArgCount : argTypeOids.length !== fixedArgCount) {
+  if (!functionAcceptsArgumentCount(fn, argTypeOids.length)) {
     return false;
   }
 
-  return argTypeOids.every((actualTypeOid, index) => {
+  const bindings = new Map<string, number[]>();
+  const argumentsMatch = argTypeOids.every((actualTypeOid, index) => {
     if (actualTypeOid === undefined) {
       return false;
     }
 
+    const hasVariadic = fn.variadicTypeOid !== 0;
+    const fixedArgCount = hasVariadic ? fn.argumentTypeOids.length - 1 : fn.argumentTypeOids.length;
     const declaredTypeOid = index < fixedArgCount ? fn.argumentTypeOids[index] : fn.variadicTypeOid;
 
     if (declaredTypeOid === undefined || declaredTypeOid === 0) {
@@ -1260,27 +1291,84 @@ function functionSignatureMatches(
     }
 
     if (["anyarray", "anycompatiblearray"].includes(declaredType.name)) {
-      return actualType.typeCategory === "A";
+      if (actualType.typeCategory !== "A" || actualType.typelem === 0) {
+        return false;
+      }
+      addPolymorphicBinding(
+        bindings,
+        declaredType.name.startsWith("anycompatible"),
+        actualType.typelem,
+      );
+      return true;
     }
 
     if (["anynonarray", "anycompatiblenonarray"].includes(declaredType.name)) {
-      return actualType.typeCategory !== "A";
+      if (actualType.typeCategory === "A") {
+        return false;
+      }
+      addPolymorphicBinding(bindings, declaredType.name.startsWith("anycompatible"), actualTypeOid);
+      return true;
     }
 
     if (["anyenum", "anycompatibleenum"].includes(declaredType.name)) {
-      return actualType.typeKind === "e";
+      if (actualType.typeKind !== "e") {
+        return false;
+      }
+      addPolymorphicBinding(bindings, declaredType.name.startsWith("anycompatible"), actualTypeOid);
+      return true;
     }
 
-    return ["any", "anyelement", "anycompatible"].includes(declaredType.name);
+    if ((declaredType.name as string) === "any") {
+      return true;
+    }
+
+    if (["anyelement", "anycompatible"].includes(declaredType.name)) {
+      addPolymorphicBinding(bindings, declaredType.name.startsWith("anycompatible"), actualTypeOid);
+      return true;
+    }
+
+    return false;
   });
+
+  return argumentsMatch && [...bindings.values()].every((oids) => new Set(oids).size === 1);
 }
 
-function functionSignatureScore(fn: PgFnRow | undefined, context: ASTDescriptionContext): number {
+function addPolymorphicBinding(
+  bindings: Map<string, number[]>,
+  isCompatible: boolean,
+  typeOid: number,
+): void {
+  const group = isCompatible ? "anycompatible" : "anyelement";
+  const oids = bindings.get(group) ?? [];
+  oids.push(typeOid);
+  bindings.set(group, oids);
+}
+
+function functionAcceptsArgumentCount(fn: PgFnRow, argumentCount: number): boolean {
+  const hasVariadic = fn.variadicTypeOid !== 0;
+  const fixedArgCount = hasVariadic ? fn.argumentTypeOids.length - 1 : fn.argumentTypeOids.length;
+  const minimumArgumentCount = Math.max(0, fixedArgCount - fn.defaultArgumentCount);
+
+  return (
+    argumentCount >= minimumArgumentCount &&
+    (hasVariadic || argumentCount <= fn.argumentTypeOids.length)
+  );
+}
+
+function functionSignatureScore(
+  fn: PgFnRow | undefined,
+  argumentCount: number,
+  context: ASTDescriptionContext,
+): number {
   if (fn === undefined) {
     return -1;
   }
 
-  return fn.argumentTypeOids.reduce((score, oid) => {
+  const hasVariadic = fn.variadicTypeOid !== 0;
+  const fixedArgCount = hasVariadic ? fn.argumentTypeOids.length - 1 : fn.argumentTypeOids.length;
+
+  return Array.from({ length: argumentCount }).reduce<number>((score, _, index) => {
+    const oid = index < fixedArgCount ? fn.argumentTypeOids[index] : fn.variadicTypeOid;
     return score + (context.pgTypes.get(oid)?.typeKind === "p" ? 0 : 1);
   }, 0);
 }
@@ -1294,6 +1382,7 @@ function getFunctionReturnType(
   argTypes: ASTDescribedColumnType[],
   argTypeOids: Array<number | undefined>,
   context: ASTDescriptionContext,
+  argNodes: LibPgQueryAST.Node[],
 ): ASTDescribedColumnType {
   if (fn.returnTypeIsConcrete) {
     const returnPgType = context.pgTypes.get(fn.returnTypeOid);
@@ -1301,7 +1390,13 @@ function getFunctionReturnType(
     if (returnPgType?.typeCategory === "A" && returnPgType.typelem !== 0) {
       return {
         kind: "array",
-        value: context.toTypeScriptType({ oid: returnPgType.typelem, baseOid: null }),
+        value: {
+          kind: "union",
+          value: [
+            context.toTypeScriptType({ name: "unknown" }),
+            { kind: "type", value: "null", type: "null" },
+          ],
+        },
       };
     }
 
@@ -1309,13 +1404,43 @@ function getFunctionReturnType(
   }
 
   if (["anyarray", "anycompatiblearray"].includes(fn.returnType)) {
-    const arrayArg = argTypes.find((arg) => getArrayAlternative(arg) !== undefined);
+    if (fn.schemaName === "pg_catalog" && fn.name === "array_fill") {
+      const dimensions = getArrayConstructorLength(argNodes[1]);
+      const elementType = argTypes[0];
 
-    if (arrayArg === undefined) {
-      return context.toTypeScriptType({ name: "unknown" });
+      if (dimensions === undefined || elementType === undefined) {
+        return {
+          kind: "array",
+          value: context.toTypeScriptType({ name: "unknown" }),
+        };
+      }
+
+      return Array.from({ length: dimensions }).reduce<ASTDescribedColumnType>(
+        (type) => ({ kind: "array", value: type }),
+        elementType,
+      );
     }
 
-    const arrayType = getArrayAlternative(arrayArg)!;
+    const arrayArgumentIndex = fn.argumentTypeOids.findIndex((oid) =>
+      ["anyarray", "anycompatiblearray"].includes(context.pgTypes.get(oid)?.name ?? ""),
+    );
+    const arrayArg = arrayArgumentIndex === -1 ? undefined : argTypes[arrayArgumentIndex];
+
+    if (arrayArg === undefined) {
+      return {
+        kind: "array",
+        value: context.toTypeScriptType({ name: "unknown" }),
+      };
+    }
+
+    const arrayType = getArrayAlternative(arrayArg);
+    if (arrayType === undefined) {
+      return {
+        kind: "array",
+        value: context.toTypeScriptType({ name: "unknown" }),
+      };
+    }
+
     const isPgCatalogFunction = fn.schemaName === "pg_catalog";
     if (isPgCatalogFunction && (fn.name === "array_append" || fn.name === "array_prepend")) {
       const elementArg = argTypes.find((arg) => getArrayAlternative(arg) === undefined);
@@ -1370,6 +1495,19 @@ function getFunctionReturnType(
   }
 
   return context.toTypeScriptType({ name: "unknown" });
+}
+
+function getArrayConstructorLength(node: LibPgQueryAST.Node | undefined): number | undefined {
+  if (node?.A_ArrayExpr !== undefined) {
+    const length = node.A_ArrayExpr.elements?.length;
+    return length === undefined || length === 0 ? undefined : length;
+  }
+
+  if (node?.TypeCast?.arg !== undefined) {
+    return getArrayConstructorLength(node.TypeCast.arg);
+  }
+
+  return undefined;
 }
 
 function widenPolymorphicLiterals(type: ASTDescribedColumnType): ASTDescribedColumnType {
