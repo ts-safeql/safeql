@@ -290,6 +290,22 @@ export function buildComputedColumn(name: string, typeOid: Oid): DescribedColumn
   return { name, typeOid, tableOid: 0, columnNumber: 0 };
 }
 
+interface BuildStoredColumnOptions {
+  readonly name: string;
+  readonly typeOid: Oid;
+  readonly table: Oid;
+  readonly columnNumber: number;
+}
+
+export function buildStoredColumn({
+  name,
+  typeOid,
+  table,
+  columnNumber,
+}: BuildStoredColumnOptions): DescribedColumn {
+  return { name, typeOid, tableOid: table, columnNumber };
+}
+
 export function buildDescribedReply(...columns: DescribedColumn[]): HostReply {
   return { kind: "described", params: [], columns };
 }
