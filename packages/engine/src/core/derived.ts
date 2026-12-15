@@ -389,6 +389,20 @@ export class DerivedNullabilityResolver implements DerivedNullability {
       CoalesceExpr: (scope, body) => {
         return this.mergeElements({ scope, nodes: body.args ?? [], each: resolveElements });
       },
+      MinMaxExpr: (scope, body) => {
+        return this.mergeElements({ scope, nodes: body.args ?? [], each: resolveElements });
+      },
+      CaseExpr: (scope, body) => {
+        const arms = (body.args ?? []).map((arm) => ast.unwrap(arm, "CaseWhen")?.result);
+        const nodes = [...arms, body.defresult].filter((node) => node !== undefined);
+        return this.mergeElements({ scope, nodes, each: resolveElements });
+      },
+      CollateClause: (scope, body) => this.resolveElements(scope, body.arg),
+      A_Indirection: (scope, body) => {
+        const subscripts = (body.indirection ?? []).map((step) => ast.unwrap(step, "A_Indices"));
+        const sliced = subscripts.every((subscript) => subscript !== undefined);
+        return sliced ? this.resolveElements(scope, body.arg) : this.declared;
+      },
       TypeCast: (scope, cast) => {
         const { arg, typeName } = cast;
         const text = ast.getStringConstant(arg);
@@ -398,10 +412,16 @@ export class DerivedNullabilityResolver implements DerivedNullability {
         }
 
         const array = ast.unwrap(arg, "A_ArrayExpr");
-        const built = array !== undefined && scope.builtins.isBuiltinCast(scope, cast);
+        const built = scope.builtins.isBuiltinCast(scope, cast);
+
+        if (array === undefined) {
+          const nested = this.depths.resolveDepth(scope, arg) !== 0;
+          return built && nested ? this.resolveElements(scope, arg) : this.declared;
+        }
+
         const scalar = { ...typeName, arrayBounds: undefined };
 
-        const items = (array?.elements ?? []).map((node) => ({
+        const items = (array.elements ?? []).map((node) => ({
           TypeCast: {
             arg: node,
             location: array?.location,
@@ -456,7 +476,11 @@ export class DerivedNullabilityResolver implements DerivedNullability {
           return this.resolveElements(scope, { FuncCall: call });
         }
 
-        return scope.builtins.isBuiltinOperation(scope, body) ? UNPROVEN : this.declared;
+        if (!scope.builtins.isBuiltinOperation(scope, body)) {
+          return this.declared;
+        }
+
+        return body.kind === "AEXPR_NULLIF" ? this.resolveElements(scope, body.lexpr) : UNPROVEN;
       },
       ColumnRef: (scope, body) => {
         const slot = scopes.findLocated(scope, body)?.slot;
