@@ -36,6 +36,11 @@ SELECT JSON_OBJECT('email': c.email, 'phone': c.phone ABSENT ON NULL) AS j
 FROM member c
 --> { j: { email: string; phone?: string } }
 
+--# then a repeated key keeps the value that ABSENT ON NULL did not drop
+SELECT JSON_OBJECT('contact': c.id, 'contact': c.phone ABSENT ON NULL) AS j
+FROM member c
+--> { j: { contact: number | string } }
+
 --# then RETURNING text comes back as a non-null string
 SELECT JSON_OBJECT('id': o.id RETURNING text) AS j
 FROM request o

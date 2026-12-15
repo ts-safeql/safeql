@@ -97,6 +97,7 @@ interface BuildObjectOptions {
   readonly scope: ExpressionScope;
   readonly keys: readonly string[];
   readonly values: readonly (Node | undefined)[];
+  readonly absentOnNull: boolean;
 }
 
 interface StandardConstructor {
@@ -403,7 +404,7 @@ export class JsonShapeBuilder {
 
   private buildRowObject([scope, item]: Located): JsonShape {
     const fields = this.listRowFields({ scope, item, present: item.entry !== null });
-    return fields === null ? ANY : { kind: "object", fields: filterDistinctKeys(fields) };
+    return fields === null ? ANY : { kind: "object", fields: mergeRepeatedKeys(fields) };
   }
 
   private buildRow(scope: ExpressionScope, args: readonly Node[]): JsonShape {
@@ -486,7 +487,8 @@ export class JsonShapeBuilder {
     }
 
     const pairs = new Map(keys.map((key, index) => [String(key), args[index * 2 + 1]]));
-    return this.buildObject({ scope, keys: [...pairs.keys()], values: [...pairs.values()] });
+    const values = [...pairs.values()];
+    return this.buildObject({ scope, keys: [...pairs.keys()], values, absentOnNull: false });
   }
 
   private collectShapes(scope: ExpressionScope, nodes: readonly (Node | undefined)[]): JsonShape[] {
@@ -528,7 +530,7 @@ export class JsonShapeBuilder {
     return isKnown ? buildNestedList({ ...shape, elements }, depth) : ANY;
   }
 
-  private buildObject({ scope, keys, values }: BuildObjectOptions) {
+  private buildObject({ scope, keys, values, absentOnNull }: BuildObjectOptions) {
     const fields = values.map((value, index) => {
       return buildField({
         key: keys[index],
@@ -537,7 +539,8 @@ export class JsonShapeBuilder {
       });
     });
 
-    return { kind: "object", fields: filterDistinctKeys(fields) } as const;
+    const present = absentOnNull ? fields.map(toAbsentOnNull) : fields;
+    return { kind: "object", fields: mergeRepeatedKeys(present) } as const;
   }
 
   private buildArray({ scope, elements, shapes }: BuildArrayOptions): JsonShape {
@@ -584,8 +587,8 @@ export class JsonShapeBuilder {
   }
 
   private fromStandard(scope: ExpressionScope, built: StandardConstructor): JsonShape {
-    const { pairs, aggregate } = built;
-    const absent = built.absentOnNull ? removeNulls : (shape: JsonShape) => shape;
+    const { pairs, aggregate, absentOnNull } = built;
+    const absent = absentOnNull ? removeNulls : (shape: JsonShape) => shape;
     const inputs = pairs.map((pair) => findJsonInput(pair.value));
 
     if (inputs.includes(undefined) || !isJsonReturning(built.output)) {
@@ -607,7 +610,7 @@ export class JsonShapeBuilder {
       return ANY;
     }
 
-    return absent(this.buildObject({ scope, keys: keys.map(String), values: inputs }));
+    return this.buildObject({ scope, keys: keys.map(String), values: inputs, absentOnNull });
   }
 }
 
@@ -752,23 +755,13 @@ function toAggregateConstructor(body: JsonArrayAgg): StandardConstructor {
 }
 
 function removeNulls(shape: JsonShape): JsonShape {
-  switch (shape.kind) {
-    case "array":
-      return { ...shape, elements: BUILT };
-    case "object": {
-      const fields = shape.fields.map((each) => {
-        if (each.nullability.kind !== "nullable") {
-          return each;
-        }
+  return shape.kind === "array" ? { ...shape, elements: BUILT } : shape;
+}
 
-        return { ...each, optional: true, nullability: BUILT };
-      });
-
-      return { kind: "object", fields };
-    }
-    default:
-      return shape;
-  }
+function toAbsentOnNull(field: JsonField): JsonField {
+  return field.nullability.kind === "nullable"
+    ? { ...field, optional: true, nullability: BUILT }
+    : field;
 }
 
 function widenShape(shape: JsonShape): JsonShape {
@@ -782,8 +775,15 @@ function widenShape(shape: JsonShape): JsonShape {
   }
 }
 
-function filterDistinctKeys<Field extends { readonly key: string }>(fields: readonly Field[]) {
-  return fields.filter((each, index) => fields.findLastIndex((f) => f.key === each.key) === index);
+function mergeRepeatedKeys(fields: readonly JsonField[]): readonly JsonField[] {
+  const keys = [...new Set(fields.map((field) => field.key))];
+  return keys.map((key) => fields.filter((field) => field.key === key).reduce(mergeFields));
+}
+
+function mergeFields(earlier: JsonField, later: JsonField): JsonField {
+  return later.optional
+    ? { ...later, shape: buildUnion([earlier.shape, later.shape]), optional: earlier.optional }
+    : later;
 }
 
 function findOutward<T>(
