@@ -16,6 +16,7 @@ import {
   expressionNullability,
 } from "./expr";
 import { DerivedNullabilityResolver } from "./derived";
+import { JsonShapeBuilder } from "./json";
 import { scopeBuilder } from "./relations";
 import { scopes } from "./scope";
 import { CatalogBuiltinResolver } from "./builtins";
@@ -135,6 +136,7 @@ function resolveColumns(analysis: Analysis, described: readonly DescribedColumn[
   const scope = scopeBuilder.buildExpressionScope({ statement, context });
   const sources = derived.listOutputSources(scope);
   const checked = new CheckedTypeResolver({ catalog, options, parser });
+  const shapes = new JsonShapeBuilder({ policy: options.arrayElements });
 
   return described.map((column, index) => {
     const origin =
@@ -145,13 +147,16 @@ function resolveColumns(analysis: Analysis, described: readonly DescribedColumn[
     const source = sources[index] ?? null;
     const node = expressions[index] ?? (source?.kind === "expression" ? source.node : undefined);
 
+    const json = shapes.resolveColumn({ scope, node: expressions[index], source, type });
+
     const constant =
-      derived.resolveSetOperationColumn({ scope, index, type }) ??
+      derived.resolveSetOperationColumn({ scope, index, type: json.type }) ??
       constantLiterals.resolveTypedConstant(expressions[index], type);
 
     const nullability =
       scopes.findGroupingNull(scope, node) ??
       constant?.nullability ??
+      json.nullability ??
       expressionNullability.resolveExpressionNullability({
         scope,
         expression: node,
@@ -164,7 +169,7 @@ function resolveColumns(analysis: Analysis, described: readonly DescribedColumn[
       scope,
       source,
       node,
-      described: constant?.type ?? type,
+      described: constant?.type ?? json.type,
     });
 
     return { name: column.name, type: refined, nullability, origin };

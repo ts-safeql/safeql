@@ -9,6 +9,7 @@ import {
   expressionNullability,
 } from "./expr";
 import { callRules, isArrayArgument, isArrayValued } from "./calls";
+import { findConstructorName } from "./json-paths";
 import {
   type ColumnSource,
   type ExpressionScope,
@@ -638,6 +639,10 @@ class ArrayDepthResolver {
           return 0;
         }
 
+        if (JSON_BUILT.test(findConstructorName({ catalog: scope.catalog, call: body }) ?? "")) {
+          return 0;
+        }
+
         const aggregated = aggregates.isAggregateOrWindowCall(scope, body)
           ? this.mergeNodeDepths(scope, args.slice(0, 1))
           : null;
@@ -762,6 +767,7 @@ const NONNULL_ELEMENTS = new Set<string | null>([
 const SUBARRAYS = buildNonnull("nested-array-subarrays-never-null");
 
 const ARRAY_OF_UNKNOWN_DEPTH = Number.NaN;
+const JSON_BUILT = /^(jsonb?_build_(object|array)|jsonb?_agg|to_jsonb?|(row|array)_to_json)$/;
 
 function runRecursiveSteps(
   bound: readonly RecursiveColumn[],

@@ -1,11 +1,12 @@
 import {
+  toJsonLeaf,
   toCatalogAccessor,
   toTsTypeName,
   type CatalogSnapshot,
   type CatalogSnapshotAccessor,
 } from "../core/catalog";
 import type { ArrayElementPolicy, Oid, QueryAnalysis } from "../core/types";
-import type { JsonShape } from "../core/json";
+import type { JsonLeaf, JsonShape } from "../core/json";
 import type { Nullability } from "../core/rules";
 
 export type TsType = Readonly<
@@ -98,6 +99,8 @@ interface TypeRendererOptions {
 
 type SqlTypeOf<Kind extends SqlType["kind"]> = Extract<SqlType, { kind: Kind }>;
 
+type JsonShapeOf<Kind extends JsonShape["kind"]> = Extract<JsonShape, { kind: Kind }>;
+
 class TypeRenderer {
   private readonly catalog: CatalogSnapshotAccessor;
   private readonly arrayElements: ArrayElementPolicy;
@@ -135,6 +138,10 @@ class TypeRenderer {
       case "array":
         return this.renderArray(type);
       case "json":
+        if (type.shape !== null) {
+          return this.renderShape(type.shape);
+        }
+
         return (
           this.findOverride(type.domain?.name) ??
           this.findOverride(this.findTypeName(type.oid)) ??
@@ -185,6 +192,54 @@ class TypeRenderer {
     );
   }
 
+  private renderShape(shape: JsonShape): TsType {
+    switch (shape.kind) {
+      case "leaf":
+        return this.renderLeaf(shape);
+      case "literal":
+        return {
+          kind: "literal",
+          value: formatLiteral(shape.value),
+          base: LEAF_TYPES[toJsonLeaf(shape.value)],
+        };
+      case "object":
+        return this.renderFields(shape);
+      case "array":
+        return {
+          kind: "array",
+          value: applyNullability(shape.elements, this.renderShape(shape.element)),
+        };
+      case "union":
+        return { kind: "union", value: shape.members.map((member) => this.renderShape(member)) };
+      case "record":
+        return { kind: "type", value: "Record<string, string | null>", type: "hstore" };
+      case "any":
+        return ANY_TYPE;
+    }
+  }
+
+  private renderLeaf(shape: JsonShapeOf<"leaf">): TsType {
+    const oid = shape.from ?? 0;
+
+    if (this.catalog.snapshot.types.get(oid)?.kind !== "enum") {
+      return LEAF_TYPES[shape.leaf];
+    }
+
+    const policy = this.arrayElements;
+    return this.renderType(this.catalog.resolveSqlType(oid, policy));
+  }
+
+  private renderFields(shape: JsonShapeOf<"object">): TsType {
+    return {
+      kind: "object",
+      value: shape.fields.map((field) => {
+        const name = toFieldName(field.key, this.options.fieldTransform);
+        const type = applyNullability(field.nullability, this.renderShape(field.shape));
+        return field.optional === true ? ([name, type, true] as const) : ([name, type] as const);
+      }),
+    };
+  }
+
   private findTypeName(oid: Oid | null): string | undefined {
     return oid === null ? undefined : this.catalog.snapshot.types.get(oid)?.name;
   }
@@ -229,6 +284,12 @@ export function quoteStringLiteral(value: string): string {
 const NULL_TYPE: TsType = { kind: "type", value: "null", type: "null" };
 const UNKNOWN_TYPE: TsType = { kind: "type", value: "unknown", type: "unknown" };
 const ANY_TYPE: TsType = { kind: "type", value: "any", type: "json" };
+
+const LEAF_TYPES = {
+  string: { kind: "type", value: "string", type: "text" },
+  number: { kind: "type", value: "number", type: "numeric" },
+  boolean: { kind: "type", value: "boolean", type: "bool" },
+} satisfies Record<JsonLeaf, TsType>;
 
 const CASE_TRANSFORMS = {
   camel: toCamelCase,

@@ -2,6 +2,7 @@ import type { RangeVar, TypeName } from "@pgsql/types";
 import { ast } from "./ast";
 import type { ArrayElementPolicy, Oid, StatementKind } from "./types";
 import type { ColumnOrigin, SqlType } from "../render/render";
+import type { JsonLeaf } from "./json";
 import { UNPROVEN, toElementNullability, type Nullability } from "./rules";
 import type { ColumnWrite } from "./writes";
 
@@ -455,6 +456,14 @@ function groupCastsByType(casts: readonly CastRow[]): ReadonlyMap<Oid, readonly 
   }
 
   return byType;
+}
+
+export function toJsonLeaf(value: string | number | boolean): JsonLeaf {
+  if (typeof value === "string") {
+    return "string";
+  }
+
+  return typeof value === "number" ? "number" : "boolean";
 }
 
 export function isArrayType(type: CatalogType): boolean {
