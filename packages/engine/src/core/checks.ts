@@ -1,5 +1,5 @@
 import { type StoredColumn, type CatalogSnapshot, type CatalogSnapshotAccessor } from "./catalog";
-import type { A_Expr, Node } from "@pgsql/types";
+import type { A_Expr, Node, TypeName } from "@pgsql/types";
 import { ast } from "./ast";
 import type { DescribedColumn, EngineOptions } from "./types";
 import type { Parser } from "./engine";
@@ -97,20 +97,32 @@ const NARROWABLE = new Set(["text", "varchar"]);
 const DOMAIN_VALUE = "value";
 const allowedByDefinition = new WeakMap<CatalogSnapshot, Map<string, Allowed>>();
 
-function unwrapCast(node: Node | undefined): Node | undefined {
+function isStringCast(typeName: TypeName | undefined): boolean {
+  return NARROWABLE.has(ast.getBuiltinCastTarget(typeName) ?? "");
+}
+
+function isStringListCast(typeName: TypeName | undefined): boolean {
+  const { names, typmods, arrayBounds } = typeName ?? {};
+  const listed = typmods === undefined && arrayBounds !== undefined;
+  return listed && NARROWABLE.has(ast.getBuiltinName(names) ?? "");
+}
+
+function unwrapCast(node: Node | undefined, isKept: typeof isStringCast): Node | undefined {
   const cast = ast.unwrap(node, "TypeCast");
 
   if (cast === undefined) {
     return node;
   }
 
-  const { names, typmods } = cast.typeName ?? {};
-  const kept = typmods === undefined && NARROWABLE.has(ast.getBuiltinName(names) ?? "");
-  return kept ? unwrapCast(cast.arg) : undefined;
+  return isKept(cast.typeName) ? unwrapCast(cast.arg, isKept) : undefined;
+}
+
+function unwrapStringCast(node: Node | undefined): Node | undefined {
+  return unwrapCast(node, isStringCast);
 }
 
 function getColumnName(node: Node | undefined): string | null {
-  const [name, ...rest] = ast.listNames(ast.unwrap(unwrapCast(node), "ColumnRef")?.fields);
+  const [name, ...rest] = ast.listNames(ast.unwrap(unwrapStringCast(node), "ColumnRef")?.fields);
 
   return name === undefined || rest.length > 0 ? null : name;
 }
@@ -138,18 +150,19 @@ function extractAllowedValues(node: Node, column: string): Allowed {
     return null;
   }
 
-  const values = listComparedItems(body).map((item) => ast.getStringConstant(unwrapCast(item)));
+  const items = listComparedItems(body).map(unwrapStringCast);
+  const values = items.map((item) => ast.getStringConstant(item));
   return isAllStrings(values) ? values : null;
 }
 
 function listComparedItems(expression: A_Expr): readonly (Node | undefined)[] {
-  const right = unwrapCast(expression.rexpr);
+  const { rexpr } = expression;
 
   switch (expression.kind) {
     case "AEXPR_OP":
-      return [right];
+      return [unwrapStringCast(rexpr)];
     case "AEXPR_OP_ANY":
-      return ast.unwrap(right, "A_ArrayExpr")?.elements ?? [];
+      return ast.unwrap(unwrapCast(rexpr, isStringListCast), "A_ArrayExpr")?.elements ?? [];
     default:
       return [];
   }
