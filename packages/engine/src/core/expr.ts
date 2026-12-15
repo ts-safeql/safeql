@@ -515,6 +515,10 @@ class ExpressionNullabilityResolver {
           return this.evaluateCast(scope, { arg, typeName, location: body.location });
         }
 
+        if (aggregates.isAggregateOrWindowCall(body)) {
+          return aggregates.resolveAggregateOrWindowCall(scope, body);
+        }
+
         return this.evaluateFunction(scope, body);
       },
       NamedArgExpr: (scope, body) => this.resolveNullability(scope, body.arg),

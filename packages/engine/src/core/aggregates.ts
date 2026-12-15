@@ -1,9 +1,44 @@
-import { SET_RETURNING, aggregateRules, functionRules, type Nullability } from "./rules";
-import type { FuncCall, Node } from "@pgsql/types";
+import {
+  type FunctionRule,
+  SET_RETURNING,
+  aggregateRules,
+  functionRules,
+  windowRules,
+  type Nullability,
+  buildNonnull,
+  buildNullable,
+} from "./rules";
+import type { FuncCall, Node, SelectStmt, SubLink, WindowDef } from "@pgsql/types";
 import { type ExpressionScope, scopes } from "./scope";
 import { ast } from "./ast";
 import { callRules } from "./calls";
 import { expressionNullability } from "./expr";
+import { scopeBuilder } from "./relations";
+
+interface ResolveWindowValueOptions {
+  readonly scope: ExpressionScope;
+  readonly call: FuncCall;
+  readonly over: WindowDef;
+}
+
+interface IsFollowingArgsOptions {
+  readonly scope: ExpressionScope;
+  readonly rule: FunctionRule;
+  readonly args: readonly Nullability[];
+  readonly over: WindowDef;
+}
+
+interface ResolveFrameOptionsOptions {
+  readonly windows: ReadonlyMap<string | undefined, WindowDef | undefined>;
+  readonly definition: WindowDef | undefined;
+  readonly reference: string | undefined;
+}
+
+interface ResolveEmptyInputAggregateOptions {
+  readonly scope: ExpressionScope;
+  readonly call: FuncCall;
+  readonly rule: FunctionRule;
+}
 
 class AggregateNullabilityResolver {
   findOrderedSetTypingArgs(call: FuncCall | undefined): readonly Node[] | null {
@@ -17,6 +52,36 @@ class AggregateNullabilityResolver {
 
   isAggregateOrWindowCall(call: FuncCall): boolean {
     return ast.hasAggregateSyntax(call) || this.findBuiltinAggregate(call) !== undefined;
+  }
+
+  resolveAggregateOrWindowCall(scope: ExpressionScope, call: FuncCall): Nullability {
+    const { over } = call;
+    const windowed = over === undefined ? null : this.resolveWindowValue({ scope, call, over });
+
+    if (windowed !== null) {
+      scope.builtins.recordCall({ scope, call, kind: "window" });
+      return windowed;
+    }
+
+    const rule = this.findAggregateRule(call);
+
+    if (rule === undefined) {
+      return buildNullable("unlisted-function-can-be-null");
+    }
+
+    if (over !== undefined || !EMPTY_INPUT.has(rule.result)) {
+      scope.builtins.recordCall({ scope, call, kind: over ? "window-aggregate" : "aggregate" });
+    }
+
+    if (!EMPTY_INPUT.has(rule.result)) {
+      return expressionNullability.mergeNullability({
+        nullClass: rule.result,
+        rule: rule.id,
+        inputs: [],
+      });
+    }
+
+    return this.resolveEmptyInputAggregate({ scope, call, rule });
   }
 
   resolveAggregatedElements(scope: ExpressionScope, call: FuncCall): Nullability | null {
@@ -69,8 +134,241 @@ class AggregateNullabilityResolver {
     return ORDERED_SET.has(name) === ordered ? AGGREGATES.get(name) : undefined;
   }
 
+  private isAggregateCall(call: FuncCall): boolean {
+    return call.over === undefined && this.isAggregateOrWindowCall(call);
+  }
+
+  private findNearestOwner(
+    scope: ExpressionScope | null,
+    owners: readonly ExpressionScope[],
+  ): ExpressionScope | null {
+    if (scope === null) {
+      return null;
+    }
+
+    const owner = owners.find((candidate) => candidate.query === scope.query);
+    return owner ?? this.findNearestOwner(scope.outer, owners);
+  }
+
+  private findAggregateLevel(scope: ExpressionScope, call: FuncCall): ExpressionScope | null {
+    const level = this.findOwner(scope, call);
+
+    if (level !== null && this.findBuiltinAggregate(call) !== undefined) {
+      scope.builtins.recordCall({
+        scope,
+        call,
+        kind: "aggregate",
+        levelsUp: scope.depth - level.depth,
+      });
+    }
+
+    return level;
+  }
+
+  private findOwner(scope: ExpressionScope, call: FuncCall): ExpressionScope | null {
+    if (callRules.isColumnProjection(scope, call)) {
+      return null;
+    }
+
+    const found = ast.collectOutsideSubqueries([call.args, call.agg_order, call.agg_filter]);
+    const references = found.flatMap(([key, node]) => (key === "ColumnRef" ? [node] : []));
+    const subqueries = found.flatMap(([key, node]) => (key === "SubLink" ? [node] : []));
+
+    if (references.length === 0) {
+      const reads =
+        subqueries.length === 0 || subqueries.some((sub) => this.isReadingLevel(scope, sub));
+
+      return reads ? scope : null;
+    }
+
+    const owners = references.map((reference) => scopes.findOwningScope(scope, reference));
+
+    if (owners.some((owner) => owner?.query === scope.query)) {
+      return scope;
+    }
+
+    const known = owners.filter((owner) => owner !== null);
+    return known.length < owners.length ? null : this.findNearestOwner(scope.outer, known);
+  }
+
+  private isReadingLevel(scope: ExpressionScope, sublink: SubLink): boolean {
+    const select = ast.unwrap(sublink.subselect, "SelectStmt");
+    const nestsQuery = NESTED_QUERY.some((tag) => ast.hasNode(select, tag));
+
+    if (ast.isSetOperation(select) || nestsQuery) {
+      return false;
+    }
+
+    const nested = scopeBuilder.buildExpressionScope({
+      statement: ["select", select ?? {}],
+      context: scope,
+      outer: scope,
+    });
+
+    return ast
+      .collectNodes(select, "ColumnRef")
+      .some((ref) => scopes.findOwningScope(nested, ref)?.query === scope.query);
+  }
+
+  private listArgumentNullabilities(scope: ExpressionScope, call: FuncCall) {
+    const inputs = [...(call.args ?? []), ...this.listOrderedSetInputs(call)];
+    return inputs.map((arg) => expressionNullability.resolveNullability(scope, arg));
+  }
+
+  private listOrderedSetInputs(call: FuncCall): readonly Node[] {
+    return call.agg_within_group === undefined ? [] : this.listOrderedNodes(call);
+  }
+
   private listOrderedNodes(call: FuncCall): readonly Node[] {
     return ast.collectNodes(call.agg_order, "SortBy").flatMap((sort) => sort.node ?? []);
+  }
+
+  private findEmptyGroupRule(scope: ExpressionScope, call: FuncCall): string | null {
+    const level = this.findAggregateLevel(scope, call);
+
+    if (level === null) {
+      return "unplaced-aggregate-can-be-null";
+    }
+
+    if (scopes.hasEmptyGroupingSet(level.query)) {
+      return "grouping-sets-can-be-null";
+    }
+
+    if ((level.query.groupClause ?? []).length > 0) {
+      return null;
+    }
+
+    const [item, ...rest] = level.namespace;
+    const derived = item?.entry?.body;
+    const isSelect = derived?.kind === "select" && rest.length === 0;
+    const unfilteredRow = isSelect && this.isYieldingRow(derived.query);
+
+    if (unfilteredRow && level.query.whereClause === undefined) {
+      return null;
+    }
+
+    return "empty-group-aggregate-can-be-null";
+  }
+
+  private resolveWindowValue({ scope, call, over }: ResolveWindowValueOptions): Nullability | null {
+    const rule = WINDOW_FUNCTIONS.get(this.getFunctionName(call));
+
+    if (rule === undefined) {
+      return null;
+    }
+
+    const args = this.listArgumentNullabilities(this.toAggregateInput(scope, call), call);
+
+    if (this.isFollowingArgs({ scope, rule, args, over })) {
+      return expressionNullability.mergeNullability({
+        nullClass: "all-args",
+        rule: "window-value-nonnull-with-nonnull-args",
+        inputs: args,
+      });
+    }
+
+    return expressionNullability.mergeNullability({
+      nullClass: rule.result,
+      rule: rule.id,
+      inputs: args,
+    });
+  }
+
+  private isFollowingArgs({ scope, rule, args, over }: IsFollowingArgsOptions): boolean {
+    if (WITH_DEFAULT.has(rule.name)) {
+      return args.length === 3;
+    }
+
+    return FRAME_VALUE.has(rule.name) && this.isCurrentRowInFrame(scope, over);
+  }
+
+  private resolveFrameOptions({
+    windows,
+    definition,
+    reference,
+  }: ResolveFrameOptionsOptions): number | null {
+    const options = definition?.frameOptions ?? 0;
+
+    if ((options & FRAME_OPTION.nonDefault) !== 0 || reference === undefined) {
+      return options;
+    }
+
+    const named = windows.get(reference);
+
+    if (named === undefined) {
+      return null;
+    }
+
+    const rest = new Map([...windows].filter(([name]) => name !== reference));
+
+    return this.resolveFrameOptions({
+      windows: rest,
+      definition: named,
+      reference: named?.refname,
+    });
+  }
+
+  private isCurrentRowInFrame(scope: ExpressionScope, over: WindowDef): boolean {
+    const definitions = (scope.query.windowClause ?? []).map((item) => {
+      return ast.unwrap(item, "WindowDef");
+    });
+
+    const windows = new Map(definitions.map((definition) => [definition?.name, definition]));
+
+    const options = this.resolveFrameOptions({
+      windows,
+      definition: over,
+      reference: over.name ?? over.refname,
+    });
+
+    const has = (flags: number) => options !== null && (options & flags) !== 0;
+    const { start, end } = CURRENT_ROW_BOUNDS;
+    return has(start) && has(end) && !has(EXCLUDES_CURRENT_ROW);
+  }
+
+  private findAggregateRule(call: FuncCall): FunctionRule | undefined {
+    if (call.over === undefined) {
+      return this.findBuiltinAggregate(call);
+    }
+
+    return AGGREGATES.get(this.getFunctionName(call));
+  }
+
+  private resolveEmptyInputAggregate({
+    scope,
+    call,
+    rule,
+  }: ResolveEmptyInputAggregateOptions): Nullability {
+    const { over } = call;
+
+    if (over !== undefined && !this.isCurrentRowInFrame(scope, over)) {
+      return buildNullable(rule.id);
+    }
+
+    const empty = over === undefined ? this.findEmptyGroupRule(scope, call) : null;
+
+    if (empty !== null) {
+      return buildNullable(empty);
+    }
+
+    if (!this.isEveryRowAggregated(call)) {
+      return buildNullable(rule.id);
+    }
+
+    if (rule.result === "empty-input-null") {
+      return buildNonnull("nonempty-group-aggregate-never-null");
+    }
+
+    return expressionNullability.mergeNullability({
+      nullClass: "all-args",
+      rule: rule.id,
+      inputs: this.listArgumentNullabilities(this.toAggregateInput(scope, call), call),
+    });
+  }
+
+  private isEveryRowAggregated(call: FuncCall): boolean {
+    const filter = call.agg_filter;
+    return filter === undefined || ast.unwrap(filter, "A_Const")?.boolval?.boolval === true;
   }
 
   private toAggregateInput(scope: ExpressionScope, call: FuncCall): ExpressionScope {
@@ -79,6 +377,45 @@ class AggregateNullabilityResolver {
     }
 
     return { ...scope, aggregateInputOf: scope.query };
+  }
+
+  private isEveryRowKept(select: SelectStmt | undefined): boolean {
+    const count = select?.limitCount;
+    const offset = select?.limitOffset;
+    const isUnlimited = (node: Node | undefined) => node === undefined || ast.isNullConstant(node);
+    const countKeeps = isUnlimited(count) || (ast.getIntegerConstant(count) ?? 0) >= 1;
+    return countKeeps && (isUnlimited(offset) || ast.getIntegerConstant(offset) === 0);
+  }
+
+  private isOneRowKept(select: SelectStmt | undefined): boolean {
+    const grouped = (select?.groupClause ?? []).length > 0 || select?.havingClause !== undefined;
+
+    const targets = select?.targetList;
+
+    return (
+      !ast.isSetOperation(select) &&
+      !grouped &&
+      this.isEveryRowKept(select) &&
+      this.listSetReturningCalls(targets).length === 0
+    );
+  }
+
+  private isUnfiltered(select: SelectStmt | undefined): boolean {
+    return select?.fromClause === undefined && select?.whereClause === undefined;
+  }
+
+  private isYieldingRow(select: SelectStmt | undefined): boolean {
+    if (!ast.isSetOperation(select)) {
+      return this.isOneRowKept(select) && this.isUnfiltered(select);
+    }
+
+    const arms = [select?.larg, select?.rarg];
+
+    return (
+      select?.op === "SETOP_UNION" &&
+      this.isEveryRowKept(select) &&
+      arms.some((arm) => this.isYieldingRow(arm))
+    );
   }
 }
 
@@ -98,4 +435,40 @@ const ORDERED_SET = new Set([
   "dense_rank",
   "percent_rank",
   "cume_dist",
+]);
+
+const NESTED_QUERY = ["SubLink", "RangeSubselect", "CommonTableExpr"] as const;
+
+const WINDOW_FUNCTIONS = new Map(windowRules.map((rule) => [rule.name, rule]));
+const WITH_DEFAULT = new Set(["lag", "lead"]);
+const FRAME_VALUE = new Set(["first_value", "last_value"]);
+
+const FRAME_OPTION = {
+  nonDefault: 0x1,
+  startUnboundedPreceding: 0x20,
+  endUnboundedFollowing: 0x100,
+  startCurrentRow: 0x200,
+  endCurrentRow: 0x400,
+  startOffsetPreceding: 0x800,
+  endOffsetFollowing: 0x4000,
+  excludeCurrentRow: 0x8000,
+  excludeGroup: 0x10000,
+};
+
+const CURRENT_ROW_BOUNDS = {
+  start:
+    FRAME_OPTION.startUnboundedPreceding |
+    FRAME_OPTION.startCurrentRow |
+    FRAME_OPTION.startOffsetPreceding,
+  end:
+    FRAME_OPTION.endUnboundedFollowing |
+    FRAME_OPTION.endCurrentRow |
+    FRAME_OPTION.endOffsetFollowing,
+};
+
+const EXCLUDES_CURRENT_ROW = FRAME_OPTION.excludeCurrentRow | FRAME_OPTION.excludeGroup;
+
+const EMPTY_INPUT: ReadonlySet<string> = new Set([
+  "empty-input-null",
+  "empty-or-all-null-input-null",
 ]);

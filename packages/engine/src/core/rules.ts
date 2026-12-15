@@ -159,6 +159,10 @@ function buildRuleSeries({ result, strict, names }: BuildRuleSeriesOptions): Fun
   return names.split(" ").map((name) => buildFunctionRule({ name, result, strict }));
 }
 
+function toWindowRule(rule: FunctionRule): FunctionRule {
+  return { ...rule, id: `window-${rule.id}` };
+}
+
 function buildClassEntries(result: NullClass, ids: readonly string[]) {
   return ids.map((id) => [id, result] as const);
 }
@@ -467,6 +471,20 @@ export const aggregateRules: readonly FunctionRule[] = [
     names: "regr_count rank dense_rank percent_rank cume_dist",
   }),
 ];
+
+export const windowRules: readonly FunctionRule[] = [
+  ...buildRuleSeries({
+    result: "never-null",
+    strict: false,
+    names: "row_number rank dense_rank percent_rank cume_dist",
+  }),
+  buildFunctionRule({ name: "ntile", result: "all-args", strict: true }),
+  ...buildRuleSeries({
+    result: "maybe-null",
+    strict: false,
+    names: "lag lead first_value last_value nth_value",
+  }),
+].map(toWindowRule);
 
 export function listBuiltins(nullability: Nullability): readonly BuiltinCall[] {
   const proof = nullability.kind === "nonnull" ? nullability.proof : null;

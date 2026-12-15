@@ -12,6 +12,7 @@ import type {
   ReturningClause,
   SelectStmt,
   SetOperation,
+  SubLink,
   TypeName,
   WithClause,
 } from "@pgsql/types";
@@ -66,6 +67,8 @@ export interface Query {
 
 export type Statement = readonly [StatementKind, Query];
 
+type OutsideSubqueryNode = readonly ["ColumnRef", ColumnRef] | readonly ["SubLink", SubLink];
+
 class ParseTreeAccessor {
   getEntry(node: Node | undefined): NodeEntry | readonly [undefined, undefined] {
     const [first] = node === undefined ? [] : Object.entries(node);
@@ -98,6 +101,10 @@ class ParseTreeAccessor {
       const body = findOwnValue(node, tag);
       return body === undefined ? [] : [body as NodeOf<Tag>];
     });
+  }
+
+  collectOutsideSubqueries(value: object | undefined): readonly OutsideSubqueryNode[] {
+    return collectOutside(value);
   }
 
   getSval(node: Node | undefined): string | undefined {
@@ -261,6 +268,27 @@ function listOwnObjects(value: unknown): readonly object[] {
   }
 
   return typeof value === "object" && value !== null ? [value] : [];
+}
+
+function collectOutside(value: unknown): readonly OutsideSubqueryNode[] {
+  if (Array.isArray(value)) {
+    return value.flatMap((item: unknown) => collectOutside(item));
+  }
+
+  const [node] = listOwnObjects(value);
+
+  return Object.entries(node ?? {}).flatMap(([key, child]): readonly OutsideSubqueryNode[] => {
+    switch (key) {
+      case "ColumnRef":
+        return [[key, child as ColumnRef]];
+      case "SubLink": {
+        const sublink = child as SubLink;
+        return [[key, sublink], ...collectOutside(sublink.testexpr)];
+      }
+      default:
+        return collectOutside(child);
+    }
+  });
 }
 
 function walkObjects(value: unknown): readonly object[] {

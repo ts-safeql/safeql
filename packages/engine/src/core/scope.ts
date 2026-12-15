@@ -178,6 +178,13 @@ class ScopeReferenceResolver {
     return this.getLocatedOrigin(this.findLocated(scope, columnRef));
   }
 
+  findOwningScope(
+    scope: ExpressionScope,
+    columnRef: ColumnRef | undefined,
+  ): ExpressionScope | null {
+    return this.findLocated(scope, columnRef)?.scope ?? null;
+  }
+
   hasGroupingSets(query: Query): boolean {
     return (query.groupClause ?? []).some((item) => ast.unwrap(item, "GroupingSet") !== undefined);
   }
@@ -205,6 +212,13 @@ class ScopeReferenceResolver {
       !items.some((item) => this.isAlwaysGrouped(item, isNamed));
 
     return isNulled ? GROUPING_SET_NULLED : null;
+  }
+
+  hasEmptyGroupingSet(query: Query): boolean {
+    return (
+      this.hasGroupingSets(query) &&
+      (query.groupClause ?? []).every((item) => this.canGroupNothing(item))
+    );
   }
 
   toTargetKey({ entry, column }: SlotTarget) {
@@ -503,6 +517,16 @@ class ScopeReferenceResolver {
     }
 
     return { table: relation.oid, column: 0 };
+  }
+
+  private canGroupNothing(item: Node): boolean {
+    const set = ast.unwrap(item, "GroupingSet");
+    const members = set?.content ?? [];
+
+    return (
+      set !== undefined &&
+      (set.kind !== SETS || members.some((member) => this.canGroupNothing(member)))
+    );
   }
 
   private isAlwaysGrouped(item: Node, isNamed: IsNamed): boolean {
