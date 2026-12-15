@@ -164,7 +164,7 @@ interface BuildRecursiveQueryColumnsOptions {
 interface BuildBoundQueryOptions {
   readonly name: string;
   readonly columns: readonly RangeColumn[];
-  readonly nullabilities: readonly Nullability[];
+  readonly sources: readonly (ColumnSource | null)[];
 }
 
 type Place = Readonly<{
@@ -598,10 +598,10 @@ class ExpressionScopeBuilder {
       return named.map((found) => ({ ...found, origin: null, source: null }));
     }
 
-    const resolveStepSources = (bound: readonly Nullability[]) => {
+    const resolveStepSources = (bound: readonly (ColumnSource | null)[]) => {
       return (
         this.findArmOutput(
-          rebuild(this.buildBoundQuery({ name, columns: named, nullabilities: bound })),
+          rebuild(this.buildBoundQuery({ name, columns: named, sources: bound })),
           "rarg",
         )?.columns ?? []
       ).map((found) => found.source);
@@ -616,10 +616,9 @@ class ExpressionScopeBuilder {
     }));
   }
 
-  private buildBoundQuery({ name, columns, nullabilities }: BuildBoundQueryOptions) {
+  private buildBoundQuery({ name, columns, sources }: BuildBoundQueryOptions) {
     const bound = columns.map((found, index): RangeColumn => {
-      const nullability = nullabilities[index] ?? UNPROVEN;
-      return { ...found, origin: null, stored: null, source: { kind: "known", nullability } };
+      return { ...found, origin: null, stored: null, source: sources[index] ?? null };
     });
 
     return { name, columns: bound, complete: true, body: null };

@@ -36,7 +36,7 @@ export type DerivedSource =
       readonly kind: "recursive";
       readonly scope: ExpressionScope;
       readonly anchor: readonly (ColumnSource | null)[];
-      readonly step: (bound: readonly Nullability[]) => readonly (ColumnSource | null)[];
+      readonly step: (bound: readonly (ColumnSource | null)[]) => readonly (ColumnSource | null)[];
       readonly index: number;
     };
 
@@ -52,6 +52,8 @@ interface ResolveSetOperationColumnOptions {
   readonly index: number;
   readonly type: SqlType;
 }
+
+type RecursiveSource = Extract<DerivedSource, { kind: "recursive" }>;
 
 type Elements = (scope: ExpressionScope, node: Node | undefined) => Nullability;
 
@@ -155,7 +157,11 @@ export class DerivedNullabilityResolver implements DerivedNullability {
     }
   }
 
-  private resolveRecursive(source: Extract<DerivedSource, { kind: "recursive" }>) {
+  private resolveRecursive(source: RecursiveSource) {
+    return this.resolveRecursiveNullabilities(source)[source.index] ?? UNPROVEN;
+  }
+
+  private resolveRecursiveNullabilities(source: RecursiveSource) {
     const resolveAll = (sources: readonly (ColumnSource | null)[]) => {
       return sources.map((found) => scopes.resolveSourceNullability(source.scope, found));
     };
@@ -163,11 +169,33 @@ export class DerivedNullabilityResolver implements DerivedNullability {
     const solution =
       this.solved.get(source.anchor) ??
       resolveRecursiveColumns(resolveAll(source.anchor), (bound) => {
-        return resolveAll(source.step(bound));
+        return resolveAll(
+          source.step(bound.map((nullability) => ({ kind: "known", nullability }))),
+        );
       });
 
     this.solved.set(source.anchor, solution);
-    return solution[source.index] ?? UNPROVEN;
+    return solution;
+  }
+
+  private resolveRecursiveElements(source: RecursiveSource) {
+    const columns = this.resolveRecursiveNullabilities(source);
+
+    const resolveAll = (sources: readonly (ColumnSource | null)[]) => {
+      return sources.map((found) => this.resolveSourceElements(found));
+    };
+
+    const solution = resolveRecursiveColumns(resolveAll(source.anchor), (bound) => {
+      return resolveAll(
+        source.step(
+          bound.map((elements, index) => {
+            return { kind: "known", nullability: columns[index] ?? UNPROVEN, elements };
+          }),
+        ),
+      );
+    });
+
+    return solution[source.index] ?? this.declared;
   }
 
   private findCarriedLiteral(source: ColumnSource | null, described: SqlType): SqlType | null {
@@ -296,6 +324,10 @@ export class DerivedNullabilityResolver implements DerivedNullability {
         });
       case "setop":
         return this.resolveArmElements(found.scope, found.index);
+      case "recursive":
+        return this.resolveRecursiveElements(found);
+      case "known":
+        return found.elements ?? this.declared;
       default:
         return this.declared;
     }
@@ -435,6 +467,8 @@ class ArrayDepthResolver {
         );
       case "stored":
         return resolveOidDepth(scope, source.column.typeOid);
+      case "recursive":
+        return this.resolveSourceDepth(scope, source.anchor[source.index] ?? null);
       case "elements":
         return 0;
       default:

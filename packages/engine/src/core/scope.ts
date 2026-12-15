@@ -70,7 +70,12 @@ export type ColumnSource =
       readonly inherited: boolean;
       readonly generation: (() => Nullability | null) | null;
     }
-  | { readonly kind: "known"; readonly nullability: Nullability; readonly typeOid?: Oid }
+  | {
+      readonly kind: "known";
+      readonly nullability: Nullability;
+      readonly typeOid?: Oid;
+      readonly elements?: Nullability;
+    }
   | { readonly kind: "slot"; readonly scope: ExpressionScope; readonly slot: Slot }
   | DerivedSource;
 
