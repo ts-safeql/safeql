@@ -10,3 +10,7 @@ SELECT
   to_json('{{1,2},{3,4}}'::int[]) AS constant,
   array_fill(1, ARRAY[2, 2]) AS plain
 --> { constant: number[][]; plain: number[][] }
+
+--# then an array whose dimensions cannot be known has no shape
+SELECT to_json(ARRAY[array_fill(1, '{2}'::int[])]::int[]) AS grid
+--> { grid: any }

@@ -497,7 +497,8 @@ export class JsonShapeBuilder {
 
     const elements = scope.derived.resolveSourceElements(source);
     const depth = scope.derived.resolveSourceDepth(scope, source);
-    return depth === null ? ANY : buildNestedList({ ...shape, elements }, depth);
+    const isKnown = depth !== null && !Number.isNaN(depth);
+    return isKnown ? buildNestedList({ ...shape, elements }, depth) : ANY;
   }
 
   private buildObject({ scope, keys, values }: BuildObjectOptions) {
