@@ -37,6 +37,7 @@ import { ast, type Query, type Statement } from "./ast";
 import { callRules, isArrayValued } from "./calls";
 import { SINGLE_ROW, aggregates } from "./aggregates";
 import { SET_RETURNING, type Nullability, UNPROVEN, buildNonnull } from "./rules";
+import { type InsertedLookup, createInsertedLookup, resolveRuleReturning } from "./rule-returning";
 import { type Writes, buildStatementWrites } from "./writes";
 import type { CatalogBuiltinResolver } from "./builtins";
 import type { Oid, ParameterTypeFacts, StatementKind } from "./types";
@@ -141,6 +142,7 @@ interface Walk {
 type WalkedStatement = {
   walk: Walk;
   statement: Statement;
+  inner: Base;
 };
 
 interface ApplyNullRejectionsOptions {
@@ -179,6 +181,7 @@ type Place = Readonly<{
   nulledBy: readonly Nulling[];
   left: readonly NamespaceItem[];
   writes?: Writes;
+  inserted?: InsertedLookup;
 }>;
 
 interface BuildFromItemOptions {
@@ -218,6 +221,7 @@ interface BuildStoredColumnsOptions {
   readonly inherited: boolean;
   readonly output: Output | null;
   readonly place: Place;
+  readonly ruled: readonly ColumnSource[] | null;
 }
 
 interface FindGenerationProofOptions {
@@ -469,7 +473,7 @@ class ExpressionScopeBuilder {
 
     const walk: Walk = { level: { ...level, ...empty }, bodies: [...own.bodies], next: 0 };
     const inner = { ...base, ctes: own.ctes, depth: base.depth + 1 };
-    const { namespace, trees } = this.buildNamespace({ walk, statement: [kind, body] });
+    const { namespace, trees } = this.buildNamespace({ walk, statement: [kind, body], inner });
     const arms = kind === "select" && ast.isSetOperation(body) ? [body.larg, body.rarg] : [];
 
     for (const arm of arms) {
@@ -481,12 +485,13 @@ class ExpressionScopeBuilder {
     return this.applyNullRejections({ scope: { ...built, setReturningCalls }, trees, kind });
   }
 
-  private buildNamespace({ walk, statement }: WalkedStatement) {
+  private buildNamespace({ walk, statement, inner }: WalkedStatement) {
     const [kind, body] = statement;
     const namespace: NamespaceItem[] = [];
     const trees: JoinTree[] = [];
+    const inserted = this.createSourceLookup({ walk, statement, inner });
     const writes = buildStatementWrites({ catalog: walk.level.catalog, kind, body });
-    const target = { ...TOP, writes };
+    const target = { ...TOP, writes, inserted };
 
     if (MODIFIES_RELATION.has(kind)) {
       namespace.push(
@@ -510,6 +515,23 @@ class ExpressionScopeBuilder {
     }
 
     return { namespace, trees };
+  }
+
+  private createSourceLookup({ walk, statement: [kind, body], inner }: WalkedStatement) {
+    const source = body.selectStmt;
+
+    const sourceBody =
+      source === undefined ? undefined : this.buildScope(ast.toStatement(source), inner);
+
+    if (sourceBody !== undefined) {
+      walk.bodies.push(sourceBody);
+    }
+
+    const getSourceOutput = () => {
+      return sourceBody === undefined ? undefined : this.buildOutputColumns(sourceBody);
+    };
+
+    return kind === "insert" ? createInsertedLookup(body, getSourceOutput) : undefined;
   }
 
   private listFromItems(kind: StatementKind, body: Query): readonly Node[] {
@@ -779,13 +801,18 @@ class ExpressionScopeBuilder {
     const viewed = relation === null ? null : this.resolveViewOutput({ level, relation, kind });
     const instead = relation?.insteadOf.includes(kind) === true;
 
+    const ruled =
+      instead && place.inserted
+        ? resolveRuleReturning({ scope: level, relation, inserted: place.inserted })
+        : null;
+
     const columns =
       relation === null
         ? []
-        : this.buildStoredColumns({ level, relation, inherited, output: viewed, place });
+        : this.buildStoredColumns({ level, relation, inherited, output: viewed, place, ruled });
 
     const entry = { relation, columns, complete: relation !== null, body: null };
-    const nulledBy = instead ? ABSENT_ROW : place.nulledBy;
+    const nulledBy = instead && ruled === null ? ABSENT_ROW : place.nulledBy;
     return this.buildLeaf({ walk, name, alias, entry, place: { ...place, nulledBy } });
   }
 
@@ -878,10 +905,11 @@ class ExpressionScopeBuilder {
     inherited,
     output,
     place,
+    ruled,
   }: BuildStoredColumnsOptions) {
     return relation.columns.map((stored, index): RangeColumn => {
       const origin: ColumnOrigin = { table: relation.oid, column: stored.number };
-      const viewed = output?.columns[index]?.source ?? null;
+      const viewed = ruled?.[index] ?? output?.columns[index]?.source ?? null;
       const write = place.writes?.(stored.name) ?? "none";
 
       const source = {
