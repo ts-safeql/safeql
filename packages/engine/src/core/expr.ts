@@ -362,7 +362,10 @@ class ExpressionNullabilityResolver {
     const rule = A_EXPR_RULES[kind];
 
     const operator =
-      kind === "AEXPR_OP" ? callRules.findOperatorRule(scope, expression) : undefined;
+      kind === "AEXPR_OP"
+        ? (callRules.findArrayConcatRule(scope, expression) ??
+          callRules.findOperatorRule(scope, expression))
+        : undefined;
 
     if (rule === undefined && operator === undefined) {
       return this.applyRule("unlisted-expression-can-be-null", []);

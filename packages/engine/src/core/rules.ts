@@ -241,13 +241,6 @@ export const operatorRules: readonly OperatorRule[] = [
     result: "all-args",
   }),
   buildOperatorRule({
-    id: "array-concat-nonnull-with-any-nonnull-arg",
-    names: "||",
-    result: "any-arg",
-    strict: false,
-    types: "anyarray",
-  }),
-  buildOperatorRule({
     id: "concat-nonnull-with-nonnull-args",
     names: "||",
     result: "all-args",

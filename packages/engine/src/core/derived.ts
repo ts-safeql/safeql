@@ -1,4 +1,3 @@
-import { isArrayType } from "./catalog";
 import { aggregates } from "./aggregates";
 import type { Node, SubLink, TypeName } from "@pgsql/types";
 import { ast, type NodeHandlers } from "./ast";
@@ -9,6 +8,7 @@ import {
   constantLiterals,
   expressionNullability,
 } from "./expr";
+import { callRules, isArrayValued } from "./calls";
 import {
   type ColumnSource,
   type ExpressionScope,
@@ -439,7 +439,13 @@ export class DerivedNullabilityResolver implements DerivedNullability {
           return this.declared;
         }
 
-        return this.mergeElements({ scope, nodes: args, each: resolveItem });
+        const each = name === "array_cat" ? resolveElements : resolveItem;
+        return this.mergeElements({ scope, nodes: args, each });
+      },
+      A_Const: (_, body) => resolveLiteralElements(body.sval?.sval ?? "{}", this.declared),
+      A_Expr: (scope, body) => {
+        const call = callRules.findArrayConcatCall(scope, body);
+        return call === undefined ? this.declared : this.resolveElements(scope, { FuncCall: call });
       },
       ColumnRef: (scope, body) => {
         const slot = scopes.findLocated(scope, body)?.slot;
@@ -556,7 +562,7 @@ class ArrayDepthResolver {
         }
 
         if (builtin && COMBINERS.has(name)) {
-          return this.mergeNodeDepths(scope, args);
+          return findDeepest(args.map((arg) => this.resolveDepth(scope, arg)));
         }
 
         if (scopeBuilder.resolveFunctionSource(scope, body)?.kind === "elements") {
@@ -599,7 +605,13 @@ class ArrayDepthResolver {
           resolveTypedDepth(scope, node)
         );
       },
-      A_Expr: resolveDepthByType,
+      A_Expr: ({ scope, node }, body) => {
+        const call = callRules.findArrayConcatCall(scope, body);
+
+        return call === undefined
+          ? resolveTypedDepth(scope, node)
+          : this.resolveDepth(scope, { FuncCall: call });
+      },
       ParamRef: resolveDepthByType,
       A_Indirection: ({ scope }, body) => {
         const subscripts = (body.indirection ?? []).map((step) => ast.unwrap(step, "A_Indices"));
@@ -732,23 +744,6 @@ function resolveLiteralElements(text: string, declared: Nullability): Nullabilit
   return /[{,]\s*null\s*[,}]/i.test(items) ? NULL_ELEMENTS : LITERAL;
 }
 
-function isArrayValued(scope: ExpressionScope, node: Node | undefined): boolean {
-  const [key, body] = ast.getEntry(node);
-
-  switch (key) {
-    case "A_ArrayExpr":
-      return true;
-    case "SubLink":
-      return body.subLinkType === "ARRAY_SUBLINK";
-    case "TypeCast":
-      return body.typeName?.arrayBounds !== undefined;
-    default: {
-      const type = scope.builtins.resolveType(scope, node);
-      return typeof type === "object" && type !== null && isArrayType(type);
-    }
-  }
-}
-
 function buildNestedArray(leaf: Extract<SqlType, { kind: "array" }>, depth: number): SqlType {
   if (Number.isNaN(depth)) {
     return { ...leaf, element: { kind: "unknown", oid: null } };
@@ -768,6 +763,10 @@ function addLevel(depth: Depth) {
 function mergeDepths(depths: readonly Depth[]): Depth {
   const [first = 0, ...rest] = new Set(depths.filter((depth) => depth !== 0));
   return rest.length > 0 ? null : first;
+}
+
+function findDeepest(depths: readonly Depth[]): Depth {
+  return depths.includes(null) ? null : Math.max(...depths.filter((depth) => depth !== null));
 }
 
 function resolveOidDepth(scope: ExpressionScope, oid: Oid) {

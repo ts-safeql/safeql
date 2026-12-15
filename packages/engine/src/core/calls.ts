@@ -55,6 +55,40 @@ class CallRuleResolver {
     );
   }
 
+  findArrayConcatCall(scope: ExpressionScope, expression: A_Expr): FuncCall | undefined {
+    const { lexpr, rexpr, location } = expression;
+    const [left, right] = [lexpr, rexpr].map((side) => isArrayValued(scope, side));
+    const concat = ast.getOperatorName(expression) === "||" && (left || right);
+
+    const typed = [lexpr, rexpr].every((side) => {
+      return isArrayValued(scope, side) || scope.builtins.resolveType(scope, side) !== null;
+    });
+
+    if (!concat || !typed || !scope.builtins.isBuiltinOperation(scope, expression)) {
+      return undefined;
+    }
+
+    const isUnknown = (side: Node | undefined) => {
+      return scopes.resolveArgType(scope, side) === "unknown-literal";
+    };
+
+    const joined = (left || isUnknown(lexpr)) && (right || isUnknown(rexpr));
+    const name = joined ? "array_cat" : left ? "array_append" : "array_prepend";
+    const funcname = ["pg_catalog", name].map((sval) => ({ String: { sval } }));
+    return { funcname, args: [lexpr, rexpr].filter((side) => side !== undefined), location };
+  }
+
+  findArrayConcatRule(scope: ExpressionScope, expression: A_Expr): FunctionRule | undefined {
+    const call = this.findArrayConcatCall(scope, expression);
+
+    if (call === undefined) {
+      return undefined;
+    }
+
+    const name = ast.getBuiltinName(call.funcname) ?? "";
+    return this.findFunctionRule({ scope, name, call }) ?? undefined;
+  }
+
   findOperatorRule(scope: ExpressionScope, expression: A_Expr) {
     const name = ast.getOperatorName(expression);
 
@@ -485,4 +519,21 @@ function addBuiltins(
   builtins: readonly BuiltinCall[],
 ): RejectedKey[] {
   return keys.map(({ key, builtins: inner }) => ({ key, builtins: [...builtins, ...inner] }));
+}
+
+export function isArrayValued(scope: ExpressionScope, node: Node | undefined): boolean {
+  const [key, body] = ast.getEntry(node);
+
+  switch (key) {
+    case "A_ArrayExpr":
+      return true;
+    case "SubLink":
+      return body.subLinkType === "ARRAY_SUBLINK";
+    case "TypeCast":
+      return body.typeName?.arrayBounds !== undefined;
+    default: {
+      const type = scope.builtins.resolveType(scope, node);
+      return typeof type === "object" && type !== null && isArrayType(type);
+    }
+  }
 }
