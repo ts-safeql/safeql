@@ -25,3 +25,7 @@ SELECT
 SELECT (SELECT json_build_object('t', id(i)) FROM item i LIMIT 1) AS read
 --> { read: { t: number | null } | null }
 --~ read is never null: item has a row
+
+--# then a row of a subquery reads the column too
+SELECT json_build_object('t', id(d)) AS read FROM (SELECT 1 AS id) d
+--> { read: { t: number | null } }

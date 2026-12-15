@@ -517,6 +517,10 @@ export class CatalogBuiltinResolver {
       return true;
     }
 
+    if (type.kind === "composite" && source.name === "record") {
+      return true;
+    }
+
     if (type.kind === "domain") {
       return this.canReach(source, type.domainBase);
     }
@@ -669,9 +673,14 @@ function filterQualifiedRows<Row extends OverloadRow>(options: FilterQualifiedRo
 }
 
 function findRowType(scope: ExpressionScope, node: Node | undefined): ArgType {
-  const origin = scopes.resolveReferenceOrigin(scope, ast.unwrap(node, "ColumnRef"));
+  const columnRef = ast.unwrap(node, "ColumnRef");
+  const origin = scopes.resolveReferenceOrigin(scope, columnRef);
   const table = typeof origin === "object" && origin?.column === 0 ? origin.table : null;
-  return scope.catalog.findCompositeType(table);
+  const named = scope.catalog.findCompositeType(table);
+
+  return named === null && scopes.resolveReference(scope, columnRef).kind === "row"
+    ? (scope.catalog.findType(["pg_catalog"], "record") ?? null)
+    : named;
 }
 
 function resolveSharedType(types: readonly ArgType[]): ArgType {
