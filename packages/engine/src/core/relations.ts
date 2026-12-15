@@ -271,12 +271,11 @@ class ExpressionScopeBuilder {
   private listFromItems(kind: StatementKind, body: Query): readonly Node[] {
     switch (kind) {
       case "insert":
+      case "update":
+      case "delete":
       case "command":
         return [];
-      case "delete":
-        return body.usingClause ?? [];
       case "select":
-      case "update":
         return body.fromClause ?? [];
     }
   }

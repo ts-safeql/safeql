@@ -87,6 +87,12 @@ class ExpressionNullabilityResolver {
   }
 
   resolveNullability(scope: ExpressionScope, node: Node | undefined): Nullability {
+    const grouped = scopes.findGroupingNull(scope, node);
+
+    if (grouped !== null) {
+      return grouped;
+    }
+
     const rule = ast.findHandler(this.rules, node);
 
     if (rule === undefined) {

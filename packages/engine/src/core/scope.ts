@@ -83,11 +83,7 @@ interface FindQualifiedOptions {
   readonly name: string | undefined;
 }
 
-interface IsAlwaysGroupedOptions {
-  readonly scope: ExpressionScope;
-  readonly item: Node;
-  readonly key: string;
-}
+type IsNamed = (member: Node) => boolean;
 
 interface FindOuterJoinNullabilityOptions {
   readonly scope: ExpressionScope;
@@ -149,6 +145,31 @@ class ScopeReferenceResolver {
 
   hasGroupingSets(query: Query): boolean {
     return (query.groupClause ?? []).some((item) => ast.unwrap(item, "GroupingSet") !== undefined);
+  }
+
+  findGroupingNull(scope: ExpressionScope, node: Node | undefined): Nullability | null {
+    if (
+      ast.unwrap(node, "ColumnRef") !== undefined ||
+      scope.aggregateInputOf === scope.query ||
+      !this.hasGroupingSets(scope.query)
+    ) {
+      return null;
+    }
+
+    const shape = toShape(node);
+
+    const isNamed: IsNamed = (member) => {
+      const grouped = this.findGroupedExpression(scope, member);
+      return grouped === undefined || toShape(grouped) === shape;
+    };
+
+    const items = scope.query.groupClause ?? [];
+
+    const isNulled =
+      items.some((item) => this.isEverGrouped(item, isNamed)) &&
+      !items.some((item) => this.isAlwaysGrouped(item, isNamed));
+
+    return isNulled ? GROUPING_SET_NULLED : null;
   }
 
   toTargetKey({ entry, column }: SlotTarget) {
@@ -336,21 +357,25 @@ class ScopeReferenceResolver {
     return { table: relation.oid, column: 0 };
   }
 
-  private isAlwaysGrouped({ scope, item, key }: IsAlwaysGroupedOptions): boolean {
+  private isAlwaysGrouped(item: Node, isNamed: IsNamed): boolean {
     const set = ast.unwrap(item, "GroupingSet");
-    const row = ast.unwrap(item, "RowExpr");
 
     if (set !== undefined) {
       return (
         set.kind === SETS &&
-        (set.content ?? []).every((member) => this.isAlwaysGrouped({ scope, item: member, key }))
+        (set.content ?? []).every((member) => this.isAlwaysGrouped(member, isNamed))
       );
     }
 
-    return (row === undefined ? [item] : (row.args ?? [])).some((column) => {
-      const slot = this.findLocated(scope, ast.unwrap(column, "ColumnRef"))?.slot;
-      return slot !== "row" && slot?.target != null && this.toTargetKey(slot.target) === key;
-    });
+    return listRowMembers(item).some(isNamed);
+  }
+
+  private isEverGrouped(item: Node, isNamed: IsNamed): boolean {
+    const set = ast.unwrap(item, "GroupingSet");
+
+    return set === undefined
+      ? listRowMembers(item).some(isNamed)
+      : (set.content ?? []).some((member) => this.isEverGrouped(member, isNamed));
   }
 
   private isNulledByGroupingSets(scope: ExpressionScope, key: string): boolean {
@@ -362,9 +387,38 @@ class ScopeReferenceResolver {
       return false;
     }
 
-    return !(scope.query.groupClause ?? []).some((item) => {
-      return this.isAlwaysGrouped({ scope, item, key });
+    const isNamed: IsNamed = (member) => {
+      const slot = this.findLocated(scope, ast.unwrap(member, "ColumnRef"))?.slot;
+      return slot !== "row" && slot?.target != null && this.toTargetKey(slot.target) === key;
+    };
+
+    return !(scope.query.groupClause ?? []).some((item) => this.isAlwaysGrouped(item, isNamed));
+  }
+
+  private findGroupedExpression(scope: ExpressionScope, member: Node): Node | undefined {
+    const targets = (ast.getTargetList(scope.query) ?? []).map((target) => {
+      return ast.unwrap(target, "ResTarget");
     });
+
+    const position = ast.unwrap(member, "A_Const")?.ival?.ival;
+
+    if (position !== undefined) {
+      const hasStar = targets.some((target) => ast.hasStar(ast.unwrap(target?.val, "ColumnRef")));
+      return hasStar ? undefined : targets[position - 1]?.val;
+    }
+
+    const columnRef = ast.unwrap(member, "ColumnRef");
+    const [name, ...qualified] = ast.listNames(columnRef?.fields);
+
+    if (
+      columnRef === undefined ||
+      qualified.length > 0 ||
+      this.resolveReference(scope, columnRef).kind === "column"
+    ) {
+      return member;
+    }
+
+    return targets.find((target) => target?.name === name)?.val ?? member;
   }
 
   private findOuterJoinNullability({
@@ -458,6 +512,15 @@ const UNRESOLVED: Reference = { kind: "unresolved" };
 const ROW: Reference = { kind: "row", nullability: UNPROVEN };
 
 export const GROUPING_SET_NULLED = buildNullable("grouping-sets-can-be-null");
+
+function listRowMembers(item: Node): readonly Node[] {
+  const row = ast.unwrap(item, "RowExpr");
+  return row === undefined ? [item] : (row.args ?? []);
+}
+
+function toShape(node: Node | undefined): string | undefined {
+  return JSON.stringify(node, (key, value: unknown) => (key === "location" ? undefined : value));
+}
 
 const SETS = "GROUPING_SET_SETS";
 
