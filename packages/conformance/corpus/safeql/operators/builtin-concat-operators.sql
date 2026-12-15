@@ -17,9 +17,9 @@ SELECT first_name || last_name AS both, first_name || '!' AS loud FROM member
 SELECT first_name || NULL::text AS gone FROM member
 --> { gone: string | null }
 
---# then appending last_name to ARRAY[first_name] gives a non-null array
+--# then appending last_name to ARRAY[first_name] keeps a NULL as an element
 SELECT ARRAY[first_name] || last_name AS names FROM member
---> { names: string[] }
+--> { names: (string | null)[] }
 
 --# then concat_ws() of first_name and last_name is non-null text
 SELECT concat_ws(' ', first_name, last_name) AS full FROM member

@@ -6,6 +6,7 @@ import {
   type CatalogSnapshot,
   type CatalogSnapshotAccessor,
   type CatalogType,
+  isArrayType,
 } from "./catalog";
 import { type JoinTypes, joins } from "./joins";
 import type { CatalogBuiltinResolver } from "./builtins";
@@ -711,7 +712,7 @@ class ScopeReferenceResolver {
       return null;
     }
 
-    return scope.catalog.findArrayType(first.oid);
+    return isArrayType(first) ? first : scope.catalog.findArrayType(first.oid);
   }
 }
 
