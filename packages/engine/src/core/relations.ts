@@ -293,7 +293,7 @@ class ExpressionScopeBuilder {
     }
 
     for (const node of this.listFromItems(kind, body)) {
-      const placed = this.buildFromItem({ walk, node, place: { ...TOP, left: namespace } });
+      const placed = this.buildFromItem({ walk, node, place: { ...TOP, left: [...namespace] } });
       namespace.push(placed.item, ...placed.members);
       trees.push(placed.tree);
     }
