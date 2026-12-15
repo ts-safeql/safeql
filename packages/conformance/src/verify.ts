@@ -1,16 +1,33 @@
 import type { CorpusDirectoryHandle } from "./corpus.ts";
-import { type Case, type Group, buildCaseAddress } from "./group-file.ts";
+import { type Case, type Group, SUITE, buildCaseAddress, resolveSuite } from "./group-file.ts";
+
+type CorpusCounts = {
+  safeql: number;
+  matrix: number;
+};
 
 type VerifyReport = {
+  counts: CorpusCounts;
   problems: string[];
 };
 
 export function checkCorpus(corpus: CorpusDirectoryHandle): VerifyReport {
   const { groups, problems } = corpus.loadCorpus();
+  const counts = countCorpus(groups);
 
   return {
-    problems: [...problems, ...checkExpectedLines(groups), ...checkTitles(groups)],
+    counts,
+    problems: [
+      ...problems,
+      ...checkExpectedLines(groups),
+      ...checkTitles(groups),
+      ...checkExpectedCounts(counts),
+    ],
   };
+}
+
+export function formatCounts(counts: CorpusCounts): string {
+  return [`safeql ${counts.safeql}`, `matrix ${counts.matrix}`].join(", ");
 }
 
 function checkExpectedLines(groups: readonly Group[]): string[] {
@@ -120,6 +137,35 @@ function splitTopLevel(text: string, separator: string): string[] {
 
 function quoteRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function countCorpus(groups: readonly Group[]): CorpusCounts {
+  const count = (suite: string) => {
+    return groups
+      .filter((group) => resolveSuite(group.id) === suite)
+      .reduce((sum, group) => sum + group.cases.length, 0);
+  };
+
+  return {
+    safeql: count(SUITE.safeql),
+    matrix: count(SUITE.matrix),
+  };
+}
+
+const EXPECTED = {
+  safeql: 3,
+  matrix: 0,
+} as const;
+
+function checkExpectedCounts(counts: CorpusCounts): string[] {
+  const exact: [string, number, number][] = [
+    ["safeql statements", counts.safeql, EXPECTED.safeql],
+    ["matrix statements", counts.matrix, EXPECTED.matrix],
+  ];
+
+  return exact
+    .filter(([, actual, expected]) => actual !== expected)
+    .map(([what, actual, expected]) => `${what}: ${actual}, expected ${expected}`);
 }
 
 type CheckLineOptions = { address: string; line: string | null; isType: boolean };

@@ -22,7 +22,8 @@
     "setup": "pnpm run --parallel setup",
     "db:up": "docker compose up -d --wait",
     "db:down": "docker compose down",
-    "db:reset": "docker compose up -d --wait --force-recreate"
+    "db:reset": "docker compose up -d --wait --force-recreate",
+    "corpus:verify": "pnpm --filter @ts-safeql/conformance corpus:verify"
   },
   "workspaces": [
     "packages/**",
