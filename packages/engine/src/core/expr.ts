@@ -282,7 +282,7 @@ class ExpressionNullabilityResolver {
   private evaluateCast(scope: ExpressionScope, cast: TypeCast): Nullability {
     const { arg, typeName } = cast;
     const argType = scopes.resolveArgType(scope, arg);
-    const target = ast.getCastTarget(typeName);
+    const target = scope.catalog.findCastTypeName(typeName);
     const input = this.resolveNullability(scope, arg);
     const names = target === null ? [] : ast.listNames(typeName?.names);
 
@@ -550,6 +550,12 @@ export interface TypedExpression {
   readonly nullability: Nullability;
 }
 
+interface ResolveTypedConstantOptions {
+  readonly catalog: CatalogSnapshotAccessor;
+  readonly expression: Node | undefined;
+  readonly described: SqlType;
+}
+
 class ConstantLiteralReader {
   parseConstant(node: A_Const | undefined): Constant | undefined {
     if (node === undefined) {
@@ -578,20 +584,27 @@ class ConstantLiteralReader {
     return text === undefined ? undefined : { kind: "value", value: text, lossless: true };
   }
 
-  collectConstants(expression: Node | undefined): readonly Constant[] | null {
+  collectConstants(
+    catalog: CatalogSnapshotAccessor,
+    expression: Node | undefined,
+  ): readonly Constant[] | null {
     const arms = this.findCaseArms(expression);
 
     if (arms === null) {
-      const constant = this.findConstant(expression);
+      const constant = this.findConstant(catalog, expression);
       return constant === null ? null : [constant];
     }
 
-    const nested = arms.map((arm) => this.collectConstants(arm));
+    const nested = arms.map((arm) => this.collectConstants(catalog, arm));
     return nested.every((arm) => arm !== null) ? nested.flat() : null;
   }
 
-  resolveTypedConstant(expression: Node | undefined, described: SqlType): TypedExpression | null {
-    const constants = this.collectConstants(expression);
+  resolveTypedConstant({
+    catalog,
+    expression,
+    described,
+  }: ResolveTypedConstantOptions): TypedExpression | null {
+    const constants = this.collectConstants(catalog, expression);
     return constants === null ? null : this.buildTypedConstants(constants, described);
   }
 
@@ -619,7 +632,10 @@ class ConstantLiteralReader {
     return { type, nullability };
   }
 
-  private findConstant(expression: Node | undefined): Constant | null {
+  private findConstant(
+    catalog: CatalogSnapshotAccessor,
+    expression: Node | undefined,
+  ): Constant | null {
     const plain = this.parseConstant(ast.unwrap(expression, "A_Const"));
 
     if (plain !== undefined) {
@@ -637,7 +653,7 @@ class ConstantLiteralReader {
       return inner;
     }
 
-    const target = ast.getCastTarget(cast?.typeName);
+    const target = catalog.findCastTypeName(cast?.typeName);
     return target !== null && LOSSLESS_TYPES[target] === typeof inner.value ? inner : null;
   }
 

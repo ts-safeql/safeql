@@ -250,7 +250,7 @@ export class DerivedNullabilityResolver implements DerivedNullability {
 
   private collectNodeConstants(scope: ExpressionScope, node: Node | undefined): Constants {
     if (ast.unwrap(node, "ColumnRef") === undefined) {
-      return constantLiterals.collectConstants(node);
+      return constantLiterals.collectConstants(scope.catalog, node);
     }
 
     return this.collectReferencedConstants(scope, node);
@@ -318,11 +318,12 @@ export class DerivedNullabilityResolver implements DerivedNullability {
 
   private resolveLeafColumn({ scope: arm, index, type }: ResolveSetOperationColumnOptions) {
     const expression = listTargetExpressions(arm.query)[index];
-    const constant = constantLiterals.resolveTypedConstant(expression, type);
+    const constants = constantLiterals.collectConstants(arm.catalog, expression);
 
-    if (constant !== null) {
+    if (constants !== null) {
+      const constant = constantLiterals.buildTypedConstants(constants, type);
       const nullability = scopes.findGroupingNull(arm, expression) ?? constant.nullability;
-      return { nullability, literals: collectLiterals(expression, constant) };
+      return { nullability, literals: collectLiterals(constants, constant) };
     }
 
     const source = this.listOutputSources(arm)[index];
@@ -841,7 +842,7 @@ function mergeConstants(lists: readonly Constants[]): Constants {
 }
 
 function collectLiterals(
-  expression: Node | undefined,
+  constants: readonly Constant[],
   { type }: TypedExpression,
 ): readonly SqlType[] | null {
   switch (type.kind) {
@@ -849,13 +850,8 @@ function collectLiterals(
       return [type];
     case "union":
       return type.members;
-    default: {
-      const allNull = constantLiterals
-        .collectConstants(expression)
-        ?.every((constant) => constant.kind === "null");
-
-      return allNull ? [] : null;
-    }
+    default:
+      return constants.every((constant) => constant.kind === "null") ? [] : null;
   }
 }
 

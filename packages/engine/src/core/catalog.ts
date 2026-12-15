@@ -151,6 +151,8 @@ export class CatalogSnapshotAccessor {
   private readonly userFunctionNames: ReadonlySet<string>;
   private readonly userOperatorNames: ReadonlySet<string>;
   private readonly userCastTypes: ReadonlySet<Oid>;
+  private readonly builtinTypeNames: ReadonlySet<string>;
+  private readonly typeSchemas: readonly string[];
 
   constructor(snapshot: CatalogSnapshot) {
     const types = [...snapshot.types.values()];
@@ -171,6 +173,8 @@ export class CatalogSnapshotAccessor {
 
     this.userOperatorNames = new Set(snapshot.operators.filter(isUserRow).map((row) => row.name));
     this.userCastTypes = new Set(userCasts.flatMap((cast) => [cast.sourceType, cast.targetType]));
+    this.builtinTypeNames = new Set(types.filter(isBuiltinType).map((type) => type.name));
+    this.typeSchemas = toTypeSearchPath(snapshot.searchPath);
   }
 
   findFunctionRows(name: string): readonly FunctionRow[] {
@@ -206,10 +210,16 @@ export class CatalogSnapshotAccessor {
 
     switch (type.kind) {
       case "enum":
-        return { kind: "enum", oid, name: type.name, labels: type.enumLabels, domain: null };
+        return {
+          kind: "enum",
+          oid,
+          name: this.toTypeName(type),
+          labels: type.enumLabels,
+          domain: null,
+        };
       case "domain": {
         const base = this.resolveSqlType(type.domainBase, policy);
-        return "domain" in base ? { ...base, domain: { oid, name: type.name } } : base;
+        return "domain" in base ? { ...base, domain: { oid, name: this.toTypeName(type) } } : base;
       }
       default:
         return this.resolveBaseSqlType({ oid, type, policy });
@@ -249,16 +259,11 @@ export class CatalogSnapshotAccessor {
   }
 
   findNamedType(names: readonly (string | undefined)[]) {
-    return this.findType(
-      names.length > 1 ? [names.at(-2)] : this.snapshot.searchPath,
-      names.at(-1),
-    );
+    return this.findType(names.length > 1 ? [names.at(-2)] : this.typeSchemas, names.at(-1));
   }
 
   findCastType(typeName: TypeName | undefined): CatalogType | null {
-    const names = ast.listNames(typeName?.names);
-    const schemas = names.length > 1 ? [names.at(-2)] : ["pg_catalog", ...this.snapshot.searchPath];
-    const base = this.findType(schemas, names.at(-1));
+    const base = this.findNamedType(ast.listNames(typeName?.names));
 
     if (base === undefined || typeName?.arrayBounds === undefined) {
       return base ?? null;
@@ -266,6 +271,12 @@ export class CatalogSnapshotAccessor {
 
     const arrays = this.arraysByElement.get(base.oid) ?? [];
     return arrays.find((type) => type.name === `_${base.name}`) ?? null;
+  }
+
+  findCastTypeName(typeName: TypeName | undefined): string | null {
+    const plain = typeName?.typmods === undefined && typeName?.arrayBounds === undefined;
+    const type = plain ? this.findCastType(typeName) : null;
+    return type === null ? null : this.toTypeName(type);
   }
 
   findArrayType(element: Oid): CatalogType | null {
@@ -336,13 +347,20 @@ export class CatalogSnapshotAccessor {
       };
     }
 
-    switch (type.name) {
+    const name = this.toTypeName(type);
+
+    switch (name) {
       case "json":
       case "jsonb":
         return { kind: "json", oid, shape: null, domain: null };
       default:
-        return { kind: "scalar", oid, name: type.name, domain: null };
+        return { kind: "scalar", oid, name, domain: null };
     }
+  }
+
+  toTypeName(type: CatalogType): string {
+    const shadowsBuiltin = !isBuiltinType(type) && this.builtinTypeNames.has(type.name);
+    return shadowsBuiltin ? `${type.schema}.${type.name}` : type.name;
   }
 
   resolveBaseTypeOid(oid: Oid): Oid {
@@ -429,6 +447,14 @@ function toSavedRowsRelation(relation: CatalogRelation): CatalogRelation {
 
 function isElementOf(type: CatalogType): boolean {
   return type.element !== 0;
+}
+
+function toTypeSearchPath(searchPath: readonly string[]): readonly string[] {
+  return searchPath.includes("pg_catalog") ? searchPath : ["pg_catalog", ...searchPath];
+}
+
+function isBuiltinType(type: CatalogType): boolean {
+  return type.schema === "pg_catalog";
 }
 
 function isComposite(type: CatalogType): boolean {

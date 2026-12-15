@@ -152,7 +152,11 @@ function resolveColumns(analysis: Analysis, described: readonly DescribedColumn[
 
     const constant =
       derived.resolveSetOperationColumn({ scope, index, type: json.type }) ??
-      constantLiterals.resolveTypedConstant(expressions[index], type);
+      constantLiterals.resolveTypedConstant({
+        catalog,
+        expression: expressions[index],
+        described: type,
+      });
 
     const nullability =
       scopes.findGroupingNull(scope, node) ??
