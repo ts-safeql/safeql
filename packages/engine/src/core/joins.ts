@@ -296,7 +296,9 @@ class JoinNullingResolver {
 
     const source = target?.column.source;
 
-    if (source?.kind !== "expression" || (everyRow && !this.isEveryRowKept(body))) {
+    const isRead = body.kind === "select";
+
+    if (source?.kind !== "expression" || !isRead || (everyRow && !this.isEveryRowKept(body))) {
       return null;
     }
 
