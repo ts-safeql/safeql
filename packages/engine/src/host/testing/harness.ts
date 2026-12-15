@@ -63,15 +63,20 @@ export class BenchDatabaseHandle {
     this.database = database;
     this.sql = database.sql;
     this.databaseUrl = database.url;
-    this.port = Number(new URL(database.url).port);
+    this.port = Number(new URL(database.url).port || 5432);
   }
 
   static async create(): Promise<BenchDatabaseHandle> {
     const database = await new TestDatabaseProvisioner().create();
 
-    await database.sql.unsafe(
-      fs.readFileSync(path.join(import.meta.dirname, "bench-schema.sql"), "utf8"),
-    );
+    const schema = fs.readFileSync(path.join(import.meta.dirname, "bench-schema.sql"), "utf8");
+
+    try {
+      await database.sql.unsafe(schema);
+    } catch (error) {
+      await database.remove();
+      throw error;
+    }
 
     return new BenchDatabaseHandle(database);
   }
