@@ -402,6 +402,12 @@ type ComparableTarget =
   | { kind: "array"; value: ComparableTarget; syntax?: "array-type" | "type-reference" }
   | { kind: "object"; value: [string, ComparableTarget][] };
 
+function needsArrayElementParentheses(target: { kind: string; value?: unknown }): boolean {
+  if (target.kind === "union") return true;
+  if (target.kind !== "type" || typeof target.value !== "string") return false;
+  return /[|&]|=>/.test(target.value);
+}
+
 const ANY: ComparableTarget = { kind: "type", value: "any" };
 
 const isAny = (target: ComparableTarget): boolean =>
@@ -538,7 +544,7 @@ export function getResolvedTargetComparableString(params: {
     case "array": {
       let arrayString = getResolvedTargetComparableString({ ...params, target: target.value });
 
-      if (target.value.kind === "union" && arrayString.includes("|")) {
+      if (needsArrayElementParentheses(target.value) && target.syntax !== "type-reference") {
         arrayString = `(${arrayString})`;
       }
 
@@ -661,9 +667,7 @@ export function getResolvedTargetString(params: {
 
     case "array": {
       const arrayString = getResolvedTargetString({ ...params, target: target.value });
-      return target.value.kind === "union" && arrayString.includes("|")
-        ? `(${arrayString})[]`
-        : `${arrayString}[]`;
+      return needsArrayElementParentheses(target.value) ? `(${arrayString})[]` : `${arrayString}[]`;
     }
 
     case "object": {

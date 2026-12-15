@@ -1,9 +1,60 @@
 import { describe, expect, it } from "vitest";
 import { ExpectedResolvedTarget } from "../../utils/get-resolved-target-by-type-node";
 import { ResolvedTarget } from "@ts-safeql/generate";
-import { getResolvedTargetsEquality, getResolvedTargetComparableString } from "../check-sql.utils";
+import {
+  getResolvedTargetsEquality,
+  getResolvedTargetComparableString,
+  getResolvedTargetString,
+} from "../check-sql.utils";
 
 describe("check-sql.utils type comparison", () => {
+  it.each([
+    ["union", "Payload | Other", "(Payload | Other)[]"],
+    ["intersection", "Payload & Other", "(Payload & Other)[]"],
+    ["function", "() => Payload", "(() => Payload)[]"],
+    ["simple", "Payload", "Payload[]"],
+  ])("preserves grouping for %s array element overrides", (_name, value, expected) => {
+    const target: ResolvedTarget = {
+      kind: "array",
+      value: { kind: "type", value, type: "jsonb" },
+    };
+
+    const options = {
+      nullAsOptional: false,
+      nullAsUndefined: false,
+      inferLiterals: false,
+    } as const;
+
+    expect(getResolvedTargetString({ target, ...options })).toBe(expected);
+    expect(getResolvedTargetComparableString({ target, ...options })).toBe(expected);
+  });
+
+  it("keeps nullable simple and compound array overrides grouped", () => {
+    const nullableArray = (value: string): ResolvedTarget => ({
+      kind: "union",
+      value: [
+        {
+          kind: "array",
+          value: { kind: "type", value, type: "jsonb" },
+        },
+        { kind: "type", value: "null", type: "null" },
+      ],
+    });
+
+    const options = {
+      nullAsOptional: false,
+      nullAsUndefined: false,
+      inferLiterals: false,
+    } as const;
+
+    expect(getResolvedTargetString({ target: nullableArray("Payload"), ...options })).toBe(
+      "Payload[] | null",
+    );
+    expect(getResolvedTargetString({ target: nullableArray("A | B"), ...options })).toBe(
+      "(A | B)[] | null",
+    );
+  });
+
   it("considers both expected and generated unknown as equal", () => {
     const result = getResolvedTargetsEquality({
       expected: null,
