@@ -102,11 +102,15 @@ class TypeRenderer {
   private readonly catalog: CatalogSnapshotAccessor;
   private readonly arrayElements: ArrayElementPolicy;
   private readonly options: RenderOptions;
+  private readonly typeOverrides: ReadonlyMap<string, TypeOverride>;
+  private readonly columnOverrides: ReadonlyMap<string, string>;
 
   constructor({ snapshot, arrayElements, options }: TypeRendererOptions) {
     this.catalog = toCatalogAccessor(snapshot);
     this.arrayElements = arrayElements;
     this.options = options;
+    this.typeOverrides = new Map(Object.entries(options.overrides.types));
+    this.columnOverrides = new Map(Object.entries(options.overrides.columns));
   }
 
   renderColumn(column: Column): TsType {
@@ -190,7 +194,7 @@ class TypeRenderer {
       return null;
     }
 
-    const override = this.options.overrides.types[typeName];
+    const override = this.typeOverrides.get(typeName);
 
     if (override === undefined) {
       return null;
@@ -207,7 +211,7 @@ class TypeRenderer {
       return null;
     }
 
-    const value = this.options.overrides.columns[`${stored.relation.name}.${stored.column.name}`];
+    const value = this.columnOverrides.get(`${stored.relation.name}.${stored.column.name}`);
 
     if (value === undefined) {
       return null;
