@@ -153,10 +153,10 @@ export class PostgresDatabaseHost {
   }
 }
 
-const SERVER_STATE_ERROR_CLASSES = new Set(["08", "40", "53", "57", "58"]);
+const SERVER_STATE_CODE_PREFIXES = ["08", "40", "53", "55P03", "57", "58"];
 
 function isServerStateError(error: postgres.PostgresError): boolean {
-  return SERVER_STATE_ERROR_CLASSES.has(error.code.slice(0, 2));
+  return SERVER_STATE_CODE_PREFIXES.some((prefix) => error.code.startsWith(prefix));
 }
 
 type ServerError = Readonly<{ message: string; code?: string; position?: string; hint?: string }>;
