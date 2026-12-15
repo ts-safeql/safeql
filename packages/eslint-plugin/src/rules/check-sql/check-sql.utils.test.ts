@@ -13,6 +13,9 @@ describe("check-sql.utils type comparison", () => {
     ["intersection", "Payload & Other", "(Payload & Other)[]"],
     ["function", "() => Payload", "(() => Payload)[]"],
     ["simple", "Payload", "Payload[]"],
+    ["object with a union field", "{ field: number | string }", "{ field: number | string }[]"],
+    ["generic with a union argument", "Box<number | string>", "Box<number | string>[]"],
+    ["already grouped union", "(Payload | Other)", "(Payload | Other)[]"],
   ])("preserves grouping for %s array element overrides", (_name, value, expected) => {
     const target: ResolvedTarget = {
       kind: "array",
@@ -27,6 +30,28 @@ describe("check-sql.utils type comparison", () => {
 
     expect(getResolvedTargetString({ target, ...options })).toBe(expected);
     expect(getResolvedTargetComparableString({ target, ...options })).toBe(expected);
+  });
+
+  it("does not group a union after duplicate members collapse", () => {
+    const target: ResolvedTarget = {
+      kind: "array",
+      value: {
+        kind: "union",
+        value: [
+          { kind: "type", value: "string", type: "text" },
+          { kind: "type", value: "string", type: "text" },
+        ],
+      },
+    };
+
+    const options = {
+      nullAsOptional: false,
+      nullAsUndefined: false,
+      inferLiterals: false,
+    } as const;
+
+    expect(getResolvedTargetString({ target, ...options })).toBe("string[]");
+    expect(getResolvedTargetComparableString({ target, ...options })).toBe("string[]");
   });
 
   it("keeps nullable simple and compound array overrides grouped", () => {

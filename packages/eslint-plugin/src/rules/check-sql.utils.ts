@@ -402,10 +402,98 @@ type ComparableTarget =
   | { kind: "array"; value: ComparableTarget; syntax?: "array-type" | "type-reference" }
   | { kind: "object"; value: [string, ComparableTarget][] };
 
-function needsArrayElementParentheses(target: { kind: string; value?: unknown }): boolean {
-  if (target.kind === "union") return true;
+function isFullyParenthesized(type: string): boolean {
+  const trimmed = type.trim();
+
+  if (!trimmed.startsWith("(")) return false;
+
+  let depth = 0;
+  let quote: string | undefined;
+  let escaped = false;
+
+  for (let index = 0; index < trimmed.length; index += 1) {
+    const character = trimmed[index];
+
+    if (quote !== undefined) {
+      if (escaped) {
+        escaped = false;
+      } else if (character === "\\") {
+        escaped = true;
+      } else if (character === quote) {
+        quote = undefined;
+      }
+
+      continue;
+    }
+
+    if (character === "'" || character === '"' || character === "`") {
+      quote = character;
+    } else if (character === "(") {
+      depth += 1;
+    } else if (character === ")") {
+      depth -= 1;
+      if (depth === 0) return index === trimmed.length - 1;
+    }
+  }
+
+  return false;
+}
+
+function hasTopLevelCompoundTypeOperator(type: string): boolean {
+  if (isFullyParenthesized(type)) return false;
+
+  let parentheses = 0;
+  let brackets = 0;
+  let braces = 0;
+  let generics = 0;
+  let quote: string | undefined;
+  let escaped = false;
+
+  for (let index = 0; index < type.length; index += 1) {
+    const character = type[index];
+
+    if (quote !== undefined) {
+      if (escaped) {
+        escaped = false;
+      } else if (character === "\\") {
+        escaped = true;
+      } else if (character === quote) {
+        quote = undefined;
+      }
+
+      continue;
+    }
+
+    if (character === "'" || character === '"' || character === "`") {
+      quote = character;
+      continue;
+    }
+
+    const isTopLevel = parentheses === 0 && brackets === 0 && braces === 0 && generics === 0;
+
+    if (isTopLevel && (character === "|" || character === "&")) return true;
+    if (isTopLevel && character === "=" && type[index + 1] === ">") return true;
+
+    if (character === "(") parentheses += 1;
+    else if (character === ")") parentheses -= 1;
+    else if (character === "[") brackets += 1;
+    else if (character === "]") brackets -= 1;
+    else if (character === "{") braces += 1;
+    else if (character === "}") braces -= 1;
+    else if (character === "<") generics += 1;
+    else if (character === ">" && generics > 0) generics -= 1;
+  }
+
+  return false;
+}
+
+function needsArrayElementParentheses(
+  target: { kind: string; value?: unknown },
+  renderedValue: string,
+): boolean {
+  if (target.kind === "union") return renderedValue.includes("|");
   if (target.kind !== "type" || typeof target.value !== "string") return false;
-  return /[|&]|=>/.test(target.value);
+  return hasTopLevelCompoundTypeOperator(target.value);
 }
 
 const ANY: ComparableTarget = { kind: "type", value: "any" };
@@ -544,7 +632,10 @@ export function getResolvedTargetComparableString(params: {
     case "array": {
       let arrayString = getResolvedTargetComparableString({ ...params, target: target.value });
 
-      if (needsArrayElementParentheses(target.value) && target.syntax !== "type-reference") {
+      if (
+        needsArrayElementParentheses(target.value, arrayString) &&
+        target.syntax !== "type-reference"
+      ) {
         arrayString = `(${arrayString})`;
       }
 
@@ -667,7 +758,9 @@ export function getResolvedTargetString(params: {
 
     case "array": {
       const arrayString = getResolvedTargetString({ ...params, target: target.value });
-      return needsArrayElementParentheses(target.value) ? `(${arrayString})[]` : `${arrayString}[]`;
+      return needsArrayElementParentheses(target.value, arrayString)
+        ? `(${arrayString})[]`
+        : `${arrayString}[]`;
     }
 
     case "object": {
