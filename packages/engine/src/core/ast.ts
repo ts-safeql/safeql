@@ -1,4 +1,6 @@
 import type {
+  ColumnRef,
+  FuncCall,
   IntoClause,
   LimitOption,
   Node,
@@ -9,6 +11,7 @@ import type {
   ReturningClause,
   SelectStmt,
   SetOperation,
+  TypeName,
   WithClause,
 } from "@pgsql/types";
 import type { StatementKind } from "./types";
@@ -22,6 +25,10 @@ type NodeOf<Tag extends NodeTag> = Tag extends NodeTag
   : never;
 
 type NodeEntry = { readonly [Tag in NodeTag]: readonly [Tag, NodeOf<Tag>] }[NodeTag];
+
+export type NodeHandlers<Context, Result> = {
+  readonly [Tag in NodeTag]?: (context: Context, body: NodeOf<Tag>) => Result;
+};
 
 export interface Query {
   readonly distinctClause?: Node[];
@@ -64,6 +71,23 @@ class ParseTreeAccessor {
     return first === undefined ? NO_ENTRY : (first as NodeEntry);
   }
 
+  findHandler<Context, Result>(
+    handlers: NodeHandlers<Context, Result>,
+    node: Node | undefined,
+  ): ((context: Context) => Result) | undefined {
+    const [entry] = this.listEntries(node);
+    return entry === undefined ? undefined : findEntryHandler(handlers, entry);
+  }
+
+  unwrap<Tag extends NodeTag>(node: Node | undefined, tag: Tag): NodeOf<Tag> | undefined {
+    const [key, body] = this.getEntry(node);
+    return key === tag ? (body as NodeOf<Tag>) : undefined;
+  }
+
+  listEntries(value: object | undefined): readonly NodeEntry[] {
+    return listOwnObjects(value).flatMap((node) => Object.entries(node) as NodeEntry[]);
+  }
+
   hasNode(value: object | undefined, tag: NodeTag): boolean {
     return walkObjects(value).some((node) => findOwnValue(node, tag) !== undefined);
   }
@@ -73,6 +97,42 @@ class ParseTreeAccessor {
       const body = findOwnValue(node, tag);
       return body === undefined ? [] : [body as NodeOf<Tag>];
     });
+  }
+
+  getSval(node: Node | undefined): string | undefined {
+    return this.unwrap(node, "String")?.sval;
+  }
+
+  listNames(list: readonly Node[] | undefined): readonly (string | undefined)[] {
+    return (list ?? []).map((item) => this.getSval(item));
+  }
+
+  getCastTarget(typeName: TypeName | undefined): string | null {
+    if (typeName?.typmods !== undefined || typeName?.arrayBounds !== undefined) {
+      return null;
+    }
+
+    return this.listNames(typeName?.names).at(-1) ?? null;
+  }
+
+  isStar(field: Node | undefined) {
+    return this.unwrap(field, "A_Star") !== undefined;
+  }
+
+  hasStar(columnRef: ColumnRef | undefined) {
+    return (columnRef?.fields ?? []).some((field) => this.isStar(field));
+  }
+
+  getTargetList(query: Query) {
+    return query.returningClause?.exprs ?? query.targetList;
+  }
+
+  isSetOperation(query: SelectStmt | undefined): boolean {
+    return query?.op !== undefined && query.op !== "SETOP_NONE";
+  }
+
+  hasAggregateSyntax(call: FuncCall): boolean {
+    return AGGREGATE_SYNTAX.some((key) => call[key] !== undefined);
   }
 
   toStatement(node: Node | undefined): Statement {
@@ -105,6 +165,23 @@ class ParseTreeAccessor {
 export const ast = new ParseTreeAccessor();
 
 const NO_ENTRY = [undefined, undefined] as const;
+
+const AGGREGATE_SYNTAX = [
+  "over",
+  "agg_star",
+  "agg_distinct",
+  "agg_order",
+  "agg_filter",
+  "agg_within_group",
+] as const satisfies readonly (keyof FuncCall)[];
+
+function findEntryHandler<Context, Result, Tag extends NodeTag>(
+  handlers: NodeHandlers<Context, Result>,
+  [tag, body]: readonly [Tag, NodeOf<Tag>],
+) {
+  const handler: NodeHandlers<Context, Result>[Tag] = handlers[tag];
+  return handler === undefined ? undefined : (context: Context) => handler(context, body);
+}
 
 function findOwnValue(node: object, key: string): unknown {
   const [, value] = Object.entries(node).find(([name]) => name === key) ?? [];

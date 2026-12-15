@@ -1,0 +1,506 @@
+import type {
+  Alias,
+  CaseExpr,
+  JoinExpr,
+  Node,
+  RangeVar,
+  ResTarget,
+  SubLink,
+  TypeCast,
+} from "@pgsql/types";
+import {
+  type CatalogRelation,
+  type CatalogRelationColumn,
+  type CatalogSnapshot,
+  type CatalogSnapshotAccessor,
+} from "./catalog";
+import { type JoinTree, type Nulling, joins } from "./joins";
+import {
+  type ColumnSource,
+  type DerivedNullability,
+  type ExpressionScope,
+  type Origin,
+  scopes,
+} from "./scope";
+import { ast, type Query, type Statement } from "./ast";
+import type { StatementKind } from "./types";
+import type { ColumnOrigin } from "../render/render";
+
+export interface RangeColumn {
+  readonly name: string | null;
+  readonly attnum: number;
+  readonly origin: Origin;
+  readonly stored: CatalogRelationColumn | null;
+  readonly source: ColumnSource | null;
+}
+
+export interface RangeEntry {
+  readonly id: string;
+  readonly name: string;
+  readonly relation: CatalogRelation | null;
+  readonly columns: readonly RangeColumn[];
+  readonly complete: boolean;
+  readonly nulledBy: readonly Nulling[];
+  readonly body: ExpressionScope | null;
+}
+
+export interface SlotTarget {
+  readonly entry: RangeEntry;
+  readonly column: RangeColumn;
+}
+
+export interface Slot {
+  readonly name: string | null;
+  readonly target: SlotTarget | null;
+}
+
+export interface NamespaceItem {
+  readonly name: string | null;
+  readonly entry: RangeEntry | null;
+  readonly slots: readonly Slot[];
+  readonly complete: boolean;
+  readonly columnsVisible: boolean;
+}
+
+interface Context {
+  readonly snapshot: CatalogSnapshot;
+  readonly catalog: CatalogSnapshotAccessor;
+  readonly derived: DerivedNullability;
+}
+
+interface BuildExpressionScopeOptions {
+  readonly statement: Statement;
+  readonly context: Context;
+  readonly outer?: ExpressionScope | null;
+}
+
+export interface Output {
+  readonly columns: readonly RangeColumn[];
+  readonly complete: boolean;
+}
+
+interface BuildTargetColumnOptions {
+  readonly scope: ExpressionScope;
+  readonly target: ResTarget | undefined;
+  readonly index: number;
+}
+
+interface BuildSlotColumnOptions {
+  readonly scope: ExpressionScope;
+  readonly slot: Slot;
+  readonly index: number;
+}
+
+interface Base {
+  readonly snapshot: CatalogSnapshot;
+  readonly catalog: CatalogSnapshotAccessor;
+  readonly derived: DerivedNullability;
+  readonly outer: ExpressionScope | null;
+  readonly depth: number;
+  readonly aggregateInputOf?: Query | null;
+}
+
+interface Walk {
+  readonly level: ExpressionScope;
+  readonly bodies: ExpressionScope[];
+  next: number;
+}
+
+type WalkedStatement = {
+  walk: Walk;
+  statement: Statement;
+};
+
+type Place = Readonly<{
+  nulledBy: readonly Nulling[];
+  left: readonly NamespaceItem[];
+}>;
+
+interface BuildFromItemOptions {
+  readonly walk: Walk;
+  readonly node: Node | undefined;
+  readonly place: Place;
+}
+
+interface Placed {
+  readonly item: NamespaceItem;
+  readonly members: readonly NamespaceItem[];
+  readonly tree: JoinTree;
+}
+
+interface BuildJoinItemOptions {
+  readonly walk: Walk;
+  readonly join: JoinExpr;
+  readonly place: Place;
+}
+
+interface BuildRangeVarItemOptions {
+  readonly walk: Walk;
+  readonly rangeVar: RangeVar | undefined;
+  readonly place: Place;
+}
+
+interface BuildStoredColumnsOptions {
+  readonly relation: CatalogRelation;
+  readonly inherited: boolean;
+}
+
+interface Leaf {
+  readonly relation: CatalogRelation | null;
+  readonly columns: readonly RangeColumn[];
+  readonly complete: boolean;
+  readonly body: ExpressionScope | null;
+}
+
+interface BuildLeafOptions {
+  readonly walk: Walk;
+  readonly name: string | null;
+  readonly alias: Alias | undefined;
+  readonly entry: Leaf;
+  readonly place: Place;
+}
+
+interface ApplyColumnNamesOptions {
+  readonly columns: readonly RangeColumn[];
+  readonly complete: boolean;
+  readonly names: readonly (string | undefined)[];
+}
+
+interface BuildColumnOptions {
+  readonly name: string | null;
+  readonly index: number;
+  readonly origin: Origin;
+  readonly source: ColumnSource | null;
+}
+
+class ExpressionScopeBuilder {
+  buildExpressionScope({
+    statement,
+    context,
+    outer = null,
+  }: BuildExpressionScopeOptions): ExpressionScope {
+    const depth = outer === null ? 0 : outer.depth + 1;
+    return this.buildScope(statement, { ...context, outer, depth });
+  }
+
+  buildOutputColumns(scope: ExpressionScope): Output {
+    return this.buildTargetColumns(scope);
+  }
+
+  private buildTargetColumns(scope: ExpressionScope): Output {
+    const targets = (ast.getTargetList(scope.query) ?? []).map((node) => {
+      return ast.unwrap(node, "ResTarget");
+    });
+
+    const columns: RangeColumn[] = [];
+
+    for (const target of targets) {
+      const starred = scopes.findStarredItems(scope, ast.unwrap(target?.val, "ColumnRef"));
+
+      if (starred?.some((item) => !item.complete)) {
+        return { columns, complete: false };
+      }
+
+      if (starred === null) {
+        columns.push(this.buildTargetColumn({ scope, target, index: columns.length }));
+      }
+
+      for (const slot of (starred ?? []).flatMap((item) => item.slots)) {
+        columns.push(this.buildSlotColumn({ scope, slot, index: columns.length }));
+      }
+    }
+
+    return { columns, complete: true };
+  }
+
+  private buildTargetColumn({ scope, target, index }: BuildTargetColumnOptions) {
+    const node = target?.val;
+    const origin = scopes.resolveOrigin(scope, node);
+    const [name = null] = resolveTargetName(target) ?? [];
+    return this.buildColumn({ name, index, origin, source: { kind: "expression", scope, node } });
+  }
+
+  private buildSlotColumn({ scope, slot, index }: BuildSlotColumnOptions) {
+    const origin = slot.target?.column.origin ?? null;
+
+    return this.buildColumn({
+      name: slot.name,
+      index,
+      origin,
+      source: { kind: "slot", scope, slot },
+    });
+  }
+
+  private buildScope([kind, body]: Statement, base: Base): ExpressionScope {
+    const level = {
+      ...base,
+      kind,
+      query: body,
+      namespace: [],
+      bodies: [],
+    };
+
+    const empty = {
+      narrowed: new Map(),
+      grouped: new Set<string>(),
+      joinTypes: new Map(),
+      aggregateInputOf: base.aggregateInputOf ?? null,
+    };
+
+    const walk: Walk = { level: { ...level, ...empty }, bodies: [], next: 0 };
+    const { namespace } = this.buildNamespace({ walk, statement: [kind, body] });
+
+    const scope = { ...level, namespace, bodies: walk.bodies, ...empty };
+    return scope;
+  }
+
+  private buildNamespace({ walk, statement }: WalkedStatement) {
+    const [kind, body] = statement;
+    const namespace: NamespaceItem[] = [];
+    const trees: JoinTree[] = [];
+
+    if (MODIFIES_RELATION.has(kind)) {
+      namespace.push(
+        this.buildLeaf({ walk, name: null, alias: undefined, entry: UNKNOWN_LEAF, place: TOP }),
+      );
+    }
+
+    for (const node of this.listFromItems(kind, body)) {
+      const placed = this.buildFromItem({ walk, node, place: { ...TOP, left: namespace } });
+      namespace.push(placed.item, ...placed.members);
+      trees.push(placed.tree);
+    }
+
+    return { namespace, trees };
+  }
+
+  private listFromItems(kind: StatementKind, body: Query): readonly Node[] {
+    switch (kind) {
+      case "insert":
+      case "command":
+        return [];
+      case "delete":
+        return body.usingClause ?? [];
+      case "select":
+      case "update":
+        return body.fromClause ?? [];
+    }
+  }
+
+  private buildFromItem({ walk, node, place }: BuildFromItemOptions): Placed {
+    const [key, body] = ast.getEntry(node);
+
+    switch (key) {
+      case "JoinExpr":
+        return this.buildJoinItem({ walk, join: body, place });
+      case "RangeTableSample":
+        return this.buildFromItem({ walk, node: body.relation, place });
+      case "RangeVar":
+        return this.toPlacedLeaf(this.buildRangeVarItem({ walk, rangeVar: body, place }));
+      default:
+        return this.toPlacedLeaf(
+          this.buildLeaf({ walk, name: null, alias: undefined, entry: UNKNOWN_LEAF, place }),
+        );
+    }
+  }
+
+  private toPlacedLeaf(item: NamespaceItem): Placed {
+    return {
+      item,
+      members: [],
+      tree: { kind: "leaf", entries: item.entry ? [item.entry.id] : [] },
+    };
+  }
+
+  private buildJoinItem({ walk, join, place }: BuildJoinItemOptions): Placed {
+    const { nulledBy, left } = place;
+    const type = String(join.jointype);
+
+    const listSideNullings = (side: "left" | "right") => {
+      return joins.addNulling({ outer: nulledBy, join, type, side });
+    };
+
+    const leftPlace = { nulledBy: listSideNullings("left"), left };
+
+    const leftSide = this.buildFromItem({ walk, node: join.larg, place: leftPlace });
+
+    const leftItems = [leftSide.item, ...leftSide.members];
+    const rightPlace = { nulledBy: listSideNullings("right"), left: [...left, ...leftItems] };
+
+    const rightSide = this.buildFromItem({ walk, node: join.rarg, place: rightPlace });
+    const quals = join.quals;
+    const sides = [leftSide.item, rightSide.item];
+    const subtrees = { left: leftSide.tree, right: rightSide.tree };
+    const tree = { kind: "join", join, type, quals, sides, ...subtrees } as const;
+    const item = joins.buildJoinedItem(walk.level, tree);
+    const usingAlias = this.getAliasName(join.join_using_alias);
+    const merged = item.slots.slice(0, ast.listNames(join.usingClause).length);
+    const named = usingAlias === null ? [] : [{ ...item, name: usingAlias, slots: merged }];
+    const visible = [...leftItems, rightSide.item, ...rightSide.members, ...named];
+    const hidden = join.alias === undefined ? visible : [];
+    const members = hidden.map((member) => ({ ...member, columnsVisible: false }));
+    return { item, members, tree };
+  }
+
+  private buildRangeVarItem({ walk, rangeVar, place }: BuildRangeVarItemOptions) {
+    const { level } = walk;
+    const relname = String(rangeVar?.relname);
+    const alias = rangeVar?.alias;
+    const name = this.getAliasName(alias) ?? relname;
+    const relation = level.catalog.findRangeRelation(rangeVar);
+    const inherited = rangeVar?.inh === true;
+
+    const columns = relation === null ? [] : this.buildStoredColumns({ relation, inherited });
+
+    const entry = { relation, columns, complete: relation !== null, body: null };
+    return this.buildLeaf({ walk, name, alias, entry, place });
+  }
+
+  private buildStoredColumns({ relation, inherited }: BuildStoredColumnsOptions) {
+    return relation.columns.map((stored): RangeColumn => {
+      const origin: ColumnOrigin = { table: relation.oid, column: stored.number };
+
+      const source = {
+        kind: "stored",
+        relation,
+        column: stored,
+        inherited,
+      } as const;
+
+      return { name: stored.name, attnum: stored.number, origin, stored, source };
+    });
+  }
+
+  private buildLeaf({ walk, name, alias, entry, place }: BuildLeafOptions): NamespaceItem {
+    const columns = this.applyColumnNames({
+      columns: entry.columns,
+      complete: entry.complete,
+      names: ast.listNames(alias?.colnames),
+    });
+
+    const id = `${walk.level.depth}:${walk.next++}`;
+    const added: RangeEntry = { ...entry, name: name ?? "", columns, id, nulledBy: place.nulledBy };
+
+    const slots = columns.map((found) => ({
+      name: found.name,
+      target: { entry: added, column: found },
+    }));
+
+    return { name, entry: added, slots, complete: entry.complete, columnsVisible: true };
+  }
+
+  private applyColumnNames({ columns, complete, names }: ApplyColumnNamesOptions): RangeColumn[] {
+    const width = complete ? columns.length : Math.max(columns.length, names.length);
+
+    return Array.from({ length: width }, (_, index) => {
+      const found =
+        columns[index] ?? this.buildColumn({ name: null, index, origin: null, source: null });
+
+      return { ...found, name: names[index] ?? found.name };
+    });
+  }
+
+  private buildColumn({ name, index, origin, source }: BuildColumnOptions) {
+    return { name, attnum: index + 1, origin, stored: null, source };
+  }
+
+  private getAliasName(alias: Alias | undefined): string | null {
+    const name = alias?.aliasname;
+    return typeof name === "string" ? name : null;
+  }
+}
+
+export const scopeBuilder = new ExpressionScopeBuilder();
+
+const MODIFIES_RELATION = new Set<StatementKind>(["update", "delete", "insert"]);
+const UNKNOWN_LEAF: Leaf = { relation: null, columns: [], complete: false, body: null };
+
+const TOP: Place = { nulledBy: [], left: [] };
+
+type FiguredName = readonly [string, number] | null;
+
+const NAME_STRENGTH: Readonly<Record<string, FiguredName>> = {
+  A_Const: ["?column?", 0],
+  ParamRef: ["?column?", 0],
+  BoolExpr: ["?column?", 0],
+  NullTest: ["?column?", 0],
+  BooleanTest: ["?column?", 0],
+  A_ArrayExpr: ["array", 1],
+  RowExpr: ["row", 1],
+  CoalesceExpr: ["coalesce", 2],
+  GroupingFunc: ["grouping", 2],
+};
+
+const SUBLINK_NAMES: Readonly<Record<string, FiguredName>> = {
+  EXISTS_SUBLINK: ["exists", 2],
+  ARRAY_SUBLINK: ["array", 2],
+};
+
+function resolveTargetName(target: ResTarget | undefined): FiguredName {
+  const name = target?.name;
+  return typeof name === "string" ? [name, 2] : resolveExpressionName(target?.val);
+}
+
+function resolveExpressionName(node: Node | undefined): FiguredName {
+  const [key, body] = ast.getEntry(node);
+
+  switch (key) {
+    case "ColumnRef":
+      return resolveLastName(body.fields);
+    case "FuncCall":
+      return resolveLastName(body.funcname);
+    case "CollateClause":
+      return resolveExpressionName(body.arg);
+    case "A_Expr":
+      return body.kind === "AEXPR_NULLIF" ? ["nullif", 2] : ["?column?", 0];
+    case "MinMaxExpr":
+      return [body.op === "IS_GREATEST" ? "greatest" : "least", 2];
+    case "TypeCast":
+      return resolveCastName(body);
+    case "CaseExpr":
+      return resolveCaseName(body);
+    case "SubLink":
+      return resolveSublinkName(body);
+    case undefined:
+      return null;
+    default:
+      return NAME_STRENGTH[key] ?? null;
+  }
+}
+
+function resolveLastName(names: readonly Node[] | undefined): FiguredName {
+  const last = ast.listNames(names).at(-1);
+  return last === undefined ? null : [last, 2];
+}
+
+function resolveCastName(body: TypeCast): FiguredName {
+  const inner = resolveExpressionName(body.arg);
+  const type = ast.getCastTarget(body.typeName);
+  return pickStrongName(inner, type === null ? null : [type, 1]);
+}
+
+function resolveCaseName(body: CaseExpr): FiguredName {
+  const otherwise = resolveExpressionName(body.defresult ?? { A_Const: {} });
+  return pickStrongName(otherwise, ["case", 1]);
+}
+
+function pickStrongName(name: FiguredName, fallback: FiguredName): FiguredName {
+  if (name === null) {
+    return null;
+  }
+
+  const [, strength] = name;
+  return strength > 1 ? name : fallback;
+}
+
+function resolveSublinkName(body: SubLink): FiguredName {
+  const type = String(body.subLinkType);
+  const select = ast.unwrap(body.subselect, "SelectStmt");
+  const [target] = select?.targetList ?? [];
+
+  if (type !== "EXPR_SUBLINK") {
+    return SUBLINK_NAMES[type] ?? null;
+  }
+
+  return ast.isSetOperation(select) ? null : resolveTargetName(ast.unwrap(target, "ResTarget"));
+}

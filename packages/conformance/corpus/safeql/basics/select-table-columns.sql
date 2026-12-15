@@ -63,3 +63,7 @@ SELECT * FROM all_types
 --# then a quoted camelCase alias comes back as written
 SELECT first_name as "firstName" from member LIMIT 1
 --> { firstName: string }
+
+--# then a string literal after a star comes back as a string
+SELECT *, 'x' AS label FROM member
+--> { id: number; first_name: string; last_name: string; label: string }

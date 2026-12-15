@@ -9,7 +9,9 @@ import {
   type Diagnostic,
 } from "./diagnostics";
 import { ast } from "./ast";
-import { hasNullingClause } from "./expr";
+import { hasNullingClause, listTargetExpressions, expressionNullability } from "./expr";
+import { DerivedNullabilityResolver } from "./derived";
+import { scopeBuilder } from "./relations";
 import type {
   DescribedColumn,
   EngineOptions,
@@ -49,6 +51,7 @@ export interface Parser {
 
 interface Analysis {
   readonly tree: ParseResult;
+  readonly snapshot: CatalogSnapshot;
   readonly catalog: CatalogSnapshotAccessor;
   readonly options: EngineOptions;
   readonly parser: Parser;
@@ -83,6 +86,7 @@ export function createEngine(parser: Parser): Engine {
 
       const analysis = {
         tree: parsed.tree,
+        snapshot,
         catalog,
         options,
         parser,
@@ -101,18 +105,35 @@ function buildMainDescribe(sql: string): HostRequest {
 }
 
 function resolveColumns(analysis: Analysis, described: readonly DescribedColumn[]): Column[] {
-  const { tree, catalog, options, parser } = analysis;
+  const { tree, snapshot, catalog, options, parser } = analysis;
+  const first = ast.getFirstStatementNode(tree);
+  const statement = ast.toStatement(first);
+  const [, body] = statement;
+  const expressions = listTargetExpressions(body);
   const catalogApplies = !hasNullingClause(tree);
+  const derived = new DerivedNullabilityResolver();
+  const context = { snapshot, catalog, derived };
+  const scope = scopeBuilder.buildExpressionScope({ statement, context });
+  const sources = derived.listOutputSources(scope);
   const checked = new CheckedTypeResolver({ catalog, options, parser });
 
-  return described.map((column) => {
+  return described.map((column, index) => {
     const origin =
       column.tableOid === 0 ? null : { table: column.tableOid, column: column.columnNumber };
 
     const stored = catalog.findStoredColumn(origin);
     const type = checked.resolve(column, stored);
+    const source = sources[index] ?? null;
+    const node = expressions[index] ?? (source?.kind === "expression" ? source.node : undefined);
 
-    const nullability = catalogApplies ? catalog.resolveNullability(stored) : UNPROVEN;
+    const nullability =
+      expressionNullability.resolveExpressionNullability({
+        scope,
+        expression: node,
+        describedAsColumn: origin !== null,
+      }) ??
+      derived.resolveOutputNullability(scope, source) ??
+      (catalogApplies ? catalog.resolveNullability(stored) : UNPROVEN);
 
     return { name: column.name, type, nullability, origin };
   });
