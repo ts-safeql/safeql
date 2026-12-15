@@ -278,10 +278,10 @@ export class CatalogBuiltinResolver {
     return !exact && this.canRelabel(source, target);
   }
 
-  findOnlyOverload(name: string): readonly Oid[] | null {
+  findOnlyExtension(name: string): string | null {
     const rows = this.catalog.findFunctionRows(name);
     const [only, ...others] = rows.filter((row) => this.catalog.isOnSearchPath(row));
-    return only !== undefined && others.length === 0 ? toFunctionOverload(only).args : null;
+    return only !== undefined && others.length === 0 ? only.extension : null;
   }
 
   private resolveOperationType({ scope, expression, name }: ResolveOperationTypeOptions): ArgType {

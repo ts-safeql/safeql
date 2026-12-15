@@ -855,8 +855,8 @@ class ExpressionScopeBuilder {
     const inheritors = inherited ? relation.inheritors : [];
 
     const proven = inheritors.every((oid) => {
-      const inheritor = level.snapshot.relations.get(oid);
-      return this.findGenerationProof({ level, relation: inheritor, name, inherited }) !== null;
+      const child = level.snapshot.relations.get(oid);
+      return this.findGenerationProof({ level, relation: child, name, inherited: false }) !== null;
     });
 
     return proven ? nullability : null;
@@ -926,7 +926,7 @@ class ExpressionScopeBuilder {
       return ast.unwrap(first, "FuncCall");
     });
 
-    const single = calls.length === 1 && body.is_rowsfrom !== true;
+    const single = calls.length === 1;
     const { alias } = body;
     const [call] = calls;
     const name = this.getAliasName(alias) ?? (single ? (ast.getCalleeName(call) ?? null) : null);
@@ -1005,14 +1005,11 @@ class ExpressionScopeBuilder {
   }
 
   private isKeyedRows({ scope, call, name }: IsKeyedRowsOptions) {
-    const args = call.args ?? [];
-
-    if (name !== "each" || args.length !== 1) {
-      return KEYED.has(name ?? "") && scope.builtins.isBuiltinCall(scope, call);
+    if (name === "each") {
+      return scope.builtins.findOnlyExtension(name) === "hstore";
     }
 
-    const [only, ...more] = scope.builtins.findOnlyOverload(name) ?? [];
-    return more.length === 0 && scope.snapshot.types.get(only ?? 0)?.name === "hstore";
+    return KEYED.has(name ?? "") && scope.builtins.isBuiltinCall(scope, call);
   }
 
   private buildTableFunctionItem({ walk, body, place }: BuildTableFunctionItemOptions) {
