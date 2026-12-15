@@ -270,6 +270,11 @@ FROM pg_constraint k
 WHERE k.contype = 'c' AND k.convalidated AND NOT k.connoinherit
   AND COALESCE((to_jsonb(k) ->> 'conenforced')::bool, true)
   AND ((k.conrelid <> 0 AND k.conkey[1] IS NOT NULL AND k.conkey[2] IS NULL) OR k.contypid <> 0)
+  AND NOT EXISTS (
+    SELECT 1 FROM pg_attribute a JOIN pg_collation l ON l.oid = a.attcollation
+    WHERE a.attrelid = k.conrelid AND a.attnum = k.conkey[1]
+      AND NOT COALESCE((to_jsonb(l) ->> 'collisdeterministic')::bool, true)
+  )
 ORDER BY k.conrelid, k.contypid, k.conkey[1], k.conname`;
 
 const SERVER_STATEMENT = `

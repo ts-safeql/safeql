@@ -99,7 +99,14 @@ const allowedByDefinition = new WeakMap<CatalogSnapshot, Map<string, Allowed>>()
 
 function unwrapCast(node: Node | undefined): Node | undefined {
   const cast = ast.unwrap(node, "TypeCast");
-  return cast === undefined ? node : unwrapCast(cast.arg);
+
+  if (cast === undefined) {
+    return node;
+  }
+
+  const { names, typmods } = cast.typeName ?? {};
+  const kept = typmods === undefined && NARROWABLE.has(ast.getBuiltinName(names) ?? "");
+  return kept ? unwrapCast(cast.arg) : undefined;
 }
 
 function getColumnName(node: Node | undefined): string | null {
