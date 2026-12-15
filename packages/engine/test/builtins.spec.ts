@@ -1,0 +1,133 @@
+import { describe, expect, it } from "vitest";
+import type { CatalogSnapshot } from "../src/index";
+import {
+  OID,
+  buildCatalogType,
+  buildComputedColumn,
+  buildDescribedReply,
+  buildCatalog,
+  buildCastRow,
+  buildFunctionRow,
+  buildOperatorRow,
+} from "../src/core/testing/catalog-fixture";
+import { resolveAnalysis } from "../src/core/testing/engine";
+
+const USER_OID = 70_000;
+
+describe("built-in resolution", () => {
+  it("should cite each built-in call a non-null proof rests on, by position and id", () => {
+    // ARRANGE
+    const snapshot = buildCatalog({
+      functions: [
+        buildFunctionRow({
+          name: "lower",
+          schema: "pg_catalog",
+          oid: 870,
+          args: [OID.text],
+          result: OID.text,
+        }),
+      ],
+      operators: [
+        buildOperatorRow({
+          name: "||",
+          schema: "pg_catalog",
+          oid: 654,
+          left: OID.text,
+          right: OID.text,
+          result: OID.text,
+        }),
+      ],
+      casts: [
+        buildCastRow({
+          source: OID.int4,
+          target: OID.int8,
+          context: "i",
+          method: "f",
+          oid: 10_002,
+          functionOid: 481,
+        }),
+      ],
+    });
+
+    const sql =
+      "select lower(first_name) || '!' as a, id::int8 as b, id is distinct from null as c from member";
+
+    const main = buildDescribedReply(
+      buildComputedColumn("a", OID.text),
+      buildComputedColumn("b", OID.int8),
+      buildComputedColumn("c", OID.bool),
+    );
+
+    // ACT
+    const columns = resolveAnalysis({ sql, main, settings: { snapshot } }).columns ?? [];
+    const nullabilities = columns.map((column) => column.nullability);
+
+    // ASSERT
+    expect(nullabilities).toEqual([
+      {
+        kind: "nonnull",
+        proof: {
+          kind: "rule",
+          rule: "concat-nonnull-with-nonnull-args",
+          builtins: [
+            { location: 25, id: 654 },
+            { location: 7, id: 870 },
+          ],
+        },
+      },
+      {
+        kind: "nonnull",
+        proof: {
+          kind: "rule",
+          rule: "cast-nonnull-with-nonnull-input",
+          builtins: [{ location: 40, id: 481 }],
+        },
+      },
+      {
+        kind: "nonnull",
+        proof: { kind: "rule", rule: "distinct-test-never-null", builtins: [] },
+      },
+    ]);
+  });
+
+  it("should treat a one-argument call with no exact candidate as a possible cast", () => {
+    // ARRANGE
+    const named = [
+      buildCatalogType({ oid: USER_OID, name: "length", overrides: { schema: "public" } }),
+    ];
+
+    const functions = [
+      buildFunctionRow({
+        name: "length",
+        schema: "pg_catalog",
+        oid: 1317,
+        args: [OID.text],
+        result: OID.int4,
+      }),
+      buildFunctionRow({
+        name: "length",
+        schema: "public",
+        oid: USER_OID + 1,
+        args: [OID.int4],
+        result: OID.int4,
+      }),
+    ];
+
+    const casts = [buildCastRow({ source: OID.varchar, target: OID.text, context: "i" })];
+    const sql = "select length(first_name::varchar) as l from member";
+
+    // ACT
+    const [function_] = resolveNullability(sql, buildCatalog({ functions, casts }));
+    const [castToType] = resolveNullability(sql, buildCatalog({ functions, casts, types: named }));
+
+    // ASSERT
+    expect(function_.kind).toBe("nonnull");
+    expect(castToType.kind).toBe("nullable");
+  });
+});
+
+function resolveNullability(sql: string, snapshot: CatalogSnapshot) {
+  const main = buildDescribedReply(buildComputedColumn("l", OID.int4));
+  const { columns } = resolveAnalysis({ sql, main, settings: { snapshot } });
+  return columns?.map((column) => column.nullability) ?? [];
+}
