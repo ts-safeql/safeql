@@ -483,6 +483,10 @@ class ExpressionNullabilityResolver {
       },
       CaseExpr: (scope, body) => this.evaluateCase(scope, body),
       SubLink: (scope, body) => {
+        if (body.subLinkType === "EXPR_SUBLINK") {
+          return aggregates.resolveScalarSubquery(scope, body);
+        }
+
         const rule = SUBLINK_RULES[String(body.subLinkType)];
         return rule === undefined ? UNPROVEN : this.applyRule(rule, []);
       },

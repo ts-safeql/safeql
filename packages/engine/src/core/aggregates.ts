@@ -40,6 +40,18 @@ interface ResolveEmptyInputAggregateOptions {
   readonly rule: FunctionRule;
 }
 
+interface HasOwnedAggregateOptions {
+  readonly owner: ExpressionScope;
+  readonly written: ExpressionScope;
+  readonly node: object | undefined;
+}
+
+interface HasOwnedSubqueryAggregateOptions {
+  readonly owner: ExpressionScope;
+  readonly written: ExpressionScope;
+  readonly node: SubLink;
+}
+
 class AggregateNullabilityResolver {
   findOrderedSetTypingArgs(call: FuncCall | undefined): readonly Node[] | null {
     if (call?.agg_within_group === undefined || this.findBuiltinAggregate(call) === undefined) {
@@ -147,6 +159,23 @@ class AggregateNullabilityResolver {
           return this.listSetReturningCalls(value);
       }
     });
+  }
+
+  resolveScalarSubquery(scope: ExpressionScope, sublink: SubLink): Nullability {
+    const { select, value, single, inner } = scopeBuilder.getSubqueryTarget(scope, sublink);
+    const nested = inner();
+
+    if (!single || !this.hasExactlyOneRow(nested, select)) {
+      return buildNullable("subquery-can-return-no-row");
+    }
+
+    const column = expressionNullability.resolveNullability(nested, value);
+
+    if (column.kind !== "nonnull") {
+      return column;
+    }
+
+    return buildNonnull("single-row-subquery-nonnull-with-nonnull-value");
   }
 
   private getFunctionName(call: FuncCall): string {
@@ -408,6 +437,39 @@ class AggregateNullabilityResolver {
     return { ...scope, aggregateInputOf: scope.query };
   }
 
+  private hasOwnedAggregate({ owner, written, node }: HasOwnedAggregateOptions): boolean {
+    return ast.listEntries(node).some(([key, value]) => {
+      switch (key) {
+        case "FuncCall":
+          return (
+            (this.isAggregateCall(value) &&
+              this.findAggregateLevel(written, value)?.query === owner.query) ||
+            this.hasOwnedAggregate({ owner, written, node: value })
+          );
+        case "SubLink":
+          return this.hasOwnedSubqueryAggregate({ owner, written, node: value });
+        default:
+          return this.hasOwnedAggregate({ owner, written, node: value });
+      }
+    });
+  }
+
+  private hasOwnedSubqueryAggregate({ owner, written, node }: HasOwnedSubqueryAggregateOptions) {
+    const select = ast.unwrap(node.subselect, "SelectStmt");
+
+    if (select === undefined) {
+      return this.hasOwnedAggregate({ owner, written, node });
+    }
+
+    const nested = scopeBuilder.buildExpressionScope({
+      statement: ["select", select],
+      context: written,
+      outer: written,
+    });
+
+    return this.hasOwnedAggregate({ owner, written: nested, node: select.targetList });
+  }
+
   private isEveryRowKept(select: SelectStmt | undefined): boolean {
     const count = select?.limitCount;
     const offset = select?.limitOffset;
@@ -444,6 +506,17 @@ class AggregateNullabilityResolver {
       select?.op === "SETOP_UNION" &&
       this.isEveryRowKept(select) &&
       arms.some((arm) => this.isYieldingRow(arm))
+    );
+  }
+
+  private hasExactlyOneRow(scope: ExpressionScope, select: SelectStmt | undefined): boolean {
+    if (!this.isOneRowKept(select)) {
+      return false;
+    }
+
+    return (
+      this.hasOwnedAggregate({ owner: scope, written: scope, node: select?.targetList }) ||
+      this.isUnfiltered(select)
     );
   }
 }
