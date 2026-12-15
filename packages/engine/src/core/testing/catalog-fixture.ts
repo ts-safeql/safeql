@@ -210,7 +210,7 @@ export function buildCatalog({
     ]),
     relationsByName: new Map([
       ...SNAPSHOT.relationsByName,
-      ...relations.map((each) => [`${each.schema}.${each.name}`, each.oid] as const),
+      ...relations.map((each) => [buildRelationKey(each.schema, each.name), each.oid] as const),
     ]),
     types: new Map([...SNAPSHOT.types, ...types.map((each) => [each.oid, each] as const)]),
   };
