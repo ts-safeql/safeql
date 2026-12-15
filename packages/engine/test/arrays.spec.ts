@@ -32,6 +32,22 @@ describe("arrays", () => {
     expect(result).toEqual(["nonnull", "nullable", "nonnull", "nonnull"]);
   });
 
+  it("should parse an array literal for NULL elements, including nested and quoted", () => {
+    // ARRANGE
+    const cases: ResolveElementsOptions[] = [
+      { sql: "select '{a,b}'::text[]", policy: "strict" },
+      { sql: "select '{{a},{NULL}}'::text[]" },
+      { sql: `select '{"NULL", "x,y"}'::text[]`, policy: "strict" },
+      { sql: "select '{a, null }'::text[]" },
+    ];
+
+    // ACT
+    const result = cases.map((options) => resolveElements(options));
+
+    // ASSERT
+    expect(result).toEqual(["nonnull", "nullable", "nonnull", "nullable"]);
+  });
+
   it("should give unnest its array's element nullability in targets and in FROM", () => {
     // ARRANGE
     const cases: ResolveUnnestedOptions[] = [
@@ -48,6 +64,33 @@ describe("arrays", () => {
 
     // ASSERT
     expect(result).toEqual(["assumed", "nullable", "nonnull", "nullable", "assumed", "nullable"]);
+  });
+
+  it("should nest built arrays one array per dimension", () => {
+    // ARRANGE
+    const cases: ResolveNestingOptions[] = [
+      { sql: "select array[[m.first_name], [m.first_name]] from member m" },
+      { sql: "select array[array[m.first_name], array['b']] from member m" },
+      { sql: "select array_agg(m.moods) from member m", typeOid: OID.moodArray },
+      { sql: "select array(select m.moods from member m)", typeOid: OID.moodArray },
+      { sql: "select '{{a,b},{c,d}}'::text[]" },
+      {
+        sql: "with w as (select array_agg(m.first_name) as names from member m group by m.id) select array_agg(w.names) from w",
+      },
+    ];
+
+    // ACT
+    const result = cases.map((options) => resolveNesting(options));
+
+    // ASSERT
+    expect(result).toEqual([
+      "text[][]",
+      "text[][]",
+      "mood[][]",
+      "mood[][]",
+      "text[][]",
+      "text[][]",
+    ]);
   });
 });
 
@@ -108,4 +151,25 @@ function resolveUnnested({
   policy = "assume-non-null",
 }: ResolveUnnestedOptions): Nullability["kind"] {
   return resolveColumn({ sql, typeOid: OID.text, policy }).nullability.kind;
+}
+
+function formatShape(type: SqlType): string {
+  switch (type.kind) {
+    case "array":
+      return `${formatShape(type.element)}[]`;
+    case "scalar":
+    case "enum":
+      return type.name;
+    default:
+      return type.kind;
+  }
+}
+
+interface ResolveNestingOptions {
+  readonly sql: string;
+  readonly typeOid?: number;
+}
+
+function resolveNesting({ sql, typeOid = OID.textArray }: ResolveNestingOptions): string {
+  return formatShape(resolveColumn({ sql, typeOid, policy: "assume-non-null" }).type);
 }
