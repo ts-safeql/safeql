@@ -27,6 +27,7 @@ import {
   scopes,
 } from "./scope";
 import { ast, type Query, type Statement } from "./ast";
+import { callRules } from "./calls";
 import { aggregates } from "./aggregates";
 import { type Nullability, UNPROVEN, buildNonnull } from "./rules";
 import type { CatalogBuiltinResolver } from "./builtins";
@@ -132,6 +133,12 @@ type WalkedStatement = {
   walk: Walk;
   statement: Statement;
 };
+
+interface ApplyNullRejectionsOptions {
+  readonly scope: ExpressionScope;
+  readonly trees: readonly JoinTree[];
+  readonly kind: StatementKind;
+}
 
 interface BuildWithQueryOptions {
   readonly definition: CommonTableExpr | undefined;
@@ -368,13 +375,14 @@ class ExpressionScopeBuilder {
     const empty = {
       narrowed: new Map(),
       grouped: new Set<string>(),
+      windowInput: null,
       joinTypes: new Map(),
       aggregateInputOf: base.aggregateInputOf ?? null,
     };
 
     const walk: Walk = { level: { ...level, ...empty }, bodies: [...own.bodies], next: 0 };
     const inner = { ...base, ctes: own.ctes, depth: base.depth + 1 };
-    const { namespace } = this.buildNamespace({ walk, statement: [kind, body] });
+    const { namespace, trees } = this.buildNamespace({ walk, statement: [kind, body] });
     const arms = kind === "select" && ast.isSetOperation(body) ? [body.larg, body.rarg] : [];
 
     for (const arm of arms) {
@@ -382,7 +390,7 @@ class ExpressionScopeBuilder {
     }
 
     const scope = { ...level, namespace, bodies: walk.bodies, ...empty };
-    return scope;
+    return this.applyNullRejections({ scope, trees, kind });
   }
 
   private buildNamespace({ walk, statement }: WalkedStatement) {
@@ -416,6 +424,36 @@ class ExpressionScopeBuilder {
       case "update":
         return body.fromClause ?? [];
     }
+  }
+
+  private applyNullRejections({ scope, trees, kind }: ApplyNullRejectionsOptions) {
+    const listKeysRejectedBy = (condition: Node | undefined) => {
+      return callRules.listNullRejected(scope, condition);
+    };
+
+    const where = listKeysRejectedBy(scope.query.whereClause);
+    const joinTypes = joins.tightenJoinTypes({ trees, where, rejectedBy: listKeysRejectedBy });
+
+    const reduced = {
+      ...scope,
+      joinTypes: joins.resolveSelfMatchedJoinTypes({ ...scope, joinTypes }, trees),
+    };
+
+    if (kind !== "select") {
+      return reduced;
+    }
+
+    const joined = joins.collectInnerJoinRejected({
+      trees,
+      joinTypes: reduced.joinTypes,
+      rejectedBy: listKeysRejectedBy,
+    });
+
+    return scopes.addNarrowedKeys({
+      scope: scopes.addNarrowedKeys({ scope: reduced, keys: joined, by: "join-on" }),
+      keys: where,
+      by: "where",
+    });
   }
 
   private buildWithQueries(withClause: WithClause | undefined, base: Base) {

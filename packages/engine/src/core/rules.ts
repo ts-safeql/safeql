@@ -66,6 +66,7 @@ export function buildNullable(rule: string): Nullability {
   return { kind: "nullable", reason: { kind: "rule", rule } };
 }
 
+export type RejectedKey = Readonly<{ key: string; builtins: readonly BuiltinCall[] }>;
 export type NarrowedBy = Extract<Proof, { kind: "narrowed" }>["by"];
 
 const NARROWING_RULES = {
