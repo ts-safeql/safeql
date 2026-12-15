@@ -27,7 +27,9 @@ import {
   scopes,
 } from "./scope";
 import { ast, type Query, type Statement } from "./ast";
+import { aggregates } from "./aggregates";
 import { type Nullability, UNPROVEN, buildNonnull } from "./rules";
+import type { CatalogBuiltinResolver } from "./builtins";
 import type { Oid, ParameterTypeFacts, StatementKind } from "./types";
 import type { ColumnOrigin } from "../render/render";
 import type { Parser } from "./engine";
@@ -79,6 +81,7 @@ interface Context {
   readonly snapshot: CatalogSnapshot;
   readonly catalog: CatalogSnapshotAccessor;
   readonly params: readonly ParameterTypeFacts[];
+  readonly builtins: CatalogBuiltinResolver;
   readonly derived: DerivedNullability;
   readonly parser: Parser | null;
 }
@@ -110,6 +113,7 @@ interface Base {
   readonly snapshot: CatalogSnapshot;
   readonly catalog: CatalogSnapshotAccessor;
   readonly params: readonly ParameterTypeFacts[];
+  readonly builtins: CatalogBuiltinResolver;
   readonly derived: DerivedNullability;
   readonly parser: Parser | null;
   readonly outer: ExpressionScope | null;
@@ -235,6 +239,27 @@ class ExpressionScopeBuilder {
     return this.buildScope(statement, { ...context, outer, depth, ctes: outer?.ctes ?? [] });
   }
 
+  getSubqueryTarget(scope: ExpressionScope, sublink: SubLink | undefined) {
+    const select = ast.unwrap(sublink?.subselect, "SelectStmt");
+    const [target, ...rest] = select?.targetList ?? [];
+    const value = ast.unwrap(target, "ResTarget")?.val;
+
+    const buildInnerScope = () => {
+      return this.buildExpressionScope({
+        statement: ["select", select ?? {}],
+        context: scope,
+        outer: scope,
+      });
+    };
+
+    return {
+      select,
+      value,
+      single: target !== undefined && rest.length === 0,
+      inner: buildInnerScope,
+    };
+  }
+
   buildOutputColumns(scope: ExpressionScope): Output {
     const { query } = scope;
 
@@ -335,6 +360,7 @@ class ExpressionScopeBuilder {
       ctes: own.ctes,
       kind,
       query: body,
+      setReturningCalls: aggregates.listSetReturningCalls(body.targetList),
       namespace: [],
       bodies: [],
     };

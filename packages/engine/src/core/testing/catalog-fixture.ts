@@ -1,12 +1,15 @@
 import type {
+  CastRow,
   CatalogRelation,
   CatalogRelationColumn,
   CatalogSnapshot,
   CatalogType,
   DescribedColumn,
   EngineOptions,
+  FunctionRow,
   HostReply,
   HostRequest,
+  OperatorRow,
   Oid,
   RenderOptions,
 } from "../../index";
@@ -222,6 +225,65 @@ export const RENDER_OPTIONS: RenderOptions = {
   overrides: { types: {}, columns: {} },
   fieldTransform: null,
 };
+
+interface BuildFunctionRowOptions {
+  readonly name: string;
+  readonly schema: string;
+  readonly oid: Oid;
+  readonly args: readonly Oid[];
+  readonly result: Oid;
+  readonly variadic?: Oid;
+}
+
+export function buildFunctionRow(options: BuildFunctionRowOptions): FunctionRow {
+  const { name, schema, oid, args, result, variadic = 0 } = options;
+
+  return {
+    name,
+    schema,
+    oid,
+    argTypes: args,
+    resultType: result,
+    variadicType: variadic,
+    defaultCount: 0,
+  };
+}
+
+interface BuildOperatorRowOptions {
+  readonly name: string;
+  readonly schema: string;
+  readonly oid: Oid;
+  readonly left: Oid;
+  readonly right: Oid;
+  readonly result: Oid;
+}
+
+export function buildOperatorRow(options: BuildOperatorRowOptions): OperatorRow {
+  const { name, schema, oid, left, right, result } = options;
+  return { name, schema, oid, leftType: left, rightType: right, resultType: result };
+}
+
+interface BuildCastRowOptions {
+  readonly source: Oid;
+  readonly target: Oid;
+  readonly context: string;
+  readonly method?: string;
+  readonly oid?: Oid;
+  readonly functionOid?: Oid;
+}
+
+export function buildCastRow(options: BuildCastRowOptions): CastRow {
+  const { source, target, context, method = "b", oid = 0, functionOid = 0 } = options;
+
+  return {
+    sourceType: source,
+    targetType: target,
+    context,
+    method,
+    oid,
+    functionOid,
+  };
+}
 
 export function buildComputedColumn(name: string, typeOid: Oid): DescribedColumn {
   return { name, typeOid, tableOid: 0, columnNumber: 0 };

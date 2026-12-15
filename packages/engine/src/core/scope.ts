@@ -1,4 +1,4 @@
-import type { ColumnRef, Node } from "@pgsql/types";
+import type { ColumnRef, FuncCall, Node } from "@pgsql/types";
 import { ast, type Query } from "./ast";
 import {
   type CatalogRelation,
@@ -8,6 +8,7 @@ import {
   type CatalogType,
 } from "./catalog";
 import { type JoinTypes, joins } from "./joins";
+import type { CatalogBuiltinResolver } from "./builtins";
 import type { Oid, ParameterTypeFacts, StatementKind } from "./types";
 import type { ColumnOrigin } from "../render/render";
 import type { Parser } from "./engine";
@@ -40,6 +41,7 @@ export interface ExpressionScope {
   readonly snapshot: CatalogSnapshot;
   readonly catalog: CatalogSnapshotAccessor;
   readonly params: readonly ParameterTypeFacts[];
+  readonly builtins: CatalogBuiltinResolver;
   readonly derived: DerivedNullability;
   readonly parser: Parser | null;
   readonly outer: ExpressionScope | null;
@@ -47,6 +49,7 @@ export interface ExpressionScope {
   readonly ctes: readonly WithQuery[];
   readonly kind: StatementKind;
   readonly query: Query;
+  readonly setReturningCalls: readonly FuncCall[];
   readonly namespace: readonly NamespaceItem[];
   readonly bodies: readonly ExpressionScope[];
   readonly narrowed: ReadonlyMap<string, Nullability>;
@@ -87,6 +90,8 @@ type Reference =
     }
   | { readonly kind: "row"; readonly nullability: Nullability }
   | { readonly kind: "unresolved" };
+
+export type ArgType = CatalogType | "unknown-literal" | null;
 
 interface FindQualifiedOptions {
   readonly scope: ExpressionScope | null;
@@ -154,6 +159,10 @@ class ScopeReferenceResolver {
     return bare === "maybe" ? null : (bare ?? this.findRow(scope, first));
   }
 
+  resolveReferenceOrigin(scope: ExpressionScope, columnRef: ColumnRef | undefined): Origin {
+    return this.getLocatedOrigin(this.findLocated(scope, columnRef));
+  }
+
   hasGroupingSets(query: Query): boolean {
     return (query.groupClause ?? []).some((item) => ast.unwrap(item, "GroupingSet") !== undefined);
   }
@@ -189,6 +198,14 @@ class ScopeReferenceResolver {
 
   findArmScope(scope: ExpressionScope, key: "larg" | "rarg") {
     return scope.bodies.find((body) => body.query === scope.query[key]);
+  }
+
+  resolveSlotSource(source: ColumnSource | null | undefined): ColumnSource | null {
+    if (source?.kind !== "slot") {
+      return source ?? null;
+    }
+
+    return this.resolveSlotSource(source.slot.target?.column.source);
   }
 
   resolveRowNullability({ scope, owner, entry }: ResolveRowNullabilityOptions): Nullability {
@@ -258,6 +275,37 @@ class ScopeReferenceResolver {
 
     const type = this.findColumnType(scope.catalog, target.column);
     return { kind: "column", key: this.toTargetKey(target), nullability, type };
+  }
+
+  resolveArgType(scope: ExpressionScope, node: Node | undefined): ArgType {
+    const constant = ast.unwrap(node, "A_Const");
+
+    if (constant?.isnull === true || constant?.sval !== undefined) {
+      return "unknown-literal";
+    }
+
+    if (constant?.ival !== undefined) {
+      return this.findTypeByName(scope.catalog, "int4");
+    }
+
+    if (constant?.boolval !== undefined) {
+      return this.findTypeByName(scope.catalog, "bool");
+    }
+
+    const cast = ast.unwrap(node, "TypeCast");
+
+    if (cast !== undefined) {
+      return scope.catalog.findCastType(cast.typeName);
+    }
+
+    const array = ast.unwrap(node, "A_ArrayExpr");
+
+    if (array !== undefined) {
+      return this.findArrayType(scope, array.elements ?? []);
+    }
+
+    const reference = this.resolveReference(scope, ast.unwrap(node, "ColumnRef"));
+    return reference.kind === "column" ? (reference.type ?? null) : null;
   }
 
   private buildSystemSlot(entry: RangeEntry, name: string): Slot {
@@ -502,6 +550,20 @@ class ScopeReferenceResolver {
   ): Nullability | null {
     const sourced = source === null ? null : this.resolveSourceNullability(scope, source);
     return sourced === null || stored === null ? sourced : removeBuiltins(sourced);
+  }
+
+  private findTypeByName(catalog: CatalogSnapshotAccessor, name: string | undefined) {
+    return catalog.findType(["pg_catalog"], name) ?? null;
+  }
+
+  private findArrayType(scope: ExpressionScope, elements: readonly Node[]): ArgType {
+    const [first, ...rest] = elements.map((element) => this.resolveArgType(scope, element));
+
+    if (typeof first !== "object" || first === null || rest.some((type) => type !== first)) {
+      return null;
+    }
+
+    return scope.catalog.findArrayType(first.oid);
   }
 }
 

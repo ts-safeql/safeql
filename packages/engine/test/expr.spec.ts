@@ -31,7 +31,124 @@ interface Analysis {
   readonly functions?: readonly FunctionRow[];
 }
 
+const OUTER = "from member m left join team t on t.id = m.id";
+
+const TIME = 1083;
+const INET = 869;
+const MACADDR = 829;
+
+const clock = buildRelation({
+  oid: 70_001,
+  name: "clock",
+  columns: [
+    buildColumn({ number: 1, name: "at", typeOid: TIME }),
+    buildColumn({ number: 2, name: "address", typeOid: INET }),
+    buildColumn({ number: 3, name: "device", typeOid: MACADDR }),
+    buildColumn({ number: 4, name: "stamp", typeOid: 1114 }),
+  ],
+});
+
+const typed = buildCatalog({
+  relations: [clock],
+  types: [
+    buildCatalogType({ oid: TIME, name: "time" }),
+    buildCatalogType({ oid: INET, name: "inet" }),
+    buildCatalogType({ oid: MACADDR, name: "macaddr" }),
+    buildCatalogType({ oid: 1114, name: "timestamp" }),
+    buildCatalogType({ oid: INT4RANGE, name: "int4range", overrides: { kind: "range" } }),
+  ],
+});
+
 describe("expression nullability", () => {
+  it("should use the described type and any non-null argument for GREATEST or LEAST", () => {
+    // ARRANGE
+    const sql =
+      "select greatest(1::int4, 2::int8), least(nickname, nickname), greatest(nickname, 'x') from member";
+
+    const main = buildDescribedReply(
+      buildComputedColumn("a", OID.int8),
+      buildComputedColumn("b", OID.text),
+      buildComputedColumn("c", OID.text),
+    );
+
+    // ACT
+    const { columns } = resolveAnalysis({ sql, main });
+
+    // ASSERT
+    expect(columns).toMatchObject([
+      { type: { kind: "scalar", name: "int8" }, nullability: { kind: "nonnull" } },
+      { type: { kind: "scalar", name: "text" }, nullability: { kind: "nullable" } },
+      { type: { kind: "scalar", name: "text" }, nullability: { kind: "nonnull" } },
+    ]);
+  });
+
+  it("should type LIKE, BETWEEN and IN as NULL when any operand is", () => {
+    // ARRANGE
+    const queries = [
+      `select m.first_name like 'a%' as v ${OUTER}`,
+      `select m.nickname like 'a%' as v ${OUTER}`,
+      `select m.id between 1 and t.id as v ${OUTER}`,
+      `select m.id in (1, t.id) as v ${OUTER}`,
+    ];
+
+    // ACT
+    const result = queries.map((sql) => resolveKind(sql, {}));
+
+    // ASSERT
+    expect(result).toEqual(["nonnull", "nullable", "nullable", "nullable"]);
+  });
+
+  it("should take a domain's base type overload unless a type is named the same", () => {
+    // ARRANGE
+    const sql = "select lower(note) as v from booking";
+
+    const named = buildCatalog({
+      relations: [booking],
+      types: [buildCatalogType({ oid: 70_000, name: "lower", overrides: { schema: "public" } })],
+    });
+
+    // ACT
+    const base = resolveNullability(sql, {});
+
+    const [shared] =
+      resolveAnalysis({
+        sql,
+        main: buildDescribedReply(buildComputedColumn("v", OID.text)),
+        settings: { snapshot: named },
+      }).columns ?? [];
+
+    // ASSERT
+    expect(base).toEqual({
+      kind: "nonnull",
+      proof: {
+        kind: "rule",
+        rule: "lower-nonnull-with-nonnull-args",
+        builtins: [{ location: 7, id: null }],
+      },
+    });
+
+    expect(shared?.nullability).toEqual({
+      kind: "nullable",
+      reason: { kind: "rule", rule: "unlisted-function-can-be-null" },
+    });
+  });
+
+  it("should type a parameter as non-null only when its TypeScript type is non-null", () => {
+    // ARRANGE
+    const sql = "select id = $1 as v from member";
+    const nonNullParam: ParameterTypeFacts = { index: 1, nullable: "no" };
+    const unknownParam: ParameterTypeFacts = { index: 1, nullable: "unknown" };
+
+    // ACT
+    const result = [
+      resolveKind(sql, { params: [nonNullParam] }),
+      resolveKind(sql, { params: [unknownParam] }),
+    ];
+
+    // ASSERT
+    expect(result).toEqual(["nonnull", "nullable"]);
+  });
+
   it("should type EXISTS and constructors non-null, subscripts and CURRENT_SCHEMA not", () => {
     // ARRANGE
     const queries = [
@@ -48,6 +165,25 @@ describe("expression nullability", () => {
 
     // ASSERT
     expect(result).toEqual(["nonnull", "nonnull", "nonnull", "nonnull", "nullable", "nullable"]);
+  });
+
+  it("should type strict never-NULL built-ins as non-null over non-null arguments", () => {
+    // ARRANGE
+    const sql = [
+      "select regexp_split_to_array(first_name, ',') as a, trim_array(moods, 1) as b,",
+      "jsonb_pretty(first_name::jsonb) as c, sha256(convert_to(first_name, 'UTF8')) as d,",
+      "to_tsvector('english', first_name) as e, broadcast(address) as f,",
+      "get_bit(first_name::bytea, 0) as g, bit_count(first_name::bytea) as h, point(1, 2) as i,",
+      "regexp_split_to_array(nickname, ',') as j from member, clock",
+    ].join(" ");
+
+    const names = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"];
+
+    // ACT
+    const result = resolveKinds(sql, names);
+
+    // ASSERT
+    expect(result).toEqual([...Array.from({ length: 9 }, () => "nonnull"), "nullable"]);
   });
 
   it("should type JSON_OBJECT and JSON_ARRAY as non-null, except over a query", () => {
@@ -95,4 +231,16 @@ function resolveNullability(sql: string, analysis: Analysis): Nullability {
 
 function resolveKind(sql: string, analysis: Analysis): Nullability["kind"] {
   return resolveNullability(sql, analysis).kind;
+}
+
+function resolveKinds(sql: string, names: readonly string[]) {
+  const columns = names.map((name) => buildComputedColumn(name, OID.text));
+
+  const analysis = resolveAnalysis({
+    sql,
+    main: buildDescribedReply(...columns),
+    settings: { snapshot: typed },
+  });
+
+  return (analysis.columns ?? []).map((found) => found.nullability.kind);
 }

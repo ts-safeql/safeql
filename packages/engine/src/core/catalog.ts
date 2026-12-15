@@ -1,4 +1,5 @@
-import type { RangeVar } from "@pgsql/types";
+import type { RangeVar, TypeName } from "@pgsql/types";
+import { ast } from "./ast";
 import type { ArrayElementPolicy, Oid, StatementKind } from "./types";
 import type { ColumnOrigin, SqlType } from "../render/render";
 import { UNPROVEN, toElementNullability, type Nullability } from "./rules";
@@ -139,16 +140,59 @@ interface IsNotNullEnforcedOptions {
 
 export class CatalogSnapshotAccessor {
   readonly snapshot: CatalogSnapshot;
+  private readonly typesByName: ReadonlyMap<string, readonly CatalogType[]>;
+  private readonly arraysByElement: ReadonlyMap<Oid, readonly CatalogType[]>;
+  private readonly compositesByRelation: ReadonlyMap<Oid, readonly CatalogType[]>;
+  private readonly functionsByName: ReadonlyMap<string, readonly FunctionRow[]>;
+  private readonly operatorsByName: ReadonlyMap<string, readonly OperatorRow[]>;
+  private readonly castsByType: ReadonlyMap<Oid, readonly CastRow[]>;
+  private readonly userFunctionNames: ReadonlySet<string>;
   private readonly userOperatorNames: ReadonlySet<string>;
+  private readonly userCastTypes: ReadonlySet<Oid>;
 
   constructor(snapshot: CatalogSnapshot) {
+    const types = [...snapshot.types.values()];
+    const userCasts = snapshot.casts.filter(isUserCast);
     this.snapshot = snapshot;
+    this.typesByName = Map.groupBy(types, (type) => type.name);
+    this.arraysByElement = Map.groupBy(types.filter(isElementOf), (type) => type.element);
+    this.compositesByRelation = Map.groupBy(types.filter(isComposite), (type) => type.relation);
+    this.functionsByName = Map.groupBy(snapshot.functions, (row) => row.name);
+    this.operatorsByName = Map.groupBy(snapshot.operators, (row) => row.name);
+    this.castsByType = groupCastsByType(snapshot.casts);
+
+    this.userFunctionNames = new Set(
+      snapshot.functions
+        .filter((row) => isUserRow(row) && snapshot.searchPath.includes(row.schema))
+        .map((row) => row.name),
+    );
 
     this.userOperatorNames = new Set(snapshot.operators.filter(isUserRow).map((row) => row.name));
+    this.userCastTypes = new Set(userCasts.flatMap((cast) => [cast.sourceType, cast.targetType]));
+  }
+
+  findFunctionRows(name: string): readonly FunctionRow[] {
+    return this.functionsByName.get(name) ?? [];
+  }
+
+  findOperatorRows(name: string): readonly OperatorRow[] {
+    return this.operatorsByName.get(name) ?? [];
+  }
+
+  findCastRows(type: Oid): readonly CastRow[] {
+    return this.castsByType.get(type) ?? [];
+  }
+
+  hasUserFunction(name: string): boolean {
+    return this.userFunctionNames.has(name);
   }
 
   hasUserOperator(name: string): boolean {
     return this.userOperatorNames.has(name);
+  }
+
+  hasUserCast(type: Oid): boolean {
+    return this.userCastTypes.has(type);
   }
 
   resolveSqlType(oid: Oid, policy: ArrayElementPolicy): SqlType {
@@ -192,6 +236,62 @@ export class CatalogSnapshotAccessor {
   listDomainChain(oid: Oid): readonly CatalogType[] {
     const type = this.snapshot.types.get(oid);
     return type?.kind === "domain" ? [type, ...this.listDomainChain(type.domainBase)] : [];
+  }
+
+  findType(schemas: readonly (string | undefined)[], name: string | undefined) {
+    const types = this.typesByName.get(name ?? "") ?? [];
+
+    return schemas
+      .map((schema) => types.find((type) => type.schema === schema))
+      .find((type) => type !== undefined);
+  }
+
+  findNamedType(names: readonly (string | undefined)[]) {
+    return this.findType(
+      names.length > 1 ? [names.at(-2)] : this.snapshot.searchPath,
+      names.at(-1),
+    );
+  }
+
+  findCastType(typeName: TypeName | undefined): CatalogType | null {
+    const names = ast.listNames(typeName?.names);
+    const schemas = names.length > 1 ? [names.at(-2)] : ["pg_catalog", ...this.snapshot.searchPath];
+    const base = this.findType(schemas, names.at(-1));
+
+    if (base === undefined || typeName?.arrayBounds === undefined) {
+      return base ?? null;
+    }
+
+    const arrays = this.arraysByElement.get(base.oid) ?? [];
+    return arrays.find((type) => type.name === `_${base.name}`) ?? null;
+  }
+
+  findArrayType(element: Oid): CatalogType | null {
+    return this.arraysByElement.get(element)?.find(isArrayType) ?? null;
+  }
+
+  findCompositeType(relation: Oid | null): CatalogType | null {
+    const [first = null] = relation === null ? [] : (this.compositesByRelation.get(relation) ?? []);
+    return first;
+  }
+
+  findResultType(oid: Oid): CatalogType | null {
+    const type = this.snapshot.types.get(oid);
+    return type === undefined || type.kind === "pseudo" ? null : type;
+  }
+
+  isTypeName(name: string): boolean {
+    return this.typesByName.has(name);
+  }
+
+  isBeforeCatalog(schema: string | null): boolean {
+    const index = this.snapshot.searchPath.indexOf(schema ?? "");
+    const catalogIndex = this.snapshot.searchPath.indexOf("pg_catalog");
+    return index !== -1 && catalogIndex !== -1 && index < catalogIndex;
+  }
+
+  isOnSearchPath(row: FunctionRow | OperatorRow): boolean {
+    return row.oid < FIRST_USER_OID || this.snapshot.searchPath.includes(row.schema);
   }
 
   findRangeRelation(rangeVar: RangeVar | undefined): CatalogRelation | null {
@@ -294,8 +394,35 @@ export function toCatalogAccessor(snapshot: CatalogSnapshot): CatalogSnapshotAcc
   return known;
 }
 
+function isElementOf(type: CatalogType): boolean {
+  return type.element !== 0;
+}
+
+function isComposite(type: CatalogType): boolean {
+  return type.kind === "composite";
+}
+
 function isUserRow(row: FunctionRow | OperatorRow): boolean {
   return row.oid >= FIRST_USER_OID;
+}
+
+export function isUserCast(cast: CastRow): boolean {
+  const userDefined = cast.oid >= FIRST_USER_OID || cast.functionOid >= FIRST_USER_OID;
+  return cast.method === "f" && userDefined;
+}
+
+function groupCastsByType(casts: readonly CastRow[]): ReadonlyMap<Oid, readonly CastRow[]> {
+  const byType = new Map<Oid, CastRow[]>();
+
+  for (const cast of casts) {
+    for (const type of new Set([cast.sourceType, cast.targetType])) {
+      const rows = byType.get(type) ?? [];
+      rows.push(cast);
+      byType.set(type, rows);
+    }
+  }
+
+  return byType;
 }
 
 export function isArrayType(type: CatalogType): boolean {

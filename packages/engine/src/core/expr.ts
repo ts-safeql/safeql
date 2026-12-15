@@ -1,6 +1,20 @@
+import { aggregates } from "./aggregates";
+import { type CatalogSnapshotAccessor, type CatalogType } from "./catalog";
+import { scopeBuilder } from "./relations";
 import { type ExpressionScope, scopes } from "./scope";
-import type { CoalesceExpr, ColumnRef, MinMaxExpr, Node, ParseResult } from "@pgsql/types";
+import { callRules } from "./calls";
+import type {
+  A_Expr,
+  CoalesceExpr,
+  ColumnRef,
+  FuncCall,
+  MinMaxExpr,
+  Node,
+  ParseResult,
+  TypeCast,
+} from "@pgsql/types";
 import { ast, type NodeHandlers, type Query } from "./ast";
+import { JSONB_SCALAR_CAST_NAMES } from "./json-paths";
 import {
   type BuiltinCall,
   type NullClass,
@@ -11,6 +25,7 @@ import {
   buildNonnull,
   listBuiltins,
   buildNullable,
+  buildNotBuiltin,
 } from "./rules";
 import type { SqlType } from "../render/render";
 
@@ -35,6 +50,18 @@ interface ResolveExpressionNullabilityOptions {
   readonly scope: ExpressionScope;
   readonly expression: Node | undefined;
   readonly describedAsColumn: boolean;
+}
+
+interface FindDomainCastNullabilityOptions {
+  readonly catalog: CatalogSnapshotAccessor;
+  readonly names: readonly (string | undefined)[];
+  readonly operand: CatalogType | "unknown-literal" | null;
+}
+
+interface ResolveOperationNullabilityOptions {
+  readonly scope: ExpressionScope;
+  readonly expression: A_Expr;
+  readonly kind: string;
 }
 
 export function listTargetExpressions(body: Query): readonly (Node | undefined)[] {
@@ -86,6 +113,35 @@ class ExpressionNullabilityResolver {
       default:
         return buildNullable(rule);
     }
+  }
+
+  findDefiningNode(
+    scope: ExpressionScope,
+    node: Node | undefined,
+  ): readonly [ExpressionScope, Node | undefined] {
+    const sublink = ast.unwrap(node, "SubLink");
+    const { select, value, single, inner } = scopeBuilder.getSubqueryTarget(scope, sublink);
+
+    if (sublink?.subLinkType === "EXPR_SUBLINK" && single && !ast.isSetOperation(select)) {
+      return [inner(), value];
+    }
+
+    const call = ast.unwrap(node, "FuncCall");
+
+    if (call !== undefined && callRules.isColumnProjection(scope, call)) {
+      const [projected] = call.args ?? [];
+      const row = ast.unwrap(projected, "ColumnRef")?.fields ?? [];
+      const fields = [...row, ...(call.funcname ?? []).slice(-1)];
+      return [scope, row.length === 1 ? { ColumnRef: { fields } } : undefined];
+    }
+
+    const slot = scopes.findLocated(scope, ast.unwrap(node, "ColumnRef"))?.slot;
+
+    const source = scopes.resolveSlotSource(
+      typeof slot === "object" ? slot?.target?.column.source : undefined,
+    );
+
+    return source?.kind === "expression" ? [source.scope, source.node] : [scope, undefined];
   }
 
   resolveNullability(scope: ExpressionScope, node: Node | undefined): Nullability {
@@ -153,6 +209,194 @@ class ExpressionNullabilityResolver {
     });
   }
 
+  private evaluateFunction(scope: ExpressionScope, call: FuncCall): Nullability {
+    const lockstep = scope.setReturningCalls;
+
+    if (lockstep.length > 1 && lockstep.includes(call)) {
+      return buildNullable("set-returning-calls-pad-with-null");
+    }
+
+    const rule = callRules.resolvePlainFunctionRule(scope, call);
+
+    if (typeof rule === "string") {
+      return this.applyRule(rule, []);
+    }
+
+    return this.mergeNullability({
+      nullClass: rule.result,
+      rule: rule.id,
+      inputs:
+        rule.result === "never-null"
+          ? []
+          : (call.args ?? []).map((arg) => this.resolveNullability(scope, arg)),
+      builtins: scope.builtins.listCallBuiltins(scope, call),
+    });
+  }
+
+  private findDomainCastNullability({
+    catalog,
+    names,
+    operand,
+  }: FindDomainCastNullabilityOptions): Nullability | null {
+    const found = catalog.findNamedType(names);
+    const domain = found?.kind === "domain" ? found : null;
+
+    const checked =
+      domain !== null && catalog.listDomainChain(domain.oid).some((type) => type.domainNotNull);
+
+    if (!checked || operand === null) {
+      return null;
+    }
+
+    const relabels =
+      operand !== "unknown-literal" && catalog.listDomainChain(operand.oid).includes(domain);
+
+    return relabels ? null : buildNonnull("not-null-domain-cast-never-null");
+  }
+
+  private canBeJsonb(scope: ExpressionScope, node: Node | undefined): boolean {
+    const commonTyped = ast.unwrap(node, "CoalesceExpr") ?? ast.unwrap(node, "MinMaxExpr");
+
+    const inputs =
+      commonTyped === undefined
+        ? aggregates.findOrderedSetTypingArgs(ast.unwrap(node, "FuncCall"))
+        : null;
+
+    const typedBy = commonTyped === undefined ? inputs : (commonTyped.args ?? []);
+
+    if (typedBy !== null) {
+      return typedBy.some((arg) => this.canBeJsonb(scope, arg));
+    }
+
+    const type = scope.builtins.resolveType(scope, node);
+    return type === null || (type !== "unknown-literal" && type.name === "jsonb");
+  }
+
+  private evaluateCast(scope: ExpressionScope, cast: TypeCast): Nullability {
+    const { arg, typeName } = cast;
+    const argType = scopes.resolveArgType(scope, arg);
+    const target = ast.getCastTarget(typeName);
+    const input = this.resolveNullability(scope, arg);
+    const names = target === null ? [] : ast.listNames(typeName?.names);
+
+    const domain = this.findDomainCastNullability({
+      catalog: scope.catalog,
+      names,
+      operand: argType,
+    });
+
+    if (domain !== null) {
+      return domain;
+    }
+
+    const toScalar =
+      JSONB_SCALAR_CAST_NAMES.has(target ?? "") && scope.snapshot.serverVersion >= 180000;
+
+    if (toScalar && this.canBeJsonb(scope, arg)) {
+      return this.applyRule("jsonb-scalar-cast-can-be-null", []);
+    }
+
+    if (!scope.builtins.isBuiltinCast(scope, cast)) {
+      return buildNotBuiltin(target ?? "cast");
+    }
+
+    return this.applyCitedRule({
+      rule: "cast-nonnull-with-nonnull-input",
+      inputs: [input],
+      builtins: scope.builtins.listCastBuiltins(scope, cast),
+    });
+  }
+
+  private evaluateAnyAll(scope: ExpressionScope, expression: A_Expr): Nullability {
+    const rule = callRules.findOperatorRule(scope, expression);
+    const array = ast.unwrap(expression.rexpr, "A_ArrayExpr");
+    const elements = array?.elements ?? [];
+
+    const inputs = [expression.lexpr, ...elements].map((node) => {
+      return this.resolveNullability(scope, node);
+    });
+
+    if (rule?.result !== "all-args" || array === undefined) {
+      return buildNullable("any-all-array-nonnull-with-nonnull-args");
+    }
+
+    if (!scope.builtins.isBuiltinOperation(scope, expression)) {
+      return buildNotBuiltin(rule.names.join(" "));
+    }
+
+    return this.applyCitedRule({
+      rule: "any-all-array-nonnull-with-nonnull-args",
+      inputs,
+      builtins: scope.builtins.listOperationBuiltins(scope, expression),
+    });
+  }
+
+  private evaluateAExpr(scope: ExpressionScope, expression: A_Expr): Nullability {
+    const kind = String(expression.kind);
+
+    switch (kind) {
+      case "AEXPR_OP_ANY":
+      case "AEXPR_OP_ALL":
+        return this.evaluateAnyAll(scope, expression);
+      default:
+        return this.resolveOperationNullability({ scope, expression, kind });
+    }
+  }
+
+  private resolveOperationNullability({
+    scope,
+    expression,
+    kind,
+  }: ResolveOperationNullabilityOptions): Nullability {
+    const inputs = ast.listOperands(expression).flatMap((node) => {
+      return this.listOperandNullabilities(scope, node);
+    });
+
+    const rule = A_EXPR_RULES[kind];
+
+    const operator =
+      kind === "AEXPR_OP" ? callRules.findOperatorRule(scope, expression) : undefined;
+
+    if (rule === undefined && operator === undefined) {
+      return this.applyRule("unlisted-expression-can-be-null", []);
+    }
+
+    const guarded = rule !== "nullif-can-be-null";
+
+    if (!guarded) {
+      return this.applyRule(rule, inputs);
+    }
+
+    if (!scope.builtins.isBuiltinOperation(scope, expression)) {
+      return buildNotBuiltin(ast.getOperatorName(expression) ?? kind);
+    }
+
+    const builtins = scope.builtins.listOperationBuiltins(scope, expression);
+
+    if (operator === undefined) {
+      return this.applyCitedRule({
+        rule: rule ?? "unlisted-expression-can-be-null",
+        inputs,
+        builtins,
+      });
+    }
+
+    return this.mergeNullability({
+      nullClass: operator.result,
+      rule: operator.id,
+      inputs,
+      builtins,
+    });
+  }
+
+  private listOperandNullabilities(scope: ExpressionScope, node: Node): readonly Nullability[] {
+    const fields = ast.unwrap(node, "RowExpr")?.args;
+
+    return fields === undefined
+      ? [this.resolveNullability(scope, node)]
+      : fields.flatMap((field) => this.listOperandNullabilities(scope, field));
+  }
+
   private evaluateArgs(scope: ExpressionScope, body: CoalesceExpr | MinMaxExpr) {
     return (body.args ?? []).map((arg) => this.resolveNullability(scope, arg));
   }
@@ -163,6 +407,7 @@ class ExpressionNullabilityResolver {
         const isNull = body.isnull === true;
         return this.applyRule(isNull ? "null-constant-is-null" : "constant-never-null", []);
       },
+      TypeCast: (scope, body) => this.evaluateCast(scope, body),
       ParamRef: (scope, body) => {
         const param = scope.params.find((candidate) => candidate.index === body.number);
 
@@ -174,6 +419,7 @@ class ExpressionNullabilityResolver {
       },
       NullTest: () => this.applyRule("null-test-never-null", []),
       BooleanTest: () => this.applyRule("boolean-test-never-null", []),
+      A_Expr: (scope, body) => this.evaluateAExpr(scope, body),
       CoalesceExpr: (scope, body) => {
         return this.applyRule(
           "coalesce-nonnull-with-any-nonnull-arg",
@@ -214,6 +460,15 @@ class ExpressionNullabilityResolver {
       },
       A_Indirection: () => this.applyRule("subscript-can-be-null", []),
       GroupingFunc: () => this.applyRule("grouping-never-null", []),
+      FuncCall: (scope, body) => {
+        if (scope.builtins.isFunctionCast(scope, body)) {
+          const [arg] = body.args ?? [];
+          const typeName = { names: body.funcname };
+          return this.evaluateCast(scope, { arg, typeName, location: body.location });
+        }
+
+        return this.evaluateFunction(scope, body);
+      },
       NamedArgExpr: (scope, body) => this.resolveNullability(scope, body.arg),
       ColumnRef: (scope, body) => {
         const reference = scopes.resolveReference(scope, body);
@@ -229,6 +484,20 @@ export interface TypedExpression {
   readonly type: SqlType;
   readonly nullability: Nullability;
 }
+
+const A_EXPR_RULES: Readonly<Record<string, string>> = {
+  AEXPR_DISTINCT: "distinct-test-never-null",
+  AEXPR_NOT_DISTINCT: "distinct-test-never-null",
+  AEXPR_NULLIF: "nullif-can-be-null",
+  AEXPR_IN: "in-list-nonnull-with-nonnull-args",
+  AEXPR_LIKE: "pattern-match-nonnull-with-nonnull-args",
+  AEXPR_ILIKE: "pattern-match-nonnull-with-nonnull-args",
+  AEXPR_SIMILAR: "pattern-match-nonnull-with-nonnull-args",
+  AEXPR_BETWEEN: "between-nonnull-with-nonnull-args",
+  AEXPR_NOT_BETWEEN: "between-nonnull-with-nonnull-args",
+  AEXPR_BETWEEN_SYM: "between-nonnull-with-nonnull-args",
+  AEXPR_NOT_BETWEEN_SYM: "between-nonnull-with-nonnull-args",
+};
 
 const SUBLINK_RULES: Readonly<Record<string, string>> = {
   EXISTS_SUBLINK: "exists-never-null",

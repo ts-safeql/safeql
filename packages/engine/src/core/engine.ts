@@ -12,6 +12,7 @@ import { ast } from "./ast";
 import { hasNullingClause, listTargetExpressions, expressionNullability } from "./expr";
 import { DerivedNullabilityResolver } from "./derived";
 import { scopeBuilder } from "./relations";
+import { CatalogBuiltinResolver } from "./builtins";
 import type {
   DescribedColumn,
   EngineOptions,
@@ -55,6 +56,7 @@ interface Analysis {
   readonly snapshot: CatalogSnapshot;
   readonly catalog: CatalogSnapshotAccessor;
   readonly options: EngineOptions;
+  readonly builtins: CatalogBuiltinResolver;
   readonly parser: Parser;
 }
 
@@ -84,6 +86,7 @@ export function createEngine(parser: Parser): Engine {
       }
 
       const catalog = toCatalogAccessor(snapshot);
+      const builtins = new CatalogBuiltinResolver({ catalog, params: reply.params });
 
       const analysis = {
         unit,
@@ -91,6 +94,7 @@ export function createEngine(parser: Parser): Engine {
         snapshot,
         catalog,
         options,
+        builtins,
         parser,
       };
 
@@ -107,14 +111,14 @@ function buildMainDescribe(sql: string): HostRequest {
 }
 
 function resolveColumns(analysis: Analysis, described: readonly DescribedColumn[]): Column[] {
-  const { unit, tree, snapshot, catalog, options, parser } = analysis;
+  const { unit, tree, snapshot, catalog, options, builtins, parser } = analysis;
   const first = ast.getFirstStatementNode(tree);
   const statement = ast.toStatement(first);
   const [, body] = statement;
   const expressions = listTargetExpressions(body);
   const catalogApplies = !hasNullingClause(tree);
   const derived = new DerivedNullabilityResolver();
-  const context = { snapshot, catalog, params: unit.params, derived, parser };
+  const context = { snapshot, catalog, params: unit.params, builtins, derived, parser };
   const scope = scopeBuilder.buildExpressionScope({ statement, context });
   const sources = derived.listOutputSources(scope);
   const checked = new CheckedTypeResolver({ catalog, options, parser });

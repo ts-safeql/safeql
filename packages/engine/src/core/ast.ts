@@ -1,4 +1,5 @@
 import type {
+  A_Expr,
   ColumnRef,
   FuncCall,
   IntoClause,
@@ -107,6 +108,20 @@ class ParseTreeAccessor {
     return (list ?? []).map((item) => this.getSval(item));
   }
 
+  getBuiltinName(list: readonly Node[] | undefined): string | null {
+    const [first, second, ...rest] = this.listNames(list);
+
+    if (second === undefined) {
+      return first ?? null;
+    }
+
+    return first === "pg_catalog" && rest.length === 0 ? second : null;
+  }
+
+  getCalleeName(call: FuncCall | undefined) {
+    return this.listNames(call?.funcname).at(-1);
+  }
+
   getCastTarget(typeName: TypeName | undefined): string | null {
     if (typeName?.typmods !== undefined || typeName?.arrayBounds !== undefined) {
       return null;
@@ -117,6 +132,21 @@ class ParseTreeAccessor {
 
   isNullConstant(node: Node | undefined): boolean {
     return this.unwrap(node, "A_Const")?.isnull === true;
+  }
+
+  getIntegerConstant(node: Node | undefined): number | null {
+    const cast = this.unwrap(node, "TypeCast");
+
+    if (cast !== undefined) {
+      return this.getIntegerConstant(cast.arg);
+    }
+
+    const ival = this.unwrap(node, "A_Const")?.ival;
+    return ival === undefined ? null : Number(ival.ival ?? 0);
+  }
+
+  getStringConstant(node: Node | undefined): string | null {
+    return this.unwrap(node, "A_Const")?.sval?.sval ?? null;
   }
 
   isStar(field: Node | undefined) {
@@ -164,6 +194,37 @@ class ParseTreeAccessor {
     const [first] = tree.stmts ?? [];
     return first?.stmt;
   }
+
+  getOperatorName(expression: A_Expr | undefined): string | null {
+    return this.getBuiltinName(expression?.name);
+  }
+
+  listOperands(expression: A_Expr | undefined): readonly Node[] {
+    const rights = this.listRightOperands(expression?.rexpr);
+    const left = expression?.lexpr;
+    return left === undefined ? rights : [left, ...rights];
+  }
+
+  private listRightOperands(right: Node | undefined): readonly Node[] {
+    const items = this.unwrap(right, "List")?.items;
+
+    if (items !== undefined) {
+      return items;
+    }
+
+    return right === undefined ? [] : this.listPatternOperands(right);
+  }
+
+  private listPatternOperands(pattern: Node): readonly Node[] {
+    const call = this.unwrap(pattern, "FuncCall");
+    const name = this.getCalleeName(call);
+
+    if (name === undefined || !ESCAPE_FUNCTIONS.has(name)) {
+      return [pattern];
+    }
+
+    return call?.args ?? [];
+  }
 }
 
 export const ast = new ParseTreeAccessor();
@@ -178,6 +239,8 @@ const AGGREGATE_SYNTAX = [
   "agg_filter",
   "agg_within_group",
 ] as const satisfies readonly (keyof FuncCall)[];
+
+const ESCAPE_FUNCTIONS = new Set(["like_escape", "similar_to_escape"]);
 
 function findEntryHandler<Context, Result, Tag extends NodeTag>(
   handlers: NodeHandlers<Context, Result>,
