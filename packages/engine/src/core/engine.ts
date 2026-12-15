@@ -50,6 +50,7 @@ export interface Parser {
 }
 
 interface Analysis {
+  readonly unit: QueryUnit;
   readonly tree: ParseResult;
   readonly snapshot: CatalogSnapshot;
   readonly catalog: CatalogSnapshotAccessor;
@@ -85,6 +86,7 @@ export function createEngine(parser: Parser): Engine {
       const catalog = toCatalogAccessor(snapshot);
 
       const analysis = {
+        unit,
         tree: parsed.tree,
         snapshot,
         catalog,
@@ -105,14 +107,14 @@ function buildMainDescribe(sql: string): HostRequest {
 }
 
 function resolveColumns(analysis: Analysis, described: readonly DescribedColumn[]): Column[] {
-  const { tree, snapshot, catalog, options, parser } = analysis;
+  const { unit, tree, snapshot, catalog, options, parser } = analysis;
   const first = ast.getFirstStatementNode(tree);
   const statement = ast.toStatement(first);
   const [, body] = statement;
   const expressions = listTargetExpressions(body);
   const catalogApplies = !hasNullingClause(tree);
   const derived = new DerivedNullabilityResolver();
-  const context = { snapshot, catalog, derived, parser };
+  const context = { snapshot, catalog, params: unit.params, derived, parser };
   const scope = scopeBuilder.buildExpressionScope({ statement, context });
   const sources = derived.listOutputSources(scope);
   const checked = new CheckedTypeResolver({ catalog, options, parser });

@@ -809,6 +809,9 @@ importers:
       eslint:
         specifier: 'catalog:'
         version: 10.13.0(jiti@2.7.0)
+      libpg-query:
+        specifier: ^18.2.1
+        version: 18.2.1
       typescript:
         specifier: 'catalog:'
         version: 6.0.3

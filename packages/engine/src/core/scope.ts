@@ -8,7 +8,7 @@ import {
   type CatalogType,
 } from "./catalog";
 import { type JoinTypes, joins } from "./joins";
-import type { Oid, StatementKind } from "./types";
+import type { Oid, ParameterTypeFacts, StatementKind } from "./types";
 import type { ColumnOrigin } from "../render/render";
 import type { Parser } from "./engine";
 import {
@@ -39,6 +39,7 @@ export interface DerivedNullability {
 export interface ExpressionScope {
   readonly snapshot: CatalogSnapshot;
   readonly catalog: CatalogSnapshotAccessor;
+  readonly params: readonly ParameterTypeFacts[];
   readonly derived: DerivedNullability;
   readonly parser: Parser | null;
   readonly outer: ExpressionScope | null;

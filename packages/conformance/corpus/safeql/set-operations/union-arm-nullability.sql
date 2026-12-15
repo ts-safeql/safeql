@@ -47,3 +47,11 @@ WITH labels AS (
 )
 SELECT a, b FROM labels
 --> { a: string | null; b: string | null }
+
+--# then COALESCE over a union with a NULL arm gives a non-null x
+SELECT coalesce(x, 'n/a') AS x FROM (
+  SELECT full_name AS x FROM member
+  UNION ALL
+  SELECT NULL
+) u
+--> { x: string }

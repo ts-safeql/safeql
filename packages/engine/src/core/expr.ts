@@ -1,5 +1,5 @@
 import { type ExpressionScope, scopes } from "./scope";
-import type { ColumnRef, Node, ParseResult } from "@pgsql/types";
+import type { CoalesceExpr, ColumnRef, MinMaxExpr, Node, ParseResult } from "@pgsql/types";
 import { ast, type NodeHandlers, type Query } from "./ast";
 import {
   type BuiltinCall,
@@ -8,6 +8,7 @@ import {
   type Nullability,
   UNPROVEN,
   buildCitedNonnull,
+  buildNonnull,
   listBuiltins,
   buildNullable,
 } from "./rules";
@@ -152,12 +153,68 @@ class ExpressionNullabilityResolver {
     });
   }
 
+  private evaluateArgs(scope: ExpressionScope, body: CoalesceExpr | MinMaxExpr) {
+    return (body.args ?? []).map((arg) => this.resolveNullability(scope, arg));
+  }
+
   private buildNodeRules(): NodeRules {
     return {
       A_Const: (_, body) => {
         const isNull = body.isnull === true;
         return this.applyRule(isNull ? "null-constant-is-null" : "constant-never-null", []);
       },
+      ParamRef: (scope, body) => {
+        const param = scope.params.find((candidate) => candidate.index === body.number);
+
+        if (param?.nullable === "no") {
+          return this.applyRule("nonnull-parameter-never-null", []);
+        }
+
+        return this.applyRule("parameter-can-be-null", []);
+      },
+      NullTest: () => this.applyRule("null-test-never-null", []),
+      BooleanTest: () => this.applyRule("boolean-test-never-null", []),
+      CoalesceExpr: (scope, body) => {
+        return this.applyRule(
+          "coalesce-nonnull-with-any-nonnull-arg",
+          this.evaluateArgs(scope, body),
+        );
+      },
+      MinMaxExpr: (scope, body) => {
+        return this.applyRule(
+          "greatest-least-nonnull-with-any-nonnull-arg",
+          this.evaluateArgs(scope, body),
+        );
+      },
+      SubLink: (scope, body) => {
+        const rule = SUBLINK_RULES[String(body.subLinkType)];
+        return rule === undefined ? UNPROVEN : this.applyRule(rule, []);
+      },
+      MergeSupportFunc: () => buildNonnull("merge-action-never-null"),
+      A_ArrayExpr: () => this.applyRule("array-constructor-never-null", []),
+      RowExpr: () => this.applyRule("row-constructor-never-null", []),
+      JsonObjectConstructor: () => this.applyRule("json-constructor-never-null", []),
+      JsonArrayConstructor: () => this.applyRule("json-constructor-never-null", []),
+      JsonSerializeExpr: (scope, body) => {
+        const input = this.resolveNullability(scope, body.expr?.raw_expr);
+
+        return this.applyRule("json-serialize-nonnull-with-nonnull-input", [input]);
+      },
+      SQLValueFunction: (_, body) => {
+        if (body.op === "SVFOP_CURRENT_SCHEMA") {
+          return this.applyRule("current-schema-can-be-null", []);
+        }
+
+        return this.applyRule("sql-value-function-never-null", []);
+      },
+      CollateClause: (scope, body) => {
+        return this.applyRule("collate-nonnull-with-nonnull-input", [
+          this.resolveNullability(scope, body.arg),
+        ]);
+      },
+      A_Indirection: () => this.applyRule("subscript-can-be-null", []),
+      GroupingFunc: () => this.applyRule("grouping-never-null", []),
+      NamedArgExpr: (scope, body) => this.resolveNullability(scope, body.arg),
       ColumnRef: (scope, body) => {
         const reference = scopes.resolveReference(scope, body);
         return reference.kind === "unresolved" ? UNPROVEN : reference.nullability;
@@ -172,3 +229,10 @@ export interface TypedExpression {
   readonly type: SqlType;
   readonly nullability: Nullability;
 }
+
+const SUBLINK_RULES: Readonly<Record<string, string>> = {
+  EXISTS_SUBLINK: "exists-never-null",
+  ARRAY_SUBLINK: "array-subquery-never-null",
+  ANY_SUBLINK: "any-all-subquery-can-be-null",
+  ALL_SUBLINK: "any-all-subquery-can-be-null",
+};
