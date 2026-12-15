@@ -259,6 +259,12 @@ class ExpressionScopeBuilder {
     const namespace: NamespaceItem[] = [];
     const trees: JoinTree[] = [];
 
+    if (MODIFIES_RELATION.has(kind)) {
+      namespace.push(
+        this.buildLeaf({ walk, name: null, alias: undefined, entry: UNKNOWN_LEAF, place: TOP }),
+      );
+    }
+
     for (const node of this.listFromItems(kind, body)) {
       const placed = this.buildFromItem({ walk, node, place: { ...TOP, left: namespace } });
       namespace.push(placed.item, ...placed.members);
@@ -271,11 +277,12 @@ class ExpressionScopeBuilder {
   private listFromItems(kind: StatementKind, body: Query): readonly Node[] {
     switch (kind) {
       case "insert":
-      case "update":
-      case "delete":
       case "command":
         return [];
+      case "delete":
+        return body.usingClause ?? [];
       case "select":
+      case "update":
         return body.fromClause ?? [];
     }
   }
@@ -405,6 +412,7 @@ class ExpressionScopeBuilder {
 
 export const scopeBuilder = new ExpressionScopeBuilder();
 
+const MODIFIES_RELATION = new Set<StatementKind>(["update", "delete", "insert"]);
 const UNKNOWN_LEAF: Leaf = { relation: null, columns: [], complete: false, body: null };
 
 const TOP: Place = { nulledBy: [], left: [] };
