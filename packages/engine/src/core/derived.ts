@@ -634,8 +634,8 @@ class ArrayDepthResolver {
         const sources = builtin && name !== "array_fill" ? listElementSources(scope, body) : [];
 
         if (sources.length > 0) {
-          const depth = findDeepest(sources.map((source) => this.resolveDepth(scope, source)));
-          return depth ?? resolveTypedDepth(scope, node);
+          const arrays = sources.filter((source) => isArrayArgument(scope, source));
+          return this.mergeNodeDepths(scope, arrays) ?? resolveTypedDepth(scope, node);
         }
 
         if (scopeBuilder.resolveFunctionSource(scope, body)?.kind === "elements") {

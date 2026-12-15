@@ -9,3 +9,9 @@ FROM (VALUES (ARRAY[[1, 2], [3, 4]])) AS v (pairs)
 SELECT NULLIF(ARRAY[[1, 2]], ARRAY[[3, 4]]) AS kept
 --> { kept: number[][] | null }
 --~ kept is never null: the arrays differ
+
+--# when a function picks one of two arrays with different dimensions
+--# then the result is typed as a flat array
+SELECT array_larger(ARRAY[2], ARRAY[[1]]) AS larger
+--> { larger: number[] | null }
+--~ larger is never null: the function is strict and its arrays are not null
