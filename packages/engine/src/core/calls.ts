@@ -57,11 +57,11 @@ class CallRuleResolver {
 
   findArrayConcatCall(scope: ExpressionScope, expression: A_Expr): FuncCall | undefined {
     const { lexpr, rexpr, location } = expression;
-    const [left, right] = [lexpr, rexpr].map((side) => isArrayValued(scope, side));
+    const [left, right] = [lexpr, rexpr].map((side) => isArrayArgument(scope, side));
     const concat = ast.getOperatorName(expression) === "||" && (left || right);
 
     const typed = [lexpr, rexpr].every((side) => {
-      return isArrayValued(scope, side) || scope.builtins.resolveType(scope, side) !== null;
+      return isArrayArgument(scope, side) || scope.builtins.resolveType(scope, side) !== null;
     });
 
     if (!concat || !typed || !scope.builtins.isBuiltinOperation(scope, expression)) {
@@ -519,6 +519,17 @@ function addBuiltins(
   builtins: readonly BuiltinCall[],
 ): RejectedKey[] {
   return keys.map(({ key, builtins: inner }) => ({ key, builtins: [...builtins, ...inner] }));
+}
+
+export function isArrayArgument(scope: ExpressionScope, node: Node | undefined): boolean {
+  const type = scope.builtins.resolveType(scope, node);
+
+  if (typeof type !== "object" || type?.kind !== "domain") {
+    return isArrayValued(scope, node);
+  }
+
+  const base = scope.snapshot.types.get(scope.catalog.resolveBaseTypeOid(type.oid));
+  return base !== undefined && isArrayType(base);
 }
 
 export function isArrayValued(scope: ExpressionScope, node: Node | undefined): boolean {

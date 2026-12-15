@@ -8,7 +8,7 @@ import {
   constantLiterals,
   expressionNullability,
 } from "./expr";
-import { callRules, isArrayValued } from "./calls";
+import { callRules, isArrayArgument, isArrayValued } from "./calls";
 import {
   type ColumnSource,
   type ExpressionScope,
@@ -376,6 +376,12 @@ export class DerivedNullabilityResolver implements DerivedNullability {
     const resolveItem: Elements = (scope, node) => this.resolveItem(scope, node);
     const resolveElements: Elements = (scope, node) => this.resolveElements(scope, node);
 
+    const resolveArgument: Elements = (scope, node) => {
+      return isArrayArgument(scope, node)
+        ? this.resolveElements(scope, node)
+        : this.resolveItem(scope, node);
+    };
+
     return {
       A_ArrayExpr: (scope, body) => {
         return this.mergeElements({ scope, nodes: body.elements ?? [], each: resolveItem });
@@ -439,7 +445,7 @@ export class DerivedNullabilityResolver implements DerivedNullability {
           return this.declared;
         }
 
-        const each = name === "array_cat" ? resolveElements : resolveItem;
+        const each = name === "array_cat" ? resolveElements : resolveArgument;
         return this.mergeElements({ scope, nodes: args, each });
       },
       A_Const: (_, body) => resolveLiteralElements(body.sval?.sval ?? "{}", this.declared),
