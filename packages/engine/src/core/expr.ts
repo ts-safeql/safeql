@@ -1,5 +1,5 @@
 import { aggregates } from "./aggregates";
-import { toTsTypeName, type CatalogSnapshotAccessor, type CatalogType } from "./catalog";
+import type { CatalogSnapshotAccessor, CatalogType } from "./catalog";
 import { scopeBuilder } from "./relations";
 import { joins } from "./joins";
 import { type ExpressionScope, scopes } from "./scope";
@@ -581,10 +581,10 @@ class ConstantLiteralReader {
   buildTypedConstants(constants: readonly Constant[], described: SqlType): TypedExpression {
     const values = constants.flatMap((constant) => (constant.kind === "value" ? [constant] : []));
     const nullability = values.length === constants.length ? LITERAL : NULL_CONSTANT;
-    const baseKind = described.kind === "scalar" ? toTsTypeName(described.name) : null;
+    const exact = described.kind === "scalar" ? LOSSLESS_TYPES[described.name] : null;
 
     const keepsLiterals = values.every(
-      (constant) => constant.lossless && typeof constant.value === baseKind,
+      (constant) => constant.lossless && typeof constant.value === exact,
     );
 
     if (values.length === 0 || !keepsLiterals) {
@@ -621,11 +621,7 @@ class ConstantLiteralReader {
     }
 
     const target = ast.getCastTarget(cast?.typeName);
-
-    const lossless =
-      inner.lossless && target !== null && LOSSLESS_CAST_TARGETS[target] === typeof inner.value;
-
-    return { ...inner, lossless };
+    return target !== null && LOSSLESS_TYPES[target] === typeof inner.value ? inner : null;
   }
 
   private findCaseArms(expression: Node | undefined): readonly (Node | undefined)[] | null {
@@ -642,7 +638,7 @@ class ConstantLiteralReader {
 
 export const constantLiterals = new ConstantLiteralReader();
 
-const LOSSLESS_CAST_TARGETS: Readonly<Record<string, "string" | "number" | "boolean">> = {
+const LOSSLESS_TYPES: Readonly<Record<string, "string" | "number" | "boolean">> = {
   text: "string",
   varchar: "string",
   citext: "string",
