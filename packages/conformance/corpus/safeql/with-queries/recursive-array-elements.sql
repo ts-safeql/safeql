@@ -39,3 +39,15 @@ WITH RECURSIVE t (late, early, n) AS (
 )
 SELECT late, early FROM t
 --> { late: (number | null)[]; early: (number | null)[] }
+
+--# when an array function or ARRAY takes a NULL element on the second step
+--# then the elements of every column are nullable
+WITH RECURSIVE t (appended, joined, nested, early, n) AS (
+  SELECT ARRAY[1], ARRAY[1], ARRAY[[1]], ARRAY[2], 0
+  UNION ALL
+  SELECT array_append(early, 3), array_cat(early, ARRAY[3]), ARRAY[early], ARRAY[NULL::int], n + 1
+  FROM t
+  WHERE n < 2
+)
+SELECT appended, joined, nested, early FROM t
+--> { appended: (number | null)[]; joined: (number | null)[]; nested: (number | null)[][]; early: (number | null)[] }

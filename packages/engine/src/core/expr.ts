@@ -93,7 +93,8 @@ class ExpressionNullabilityResolver {
 
   mergeNullability({ nullClass, rule, inputs, builtins = [] }: MergeNullabilityOptions) {
     const buildProof: BuildProof = (used) => {
-      return buildCitedNonnull(rule, [...builtins, ...used.flatMap(listBuiltins)]);
+      const cited = new Set([...builtins, ...used.flatMap(listBuiltins)]);
+      return buildCitedNonnull(rule, [...cited]);
     };
 
     switch (nullClass) {
@@ -139,13 +140,7 @@ class ExpressionNullabilityResolver {
       return [scope, row.length === 1 ? { ColumnRef: { fields } } : undefined];
     }
 
-    const slot = scopes.findLocated(scope, ast.unwrap(node, "ColumnRef"))?.slot;
-
-    const source = scopes.resolveSlotSource(
-      typeof slot === "object" ? slot?.target?.column.source : undefined,
-    );
-
-    return source?.kind === "expression" ? [source.scope, source.node] : [scope, undefined];
+    return [scope, undefined];
   }
 
   resolveNullability(scope: ExpressionScope, node: Node | undefined): Nullability {

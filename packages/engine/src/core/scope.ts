@@ -75,6 +75,7 @@ export type ColumnSource =
       readonly nullability: Nullability;
       readonly typeOid?: Oid;
       readonly elements?: Nullability;
+      readonly depth?: number | null;
     }
   | { readonly kind: "slot"; readonly scope: ExpressionScope; readonly slot: Slot }
   | DerivedSource;
@@ -715,6 +716,22 @@ class ScopeReferenceResolver {
 }
 
 export const scopes = new ScopeReferenceResolver();
+
+export class SourceCache<Value> {
+  private readonly values = new WeakMap<ColumnSource, { readonly value: Value }>();
+
+  resolve(given: ColumnSource | null, build: (source: ColumnSource | null) => Value): Value {
+    const source = scopes.resolveSlotSource(given);
+
+    if (source === null) {
+      return build(source);
+    }
+
+    const { value } = this.values.get(source) ?? { value: build(source) };
+    this.values.set(source, { value });
+    return value;
+  }
+}
 
 const UNKNOWN_ITEM: NamespaceItem = {
   name: null,

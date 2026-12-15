@@ -1,7 +1,14 @@
 import type { A_Expr, FuncCall, Node, ParseResult, TypeCast } from "@pgsql/types";
-import { type ArgType, type ExpressionScope, scopes } from "./scope";
+import {
+  type ArgType,
+  type ColumnSource,
+  type ExpressionScope,
+  SourceCache,
+  scopes,
+} from "./scope";
 import { ast } from "./ast";
 import { expressionNullability } from "./expr";
+import { scopeBuilder } from "./relations";
 import {
   FIRST_USER_OID,
   isUserCast,
@@ -65,6 +72,7 @@ export class CatalogBuiltinResolver {
   private readonly catalog: CatalogSnapshotAccessor;
   private readonly params: Oids;
   private readonly callTypes = new Map<FuncCall, ArgType>();
+  private readonly sourceTypes = new SourceCache<ArgType>();
   private readonly calls = new Map<FuncCall, ResolvedCall>();
   private readonly cited = new Map<CitedNode, readonly BuiltinCall[]>();
 
@@ -84,6 +92,12 @@ export class CatalogBuiltinResolver {
 
     if (param > 0) {
       return this.catalog.snapshot.types.get(this.params[param - 1] ?? 0) ?? null;
+    }
+
+    const slot = scopes.findLocated(scope, ast.unwrap(node, "ColumnRef"))?.slot;
+
+    if (typeof slot === "object" && slot !== null) {
+      return this.resolveSourceType({ kind: "slot", scope, slot });
     }
 
     const [defining, defined] = expressionNullability.findDefiningNode(scope, node);
@@ -121,6 +135,33 @@ export class CatalogBuiltinResolver {
     const type = this.resolveCallType(scope, call);
     this.callTypes.set(call, type);
     return type;
+  }
+
+  resolveSourceType(given: ColumnSource | null): ArgType {
+    return this.sourceTypes.resolve(given, (source) => this.buildSourceType(source));
+  }
+
+  private buildSourceType(source: ColumnSource | null): ArgType {
+    switch (source?.kind) {
+      case "expression":
+        return this.resolveType(source.scope, source.node);
+      case "values":
+        return resolveSharedType(source.nodes.map((node) => this.resolveType(source.scope, node)));
+      case "setop":
+        return resolveSharedType(
+          (["larg", "rarg"] as const).map((key) => {
+            const arm = scopes.findArmScope(source.scope, key);
+            const output = arm === undefined ? null : scopeBuilder.buildOutputColumns(arm);
+            return this.resolveSourceType(output?.columns[source.index]?.source ?? null);
+          }),
+        );
+      case "recursive":
+        return this.resolveSourceType(source.anchor[source.index] ?? null);
+      case "known":
+        return this.catalog.snapshot.types.get(source.typeOid ?? 0) ?? null;
+      default:
+        return null;
+    }
   }
 
   recordCall({ scope, call, kind, levelsUp }: RecordCallOptions) {
