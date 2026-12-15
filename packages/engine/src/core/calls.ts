@@ -1,7 +1,14 @@
-import type { A_Expr, FuncCall, Node } from "@pgsql/types";
+import type { A_Expr, CaseExpr, FuncCall, Node, SubLink } from "@pgsql/types";
 import { ast } from "./ast";
+import { scopeBuilder } from "./relations";
 import { isArrayType, type CatalogType } from "./catalog";
-import { type FunctionRule, functionRules, operatorRules } from "./rules";
+import {
+  type FunctionRule,
+  functionRules,
+  operatorRules,
+  type RejectedKey,
+  type BuiltinCall,
+} from "./rules";
 import { type ArgType, type ExpressionScope, scopes } from "./scope";
 
 interface ResolveArgTypesOptions {
@@ -74,6 +81,77 @@ class CallRuleResolver {
         (operandTypes === undefined || canFit(operandTypes))
       );
     });
+  }
+
+  listNullRejected(scope: ExpressionScope, condition: Node | undefined): readonly RejectedKey[] {
+    const bool = ast.unwrap(condition, "BoolExpr");
+
+    if (bool?.boolop === "AND_EXPR") {
+      return (bool.args ?? []).flatMap((arg) => this.listNullRejected(scope, arg));
+    }
+
+    const sublink = ast.unwrap(condition, "SubLink");
+
+    if (sublink?.subLinkType === "EXISTS_SUBLINK") {
+      return this.listExistsRejected(scope, sublink);
+    }
+
+    const test = ast.unwrap(condition, "NullTest");
+
+    if (test?.nulltesttype === "IS_NOT_NULL") {
+      return this.listNullTestedKeys(scope, test.arg);
+    }
+
+    return this.listOperationRejected(scope, condition);
+  }
+
+  listCaseResults(scope: ExpressionScope, caseExpr: CaseExpr) {
+    const failed: RejectedKey[] = [];
+    const ungroupedFailed: string[] = [];
+    const windowInput = scope.windowInput ?? scope;
+
+    const arms = (caseExpr.args ?? []).map((arm) => {
+      const when = ast.unwrap(arm, "CaseWhen");
+      const condition = caseExpr.arg === undefined ? when?.expr : undefined;
+
+      const narrowed = scopes.addNarrowedKeys({
+        scope,
+        keys: [...failed, ...this.listNullRejected(scope, condition)],
+        by: "case-when",
+      });
+
+      const at = scopes.addGroupedKeys({
+        scope: narrowed,
+        keys: [...ungroupedFailed, ...this.listGroupedKeys(scope, condition)],
+      });
+
+      failed.push(...this.listFailedNullTests(scope, condition));
+      ungroupedFailed.push(...this.listFailedUngroupedTests(scope, condition));
+      return [{ ...at, windowInput }, when?.result] as const;
+    });
+
+    const otherwise = scopes.addGroupedKeys({
+      scope: scopes.addNarrowedKeys({ scope, keys: failed, by: "case-when" }),
+      keys: ungroupedFailed,
+    });
+
+    return [...arms, [{ ...otherwise, windowInput }, caseExpr.defresult] as const];
+  }
+
+  listNotNullTested(scope: ExpressionScope, condition: Node): readonly RejectedKey[] {
+    const bool = ast.unwrap(condition, "BoolExpr");
+
+    if (bool?.boolop === "AND_EXPR") {
+      return (bool.args ?? []).flatMap((arg) => this.listNotNullTested(scope, arg));
+    }
+
+    const test = ast.unwrap(condition, "NullTest");
+
+    if (test?.nulltesttype !== "IS_NOT_NULL") {
+      return [];
+    }
+
+    return this.listNullTestedKeys(scope, test.arg);
   }
 
   private canAcceptArg(parameter: string, arg: ArgType): boolean {
@@ -168,6 +246,171 @@ class CallRuleResolver {
 
     return reference.kind === "column" && reference.type?.kind === "composite";
   }
+
+  private listStrictColumns(
+    scope: ExpressionScope,
+    node: Node | undefined,
+  ): readonly RejectedKey[] {
+    const [kind, body] = ast.getEntry(node);
+
+    switch (kind) {
+      case "ColumnRef": {
+        const reference = scopes.resolveReference(scope, body);
+        return reference.kind === "column" ? [{ key: reference.key, builtins: [] }] : [];
+      }
+      case "CollateClause":
+        return this.listStrictColumns(scope, body.arg);
+      case "TypeCast":
+        return scope.builtins.isBuiltinCast(scope, body)
+          ? addBuiltins(
+              this.listStrictColumns(scope, body.arg),
+              scope.builtins.listCastBuiltins(scope, body),
+            )
+          : [];
+      case "FuncCall": {
+        const rule = this.resolvePlainFunctionRule(scope, body);
+
+        if (typeof rule === "string" || !rule.strict) {
+          return [];
+        }
+
+        const keys = (body.args ?? []).flatMap((arg) => this.listStrictColumns(scope, arg));
+        return addBuiltins(keys, scope.builtins.listCallBuiltins(scope, body));
+      }
+      case "A_Expr":
+        if (
+          body.kind === "AEXPR_OP" &&
+          this.findOperatorRule(scope, body)?.strict &&
+          scope.builtins.isBuiltinOperation(scope, body)
+        ) {
+          const keys = ast.listOperands(body).flatMap((arg) => this.listStrictColumns(scope, arg));
+          return addBuiltins(keys, scope.builtins.listOperationBuiltins(scope, body));
+        }
+
+        return [];
+      default:
+        return [];
+    }
+  }
+
+  private listExistsRejected(scope: ExpressionScope, sublink: SubLink): readonly RejectedKey[] {
+    const { select, inner } = scopeBuilder.getSubqueryTarget(scope, sublink);
+    const grouped = select?.groupClause !== undefined || select?.havingClause !== undefined;
+
+    if (grouped || ast.hasNode(select?.targetList, "FuncCall")) {
+      return [];
+    }
+
+    const keys = this.listNullRejected(inner(), select?.whereClause);
+    return keys.filter(({ key }) => key.startsWith(`${scope.depth}:`));
+  }
+
+  private listOperationRejected(
+    scope: ExpressionScope,
+    condition: Node | undefined,
+  ): readonly RejectedKey[] {
+    const expression = ast.unwrap(condition, "A_Expr");
+    const kind = String(expression?.kind);
+
+    const leftOnly = NULL_REJECTING_LEFT.has(kind);
+    const between = kind.startsWith("AEXPR_BETWEEN") || kind.startsWith("AEXPR_NOT_BETWEEN");
+
+    if (expression === undefined || (!leftOnly && !between)) {
+      return this.listStrictColumns(scope, condition);
+    }
+
+    if (!scope.builtins.isBuiltinOperation(scope, expression)) {
+      return [];
+    }
+
+    const operands = leftOnly ? [expression.lexpr] : ast.listOperands(expression);
+    const keys = operands.flatMap((operand) => this.listStrictColumns(scope, operand));
+    return addBuiltins(keys, scope.builtins.listOperationBuiltins(scope, expression));
+  }
+
+  private listFailedNullTests(
+    scope: ExpressionScope,
+    condition: Node | undefined,
+  ): readonly RejectedKey[] {
+    const bool = ast.unwrap(condition, "BoolExpr");
+
+    if (bool?.boolop === "OR_EXPR") {
+      return (bool.args ?? []).flatMap((arg) => this.listFailedNullTests(scope, arg));
+    }
+
+    const test = ast.unwrap(condition, "NullTest");
+
+    if (test?.nulltesttype !== "IS_NULL") {
+      return [];
+    }
+
+    return this.listNullTestedKeys(scope, test.arg);
+  }
+
+  private listNullTestedKeys(
+    scope: ExpressionScope,
+    tested: Node | undefined,
+  ): readonly RejectedKey[] {
+    const expression = scopes.toExpressionKey(scope, tested);
+    const columns = this.listStrictColumns(scope, tested);
+
+    if (expression === null || ast.unwrap(tested, "ColumnRef") !== undefined) {
+      return columns;
+    }
+
+    return [...columns, expression];
+  }
+
+  private listGroupedKeys(scope: ExpressionScope, condition: Node | undefined): readonly string[] {
+    const bool = ast.unwrap(condition, "BoolExpr");
+
+    if (bool?.boolop === "AND_EXPR") {
+      return (bool.args ?? []).flatMap((arg) => this.listGroupedKeys(scope, arg));
+    }
+
+    const test = this.findGroupingTest(scope, condition);
+    return test?.bits === 0 ? test.keys : [];
+  }
+
+  private listFailedUngroupedTests(
+    scope: ExpressionScope,
+    condition: Node | undefined,
+  ): readonly string[] {
+    const bool = ast.unwrap(condition, "BoolExpr");
+
+    if (bool?.boolop === "OR_EXPR") {
+      return (bool.args ?? []).flatMap((arg) => this.listFailedUngroupedTests(scope, arg));
+    }
+
+    const test = this.findGroupingTest(scope, condition);
+    return test?.bits === 1 && test.keys.length === 1 ? test.keys : [];
+  }
+
+  private findGroupingTest(scope: ExpressionScope, condition: Node | undefined) {
+    const expression = ast.unwrap(condition, "A_Expr");
+    const grouping = ast.unwrap(expression?.lexpr, "GroupingFunc");
+    const bits = ast.getIntegerConstant(expression?.rexpr);
+
+    if (
+      grouping === undefined ||
+      bits === null ||
+      expression?.kind !== "AEXPR_OP" ||
+      ast.getOperatorName(expression) !== "=" ||
+      !scope.builtins.isBuiltinOperation(scope, expression)
+    ) {
+      return null;
+    }
+
+    const references = (grouping.args ?? []).map((arg) => {
+      return scopes.resolveReference(scope, ast.unwrap(arg, "ColumnRef"));
+    });
+
+    const keys = references.flatMap((reference) => {
+      return reference.kind === "column" ? [reference.key] : [];
+    });
+
+    return keys.length === references.length ? { keys, bits } : null;
+  }
 }
 
 export const callRules = new CallRuleResolver();
@@ -220,3 +463,18 @@ const WHOLE_ROW_FUNCTIONS: ReadonlySet<string> = new Set([
   "to_json",
   "to_jsonb",
 ]);
+
+const NULL_REJECTING_LEFT = new Set([
+  "AEXPR_IN",
+  "AEXPR_LIKE",
+  "AEXPR_ILIKE",
+  "AEXPR_SIMILAR",
+  "AEXPR_OP_ANY",
+]);
+
+function addBuiltins(
+  keys: readonly RejectedKey[],
+  builtins: readonly BuiltinCall[],
+): RejectedKey[] {
+  return keys.map(({ key, builtins: inner }) => ({ key, builtins: [...builtins, ...inner] }));
+}

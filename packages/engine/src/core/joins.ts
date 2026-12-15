@@ -1,7 +1,7 @@
 import type { JoinExpr, Node } from "@pgsql/types";
-import type { ExpressionScope } from "./scope";
+import type { ColumnSource, ExpressionScope } from "./scope";
 import type { NamespaceItem, Slot } from "./relations";
-import { buildNonnull, type BuiltinCall } from "./rules";
+import { buildNonnull, type RejectedKey, type BuiltinCall } from "./rules";
 import { scopes } from "./scope";
 import { ast } from "./ast";
 
@@ -37,7 +37,46 @@ export type JoinTree =
       readonly right: JoinTree;
     };
 
+type RejectedKeys = readonly RejectedKey[];
+
+type RejectedBy = (condition: Node | undefined) => RejectedKeys;
+
+interface TightenJoinTypesOptions {
+  readonly trees: readonly JoinTree[];
+  readonly where: RejectedKeys;
+  readonly rejectedBy: RejectedBy;
+}
+
+interface CollectInnerJoinRejectedOptions {
+  readonly trees: readonly JoinTree[];
+  readonly joinTypes: JoinTypes;
+  readonly rejectedBy: RejectedBy;
+}
+
 type JoinNode = Extract<JoinTree, { readonly kind: "join" }>;
+
+interface ResolvePassedDownKeysOptions {
+  readonly type: string;
+  readonly upper: RejectedKeys;
+  readonly local: RejectedKeys;
+}
+
+interface TightenTreeOptions {
+  readonly tree: JoinTree;
+  readonly upper: RejectedKeys;
+  readonly rejectedBy: RejectedBy;
+  readonly reduced: Map<JoinKey, JoinDecision>;
+}
+
+type StoredColumn = Extract<ColumnSource, { kind: "stored" }>;
+
+type KeyPair = readonly (Slot | null | undefined)[];
+
+interface IsAlwaysMatchingOptions {
+  readonly scope: ExpressionScope;
+  readonly tree: JoinNode;
+  readonly pair: KeyPair;
+}
 
 interface BuildMatchedTargetOptions {
   readonly strict: boolean;
@@ -74,6 +113,72 @@ class JoinNullingResolver {
     });
   }
 
+  tightenJoinTypes({ trees, where, rejectedBy }: TightenJoinTypesOptions): JoinTypes {
+    const reduced = new Map<JoinKey, JoinDecision>();
+    for (const tree of trees) this.tightenTree({ tree, upper: where, rejectedBy, reduced });
+    return reduced;
+  }
+
+  collectInnerJoinRejected({
+    trees,
+    joinTypes,
+    rejectedBy,
+  }: CollectInnerJoinRejectedOptions): RejectedKeys {
+    return trees.flatMap((tree): RejectedKeys => {
+      if (tree.kind === "leaf") {
+        return [];
+      }
+
+      const type = joinTypes.get(tree.join)?.type ?? tree.type;
+      const sides = (["left", "right"] as const).filter((s) => !NULLED_SIDES[type]?.includes(s));
+
+      const below = this.collectInnerJoinRejected({
+        trees: sides.map((side) => tree[side]),
+        joinTypes,
+        rejectedBy,
+      });
+
+      if (type !== INNER) {
+        return below;
+      }
+
+      const kept = joinTypes.get(tree.join)?.builtins ?? [];
+
+      const local = rejectedBy(tree.quals).map(({ key, builtins }) => ({
+        key,
+        builtins: [...new Set([...kept, ...builtins])],
+      }));
+
+      return [...local, ...below];
+    });
+  }
+
+  resolveSelfMatchedJoinTypes(scope: ExpressionScope, trees: readonly JoinTree[]) {
+    const joinTypes = new Map(scope.joinTypes);
+
+    const walk = (tree: JoinTree): void => {
+      if (tree.kind === "leaf") {
+        return;
+      }
+
+      walk(tree.left);
+      walk(tree.right);
+
+      if (joinTypes.get(tree.join)?.type !== LEFT) {
+        return;
+      }
+
+      if (this.isEveryRowMatched({ ...scope, joinTypes }, tree)) {
+        const equality = ast.unwrap(tree.quals, "A_Expr");
+        const builtins = equality ? scope.builtins.listOperationBuiltins(scope, equality) : [];
+        joinTypes.set(tree.join, { type: INNER, builtins });
+      }
+    };
+
+    for (const tree of trees) walk(tree);
+    return joinTypes;
+  }
+
   buildJoinedItem(level: ExpressionScope, tree: JoinNode): NamespaceItem {
     const { alias } = tree.join;
     const renames = ast.listNames(alias?.colnames);
@@ -96,6 +201,182 @@ class JoinNullingResolver {
       complete: merged !== null && tree.sides.every((side) => side.complete),
       columnsVisible: true,
     };
+  }
+
+  isEitherSidePresent(scope: ExpressionScope, args: readonly Node[]): boolean {
+    const present = args.flatMap((arg) => {
+      const located = scopes.findLocated(scope, ast.unwrap(arg, "ColumnRef"));
+      const slot = typeof located?.slot === "object" ? located.slot : null;
+      const [last, ...outer] = [...(slot?.target?.entry.nulledBy ?? [])].reverse();
+
+      if (located?.scope !== scope || !slot || !last || this.isNulled(outer, scope.joinTypes)) {
+        return [];
+      }
+
+      const kind = this.resolvePresentNullability({ scope, slot, joins: [last.join] });
+      return kind === "nonnull" ? [last] : [];
+    });
+
+    return present.some((a) => present.some((b) => a.join === b.join && a.side !== b.side));
+  }
+
+  private collectEntries(tree: JoinTree): readonly string[] {
+    if (tree.kind === "leaf") {
+      return tree.entries;
+    }
+
+    return [...this.collectEntries(tree.left), ...this.collectEntries(tree.right)];
+  }
+
+  private findRejectedKey(tree: JoinTree, keys: RejectedKeys) {
+    const prefixes = this.collectEntries(tree).map((entry) => `${entry}:`);
+    return keys.find(({ key }) => prefixes.some((prefix) => key.startsWith(prefix)));
+  }
+
+  private resolvePassedDownKeys({ type, upper, local }: ResolvePassedDownKeysOptions) {
+    const inner = [...local, ...upper];
+
+    if (type === INNER) {
+      return [inner, inner];
+    }
+
+    if (type === LEFT) {
+      return [upper, local];
+    }
+
+    return type === RIGHT ? [local, upper] : [[], []];
+  }
+
+  private tightenTree({ tree, upper, rejectedBy, reduced }: TightenTreeOptions): void {
+    if (tree.kind === "leaf") {
+      return;
+    }
+
+    const leftRejected = this.findRejectedKey(tree.left, upper);
+    const rightRejected = this.findRejectedKey(tree.right, upper);
+    const type = REDUCED[tree.type]?.(!!leftRejected, !!rightRejected) ?? tree.type;
+
+    const builtins =
+      type === tree.type
+        ? []
+        : [
+            ...(tree.type === LEFT ? [] : (leftRejected?.builtins ?? [])),
+            ...(tree.type === RIGHT ? [] : (rightRejected?.builtins ?? [])),
+          ];
+
+    reduced.set(tree.join, { type, builtins });
+    const local = type === FULL ? [] : rejectedBy(tree.quals);
+    const [left, right] = this.resolvePassedDownKeys({ type, upper, local });
+    this.tightenTree({ tree: tree.left, upper: left, rejectedBy, reduced });
+    this.tightenTree({ tree: tree.right, upper: right, rejectedBy, reduced });
+  }
+
+  private isEveryRowKept({ query }: ExpressionScope): boolean {
+    const [from, ...more] = query.fromClause ?? [];
+
+    const plain =
+      Object.keys(query).every((key) => PLAIN_SELECT_KEYS.has(key)) && more.length === 0;
+
+    const values = (query.targetList ?? []).map(getValueKind);
+    const [fromKind] = ast.getEntry(from);
+    return plain && fromKind === "RangeVar" && values.every((kind) => KEPT_VALUES.has(kind));
+  }
+
+  private findLocalSlot(scope: ExpressionScope, node: Node | undefined): Slot | null {
+    const located = scopes.findLocated(scope, ast.unwrap(node, "ColumnRef"));
+    return located?.scope !== scope || located.slot === "row" ? null : located.slot;
+  }
+
+  private resolveTarget(target: Slot["target"] | undefined, everyRow: boolean): Slot["target"] {
+    const body = target?.entry.body;
+
+    if (body === null || body === undefined) {
+      return target ?? null;
+    }
+
+    const source = target?.column.source;
+
+    if (source?.kind !== "expression" || (everyRow && !this.isEveryRowKept(body))) {
+      return null;
+    }
+
+    return this.resolveTarget(this.findLocalSlot(body, source.node)?.target, everyRow);
+  }
+
+  private findTableColumn(target: Slot["target"] | undefined): StoredColumn | null {
+    const source = target?.column.source;
+    return source?.kind === "stored" && TABLE_KINDS.has(source.relation.kind) ? source : null;
+  }
+
+  private listKeyCandidates(scope: ExpressionScope, tree: JoinNode): readonly KeyPair[] {
+    const [using, ...more] = ast.listNames(tree.join.usingClause);
+    const named = tree.sides.map((side) => side.slots.find((slot) => slot.name === using));
+
+    if (using !== undefined) {
+      return more.length === 0 ? [named] : [];
+    }
+
+    const equality = ast.unwrap(tree.quals, "A_Expr");
+
+    if (equality?.kind !== "AEXPR_OP" || ast.getOperatorName(equality) !== "=") {
+      return [];
+    }
+
+    const sides = [equality.lexpr, equality.rexpr].map((side) => this.findLocalSlot(scope, side));
+
+    return [sides, [...sides].reverse()];
+  }
+
+  private isSameRow(left: StoredColumn, right: StoredColumn): boolean {
+    return left.column === right.column && (right.inherited || !left.inherited);
+  }
+
+  private isReferencedRow(left: StoredColumn, right: StoredColumn): boolean {
+    const scanned = right.inherited || right.relation.kind === "table";
+
+    return (
+      scanned &&
+      left.relation.foreignKeys.some((key) => {
+        return (
+          key.column === left.column.number &&
+          key.references === right.relation.oid &&
+          key.referencedColumn === right.column.number
+        );
+      })
+    );
+  }
+
+  private isAlwaysMatching({ scope, tree, pair }: IsAlwaysMatchingOptions) {
+    const [leftSlot, rightSlot] = pair;
+    const [, rightSide] = tree.sides;
+    const left = this.findTableColumn(this.resolveTarget(leftSlot?.target, false));
+    const right = this.findTableColumn(this.resolveTarget(rightSlot?.target, true));
+
+    if (!leftSlot || left === null || right === null) {
+      return false;
+    }
+
+    return (
+      (this.isSameRow(left, right) || this.isReferencedRow(left, right)) &&
+      rightSide?.entry === rightSlot?.target?.entry &&
+      scopes.resolveSlotNullability(scope, leftSlot)?.kind === "nonnull"
+    );
+  }
+
+  private isEveryRowMatched(scope: ExpressionScope, tree: JoinNode): boolean {
+    if (scope.catalog.hasUserOperator("=")) {
+      return false;
+    }
+
+    const [joinedKind] = ast.getEntry(tree.join.rarg);
+
+    if (joinedKind !== "RangeVar") {
+      return false;
+    }
+
+    return this.listKeyCandidates(scope, tree).some((pair) => {
+      return this.isAlwaysMatching({ scope, tree, pair });
+    });
   }
 
   private resolveMergedNames(
@@ -201,6 +482,27 @@ const NULLED_SIDES: Readonly<Record<string, readonly JoinSide[]>> = {
   [RIGHT]: ["left"],
   [FULL]: ["left", "right"],
 };
+
+const REDUCED: Readonly<Record<string, (left: boolean, right: boolean) => string>> = {
+  [LEFT]: (_, right) => (right ? INNER : LEFT),
+  [RIGHT]: (left) => (left ? INNER : RIGHT),
+  [FULL]: (left, right) => {
+    if (left) {
+      return right ? INNER : LEFT;
+    }
+
+    return right ? RIGHT : FULL;
+  },
+};
+
+const TABLE_KINDS = new Set(["table", "partitioned"]);
+const PLAIN_SELECT_KEYS = new Set(["targetList", "fromClause", "limitOption", "op"]);
+const KEPT_VALUES = new Set(["ColumnRef", "A_Const"]);
+
+function getValueKind(target: Node) {
+  const [kind] = ast.getEntry(ast.unwrap(target, "ResTarget")?.val);
+  return kind ?? "";
+}
 
 const MATCHED = {
   kind: "known",

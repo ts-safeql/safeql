@@ -1,4 +1,4 @@
-import type { ColumnRef, FuncCall, Node } from "@pgsql/types";
+import type { A_Expr, ColumnRef, FuncCall, Node } from "@pgsql/types";
 import { ast, type Query } from "./ast";
 import {
   type CatalogRelation,
@@ -16,6 +16,8 @@ import {
   type Nullability,
   UNPROVEN,
   buildNarrowed,
+  type RejectedKey,
+  type NarrowedBy,
   listBuiltins,
   buildNonnull,
   buildNullable,
@@ -54,6 +56,7 @@ export interface ExpressionScope {
   readonly bodies: readonly ExpressionScope[];
   readonly narrowed: ReadonlyMap<string, Nullability>;
   readonly grouped: ReadonlySet<string>;
+  readonly windowInput: ExpressionScope | null;
   readonly joinTypes: JoinTypes;
   readonly aggregateInputOf: Query | null;
 }
@@ -90,6 +93,17 @@ type Reference =
     }
   | { readonly kind: "row"; readonly nullability: Nullability }
   | { readonly kind: "unresolved" };
+
+interface AddNarrowedKeysOptions {
+  readonly scope: ExpressionScope;
+  readonly keys: readonly RejectedKey[];
+  readonly by: NarrowedBy;
+}
+
+interface AddGroupedKeysOptions {
+  readonly scope: ExpressionScope;
+  readonly keys: readonly string[];
+}
 
 export type ArgType = CatalogType | "unknown-literal" | null;
 
@@ -275,6 +289,70 @@ class ScopeReferenceResolver {
 
     const type = this.findColumnType(scope.catalog, target.column);
     return { kind: "column", key: this.toTargetKey(target), nullability, type };
+  }
+
+  addNarrowedKeys({ scope, keys, by }: AddNarrowedKeysOptions): ExpressionScope {
+    if (keys.length === 0) {
+      return scope;
+    }
+
+    return {
+      ...scope,
+      narrowed: new Map([
+        ...scope.narrowed,
+        ...keys.map(({ key, builtins }) => [key, buildNarrowed(by, builtins)] as const),
+      ]),
+    };
+  }
+
+  addGroupedKeys({ scope, keys }: AddGroupedKeysOptions): ExpressionScope {
+    if (keys.length === 0) {
+      return scope;
+    }
+
+    return { ...scope, grouped: new Set([...scope.grouped, ...keys]) };
+  }
+
+  findNarrowedExpression(scope: ExpressionScope, node: Node | undefined) {
+    const expression = scope.narrowed.size === 0 ? null : this.toExpressionKey(scope, node);
+
+    if (expression === null || this.isNulledByGroupingSets(scope, expression.key)) {
+      return undefined;
+    }
+
+    const narrowed = scope.narrowed.get(expression.key);
+
+    if (narrowed?.kind !== "nonnull" || narrowed.proof.kind !== "narrowed") {
+      return narrowed;
+    }
+
+    return buildNarrowed(narrowed.proof.by, [...expression.builtins, ...narrowed.proof.builtins]);
+  }
+
+  toExpressionKey(scope: ExpressionScope, node: Node | undefined): RejectedKey | null {
+    const [kind, body] = ast.getEntry(node);
+
+    if (kind === "A_Const") {
+      return { key: this.toLiteralKey(body), builtins: [] };
+    }
+
+    if (kind === "TypeCast" && scope.builtins.isBuiltinCast(scope, body)) {
+      const arg = this.toExpressionKey(scope, body.arg);
+
+      return arg === null
+        ? null
+        : {
+            key: `(${arg.key})::${this.toLiteralKey(body.typeName)}`,
+            builtins: [...scope.builtins.listCastBuiltins(scope, body), ...arg.builtins],
+          };
+    }
+
+    if (kind === "A_Expr") {
+      return this.toOperationKey(scope, body);
+    }
+
+    const reference = kind === "ColumnRef" ? this.resolveReference(scope, body) : null;
+    return reference?.kind === "column" ? { key: reference.key, builtins: [] } : null;
   }
 
   resolveArgType(scope: ExpressionScope, node: Node | undefined): ArgType {
@@ -550,6 +628,38 @@ class ScopeReferenceResolver {
   ): Nullability | null {
     const sourced = source === null ? null : this.resolveSourceNullability(scope, source);
     return sourced === null || stored === null ? sourced : removeBuiltins(sourced);
+  }
+
+  private toLiteralKey(node: object | undefined): string {
+    return JSON.stringify(node, (field, value: unknown) => {
+      return field === "location" ? undefined : value;
+    });
+  }
+
+  private toOperationKey(scope: ExpressionScope, expression: A_Expr): RejectedKey | null {
+    const isOperator = expression.kind === "AEXPR_OP";
+
+    if (!isOperator || !scope.builtins.isBuiltinOperation(scope, expression)) {
+      return null;
+    }
+
+    const operands = [expression.lexpr, expression.rexpr]
+      .filter((operand) => operand !== undefined)
+      .map((operand) => this.toExpressionKey(scope, operand));
+
+    const operator = this.toLiteralKey(expression.name);
+
+    if (!operands.every((operand) => operand !== null)) {
+      return null;
+    }
+
+    return {
+      key: `(${operator} ${operands.map((operand) => operand.key).join(" ")})`,
+      builtins: [
+        ...scope.builtins.listOperationBuiltins(scope, expression),
+        ...operands.flatMap((operand) => operand.builtins),
+      ],
+    };
   }
 
   private findTypeByName(catalog: CatalogSnapshotAccessor, name: string | undefined) {

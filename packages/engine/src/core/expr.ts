@@ -1,10 +1,12 @@
 import { aggregates } from "./aggregates";
 import { type CatalogSnapshotAccessor, type CatalogType } from "./catalog";
 import { scopeBuilder } from "./relations";
+import { joins } from "./joins";
 import { type ExpressionScope, scopes } from "./scope";
 import { callRules } from "./calls";
 import type {
   A_Expr,
+  CaseExpr,
   CoalesceExpr,
   ColumnRef,
   FuncCall,
@@ -151,13 +153,15 @@ class ExpressionNullabilityResolver {
       return grouped;
     }
 
+    const [key] = ast.getEntry(node);
     const rule = ast.findHandler(this.rules, node);
+    const narrowed = key === "ColumnRef" ? undefined : scopes.findNarrowedExpression(scope, node);
 
     if (rule === undefined) {
-      return this.applyRule("unlisted-expression-can-be-null", []);
+      return narrowed ?? this.applyRule("unlisted-expression-can-be-null", []);
     }
 
-    return rule(scope);
+    return narrowed ?? rule(scope);
   }
 
   resolveExpressionNullability({
@@ -389,6 +393,28 @@ class ExpressionNullabilityResolver {
     });
   }
 
+  private evaluateCase(scope: ExpressionScope, caseExpr: CaseExpr): Nullability {
+    const results = callRules.listCaseResults(scope, caseExpr).map(([arm, result]) => {
+      return this.resolveNullability(arm, result);
+    });
+
+    if (caseExpr.defresult === undefined) {
+      return this.applyRule("case-without-else-can-be-null", []);
+    }
+
+    return this.applyRule("case-nonnull-with-nonnull-results", results);
+  }
+
+  private applyAndGuards(scope: ExpressionScope, args: readonly Node[]): ExpressionScope {
+    const narrowed = scopes.addNarrowedKeys({
+      scope,
+      keys: args.flatMap((arg) => callRules.listNotNullTested(scope, arg)),
+      by: "and-guard",
+    });
+
+    return narrowed;
+  }
+
   private listOperandNullabilities(scope: ExpressionScope, node: Node): readonly Nullability[] {
     const fields = ast.unwrap(node, "RowExpr")?.args;
 
@@ -417,10 +443,23 @@ class ExpressionNullabilityResolver {
 
         return this.applyRule("parameter-can-be-null", []);
       },
+      BoolExpr: (scope, body) => {
+        const args = body.args ?? [];
+        const guarded = body.boolop === "AND_EXPR" ? this.applyAndGuards(scope, args) : scope;
+
+        return this.applyRule(
+          "boolean-operator-nonnull-with-nonnull-args",
+          args.map((arg) => this.resolveNullability(guarded, arg)),
+        );
+      },
       NullTest: () => this.applyRule("null-test-never-null", []),
       BooleanTest: () => this.applyRule("boolean-test-never-null", []),
       A_Expr: (scope, body) => this.evaluateAExpr(scope, body),
       CoalesceExpr: (scope, body) => {
+        if (joins.isEitherSidePresent(scope, body.args ?? [])) {
+          return buildNonnull("matched-join-key-never-null");
+        }
+
         return this.applyRule(
           "coalesce-nonnull-with-any-nonnull-arg",
           this.evaluateArgs(scope, body),
@@ -432,6 +471,7 @@ class ExpressionNullabilityResolver {
           this.evaluateArgs(scope, body),
         );
       },
+      CaseExpr: (scope, body) => this.evaluateCase(scope, body),
       SubLink: (scope, body) => {
         const rule = SUBLINK_RULES[String(body.subLinkType)];
         return rule === undefined ? UNPROVEN : this.applyRule(rule, []);
