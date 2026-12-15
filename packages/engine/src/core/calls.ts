@@ -296,8 +296,9 @@ class CallRuleResolver {
   private listExistsRejected(scope: ExpressionScope, sublink: SubLink): readonly RejectedKey[] {
     const { select, inner } = scopeBuilder.getSubqueryTarget(scope, sublink);
     const grouped = select?.groupClause !== undefined || select?.havingClause !== undefined;
+    const rest = { ...select, fromClause: undefined, whereClause: undefined };
 
-    if (grouped || ast.hasNode(select?.targetList, "FuncCall")) {
+    if (grouped || ast.hasNode(rest, "FuncCall")) {
       return [];
     }
 
@@ -313,9 +314,9 @@ class CallRuleResolver {
     const kind = String(expression?.kind);
 
     const leftOnly = NULL_REJECTING_LEFT.has(kind);
-    const between = kind.startsWith("AEXPR_BETWEEN") || kind.startsWith("AEXPR_NOT_BETWEEN");
+    const everyOperand = NULL_REJECTING_EVERY_OPERAND.has(kind);
 
-    if (expression === undefined || (!leftOnly && !between)) {
+    if (expression === undefined || (!leftOnly && !everyOperand)) {
       return this.listStrictColumns(scope, condition);
     }
 
@@ -470,6 +471,13 @@ const NULL_REJECTING_LEFT = new Set([
   "AEXPR_ILIKE",
   "AEXPR_SIMILAR",
   "AEXPR_OP_ANY",
+  "AEXPR_NOT_BETWEEN",
+]);
+
+const NULL_REJECTING_EVERY_OPERAND = new Set([
+  "AEXPR_BETWEEN",
+  "AEXPR_BETWEEN_SYM",
+  "AEXPR_NOT_BETWEEN_SYM",
 ]);
 
 function addBuiltins(
