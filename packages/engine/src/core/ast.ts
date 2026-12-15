@@ -1,5 +1,6 @@
 import type {
   A_Expr,
+  CaseExpr,
   ColumnRef,
   FuncCall,
   IntoClause,
@@ -143,6 +144,11 @@ class ParseTreeAccessor {
 
   getBuiltinCastTarget(typeName: TypeName | undefined): string | null {
     return this.getCastTarget(typeName) === null ? null : this.getBuiltinName(typeName?.names);
+  }
+
+  listCaseResults(caseExpr: CaseExpr): readonly Node[] {
+    const results = (caseExpr.args ?? []).map((arm) => this.unwrap(arm, "CaseWhen")?.result);
+    return [...results, caseExpr.defresult].filter((node) => node !== undefined);
   }
 
   isNullConstant(node: Node | undefined): boolean {

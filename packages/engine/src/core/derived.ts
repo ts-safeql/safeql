@@ -423,9 +423,11 @@ export class DerivedNullabilityResolver implements DerivedNullability {
         return this.mergeElements({ scope, nodes: body.args ?? [], each: resolveElements });
       },
       CaseExpr: (scope, body) => {
-        const arms = (body.args ?? []).map((arm) => ast.unwrap(arm, "CaseWhen")?.result);
-        const nodes = [...arms, body.defresult].filter((node) => node !== undefined);
-        return this.mergeElements({ scope, nodes, each: resolveElements });
+        return this.mergeElements({
+          scope,
+          nodes: ast.listCaseResults(body),
+          each: resolveElements,
+        });
       },
       CollateClause: (scope, body) => this.resolveElements(scope, body.arg),
       A_Indirection: (scope, body) => {

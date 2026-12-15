@@ -1,4 +1,12 @@
-import type { A_Expr, FuncCall, Node, ParseResult, TypeCast } from "@pgsql/types";
+import type {
+  A_Expr,
+  A_Indirection,
+  FuncCall,
+  JsonFuncExpr,
+  Node,
+  ParseResult,
+  TypeCast,
+} from "@pgsql/types";
 import {
   type ArgType,
   type ColumnSource,
@@ -113,9 +121,28 @@ export class CatalogBuiltinResolver {
     switch (key) {
       case "A_Expr":
         return this.resolveOperationType(scope, body);
+      case "BoolExpr":
+      case "NullTest":
+      case "BooleanTest":
+      case "JsonIsPredicate":
+        return this.findBuiltinType("bool");
+      case "GroupingFunc":
+        return this.findBuiltinType("int4");
+      case "SQLValueFunction":
+        return this.findBuiltinType(
+          VALUE_FUNCTION_TYPES[String(body.op).replace(/_N$/, "")] ?? "name",
+        );
       case "CoalesceExpr":
       case "MinMaxExpr":
         return this.resolveCommonType(scope, body.args ?? []);
+      case "CaseExpr":
+        return this.resolveCommonType(scope, ast.listCaseResults(body));
+      case "CollateClause":
+        return this.resolveType(scope, body.arg);
+      case "A_Indirection":
+        return this.resolveIndirectionType(scope, body);
+      case "JsonFuncExpr":
+        return this.resolveJsonFunctionType(body);
       case "FuncCall":
         return this.resolveCallType(scope, body);
       default:
@@ -301,7 +328,27 @@ export class CatalogBuiltinResolver {
   }
 
   private resolveOperationType(scope: ExpressionScope, expression: A_Expr): ArgType {
-    return expression.kind === "AEXPR_OP" ? this.resolveOperatorType(scope, expression) : null;
+    switch (expression.kind) {
+      case "AEXPR_OP":
+        return this.resolveOperatorType(scope, expression);
+      case "AEXPR_NULLIF":
+        return this.resolveType(scope, expression.lexpr);
+      case "AEXPR_OP_ANY":
+      case "AEXPR_OP_ALL":
+      case "AEXPR_DISTINCT":
+      case "AEXPR_NOT_DISTINCT":
+      case "AEXPR_IN":
+      case "AEXPR_LIKE":
+      case "AEXPR_ILIKE":
+      case "AEXPR_SIMILAR":
+      case "AEXPR_BETWEEN":
+      case "AEXPR_NOT_BETWEEN":
+      case "AEXPR_BETWEEN_SYM":
+      case "AEXPR_NOT_BETWEEN_SYM":
+        return this.findBuiltinType("bool");
+      case undefined:
+        return null;
+    }
   }
 
   private resolveOperatorType(scope: ExpressionScope, expression: A_Expr): ArgType {
@@ -352,6 +399,33 @@ export class CatalogBuiltinResolver {
     return types.every((type) => type === "unknown-literal")
       ? this.findBuiltinType("text")
       : this.overloads.findCommonType(types);
+  }
+
+  private resolveIndirectionType(scope: ExpressionScope, body: A_Indirection): ArgType {
+    const steps = body.indirection ?? [];
+    const type = this.resolveType(scope, body.arg);
+    const subscripts = steps.flatMap((step) => ast.unwrap(step, "A_Indices") ?? []);
+
+    if (subscripts.length === steps.length) {
+      const sliced = subscripts.some((subscript) => subscript.is_slice === true);
+      return sliced ? type : isType(type) ? this.catalog.findElementType(type) : null;
+    }
+
+    const [field, ...others] = ast.listNames(steps);
+    const relation = isType(type) ? this.catalog.snapshot.relations.get(type.relation) : undefined;
+    const column = relation?.columns.find((candidate) => candidate.name === field);
+    const only = others.length === 0 && steps.length === 1;
+    return only ? (this.catalog.snapshot.types.get(column?.typeOid ?? 0) ?? null) : null;
+  }
+
+  private resolveJsonFunctionType(body: JsonFuncExpr): ArgType {
+    const returning = body.output?.typeName;
+
+    if (returning !== undefined) {
+      return this.catalog.findCastType(returning);
+    }
+
+    return this.findBuiltinType(JSON_FUNCTION_TYPES[String(body.op)]);
   }
 
   private findBuiltinType(name: string | undefined): ArgType {
@@ -477,6 +551,20 @@ function findRowType(scope: ExpressionScope, node: Node | undefined): ArgType {
     ? (scope.catalog.findType(["pg_catalog"], "record") ?? null)
     : named;
 }
+
+const VALUE_FUNCTION_TYPES: Readonly<Record<string, string | undefined>> = {
+  SVFOP_CURRENT_DATE: "date",
+  SVFOP_CURRENT_TIME: "timetz",
+  SVFOP_CURRENT_TIMESTAMP: "timestamptz",
+  SVFOP_LOCALTIME: "time",
+  SVFOP_LOCALTIMESTAMP: "timestamp",
+};
+
+const JSON_FUNCTION_TYPES: Readonly<Record<string, string | undefined>> = {
+  JSON_EXISTS_OP: "bool",
+  JSON_QUERY_OP: "jsonb",
+  JSON_VALUE_OP: "text",
+};
 
 const BETWEEN_OPERATORS: Readonly<Record<string, readonly string[]>> = {
   AEXPR_BETWEEN: [">=", "<="],

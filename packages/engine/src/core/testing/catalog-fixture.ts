@@ -315,7 +315,7 @@ export function buildDescribedReply(...columns: DescribedColumn[]): HostReply {
 }
 
 export function buildDescribeRequest(id: string, sql: string): HostRequest {
-  return { id, sql, purpose: "main" };
+  return { id, sql };
 }
 
 export function buildDescribeRequests(texts: readonly string[], tag: string): HostRequest[] {

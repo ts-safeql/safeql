@@ -53,7 +53,7 @@ SELECT jsonb_build_object(
   'size', CASE WHEN m.id > 2 THEN CASE WHEN m.id > 1 THEN 'x' ELSE 'y' END ELSE 'null' END
 ) AS j
 FROM member m
---> { j: { size: any } }
+--> { j: { size: 'x' | 'y' | 'null' } }
 
 --# then an empty array adds nothing to the type of the other array
 SELECT jsonb_build_object('names', coalesce(ARRAY(SELECT m.nickname FROM member m), '{}')) AS j
