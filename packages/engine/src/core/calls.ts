@@ -56,34 +56,36 @@ class CallRuleResolver {
   }
 
   findArrayConcatCall(scope: ExpressionScope, expression: A_Expr): FuncCall | undefined {
-    const { lexpr, rexpr, location } = expression;
-    const [left, right] = [lexpr, rexpr].map((side) => isArrayArgument(scope, side));
-    const concat = ast.getOperatorName(expression) === "||" && (left || right);
+    const { lexpr, rexpr } = expression;
 
     const typed = [lexpr, rexpr].every((side) => {
       return isArrayArgument(scope, side) || scope.builtins.resolveType(scope, side) !== null;
     });
 
-    if (!concat || !typed || !scope.builtins.isBuiltinOperation(scope, expression)) {
+    if (!typed || !this.isArrayConcat(scope, expression)) {
       return undefined;
     }
 
-    const isUnknown = (side: Node | undefined) => {
-      return scopes.resolveArgType(scope, side) === "unknown-literal";
-    };
+    const [left, right] = [lexpr, rexpr].map((side) => {
+      return (
+        isArrayArgument(scope, side) || scopes.resolveArgType(scope, side) === "unknown-literal"
+      );
+    });
 
-    const joined = (left || isUnknown(lexpr)) && (right || isUnknown(rexpr));
-    const name = joined ? "array_cat" : left ? "array_append" : "array_prepend";
-    const funcname = ["pg_catalog", name].map((sval) => ({ String: { sval } }));
-    return { funcname, args: [lexpr, rexpr].filter((side) => side !== undefined), location };
+    if (left && right) {
+      return buildArrayCall(expression, "array_cat");
+    }
+
+    return buildArrayCall(expression, left ? "array_append" : "array_prepend");
   }
 
   findArrayConcatRule(scope: ExpressionScope, expression: A_Expr): FunctionRule | undefined {
-    const call = this.findArrayConcatCall(scope, expression);
-
-    if (call === undefined) {
+    if (!this.isArrayConcat(scope, expression)) {
       return undefined;
     }
+
+    const call =
+      this.findArrayConcatCall(scope, expression) ?? buildArrayCall(expression, "array_cat");
 
     const name = ast.getBuiltinName(call.funcname) ?? "";
     return this.findFunctionRule({ scope, name, call }) ?? undefined;
@@ -198,6 +200,16 @@ class CallRuleResolver {
     }
 
     return POLYMORPHIC_KIND[parameter]?.(arg) ?? arg.name === parameter;
+  }
+
+  private isArrayConcat(scope: ExpressionScope, expression: A_Expr): boolean {
+    const { lexpr, rexpr } = expression;
+
+    return (
+      ast.getOperatorName(expression) === "||" &&
+      [lexpr, rexpr].some((side) => isArrayArgument(scope, side)) &&
+      scope.builtins.isBuiltinOperation(scope, expression)
+    );
   }
 
   private resolveBaseType(scope: ExpressionScope, type: ArgType): ArgType {
@@ -533,18 +545,17 @@ export function isArrayArgument(scope: ExpressionScope, node: Node | undefined):
 }
 
 export function isArrayValued(scope: ExpressionScope, node: Node | undefined): boolean {
-  const [key, body] = ast.getEntry(node);
+  const type = scope.builtins.resolveType(scope, node);
 
-  switch (key) {
-    case "A_ArrayExpr":
-      return true;
-    case "SubLink":
-      return body.subLinkType === "ARRAY_SUBLINK";
-    case "TypeCast":
-      return body.typeName?.arrayBounds !== undefined;
-    default: {
-      const type = scope.builtins.resolveType(scope, node);
-      return typeof type === "object" && type !== null && isArrayType(type);
-    }
-  }
+  return (
+    ast.unwrap(node, "A_ArrayExpr") !== undefined ||
+    ast.unwrap(node, "SubLink")?.subLinkType === "ARRAY_SUBLINK" ||
+    ast.unwrap(node, "TypeCast")?.typeName?.arrayBounds !== undefined ||
+    (typeof type === "object" && type !== null && isArrayType(type))
+  );
+}
+
+function buildArrayCall({ lexpr, rexpr, location }: A_Expr, name: string): FuncCall {
+  const funcname = ["pg_catalog", name].map((sval) => ({ String: { sval } }));
+  return { funcname, args: [lexpr, rexpr].filter((side) => side !== undefined), location };
 }
