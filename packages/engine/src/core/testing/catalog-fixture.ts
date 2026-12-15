@@ -49,6 +49,8 @@ export function buildCatalogType({
     name,
     kind: "base",
     element: 0,
+    category: "U",
+    preferred: false,
     domainBase: 0,
     domainNotNull: false,
     domainHasDefault: false,

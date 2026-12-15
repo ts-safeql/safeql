@@ -21,6 +21,8 @@ interface TypeRow {
   readonly name: string;
   readonly kind: string;
   readonly element: Oid;
+  readonly category: string;
+  readonly preferred: boolean;
   readonly domainBase: Oid;
   readonly domainNotNull: boolean;
   readonly domainHasDefault: boolean;
@@ -160,7 +162,9 @@ SELECT
   n.nspname AS schema,
   t.typname AS name,
   t.typtype::text AS kind,
-  t.typelem AS element,
+  COALESCE(r.rngsubtype, t.typelem) AS element,
+  t.typcategory::text AS category,
+  t.typispreferred AS preferred,
   t.typbasetype AS "domainBase",
   t.typnotnull AS "domainNotNull",
   t.typdefaultbin IS NOT NULL OR t.typdefault IS NOT NULL AS "domainHasDefault",
@@ -168,6 +172,7 @@ SELECT
   COALESCE(e.labels, '[]'::json) AS "enumLabels"
 FROM pg_type t
 JOIN pg_namespace n ON n.oid = t.typnamespace
+LEFT JOIN pg_range r ON t.oid IN (r.rngtypid, r.rngmultitypid)
 LEFT JOIN (
   SELECT enumtypid, json_agg(enumlabel ORDER BY enumsortorder) AS labels
   FROM pg_enum

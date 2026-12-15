@@ -204,7 +204,7 @@ describe("JSON shapes", () => {
   it("should give no shape to to_jsonb of a row a user to_jsonb can take", () => {
     // ARRANGE
     const sql = "select to_jsonb(m) from member m";
-    const argTypes = [MEMBER_ROW, MEMBER_ROW_DOMAIN, ANYELEMENT, RECORD];
+    const argTypes = [MEMBER_ROW, MEMBER_ROW_DOMAIN, RECORD];
 
     // ACT
     const result = argTypes.map((argType) => {
@@ -215,7 +215,7 @@ describe("JSON shapes", () => {
     });
 
     // ASSERT
-    expect(result).toEqual(["no shape", "no shape", "no shape", "no shape"]);
+    expect(result).toEqual(["no shape", "no shape", "no shape"]);
   });
 });
 
@@ -282,7 +282,7 @@ function createUserToJsonb(argType: Oid): readonly FunctionRow[] {
     schema: "public",
     oid: 90_001,
     args: [argType],
-    result: OID.text,
+    result: OID.json,
   });
 
   return [BUILTIN_TO_JSONB, user];

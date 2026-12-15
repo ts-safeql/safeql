@@ -1,0 +1,312 @@
+import { ast } from "./ast";
+import {
+  isArrayType,
+  type CatalogSnapshotAccessor,
+  type CatalogType,
+  type FunctionRow,
+  type OperatorRow,
+} from "./catalog";
+import { isType, type ArgType } from "./scope";
+import type { Node } from "@pgsql/types";
+import type { Oid } from "./types";
+
+type OverloadRow = FunctionRow | OperatorRow;
+
+export interface Overload {
+  readonly row: OverloadRow;
+  readonly args: readonly Oid[];
+}
+
+interface OperatorCall {
+  readonly names: readonly Node[] | undefined;
+  readonly name: string;
+  readonly types: readonly ArgType[];
+}
+
+interface ListCandidatesOptions {
+  readonly overloads: readonly Overload[];
+  readonly types: readonly ArgType[];
+  readonly exactTypes: readonly ArgType[];
+}
+
+export class OverloadResolver {
+  constructor(private readonly catalog: CatalogSnapshotAccessor) {}
+
+  listOperators({ names, name, types }: OperatorCall): readonly Overload[] {
+    const known = types.find(isType);
+    const binary = types.length === 2;
+
+    const overloads = this.listVisibleRows(names, this.catalog.findOperatorRows(name))
+      .filter((row) => (row.leftType === 0) === !binary)
+      .map((row) => ({ row, args: binary ? [row.leftType, row.rightType] : [row.rightType] }));
+
+    const exactTypes = types.map((type) => {
+      return binary && type === "unknown-literal" ? (known ?? type) : type;
+    });
+
+    return this.listCandidates({ overloads, types, exactTypes });
+  }
+
+  listFunctions(
+    names: readonly Node[] | undefined,
+    types: readonly ArgType[],
+  ): readonly Overload[] {
+    const rows = this.catalog
+      .findFunctionRows(ast.listNames(names).at(-1) ?? "")
+      .toSorted((a, b) => Number(a.variadicType !== 0) - Number(b.variadicType !== 0));
+
+    const overloads = this.listVisibleRows(names, rows).flatMap((row) => {
+      const args = buildArgumentTypes(row, types.length);
+      return args.length === types.length ? [{ row, args }] : [];
+    });
+
+    return this.listCandidates({ overloads, types, exactTypes: types });
+  }
+
+  resolveResultType(candidates: readonly Overload[], types: readonly ArgType[]): ArgType {
+    const [first = null, ...rest] = candidates.map((overload) => {
+      return this.resolveOverloadResult(overload, types);
+    });
+
+    return rest.every((type) => type === first) ? first : null;
+  }
+
+  findCommonType(types: readonly ArgType[]): ArgType {
+    const typed = types.filter((type) => type !== "unknown-literal");
+    const known = typed.filter(isType);
+    const [first = null] = known;
+
+    if (known.length < typed.length) {
+      return null;
+    }
+
+    if (known.every((type) => type === first)) {
+      return first;
+    }
+
+    const bases = known.map((type) => this.catalog.findBaseType(type));
+    return bases.find((type) => bases.every((other) => this.canReach(other, type.oid))) ?? null;
+  }
+
+  private listVisibleRows<Row extends OverloadRow>(
+    names: readonly Node[] | undefined,
+    rows: readonly Row[],
+  ): readonly Row[] {
+    const [schema] = ast.listNames(names).slice(0, -1);
+
+    if (schema !== undefined) {
+      return rows.filter((row) => row.schema === schema);
+    }
+
+    const visible = rows.filter((row) => this.catalog.isOnSearchPath(row));
+    return visible.sort((a, b) => this.catalog.getPathRank(a) - this.catalog.getPathRank(b));
+  }
+
+  private listCandidates({
+    overloads,
+    types,
+    exactTypes,
+  }: ListCandidatesOptions): readonly Overload[] {
+    const reachable = listDistinctCalls(overloads).filter((each) => this.canTake(each, types));
+    const exact = exactTypes.every(isType) ? exactTypes : [];
+
+    const [called] = [exact, exact.map((type) => this.catalog.findBaseType(type))].flatMap(
+      (signature) => {
+        return reachable.filter(({ args }) => {
+          return signature.length > 0 && args.every((arg, i) => arg === signature[i].oid);
+        });
+      },
+    );
+
+    if (called !== undefined) {
+      return [called];
+    }
+
+    return types.includes(null) ? reachable : this.listBestMatches(reachable, types);
+  }
+
+  private listBestMatches(
+    reachable: readonly Overload[],
+    types: readonly ArgType[],
+  ): readonly Overload[] {
+    const bases = types.map((type) => (isType(type) ? this.catalog.findBaseType(type) : null));
+
+    const countExact = ({ args }: Overload) => {
+      return bases.filter((base, index) => base?.oid === args[index]).length;
+    };
+
+    const countPreferred = ({ args }: Overload) => {
+      return bases.filter((base, index) => {
+        const arg = this.catalog.snapshot.types.get(args[index]);
+        const preferred = arg?.preferred === true && arg.category === base?.category;
+        return base !== null && (base.oid === arg?.oid || preferred);
+      }).length;
+    };
+
+    const matched = filterHighest(filterHighest(reachable, countExact), countPreferred);
+
+    return types.reduce<readonly Overload[]>((left, type, index) => {
+      return type === "unknown-literal" ? this.filterByLiteral(left, index) : left;
+    }, matched);
+  }
+
+  private filterByLiteral(overloads: readonly Overload[], index: number): readonly Overload[] {
+    const listed = overloads.map((overload) => {
+      return { overload, arg: this.catalog.snapshot.types.get(overload.args[index]) };
+    });
+
+    const categories = new Set(listed.map(({ arg }) => arg?.category));
+    const [only] = categories;
+    const category = categories.has("S") ? "S" : only;
+
+    if (category !== "S" && categories.size > 1) {
+      return overloads;
+    }
+
+    const fitting = listed.filter(({ arg }) => arg?.category === category);
+    const preferred = fitting.filter(({ arg }) => arg?.preferred);
+    return (preferred.length > 0 ? preferred : fitting).map(({ overload }) => overload);
+  }
+
+  private canTake(overload: Overload, types: readonly ArgType[]): boolean {
+    const elements = this.listPolymorphicElements(overload, types);
+
+    return (
+      overload.args.every((arg, index) => this.canReach(types[index] ?? null, arg)) &&
+      (!elements.some(isType) || elements.includes(null) || this.findCommonType(elements) !== null)
+    );
+  }
+
+  private canReach(given: ArgType, target: Oid): boolean {
+    const source = isType(given) ? this.catalog.findBaseType(given) : null;
+    const type = this.catalog.snapshot.types.get(target);
+
+    if (source === null || type === undefined || source.oid === target) {
+      return true;
+    }
+
+    switch (type.kind) {
+      case "pseudo":
+        return canPseudoTake(PSEUDO_TYPES[type.name], source);
+      case "domain":
+        return this.canReach(source, type.domainBase);
+      case "composite":
+        return source.name === "record" || this.canCastImplicitly(source, type);
+      case "base":
+      case "enum":
+      case "range":
+      case "multirange":
+        return this.canCastImplicitly(source, type);
+    }
+  }
+
+  private canCastImplicitly(source: CatalogType, target: CatalogType): boolean {
+    const element = this.catalog.findElementType(source);
+
+    const implicit = this.catalog.findCastRows(source.oid).some((cast) => {
+      return (
+        cast.sourceType === source.oid && cast.targetType === target.oid && cast.context === "i"
+      );
+    });
+
+    const arrays = isArrayType(source) && isArrayType(target);
+    return implicit || (arrays && this.canReach(element, target.element));
+  }
+
+  private resolveOverloadResult(overload: Overload, types: readonly ArgType[]): ArgType {
+    const result = this.catalog.snapshot.types.get(overload.row.resultType);
+    const element = this.findCommonType(this.listPolymorphicElements(overload, types));
+
+    switch (PSEUDO_TYPES[result?.name ?? ""]?.holds) {
+      case "element":
+        return element;
+      case "array":
+        return isType(element) ? this.catalog.findArrayType(element.oid) : null;
+      case "range":
+        return types.find((type) => isType(type) && type.kind === "range") ?? null;
+      case "multirange":
+        return types.find((type) => isType(type) && type.kind === "multirange") ?? null;
+      case undefined:
+        return this.catalog.findResultType(overload.row.resultType);
+    }
+  }
+
+  private listPolymorphicElements({ args }: Overload, types: readonly ArgType[]): ArgType[] {
+    return args.flatMap((arg, index) => {
+      const type = types[index] ?? null;
+      const pseudo = PSEUDO_TYPES[this.catalog.snapshot.types.get(arg)?.name ?? ""];
+
+      switch (pseudo?.holds) {
+        case "element":
+          return [type];
+        case "array":
+        case "range":
+        case "multirange":
+          return [isType(type) ? this.catalog.findElementType(type) : type];
+        case undefined:
+          return [];
+      }
+    });
+  }
+}
+
+interface PseudoType {
+  readonly holds: "element" | "array" | "range" | "multirange";
+  readonly accepts: "any" | "array" | "scalar" | "enum" | "range" | "multirange";
+}
+
+const PSEUDO_TYPES: Readonly<Record<string, PseudoType | undefined>> = {
+  anyelement: { holds: "element", accepts: "any" },
+  anycompatible: { holds: "element", accepts: "any" },
+  anyenum: { holds: "element", accepts: "enum" },
+  anynonarray: { holds: "element", accepts: "scalar" },
+  anycompatiblenonarray: { holds: "element", accepts: "scalar" },
+  anyarray: { holds: "array", accepts: "array" },
+  anycompatiblearray: { holds: "array", accepts: "array" },
+  anyrange: { holds: "range", accepts: "range" },
+  anycompatiblerange: { holds: "range", accepts: "range" },
+  anymultirange: { holds: "multirange", accepts: "multirange" },
+  anycompatiblemultirange: { holds: "multirange", accepts: "multirange" },
+};
+
+function canPseudoTake(pseudo: PseudoType | undefined, type: CatalogType): boolean {
+  switch (pseudo?.accepts) {
+    case "array":
+      return isArrayType(type);
+    case "scalar":
+      return !isArrayType(type);
+    case "enum":
+    case "range":
+    case "multirange":
+      return type.kind === pseudo?.accepts;
+    case "any":
+    case undefined:
+      return true;
+  }
+}
+
+function buildArgumentTypes(row: FunctionRow, count: number): readonly Oid[] {
+  const { argTypes, variadicType, defaultCount } = row;
+
+  if (variadicType === 0) {
+    return count >= argTypes.length - defaultCount ? argTypes.slice(0, count) : argTypes;
+  }
+
+  const fixed = argTypes.slice(0, -1);
+  const extra = Math.max(count - fixed.length, 0);
+  return [...fixed, ...Array.from({ length: extra }, () => variadicType)];
+}
+
+function listDistinctCalls(overloads: readonly Overload[]): readonly Overload[] {
+  const calls = new Map(overloads.toReversed().map((each) => [each.args.join(), each]));
+  return overloads.filter((each) => calls.get(each.args.join()) === each);
+}
+
+function filterHighest(
+  overloads: readonly Overload[],
+  count: (overload: Overload) => number,
+): readonly Overload[] {
+  const counts = overloads.map(count);
+  const highest = Math.max(...counts);
+  return overloads.filter((_, index) => counts[index] === highest);
+}
