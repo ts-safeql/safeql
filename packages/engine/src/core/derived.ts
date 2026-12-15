@@ -134,9 +134,13 @@ export class DerivedNullabilityResolver implements DerivedNullability {
     return buildNestedArray(leaf, depth);
   }
 
+  resolveSourceDepth(scope: ExpressionScope, source: ColumnSource | null): Depth {
+    return this.depths.resolveSourceDepth(scope, source);
+  }
+
   resolveArrayDepth({ scope, source, node }: ResolveArrayDepthOptions): number {
     const traced = source ?? { kind: "expression", scope, node };
-    return this.depths.resolveSourceDepth(scope, traced) ?? 1;
+    return this.resolveSourceDepth(scope, traced) ?? 1;
   }
 
   resolveOutputNullability(scope: ExpressionScope, source: ColumnSource | null) {
@@ -341,7 +345,7 @@ export class DerivedNullabilityResolver implements DerivedNullability {
     return elements === undefined ? this.declared : elements(scope);
   }
 
-  private resolveSourceElements(given: ColumnSource | null): Nullability {
+  resolveSourceElements(given: ColumnSource | null): Nullability {
     return this.sourceElements.resolve(given, (found) => this.buildSourceElements(found));
   }
 
@@ -636,6 +640,11 @@ class ArrayDepthResolver {
 
         if (builtin && name === "array_agg" && args.length === 1) {
           return addLevel(this.mergeNodeDepths(scope, args));
+        }
+
+        if (builtin && name === "array_fill") {
+          const [, dimensions] = args;
+          return ast.unwrap(dimensions, "A_ArrayExpr")?.elements?.length ?? null;
         }
 
         if (builtin && COMBINERS.has(name)) {

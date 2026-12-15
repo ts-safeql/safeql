@@ -22,11 +22,13 @@ import { resolveAnalysis } from "../src/core/testing/engine";
 
 const HSTORE = 70_000;
 const CUBE = 70_001;
+const INT_ARRAY = 1007;
 
 const EXTENDED = buildCatalog({
   types: [
     buildCatalogType({ oid: HSTORE, name: "hstore", overrides: { schema: "public" } }),
     buildCatalogType({ oid: CUBE, name: "cube", overrides: { schema: "public" } }),
+    buildCatalogType({ oid: INT_ARRAY, name: "_int4", overrides: { element: OID.int4 } }),
   ],
   relations: [
     buildRelation({
@@ -135,7 +137,7 @@ describe("JSON shapes", () => {
     ];
 
     // ACT
-    const result = queries.map((sql) => resolveShape({ sql }));
+    const result = queries.map((sql) => resolveShape({ sql, snapshot: EXTENDED }));
 
     // ASSERT
     expect(result).toEqual(["{ ids: (number)[] }", "{ ids: any | null }"]);

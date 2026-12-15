@@ -1,4 +1,4 @@
-import { FIRST_USER_OID, isArrayType, toJsonLeaf, type CatalogType } from "./catalog";
+import { FIRST_USER_OID, toJsonLeaf, type CatalogType } from "./catalog";
 import { constantLiterals, expressionNullability } from "./expr";
 import { type ColumnSource, type ExpressionScope, SourceCache, scopes } from "./scope";
 import type { ColumnRef, FuncCall, Node, SubLink, WindowDef } from "@pgsql/types";
@@ -132,7 +132,7 @@ export class JsonShapeBuilder {
         const shape = this.fromCall({ scope, call: body, args: body.args ?? [] });
 
         if (shape === null) {
-          return this.fromType(scope, this.resolveType(scope, node));
+          return this.fromSourceType(scope, { kind: "expression", scope, node });
         }
 
         const aggregate = /_agg(_strict)?$/.test(ast.getCalleeName(body) ?? "");
@@ -141,7 +141,7 @@ export class JsonShapeBuilder {
         return shape;
       }
       case "A_Expr":
-        return this.fromType(scope, this.resolveType(scope, node));
+        return this.fromSourceType(scope, { kind: "expression", scope, node });
       case "SubLink":
         return this.fromSublink(scope, body);
       case "SQLValueFunction":
@@ -206,72 +206,10 @@ export class JsonShapeBuilder {
         return array.kind === "array" && array.element.kind !== "array" ? array.element : ANY;
       }
       case "recursive":
-        return this.fromRecursive(source);
+        return this.fromSourceType(source.scope, source);
       default:
         return ANY;
     }
-  }
-
-  private fromRecursive(source: Extract<ColumnSource, { kind: "recursive" }>): JsonShape {
-    const shape = this.fromRecursiveAnchor(source.scope, source.anchor[source.index] ?? null);
-
-    if (shape.kind !== "array") {
-      return shape;
-    }
-
-    const bound = source.anchor.map((): ColumnSource => ({ kind: "known", nullability: UNPROVEN }));
-    const step = source.step(bound)[source.index] ?? null;
-    return this.isKeepingDimensions(step, bound[source.index]) ? shape : ANY;
-  }
-
-  private isKeepingDimensions(step: ColumnSource | null, self: ColumnSource | undefined): boolean {
-    if (step?.kind !== "expression") {
-      return isBoundTo(step, self);
-    }
-
-    const { scope, node } = step;
-
-    const isSelf = (operand: Node | undefined) => {
-      const slot = scopes.findLocated(scope, ast.unwrap(operand, "ColumnRef"))?.slot;
-      return typeof slot === "object" && isBoundTo(slot?.target?.column.source ?? null, self);
-    };
-
-    const isElement = (operand: Node | undefined) => {
-      const type = operand && this.resolveType(scope, operand);
-      return this.fromType(scope, type).kind === "leaf";
-    };
-
-    const expression = ast.unwrap(node, "A_Expr");
-    const operands = [expression?.lexpr, expression?.rexpr];
-
-    if (
-      expression === undefined ||
-      ast.getOperatorName(expression) !== "||" ||
-      !scope.builtins.isBuiltinOperation(scope, expression)
-    ) {
-      return isSelf(node);
-    }
-
-    return (
-      operands.some(isSelf) && operands.every((operand) => isSelf(operand) || isElement(operand))
-    );
-  }
-
-  private fromRecursiveAnchor(scope: ExpressionScope, anchor: ColumnSource | null): JsonShape {
-    const typed = this.fromSourceType(scope, anchor);
-
-    if (typed.kind === "leaf") {
-      return typed;
-    }
-
-    const shape = this.fromSource(scope, anchor);
-    const element = shape.kind === "array" ? widenShape(shape.element) : ANY;
-
-    if (element.kind !== "leaf" || !isPgArraySource(scope, anchor)) {
-      return ANY;
-    }
-
-    return listOf(element, toElementNullability(this.inputs.policy));
   }
 
   private resolveValueNullability(scope: ExpressionScope, node: Node | undefined): Nullability {
@@ -365,8 +303,8 @@ export class JsonShapeBuilder {
       return { kind: "leaf", leaf: "number", from: null };
     }
 
-    const typeName = ast.unwrap(node, "TypeCast")?.typeName;
-    return this.fromType(scope, scope.catalog.findCastType(typeName) ?? undefined);
+    const source = { kind: "expression", scope, node } as const;
+    return ast.unwrap(node, "TypeCast") === undefined ? ANY : this.fromSourceType(scope, source);
   }
 
   private fromReference(scope: ExpressionScope, columnRef: ColumnRef): JsonShape {
@@ -486,11 +424,6 @@ export class JsonShapeBuilder {
     });
   }
 
-  private resolveType(scope: ExpressionScope, node: Node): CatalogType | undefined {
-    const type = scope.builtins.resolveType(scope, node);
-    return type === null || type === "unknown-literal" ? undefined : type;
-  }
-
   private fromCall({ scope, call, args }: FromCallOptions): JsonShape | null {
     const name = findBuiltinConstructor(scope, call) ?? "";
     const [first] = args;
@@ -551,7 +484,20 @@ export class JsonShapeBuilder {
 
   private fromSourceType(scope: ExpressionScope, source: ColumnSource | null): JsonShape {
     const type = scope.builtins.resolveSourceType(source);
-    return type === "unknown-literal" ? STRING_LEAF : this.fromType(scope, type ?? undefined);
+
+    if (type === "unknown-literal") {
+      return STRING_LEAF;
+    }
+
+    const shape = this.fromType(scope, type ?? undefined);
+
+    if (shape.kind !== "array") {
+      return shape;
+    }
+
+    const elements = scope.derived.resolveSourceElements(source);
+    const depth = scope.derived.resolveSourceDepth(scope, source);
+    return depth === null ? ANY : buildNestedList({ ...shape, elements }, depth);
   }
 
   private buildObject({ scope, keys, values }: BuildObjectOptions) {
@@ -712,6 +658,11 @@ function isFilled(node: Node | undefined) {
   return node !== undefined && !ast.isNullConstant(node);
 }
 
+function buildNestedList(list: JsonShape, depth: number): JsonShape {
+  const levels = Array.from({ length: depth - 1 });
+  return levels.reduce<JsonShape>((element) => ({ ...list, element, elements: BUILT }), list);
+}
+
 function isPgArray(node: Node | undefined): boolean {
   const [key, body] = ast.getEntry(node);
 
@@ -720,25 +671,6 @@ function isPgArray(node: Node | undefined): boolean {
   }
 
   return key === "A_ArrayExpr" || (key === "FuncCall" && ast.getCalleeName(body) === "array_agg");
-}
-
-function isBoundTo(source: ColumnSource | null, bound: ColumnSource | undefined): boolean {
-  return scopes.resolveSlotSource(source) === bound;
-}
-
-function isPgArraySource(scope: ExpressionScope, given: ColumnSource | null): boolean {
-  const source = scopes.resolveSlotSource(given);
-
-  switch (source?.kind) {
-    case "expression":
-      return isPgArray(source.node);
-    case "stored": {
-      const type = scope.snapshot.types.get(source.column.typeOid);
-      return type !== undefined && isArrayType(type);
-    }
-    default:
-      return false;
-  }
 }
 
 function removeNulls(shape: JsonShape): JsonShape {
