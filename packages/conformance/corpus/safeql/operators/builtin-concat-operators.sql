@@ -12,3 +12,15 @@ CREATE OPERATOR || (LEFTARG = integer, RIGHTARG = integer, FUNCTION = int_concat
 --# then first_name || last_name is nullable and first_name || '!' is text
 SELECT first_name || last_name AS both, first_name || '!' AS loud FROM member
 --> { both: string | null; loud: string }
+
+--# then || with NULL::text is nullable
+SELECT first_name || NULL::text AS gone FROM member
+--> { gone: string | null }
+
+--# then appending last_name to ARRAY[first_name] gives a non-null array
+SELECT ARRAY[first_name] || last_name AS names FROM member
+--> { names: string[] }
+
+--# then concat_ws() of first_name and last_name is non-null text
+SELECT concat_ws(' ', first_name, last_name) AS full FROM member
+--> { full: string }

@@ -15,6 +15,22 @@ CREATE TABLE member (
 );
 
 --# when a column passes through a built-in function, operator or cast
+--# then range bounds from lower() and upper() are nullable
+SELECT lower(seats) AS first_seat, upper(seats) AS last_seat, lower('empty'::int4range) AS empty_lower, upper('(,)'::int4range) AS unbounded_upper FROM member
+--> { first_seat: number | null; last_seat: number | null; empty_lower: number | null; unbounded_upper: number | null }
+
+--# then to_char() and extract() of a timestamp or date are nullable
+SELECT to_char(joined_at, 'YYYY') AS joined_year, extract(month FROM joined_at) AS joined_month, date_part('day', joined_on) AS joined_day, to_char('infinity'::timestamp, 'YYYY') AS never FROM member
+--> { joined_year: string | null; joined_month: string | null; joined_day: number | null; never: string | null }
+
+--# then text functions, to_char() of numeric and extract() of time are non-null
+SELECT lower(first_name) AS lowered, upper(last_name) AS raised, to_char(salary, '999D99') AS salary_text, extract(hour FROM starts_at) AS start_hour, date_part('minute', starts_at) AS start_minute FROM member
+--> { lowered: string; raised: string; salary_text: string; start_hour: string; start_minute: number }
+
 --# then operators over non-null operands are non-null
 SELECT id + 1 AS next_id, first_name || ' ' || last_name AS full_name, salary * 2 AS double_salary, -id AS negated, id % 3 AS bucket, joined_on + 1 AS next_day, tags || 'x'::text AS more_tags, first_name = last_name AS same FROM member
 --> { next_id: number; full_name: string; double_salary: string; negated: number; bucket: number; next_day: Date; more_tags: string[]; same: boolean }
+
+--# then a non-null timestamptz compared with now() is non-null
+SELECT expires_at < now() AS expired FROM member
+--> { expired: boolean }
