@@ -468,14 +468,19 @@ function getSelectOutputs(
 
 type SelectOutput = { name: string | undefined; isNonNull: boolean; isStar: boolean };
 
+// An unaliased qualified column has no output name to pass up: a fact about `v.x` stays with `v`, as a bare `x` would
+// match any outer `x`.
 function getPlainSelectOutputs(
   select: LibPgQueryAST.SelectStmt,
   nonNullableSelectColumns: Set<string>,
 ): SelectOutput[] {
   return (select.targetList ?? []).map((target) => ({
     name:
-      target.ResTarget &&
-      (getTargetOutputName(target.ResTarget) ?? getTargetName(target.ResTarget)),
+      target.ResTarget === undefined ||
+      (target.ResTarget.name === undefined &&
+        (target.ResTarget.val?.ColumnRef?.fields?.length ?? 0) > 1)
+        ? undefined
+        : (getTargetOutputName(target.ResTarget) ?? getTargetName(target.ResTarget)),
     isNonNull:
       target.ResTarget !== undefined &&
       nonNullableSelectColumns.has(getTargetName(target.ResTarget)),
@@ -500,8 +505,7 @@ function addNonNullableColumnsFromFromNode(
     return;
   }
 
-  // An aliased join hides its inputs' names, so a fact about one of its sources is about that column of the alias, or
-  // of nothing nameable when the alias renames its columns.
+  // An aliased join hides its inputs' names, so a fact about one of its sources stays inside it.
   if (joinExpr.alias !== undefined) {
     const joinColumns = new Set<string>();
 
@@ -516,10 +520,6 @@ function addNonNullableColumnsFromFromNode(
     for (const name of joinColumns) {
       if (!name.includes(".")) {
         nonNullableColumns.add(name);
-      } else if (joinExpr.alias.colnames === undefined) {
-        nonNullableColumns.add(
-          `${joinExpr.alias.aliasname}.${name.slice(name.lastIndexOf(".") + 1)}`,
-        );
       }
     }
 

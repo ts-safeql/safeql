@@ -907,3 +907,48 @@ test("select an outer query's star in a subquery", async () => {
     ],
   });
 });
+
+test("select an outer column named like a subquery's null-checked qualified column", async () => {
+  await testQuery({
+    query: `
+      SELECT b.x
+      FROM (SELECT v.x FROM (VALUES (1)) v (x) WHERE v.x IS NOT NULL) s
+      LEFT JOIN (VALUES (NULL::int)) b (x) ON true
+    `,
+    unknownColumns: ["x"],
+    expected: [
+      [
+        "x",
+        {
+          kind: "union",
+          value: [
+            { kind: "type", value: "number", type: "int4" },
+            { kind: "type", value: "null", type: "null" },
+          ],
+        },
+      ],
+    ],
+  });
+});
+
+test("select a column of an aliased USING join on a quoted name with a dot", async () => {
+  await testQuery({
+    query: `
+      SELECT j.y AS leaked
+      FROM ((VALUES (1, NULL::int)) a ("x.y", y) JOIN (VALUES (1)) b ("x.y") USING ("x.y")) j
+    `,
+    unknownColumns: ["leaked"],
+    expected: [
+      [
+        "leaked",
+        {
+          kind: "union",
+          value: [
+            { kind: "type", value: "number", type: "int4" },
+            { kind: "type", value: "null", type: "null" },
+          ],
+        },
+      ],
+    ],
+  });
+});
