@@ -23,6 +23,10 @@ SELECT (ARRAY[NULL::int, 1])[1:1] AS head
 SELECT GREATEST(ARRAY[NULL::int], ARRAY[1]) AS largest, LEAST(ARRAY[1], ARRAY[2]) AS smallest
 --> { largest: (number | null)[]; smallest: number[] }
 
+--# then nested arrays keep both dimensions
+SELECT GREATEST(ARRAY[[1, 2]], ARRAY[[3, 4]]) AS largest
+--> { largest: number[][] }
+
 --# when an array with a NULL element is given a collation
 --# then the elements stay nullable
 SELECT ARRAY[NULL::text] COLLATE "C" AS names
@@ -30,5 +34,8 @@ SELECT ARRAY[NULL::text] COLLATE "C" AS names
 
 --# when an array with a NULL element is cast to another array type
 --# then the elements stay nullable
-SELECT (CASE WHEN true THEN ARRAY[NULL::int] ELSE ARRAY[1] END)::text[] AS names
---> { names: (string | null)[] }
+SELECT
+  (CASE WHEN true THEN ARRAY[NULL::int] ELSE ARRAY[1] END)::text[] AS chosen,
+  GREATEST(ARRAY[NULL::int], ARRAY[1])::text[] AS largest,
+  (ARRAY[NULL::text] COLLATE "C")::varchar[] AS collated
+--> { chosen: (string | null)[]; largest: (string | null)[]; collated: (string | null)[] }

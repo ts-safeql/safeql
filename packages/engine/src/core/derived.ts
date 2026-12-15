@@ -573,6 +573,8 @@ class ArrayDepthResolver {
     return {
       A_ArrayExpr: ({ scope }, body) => addLevel(this.mergeNodeDepths(scope, body.elements ?? [])),
       CoalesceExpr: ({ scope }, body) => this.mergeNodeDepths(scope, body.args ?? []),
+      MinMaxExpr: ({ scope }, body) => this.mergeNodeDepths(scope, body.args ?? []),
+      CollateClause: ({ scope }, body) => this.resolveDepth(scope, body.arg),
       CaseExpr: ({ scope }, body) => {
         const arms = (body.args ?? []).map((arm) => ast.unwrap(arm, "CaseWhen")?.result);
         return this.mergeNodeDepths(scope, [...arms, body.defresult]);
