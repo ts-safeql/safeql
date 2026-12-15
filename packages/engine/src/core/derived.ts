@@ -2,7 +2,7 @@ import type { Node } from "@pgsql/types";
 import { type TypedExpression, listTargetExpressions, expressionNullability } from "./expr";
 import { type ColumnSource, type ExpressionScope, type DerivedNullability, scopes } from "./scope";
 import { scopeBuilder } from "./relations";
-import { type NullClass, type Nullability, UNPROVEN, buildNullable } from "./rules";
+import { type NullClass, type Nullability, UNPROVEN } from "./rules";
 import type { SqlType } from "../render/render";
 
 export type DerivedSource =
@@ -138,15 +138,14 @@ export class DerivedNullabilityResolver implements DerivedNullability {
   }
 
   private resolveLeafColumn({ scope: arm, index }: ResolveSetOperationColumnOptions) {
-    const expression = listTargetExpressions(arm.query)[index];
+    const source = this.listOutputSources(arm)[index];
 
-    const values = this.listOutputSources(arm)[index];
+    const nullability =
+      source === undefined
+        ? resolveNodeNullability(arm, listTargetExpressions(arm.query)[index])
+        : scopes.resolveSourceNullability(arm, source);
 
-    if (values?.kind === "values") {
-      return { ...UNKNOWN_ARM, nullability: arm.derived.resolve(values) };
-    }
-
-    return { ...UNKNOWN_ARM, nullability: resolveNodeNullability(arm, expression) };
+    return { ...UNKNOWN_ARM, nullability };
   }
 }
 
@@ -160,33 +159,22 @@ const NULL_CLASS: Readonly<Record<string, NullClass>> = {
 
 const UNKNOWN_ARM: ArmColumn = { nullability: UNPROVEN, literals: null };
 
-const MAX_ITERATIONS = 3;
-
 function resolveRecursiveColumns(
-  anchor: readonly Nullability[],
+  bound: readonly Nullability[],
   recursiveArm: (bound: readonly Nullability[]) => readonly Nullability[],
 ): readonly Nullability[] {
-  let bound = anchor;
+  const step = recursiveArm(bound);
 
-  for (let iteration = 0; iteration < MAX_ITERATIONS; iteration++) {
-    const step = recursiveArm(bound);
-
-    const next = anchor.map((nullability, index) => {
-      return expressionNullability.mergeNullability({
-        nullClass: "all-args",
-        rule: "recursive-nonnull-with-nonnull-iterations",
-        inputs: [nullability, step[index] ?? UNPROVEN],
-      });
+  const next = bound.map((nullability, index) => {
+    return expressionNullability.mergeNullability({
+      nullClass: "all-args",
+      rule: "recursive-nonnull-with-nonnull-iterations",
+      inputs: [nullability, step[index] ?? UNPROVEN],
     });
+  });
 
-    if (next.every((nullability, index) => nullability.kind === bound[index]?.kind)) {
-      return next;
-    }
-
-    bound = next;
-  }
-
-  return anchor.map(() => buildNullable("recursive-nonnull-with-nonnull-iterations"));
+  const isSettled = next.every((nullability, index) => nullability.kind === bound[index]?.kind);
+  return isSettled ? next : resolveRecursiveColumns(next, recursiveArm);
 }
 
 function resolveNodeNullability(scope: ExpressionScope, node: Node | undefined): Nullability {
