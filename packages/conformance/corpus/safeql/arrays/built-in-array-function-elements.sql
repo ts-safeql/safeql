@@ -94,3 +94,11 @@ SELECT
   percentile_disc(ARRAY[0.5]) WITHIN GROUP (ORDER BY x) AS picked
 FROM (VALUES (1), (2)) AS v (x)
 --> { middle: (number | null)[]; picked: number[] }
+
+--# when percentile_disc() or mode() picks one of the arrays it sorts
+--# then the elements are those of the sorted arrays
+SELECT
+  percentile_disc(0.5) WITHIN GROUP (ORDER BY a) AS middle,
+  mode() WITHIN GROUP (ORDER BY b) AS usual
+FROM (VALUES (ARRAY[1, NULL]::int[], ARRAY[1])) AS v (a, b)
+--> { middle: (number | null)[]; usual: number[] }

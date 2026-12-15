@@ -1,0 +1,11 @@
+--# when a built-in function returns the nested array it is given
+--# then the result has the same dimensions
+SELECT trim_array(pairs, 1) AS trimmed, array_replace(pairs, 1, 2) AS replaced
+FROM (VALUES (ARRAY[[1, 2], [3, 4]])) AS v (pairs)
+--> { trimmed: number[][]; replaced: number[][] | null }
+--~ replaced is never null: array_replace() returns the array it is given
+
+--# then NULLIF keeps the dimensions of its first array
+SELECT NULLIF(ARRAY[[1, 2]], ARRAY[[3, 4]]) AS kept
+--> { kept: number[][] | null }
+--~ kept is never null: the arrays differ

@@ -1,5 +1,5 @@
 import { aggregates } from "./aggregates";
-import type { Node, SubLink, TypeName } from "@pgsql/types";
+import type { FuncCall, Node, SubLink, TypeName } from "@pgsql/types";
 import { ast, type NodeHandlers } from "./ast";
 import {
   type Constant,
@@ -484,10 +484,10 @@ export class DerivedNullabilityResolver implements DerivedNullability {
           return this.mergeElements({ scope, nodes: args, each: resolveElements });
         }
 
-        const from = ELEMENTS_FROM_ARGS.get(name)?.flatMap((index) => args[index] ?? []);
+        const sources = listElementSources(scope, call);
 
-        if (from !== undefined) {
-          return this.mergeElements({ scope, nodes: from, each: resolveArgument });
+        if (sources.length > 0) {
+          return this.mergeElements({ scope, nodes: sources, each: resolveArgument });
         }
 
         return isNonnullElements(name, args)
@@ -631,6 +631,13 @@ class ArrayDepthResolver {
           return findDeepest(args.map((arg) => this.resolveDepth(scope, arg)));
         }
 
+        const sources = builtin && name !== "array_fill" ? listElementSources(scope, body) : [];
+
+        if (sources.length > 0) {
+          const depth = findDeepest(sources.map((source) => this.resolveDepth(scope, source)));
+          return depth ?? resolveTypedDepth(scope, node);
+        }
+
         if (scopeBuilder.resolveFunctionSource(scope, body)?.kind === "elements") {
           return 0;
         }
@@ -674,9 +681,13 @@ class ArrayDepthResolver {
       A_Expr: ({ scope, node }, body) => {
         const call = callRules.findArrayConcatCall(scope, body);
 
-        return call === undefined
-          ? resolveTypedDepth(scope, node)
-          : this.resolveDepth(scope, { FuncCall: call });
+        if (call !== undefined) {
+          return this.resolveDepth(scope, { FuncCall: call });
+        }
+
+        return body.kind === "AEXPR_NULLIF"
+          ? this.resolveDepth(scope, body.lexpr)
+          : resolveTypedDepth(scope, node);
       },
       ParamRef: resolveDepthByType,
       A_Indirection: ({ scope }, body) => {
@@ -827,6 +838,19 @@ function filterDistinctLiterals(literals: readonly SqlType[]): readonly SqlType[
   return literals.filter(
     (type, index) => literals.findIndex((other) => valueOf(other) === valueOf(type)) === index,
   );
+}
+
+function listElementSources(scope: ExpressionScope, call: FuncCall): readonly Node[] {
+  const args = call.args ?? [];
+  const [first] = args;
+  const ordered = aggregates.findOrderedSetTypingArgs(scope, call) ?? [];
+
+  if (ordered.length > 0 && !isArrayArgument(scope, first)) {
+    return ordered;
+  }
+
+  const indexes = ELEMENTS_FROM_ARGS.get(ast.getBuiltinName(call.funcname)) ?? [];
+  return indexes.flatMap((index) => args[index] ?? []);
 }
 
 function isNonnullElements(name: string | null, args: readonly Node[]): boolean {
