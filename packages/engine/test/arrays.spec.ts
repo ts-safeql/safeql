@@ -92,6 +92,38 @@ describe("arrays", () => {
       "text[][]",
     ]);
   });
+
+  it("should keep stored arrays and arrays or aggregates of scalars one-dimensional", () => {
+    // ARRANGE
+    const cases: ResolveNestingOptions[] = [
+      { sql: "select m.moods from member m", typeOid: OID.moodArray },
+      { sql: "select array[m.first_name] from member m" },
+      { sql: "select array_agg(m.first_name) from member m" },
+      { sql: "select '{}'::text[]" },
+      { sql: "select array[m.mood, 'happy'::public.mood] from member m", typeOid: OID.moodArray },
+      { sql: "select array[(select min(m.first_name) from member m)]" },
+    ];
+
+    // ACT
+    const result = cases.map((options) => resolveNesting(options));
+
+    // ASSERT
+    expect(result).toEqual(["mood[]", "text[]", "text[]", "text[]", "mood[]", "text[]"]);
+  });
+
+  it("should nest unknown elements for an aggregate over values of unknown type", () => {
+    // ARRANGE
+    const cases: ResolveNestingOptions[] = [
+      { sql: "select array_agg(public.anything(m.id)) from member m" },
+      { sql: "select array[public.anything(m.id)] from member m" },
+    ];
+
+    // ACT
+    const result = cases.map((options) => resolveNesting(options));
+
+    // ASSERT
+    expect(result).toEqual(["unknown[]", "unknown[]"]);
+  });
 });
 
 interface ResolveColumnOptions {
