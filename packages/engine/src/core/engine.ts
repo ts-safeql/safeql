@@ -5,6 +5,7 @@ import { CheckedTypeResolver } from "./checks";
 import {
   buildInternalError,
   buildPostgresError,
+  StatementDiagnosticBuilder,
   type DatabaseError,
   type Diagnostic,
 } from "./diagnostics";
@@ -107,15 +108,13 @@ export function createEngine(parser: Parser): Engine {
 
       const columns = reply.columns === null ? null : resolveColumns(analysis, reply.columns);
 
-      const params = reply.params.map((oid, index) => ({ index: index + 1, oid }));
+      const diagnostics = new StatementDiagnosticBuilder({
+        catalog,
+        tree: parsed.tree,
+      }).listDiagnostics();
 
-      return {
-        kind,
-        columns,
-        params,
-        diagnostics: [],
-        calls: builtins.listResolvedCalls(parsed.tree),
-      };
+      const params = reply.params.map((oid, index) => ({ index: index + 1, oid }));
+      return { kind, columns, params, diagnostics, calls: builtins.listResolvedCalls(parsed.tree) };
     },
   };
 }
