@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from "node:timers/promises";
 import postgres from "postgres";
 import { describe, expect, it } from "vitest";
 import { buildDescribeRequest } from "../src/core/testing/catalog-fixture";
@@ -67,6 +68,27 @@ describe("reply", () => {
 
     // ASSERT
     expect(countStatements(stats)).toBe(3);
+  });
+
+  it("should describe a statement again after its describe was canceled", async () => {
+    // ARRANGE
+    const request = buildDescribeRequest("a", "SELECT id FROM team");
+    const host = connectDatabaseHost({ databaseUrl: database().databaseUrl, checkUnions: false });
+
+    // ACT
+    const canceled = await database().sql.begin(async (transaction) => {
+      await transaction.unsafe("LOCK TABLE team IN ACCESS EXCLUSIVE MODE");
+      const waiting = host.resolveRequests([request]).catch((error: unknown) => error);
+      await stopWaitingDescribe(database().sql);
+      return waiting;
+    });
+
+    const replies = await host.resolveRequests([request]);
+    await host.close();
+
+    // ASSERT
+    expect(canceled).toMatchObject({ code: "57014" });
+    expect(listColumnNames(replies.get("a"))).toEqual(["id"]);
   });
 
   it("should describe a repeated request again once the snapshot reloads", async () => {
@@ -166,6 +188,19 @@ describe("PostgresDatabaseHost", () => {
 
 function listColumnNames(reply: HostReply | undefined) {
   return reply?.kind === "described" ? reply.columns?.map((column) => column.name) : reply;
+}
+
+async function stopWaitingDescribe(sql: postgres.Sql): Promise<void> {
+  const stopped = await sql.unsafe(`
+    SELECT pg_cancel_backend(pid)
+    FROM pg_stat_activity
+    WHERE datname = current_database() AND wait_event_type = 'Lock'
+  `);
+
+  if (stopped.length === 0) {
+    await sleep(10);
+    await stopWaitingDescribe(sql);
+  }
 }
 
 function startEventLoopStalls(ms: number) {

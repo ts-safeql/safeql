@@ -142,7 +142,7 @@ export class PostgresDatabaseHost {
             columns: columns.length === 0 ? null : columns,
           };
         } catch (error) {
-          if (error instanceof postgres.PostgresError) {
+          if (error instanceof postgres.PostgresError && !isServerStateError(error)) {
             return { kind: "error", error: toDatabaseError(error) };
           }
 
@@ -151,6 +151,12 @@ export class PostgresDatabaseHost {
       }),
     );
   }
+}
+
+const SERVER_STATE_ERROR_CLASSES = new Set(["08", "40", "53", "57", "58"]);
+
+function isServerStateError(error: postgres.PostgresError): boolean {
+  return SERVER_STATE_ERROR_CLASSES.has(error.code.slice(0, 2));
 }
 
 type ServerError = Readonly<{ message: string; code?: string; position?: string; hint?: string }>;
