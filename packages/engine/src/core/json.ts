@@ -55,6 +55,12 @@ interface FromCallOptions {
   readonly args: readonly Node[];
 }
 
+interface ListRowFieldsOptions {
+  readonly scope: ExpressionScope;
+  readonly item: NamespaceItem;
+  readonly present: boolean;
+}
+
 interface BuildArrayOptions {
   readonly scope: ExpressionScope;
   readonly elements: readonly (Node | undefined)[];
@@ -127,10 +133,8 @@ export class JsonShapeBuilder {
         return this.fromSublink(scope, body);
       case "SQLValueFunction":
         return STRING_LEAF;
-      case "RowExpr": {
-        const args = body.args ?? [];
-        return this.buildObject({ scope, keys: args.map((_, i) => `f${i + 1}`), values: args });
-      }
+      case "RowExpr":
+        return this.buildRow(scope, body.args ?? []);
       case "A_ArrayExpr": {
         const elements = body.elements ?? [];
         const shapes = this.collectSharedShapes(scope, listFilledSources(scope, elements));
@@ -351,25 +355,53 @@ export class JsonShapeBuilder {
   }
 
   private buildRowObject([scope, item]: Located): JsonShape {
-    if (!item.complete || item.slots.some((slot) => slot.name === null)) {
+    const fields = this.listRowFields({ scope, item, present: item.entry !== null });
+    return fields === null ? ANY : { kind: "object", fields: filterDistinctKeys(fields) };
+  }
+
+  private buildRow(scope: ExpressionScope, args: readonly Node[]): JsonShape {
+    const values = args.map((arg) => this.listRowValues(scope, arg));
+
+    if (values.includes(null)) {
       return ANY;
     }
 
-    const fields = item.slots.map(({ name, target }) => {
+    const fields = values.flatMap((value) => value ?? []);
+    return { kind: "object", fields: fields.map((field, i) => ({ ...field, key: `f${i + 1}` })) };
+  }
+
+  private listRowValues(scope: ExpressionScope, arg: Node): readonly JsonField[] | null {
+    if (!isStarred(arg)) {
+      const shape = this.fromNode(scope, arg);
+      return [buildField({ key: "", shape, nullability: this.resolveNullability(scope, arg) })];
+    }
+
+    const starred = scopes.findStarredItems(scope, ast.unwrap(arg, "ColumnRef")) ?? [];
+    const [item] = starred;
+    return starred.length === 1 ? this.listRowFields({ scope, item, present: false }) : null;
+  }
+
+  private listRowFields({ scope, item, present }: ListRowFieldsOptions) {
+    if (!item.complete || item.slots.some((slot) => slot.name === null)) {
+      return null;
+    }
+
+    return item.slots.map((slot): JsonField => {
+      const { name, target } = slot;
+
       if (target === null) {
         return buildField({ key: name ?? "", shape: ANY, nullability: UNPROVEN });
       }
 
       const { source } = target.column;
+      const joined: ColumnSource = { kind: "slot", scope, slot };
 
       const nullability =
         scope.narrowed.get(scopes.toTargetKey(target)) ??
-        scopes.resolveSourceNullability(scope, source);
+        scopes.resolveSourceNullability(scope, present ? source : joined);
 
       return buildField({ key: name ?? "", shape: this.fromSource(scope, source), nullability });
     });
-
-    return { kind: "object", fields: filterDistinctKeys(fields) };
   }
 
   private resolveType(scope: ExpressionScope, node: Node): CatalogType | undefined {
@@ -445,10 +477,6 @@ export class JsonShapeBuilder {
   }
 
   private buildArray({ scope, elements, shapes }: BuildArrayOptions): JsonShape {
-    if (elements.length === 0) {
-      return ANY;
-    }
-
     const nullabilities = elements.map((value) => this.resolveNullability(scope, value));
 
     return listOf(
@@ -532,6 +560,11 @@ function listFilledSources(
 
 function isUntypedConstant(source: ColumnSource | null): boolean {
   return source?.kind === "expression" && ast.unwrap(source.node, "A_Const")?.sval !== undefined;
+}
+
+function isStarred(node: Node): boolean {
+  const fields = ast.unwrap(node, "A_Indirection")?.indirection;
+  return ast.hasStar(ast.unwrap(node, "ColumnRef")) || ast.isStar(fields?.at(-1));
 }
 
 function toElementShape(shape: JsonShape): JsonShape {
