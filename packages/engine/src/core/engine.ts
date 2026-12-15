@@ -112,7 +112,7 @@ function resolveColumns(analysis: Analysis, described: readonly DescribedColumn[
   const expressions = listTargetExpressions(body);
   const catalogApplies = !hasNullingClause(tree);
   const derived = new DerivedNullabilityResolver();
-  const context = { snapshot, catalog, derived };
+  const context = { snapshot, catalog, derived, parser };
   const scope = scopeBuilder.buildExpressionScope({ statement, context });
   const sources = derived.listOutputSources(scope);
   const checked = new CheckedTypeResolver({ catalog, options, parser });

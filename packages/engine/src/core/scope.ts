@@ -10,6 +10,7 @@ import {
 import { type JoinTypes, joins } from "./joins";
 import type { Oid, StatementKind } from "./types";
 import type { ColumnOrigin } from "../render/render";
+import type { Parser } from "./engine";
 import {
   type Nullability,
   UNPROVEN,
@@ -39,6 +40,7 @@ export interface ExpressionScope {
   readonly snapshot: CatalogSnapshot;
   readonly catalog: CatalogSnapshotAccessor;
   readonly derived: DerivedNullability;
+  readonly parser: Parser | null;
   readonly outer: ExpressionScope | null;
   readonly depth: number;
   readonly ctes: readonly WithQuery[];
