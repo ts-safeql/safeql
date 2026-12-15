@@ -117,7 +117,7 @@ export class AnnotationComparer {
 
   private applyReplacer(text: string, replacer: Replacer): string {
     if (typeof replacer === "string") {
-      return replacer.replace("{type}", text);
+      return replacer.replace("{type}", () => text);
     }
 
     const [pattern, replacement] = replacer;
