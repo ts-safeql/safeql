@@ -26,3 +26,8 @@ FROM (VALUES (ARRAY[[1, 2], [3, 4]])) AS v (pairs)
 SELECT first_value(pairs) OVER () AS first
 FROM (VALUES (ARRAY[[1, 2], [3, 4]])) AS v (pairs)
 --> { first: number[][] }
+
+--# then a slice keeps them too
+SELECT first_value((ARRAY[[1, 2]])[1:1]) OVER () AS first
+--> { first: number[][] | null }
+--~ first is never null: a slice of a not-null array is an array

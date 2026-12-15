@@ -389,12 +389,6 @@ export class DerivedNullabilityResolver implements DerivedNullability {
     const resolveItem: Elements = (scope, node) => this.resolveItem(scope, node);
     const resolveElements: Elements = (scope, node) => this.resolveElements(scope, node);
 
-    const resolveArgument: Elements = (scope, node) => {
-      return isArrayArgument(scope, node)
-        ? this.resolveElements(scope, node)
-        : this.resolveItem(scope, node);
-    };
-
     return {
       A_ArrayExpr: (scope, body) => {
         return this.mergeElements({
@@ -484,10 +478,13 @@ export class DerivedNullabilityResolver implements DerivedNullability {
           return this.mergeElements({ scope, nodes: args, each: resolveElements });
         }
 
-        const sources = listElementSources(scope, call);
+        const { arrays, items } = listElementSources(scope, call);
 
-        if (sources.length > 0) {
-          return this.mergeElements({ scope, nodes: sources, each: resolveArgument });
+        if (arrays.length + items.length > 0) {
+          return mergeItems([
+            this.mergeElements({ scope, nodes: arrays, each: resolveElements }),
+            this.mergeElements({ scope, nodes: items, each: resolveItem }),
+          ]);
         }
 
         return isNonnullElements(name, args)
@@ -631,10 +628,9 @@ class ArrayDepthResolver {
           return findDeepest(args.map((arg) => this.resolveDepth(scope, arg)));
         }
 
-        const sources = builtin && name !== "array_fill" ? listElementSources(scope, body) : [];
+        const { arrays } = listElementSources(scope, body);
 
-        if (sources.length > 0) {
-          const arrays = sources.filter((source) => isArrayArgument(scope, source));
+        if (builtin && arrays.length > 0) {
           return this.mergeNodeDepths(scope, arrays) ?? resolveTypedDepth(scope, node);
         }
 
@@ -721,27 +717,32 @@ const NULL_ELEMENTS = buildNullable("array-elements-nonnull-with-nonnull-items")
 
 const COMBINERS = new Set<string | null>(["array_append", "array_prepend", "array_cat"]);
 
-const ELEMENTS_FROM_ARGS = new Map<string | null, readonly number[]>([
-  ["array_append", [0, 1]],
-  ["array_prepend", [0, 1]],
-  ["array_remove", [0]],
-  ["array_replace", [0, 2]],
-  ["array_fill", [0]],
-  ["trim_array", [0]],
-  ["array_shuffle", [0]],
-  ["array_sample", [0]],
-  ["array_larger", [0, 1]],
-  ["array_smaller", [0, 1]],
-  ["percentile_cont", [0]],
-  ["percentile_disc", [0]],
-  ["max", [0]],
-  ["min", [0]],
-  ["any_value", [0]],
-  ["first_value", [0]],
-  ["last_value", [0]],
-  ["nth_value", [0]],
-  ["lag", [0, 2]],
-  ["lead", [0, 2]],
+interface ElementArguments {
+  readonly arrays?: readonly number[];
+  readonly items?: readonly number[];
+}
+
+const ELEMENTS_FROM_ARGS = new Map<string | null, ElementArguments>([
+  ["array_append", { arrays: [0], items: [1] }],
+  ["array_prepend", { arrays: [1], items: [0] }],
+  ["array_remove", { arrays: [0] }],
+  ["array_replace", { arrays: [0], items: [2] }],
+  ["array_fill", { items: [0] }],
+  ["trim_array", { arrays: [0] }],
+  ["array_shuffle", { arrays: [0] }],
+  ["array_sample", { arrays: [0] }],
+  ["array_larger", { arrays: [0, 1] }],
+  ["array_smaller", { arrays: [0, 1] }],
+  ["percentile_cont", { arrays: [0] }],
+  ["percentile_disc", { arrays: [0] }],
+  ["max", { arrays: [0] }],
+  ["min", { arrays: [0] }],
+  ["any_value", { arrays: [0] }],
+  ["first_value", { arrays: [0] }],
+  ["last_value", { arrays: [0] }],
+  ["nth_value", { arrays: [0] }],
+  ["lag", { arrays: [0, 2] }],
+  ["lead", { arrays: [0, 2] }],
 ]);
 
 const NONNULL_ELEMENTS = new Set<string | null>([
@@ -848,17 +849,27 @@ function filterDistinctLiterals(literals: readonly SqlType[]): readonly SqlType[
   );
 }
 
-function listElementSources(scope: ExpressionScope, call: FuncCall): readonly Node[] {
+interface ElementSources {
+  readonly arrays: readonly Node[];
+  readonly items: readonly Node[];
+}
+
+function listElementSources(scope: ExpressionScope, call: FuncCall): ElementSources {
   const args = call.args ?? [];
   const [first] = args;
   const ordered = aggregates.findOrderedSetTypingArgs(scope, call) ?? [];
 
   if (ordered.length > 0 && !isArrayArgument(scope, first)) {
-    return ordered;
+    return { arrays: ordered, items: [] };
   }
 
-  const indexes = ELEMENTS_FROM_ARGS.get(ast.getBuiltinName(call.funcname)) ?? [];
-  return indexes.flatMap((index) => args[index] ?? []);
+  const { arrays = [], items = [] } =
+    ELEMENTS_FROM_ARGS.get(ast.getBuiltinName(call.funcname)) ?? {};
+
+  return {
+    arrays: arrays.flatMap((index) => args[index] ?? []),
+    items: items.flatMap((index) => args[index] ?? []),
+  };
 }
 
 function isNonnullElements(name: string | null, args: readonly Node[]): boolean {
