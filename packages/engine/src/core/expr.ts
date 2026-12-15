@@ -15,6 +15,7 @@ import type {
   Node,
   ParseResult,
   TypeCast,
+  TypeName,
 } from "@pgsql/types";
 import { ast, type NodeHandlers, type Query } from "./ast";
 import { JSONB_SCALAR_CAST_NAMES } from "./json-paths";
@@ -296,10 +297,10 @@ class ExpressionNullabilityResolver {
       return domain;
     }
 
-    const toScalar =
-      JSONB_SCALAR_CAST_NAMES.has(target ?? "") && scope.snapshot.serverVersion >= 180000;
+    const losesJsonNull =
+      scope.snapshot.serverVersion >= 180000 && isJsonbScalar(scope.catalog, typeName);
 
-    if (toScalar && this.canBeJsonb(scope, arg)) {
+    if (losesJsonNull && this.canBeJsonb(scope, arg)) {
       return this.applyRule("jsonb-scalar-cast-can-be-null", []);
     }
 
@@ -535,6 +536,12 @@ class ExpressionNullabilityResolver {
       },
     };
   }
+}
+
+function isJsonbScalar(catalog: CatalogSnapshotAccessor, typeName: TypeName | undefined): boolean {
+  const type = catalog.findCastType(typeName);
+  const base = catalog.snapshot.types.get(catalog.resolveBaseTypeOid(type?.oid ?? 0));
+  return base !== undefined && JSONB_SCALAR_CAST_NAMES.has(catalog.toTypeName(base));
 }
 
 export const expressionNullability = new ExpressionNullabilityResolver();
