@@ -1,4 +1,6 @@
-import { type StoredColumn, type CatalogSnapshotAccessor } from "./catalog";
+import { type StoredColumn, type CatalogSnapshot, type CatalogSnapshotAccessor } from "./catalog";
+import type { A_Expr, Node } from "@pgsql/types";
+import { ast } from "./ast";
 import type { DescribedColumn, EngineOptions } from "./types";
 import type { Parser } from "./engine";
 import type { SqlType } from "../render/render";
@@ -8,6 +10,8 @@ interface CheckedTypeResolverOptions {
   readonly options: EngineOptions;
   readonly parser: Parser;
 }
+
+type Allowed = readonly string[] | null;
 
 export class CheckedTypeResolver {
   private readonly catalog: CatalogSnapshotAccessor;
@@ -29,6 +33,117 @@ export class CheckedTypeResolver {
       policy: options.arrayElements,
     });
 
-    return type;
+    const builtinEquality = options.checkUnions && !catalog.hasUserOperator("=");
+
+    if (
+      !builtinEquality ||
+      stored === null ||
+      type.kind !== "scalar" ||
+      !NARROWABLE.has(type.name)
+    ) {
+      return type;
+    }
+
+    const sets = this.listAllowedSets(stored).filter(
+      (set): set is readonly string[] => set !== null,
+    );
+
+    const [first, ...rest] = sets;
+    const allowed = [...new Set(first)].filter((value) => rest.every((set) => set.includes(value)));
+
+    if (allowed.length === 0) {
+      return type;
+    }
+
+    const members = allowed.map((value): SqlType => ({ kind: "literal", value, base: type }));
+    const [only] = members;
+    return members.length === 1 ? only : { kind: "union", members };
+  }
+
+  private listAllowedSets({ relation, column }: StoredColumn) {
+    const domains = this.catalog.listDomainChain(column.typeOid).map((domain) => domain.oid);
+
+    return this.catalog.snapshot.checks.flatMap((check) => {
+      const own = check.relation === relation.oid && check.column === column.number;
+
+      if (!own && !domains.includes(check.domain)) {
+        return [];
+      }
+
+      return [this.resolveAllowedValues(check.definition, own ? column.name : DOMAIN_VALUE)];
+    });
+  }
+
+  private resolveAllowedValues(definition: string, column: string): Allowed {
+    const known = allowedByDefinition.get(this.catalog.snapshot) ?? new Map<string, Allowed>();
+    allowedByDefinition.set(this.catalog.snapshot, known);
+    const key = `${column}\u0000${definition}`;
+
+    if (known.has(key)) {
+      return known.get(key) ?? null;
+    }
+
+    const parsed = this.parser.parse(`SELECT 1 WHERE ${definition.replace(/^CHECK /, "")}`);
+
+    const [, statement] = parsed.ok ? ast.getFirstStatement(parsed.tree) : [];
+    const condition = statement?.whereClause;
+    const allowed = condition === undefined ? null : extractAllowedValues(condition, column);
+    known.set(key, allowed);
+    return allowed;
+  }
+}
+
+const NARROWABLE = new Set(["text", "varchar"]);
+const DOMAIN_VALUE = "value";
+const allowedByDefinition = new WeakMap<CatalogSnapshot, Map<string, Allowed>>();
+
+function unwrapCast(node: Node | undefined): Node | undefined {
+  const cast = ast.unwrap(node, "TypeCast");
+  return cast === undefined ? node : unwrapCast(cast.arg);
+}
+
+function getColumnName(node: Node | undefined): string | null {
+  const [name, ...rest] = ast.listNames(ast.unwrap(unwrapCast(node), "ColumnRef")?.fields);
+
+  return name === undefined || rest.length > 0 ? null : name;
+}
+
+function isAllStrings(values: readonly (string | null)[]): values is readonly string[] {
+  return values.length > 0 && values.every((value) => value !== null);
+}
+
+function extractAllowedValues(node: Node, column: string): Allowed {
+  const [key, body] = ast.getEntry(node);
+
+  if (key === "BoolExpr" && body.boolop === "OR_EXPR") {
+    const arms = (body.args ?? []).map((arm) => {
+      return extractAllowedValues(arm, column);
+    });
+
+    return arms.every((arm) => arm !== null) ? arms.flatMap((arm) => arm ?? []) : null;
+  }
+
+  if (
+    key !== "A_Expr" ||
+    ast.getOperatorName(body) !== "=" ||
+    getColumnName(body.lexpr) !== column
+  ) {
+    return null;
+  }
+
+  const values = listComparedItems(body).map((item) => ast.getStringConstant(unwrapCast(item)));
+  return isAllStrings(values) ? values : null;
+}
+
+function listComparedItems(expression: A_Expr): readonly (Node | undefined)[] {
+  const right = unwrapCast(expression.rexpr);
+
+  switch (expression.kind) {
+    case "AEXPR_OP":
+      return [right];
+    case "AEXPR_OP_ANY":
+      return ast.unwrap(right, "A_ArrayExpr")?.elements ?? [];
+    default:
+      return [];
   }
 }
