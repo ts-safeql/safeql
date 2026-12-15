@@ -182,7 +182,12 @@ SELECT
   c.relname AS name,
   c.relkind::text AS kind,
   COALESCE((
-    SELECT json_agg(i.inhrelid::int8 ORDER BY i.inhrelid) FROM pg_inherits i WHERE i.inhparent = c.oid
+    WITH RECURSIVE below AS (
+      SELECT i.inhrelid FROM pg_inherits i WHERE i.inhparent = c.oid
+      UNION
+      SELECT i.inhrelid FROM pg_inherits i JOIN below b ON i.inhparent = b.inhrelid
+    )
+    SELECT json_agg(b.inhrelid::int8 ORDER BY b.inhrelid) FROM below b
   ), '[]'::json) AS inheritors,
   EXISTS (
     SELECT 1 FROM pg_trigger tg
@@ -302,9 +307,13 @@ SELECT
   pg_catalog.to_json(p.proargtypes::pg_catalog.oid[]::pg_catalog.int8[]) AS "argTypes",
   p.prorettype AS "resultType",
   p.provariadic AS "variadicType",
-  p.pronargdefaults AS "defaultCount"
+  p.pronargdefaults AS "defaultCount",
+  e.extname AS extension
 FROM pg_proc p
 JOIN pg_namespace n ON n.oid = p.pronamespace
+LEFT JOIN pg_depend d
+  ON d.classid = 'pg_catalog.pg_proc'::pg_catalog.regclass AND d.objid = p.oid AND d.deptype = 'e'
+LEFT JOIN pg_extension e ON e.oid = d.refobjid
 ORDER BY p.oid`;
 
 const OPERATORS_STATEMENT = `

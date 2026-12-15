@@ -74,6 +74,7 @@ export interface FunctionRow {
   readonly resultType: Oid;
   readonly variadicType: Oid;
   readonly defaultCount: number;
+  readonly extension: string | null;
 }
 
 export interface OperatorRow {
@@ -368,7 +369,7 @@ export class CatalogSnapshotAccessor {
         return this.isNotNullEnforced({
           relation: this.snapshot.relations.get(oid),
           name,
-          inherited: true,
+          inherited: false,
           write,
         });
       })

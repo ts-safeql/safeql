@@ -67,6 +67,7 @@ export type ColumnSource =
       readonly relation: CatalogRelation;
       readonly column: CatalogRelationColumn;
       readonly inherited: boolean;
+      readonly generation: (() => Nullability | null) | null;
     }
   | { readonly kind: "known"; readonly nullability: Nullability; readonly typeOid?: Oid }
   | { readonly kind: "slot"; readonly scope: ExpressionScope; readonly slot: Slot }
@@ -237,7 +238,7 @@ class ScopeReferenceResolver {
 
     switch (source.kind) {
       case "stored":
-        return scope.catalog.resolveNullability(source);
+        return source.generation?.() ?? scope.catalog.resolveNullability(source);
       case "known":
         return source.nullability;
       case "slot":

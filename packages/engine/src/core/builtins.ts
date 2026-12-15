@@ -278,6 +278,12 @@ export class CatalogBuiltinResolver {
     return !exact && this.canRelabel(source, target);
   }
 
+  findOnlyExtension(name: string): string | null {
+    const rows = this.catalog.findFunctionRows(name);
+    const [only, ...others] = rows.filter((row) => this.catalog.isOnSearchPath(row));
+    return only !== undefined && others.length === 0 ? only.extension : null;
+  }
+
   private resolveOperationType({ scope, expression, name }: ResolveOperationTypeOptions): ArgType {
     const rows = filterQualifiedRows({
       names: expression.name,
