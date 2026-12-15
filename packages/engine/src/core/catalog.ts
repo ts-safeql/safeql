@@ -395,6 +395,36 @@ export function toCatalogAccessor(snapshot: CatalogSnapshot): CatalogSnapshotAcc
   return known;
 }
 
+const SAVED_ROWS_SNAPSHOTS = new WeakMap<CatalogSnapshot, CatalogSnapshot>();
+
+export function toSavedRowsSnapshot(snapshot: CatalogSnapshot): CatalogSnapshot {
+  const known = SAVED_ROWS_SNAPSHOTS.get(snapshot) ?? buildSavedRowsSnapshot(snapshot);
+  SAVED_ROWS_SNAPSHOTS.set(snapshot, known);
+  SAVED_ROWS_SNAPSHOTS.set(known, known);
+  return known;
+}
+
+function buildSavedRowsSnapshot(snapshot: CatalogSnapshot): CatalogSnapshot {
+  const relations = new Map(
+    [...snapshot.relations].map(([oid, relation]) => [oid, toSavedRowsRelation(relation)]),
+  );
+
+  const types = new Map(
+    [...snapshot.types].map(([oid, type]) => [oid, { ...type, domainNotNull: false }]),
+  );
+
+  return { ...snapshot, relations, types };
+}
+
+function toSavedRowsRelation(relation: CatalogRelation): CatalogRelation {
+  const columns = relation.columns.map((column) => {
+    return { ...column, notNull: "none", generation: null } as const;
+  });
+
+  const viewDefinition = relation.kind === "view" ? null : relation.viewDefinition;
+  return { ...relation, columns, foreignKeys: [], viewDefinition };
+}
+
 function isElementOf(type: CatalogType): boolean {
   return type.element !== 0;
 }

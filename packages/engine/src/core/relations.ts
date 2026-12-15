@@ -22,6 +22,8 @@ import {
   type CatalogRelationColumn,
   type CatalogSnapshot,
   type CatalogSnapshotAccessor,
+  toCatalogAccessor,
+  toSavedRowsSnapshot,
 } from "./catalog";
 import { type JoinTree, type Nulling, joins } from "./joins";
 import {
@@ -766,25 +768,32 @@ class ExpressionScopeBuilder {
   }
 
   private findViewOutput(level: ExpressionScope, relation: CatalogRelation): Output | null {
-    const built = VIEW_OUTPUTS.get(level.derived) ?? new Map<Oid, Output | null>();
+    const built = VIEW_OUTPUTS.get(level.derived) ?? new Map<CatalogRelation, Output | null>();
     VIEW_OUTPUTS.set(level.derived, built);
 
-    if (!built.has(relation.oid)) {
-      built.set(relation.oid, this.buildViewOutput(level, relation));
+    if (!built.has(relation)) {
+      built.set(relation, this.buildViewOutput(level, relation));
     }
 
-    return built.get(relation.oid) ?? null;
+    return built.get(relation) ?? null;
   }
 
   private buildViewOutput(level: ExpressionScope, relation: CatalogRelation): Output | null {
-    const tree = relation.kind === "view" ? this.parseViewTree(level, relation) : null;
+    const tree = this.parseViewTree(level, relation);
 
     if (tree === null || tree === undefined) {
       return null;
     }
 
-    const base = { ...level, outer: null, depth: level.depth + 1, ctes: [] };
+    const isSaved = relation.kind === "materialized-view";
+    const context = isSaved ? this.buildSavedRowsContext(level) : level;
+    const base = { ...context, outer: null, depth: level.depth + 1, ctes: [] };
     return this.buildOutputColumns(this.buildScope(ast.getFirstStatement(tree), base));
+  }
+
+  private buildSavedRowsContext(level: ExpressionScope): ExpressionScope {
+    const snapshot = toSavedRowsSnapshot(level.snapshot);
+    return { ...level, snapshot, catalog: toCatalogAccessor(snapshot) };
   }
 
   private parseViewTree(level: ExpressionScope, relation: CatalogRelation) {
@@ -1099,7 +1108,7 @@ const UNKNOWN_LEAF: Leaf = { relation: null, columns: [], complete: false, body:
 
 const TOP: Place = { nulledBy: [], left: [] };
 const PARSED_VIEWS = new WeakMap<CatalogSnapshot, Map<Oid, ParseResult | null>>();
-const VIEW_OUTPUTS = new WeakMap<DerivedNullability, Map<Oid, Output | null>>();
+const VIEW_OUTPUTS = new WeakMap<DerivedNullability, Map<CatalogRelation, Output | null>>();
 const PARSED_GENERATIONS = new WeakMap<CatalogSnapshot, Map<string, ParseResult | null>>();
 const GENERATIONS = new WeakMap<CatalogBuiltinResolver, Map<string, Nullability>>();
 const GENERATING_KINDS = new Set<CatalogRelation["kind"]>(["table", "partitioned"]);
