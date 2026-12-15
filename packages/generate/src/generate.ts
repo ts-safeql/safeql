@@ -65,8 +65,6 @@ export interface GenerateParams {
 
 type TypesMap = Map<string, { override: boolean; value: string }>;
 
-type FunctionsMap = Map<string, { ts: string; pg: string }>;
-
 type Cache = {
   base: Map<
     CacheKey,
@@ -86,7 +84,6 @@ type Cache = {
     types: Map<string, TypesMap>;
     columns: Map<string, Map<string, Map<string, string>>>;
   };
-  functions: Map<string, FunctionsMap>;
   results: Map<CacheKey, Map<string, CachedQueryResult>>;
 };
 
@@ -166,7 +163,6 @@ function createEmptyCache(): Cache {
       types: new Map(),
       columns: new Map(),
     },
-    functions: new Map(),
     results: new Map(),
   };
 }
@@ -179,13 +175,11 @@ export function createGenerator() {
     dropCacheKey: (cacheKey: CacheKey) => {
       cache.base.delete(cacheKey);
       cache.results.delete(cacheKey);
-      cache.functions.clear();
     },
     clearCache: () => {
       cache.base.clear();
       cache.overrides.types.clear();
       cache.overrides.columns.clear();
-      cache.functions.clear();
       cache.results.clear();
     },
   };
@@ -233,44 +227,6 @@ async function generate(
     overrides: params.overrides,
     cache,
     shouldCache: cacheMetadata,
-  });
-
-  const functionsMap = await getOrSetFromMapWithEnabled({
-    shouldCache: cacheMetadata,
-    map: cache.functions,
-    key: JSON.stringify(params.overrides?.types),
-    value: () => {
-      const map: FunctionsMap = new Map();
-
-      for (const [functionName, signatures] of pgFnsByName.entries()) {
-        for (const signature of signatures) {
-          if (signature.arguments.some((arg) => arg.includes("ORDER BY"))) {
-            continue;
-          }
-
-          const tsArgs = signature.arguments.map((arg) => {
-            return typesMap.get(arg)?.value ?? "unknown";
-          });
-          const tsReturnType = typesMap.get(signature.returnType)?.value ?? signature.returnType;
-          const entry = { ts: tsReturnType, pg: signature.returnType };
-
-          const pgKey =
-            signature.arguments.length === 0
-              ? functionName
-              : `${functionName}(${signature.arguments.join(", ")})`;
-          const tsKey =
-            tsArgs.length === 0 ? functionName : `${functionName}(${tsArgs.join(", ")})`;
-
-          map.set(pgKey, entry);
-
-          if (tsKey !== pgKey) {
-            map.set(tsKey, entry);
-          }
-        }
-      }
-
-      return map;
-    },
   });
 
   const resultKey = stableStringify([
@@ -359,7 +315,7 @@ async function generate(
       pgViewsBySchemaAndName: pgViewsBySchemaAndName,
       pgTypes: pgTypes,
       pgEnums: pgEnums,
-      pgFns: functionsMap,
+      pgFns: pgFnsByName,
       pgAggregateNames,
       typeExprMap: pgTypeExprMap,
       fieldTransform: params.fieldTransform,
@@ -610,58 +566,129 @@ function containsUnknownType(type: ASTDescribedColumnType): boolean {
   }
 }
 
-function replaceUnknownTypes(
+function alignArrayElementTypes(
   type: ASTDescribedColumnType,
   replacement: ResolvedTarget,
-): ResolvedTarget {
-  switch (type.kind) {
-    case "type":
-      return type.value === "unknown" || type.type === "unknown" ? replacement : type;
-    case "array":
-      return { kind: "array", value: replaceUnknownTypes(type.value, replacement) };
-    case "union":
-      return {
-        kind: "union",
-        value: type.value.map((value) => replaceUnknownTypes(value, replacement)),
-      };
-    case "object":
-      return type;
-    case "literal":
-      return {
-        kind: "literal",
-        value: type.value,
-        base: replaceUnknownTypes(type.base, replacement),
-      };
-  }
-}
-
-function replaceUnknownArrayElements(
-  type: ASTDescribedColumnType,
-  replacement: ResolvedTarget,
+  pgTypes: PgTypesMap,
 ): ResolvedTarget {
   switch (type.kind) {
     case "array":
-      return { kind: "array", value: replaceUnknownTypes(type.value, replacement) };
+      return { kind: "array", value: alignArrayElement(type.value, replacement, pgTypes) };
     case "union":
       return {
         kind: "union",
-        value: type.value.map((value) => replaceUnknownArrayElements(value, replacement)),
+        value: type.value.map((value) =>
+          value.kind === "array" ? alignArrayElementTypes(value, replacement, pgTypes) : value,
+        ),
       };
     default:
       return type;
   }
 }
 
-function isKnownDescribedType(oid: number, pgTypes: PgTypesMap): boolean {
-  const name = pgTypes.get(oid)?.name;
+function alignArrayElement(
+  type: ASTDescribedColumnType,
+  replacement: ResolvedTarget,
+  pgTypes: PgTypesMap,
+): ResolvedTarget {
+  if (type.kind === "object") {
+    return type;
+  }
 
-  if (name === undefined) {
+  if (type.kind === "array") {
+    return { kind: "array", value: alignArrayElement(type.value, replacement, pgTypes) };
+  }
+
+  if (type.kind === "union") {
+    const members = type.value.map((member) => {
+      if (member.kind === "type" && member.value === "null") {
+        return member;
+      }
+
+      if (member.kind === "object") {
+        return member;
+      }
+
+      if (member.kind === "array") {
+        return alignArrayElementTypes(member, replacement, pgTypes);
+      }
+
+      return alignArrayElement(member, replacement, pgTypes);
+    });
+
+    const uniqueMembers = members.filter(
+      (member, index) =>
+        members.findIndex((candidate) => sameResolvedType(candidate, member)) === index,
+    );
+
+    return uniqueMembers.length === 1 ? uniqueMembers[0] : { kind: "union", value: uniqueMembers };
+  }
+
+  if (type.kind === "literal") {
+    const targetType = getResolvedTypeName(replacement);
+    return targetType !== undefined && type.base.kind === "type" && type.base.type === targetType
+      ? type
+      : replacement;
+  }
+
+  if (type.value === "null" || type.value === "unknown" || type.type === "unknown") {
+    return type;
+  }
+
+  if (
+    [...pgTypes.values()].some((pgType) => pgType.name === type.type && pgType.typeCategory === "A")
+  ) {
+    return type;
+  }
+
+  const targetType = getResolvedTypeName(replacement);
+
+  return targetType !== undefined && type.type === targetType ? type : replacement;
+}
+
+function getResolvedTypeName(type: ResolvedTarget): string | undefined {
+  if (type.kind === "type") {
+    return type.type;
+  }
+
+  if (type.kind === "literal") {
+    return getResolvedTypeName(type.base);
+  }
+
+  if (type.kind === "union") {
+    const names = new Set(type.value.map(getResolvedTypeName));
+    return names.size === 1 ? names.values().next().value : undefined;
+  }
+
+  return undefined;
+}
+
+function sameResolvedType(left: ResolvedTarget, right: ResolvedTarget): boolean {
+  if (left.kind !== right.kind) {
     return false;
   }
 
-  const base = name.startsWith("_") ? name.slice(1) : name;
+  if (left.kind === "type" && right.kind === "type") {
+    return left.type === right.type && left.value === right.value;
+  }
 
-  return defaultTypesMap.has(base);
+  if (left.kind === "literal" && right.kind === "literal") {
+    return left.value === right.value && sameResolvedType(left.base, right.base);
+  }
+
+  return JSON.stringify(left) === JSON.stringify(right);
+}
+
+function isKnownDescribedType(oid: number, pgTypes: PgTypesMap): boolean {
+  const pgType = pgTypes.get(oid);
+
+  if (pgType === undefined) {
+    return false;
+  }
+
+  const base = pgType.typeCategory === "A" ? pgTypes.get(pgType.typelem)?.name : pgType.name;
+
+  return base !== undefined && defaultTypesMap.has(base);
 }
 
 function hasArrayAlternative(type: ASTDescribedColumnType): boolean {
@@ -678,7 +705,7 @@ function inferredTypeMatchesDescribed(params: {
   pgTypes: PgTypesMap;
 }): boolean {
   const described = params.pgTypes.get(params.describedOid);
-  const isDescribedArray = (described?.typelem ?? 0) !== 0;
+  const isDescribedArray = described?.typeCategory === "A";
   const isJson = described?.name === "json" || described?.name === "jsonb";
 
   if (isJson && (hasObjectAlternative(params.inferred) || hasArrayAlternative(params.inferred))) {
@@ -710,13 +737,14 @@ function getResolvedTargetEntry(params: {
     })
   ) {
     const describedPgType = params.context.pgTypes.get(describedOid);
-    const elementOid = describedPgType?.typelem ?? 0;
+    const elementOid = describedPgType?.typeCategory === "A" ? describedPgType.typelem : 0;
     const inferredType = params.col.astDescribed.type;
     const resolvedType =
       elementOid !== 0 && hasArrayAlternative(inferredType)
-        ? replaceUnknownArrayElements(
+        ? alignArrayElementTypes(
             inferredType,
             getResolvedTargetFromPgTypeOid(elementOid, params.context),
+            params.context.pgTypes,
           )
         : inferredType;
 
@@ -826,11 +854,32 @@ function getTsTypeFromPgTypeOid(params: {
     return { kind: "type", value: "unknown", type: "unknown" };
   }
 
-  if (!defaultTypesMap.has(parsePgType(pgType.name).pgType)) {
+  if (pgType.typeCategory === "A") {
+    const elementType = params.pgTypes.get(pgType.typelem);
+
+    if (elementType === undefined || !defaultTypesMap.has(elementType.name)) {
+      return { kind: "type", value: "unknown", type: "unknown" };
+    }
+
+    return {
+      kind: "array",
+      value: {
+        kind: "type",
+        value: defaultTypesMap.get(elementType.name) ?? "any",
+        type: elementType.name,
+      },
+    };
+  }
+
+  if (!defaultTypesMap.has(pgType.name)) {
     return { kind: "type", value: "unknown", type: "unknown" };
   }
 
-  return getTsTypeFromPgType({ pgTypeName: pgType.name });
+  return {
+    kind: "type",
+    value: defaultTypesMap.get(pgType.name) ?? "any",
+    type: pgType.name,
+  };
 }
 
 function getResolvedTargetFromPgTypeOid(
@@ -863,27 +912,6 @@ function getResolvedTargetFromPgTypeOid(
   }
 
   return getTsTypeFromPgTypeOid({ pgTypeOid, pgTypes: context.pgTypes });
-}
-
-function getTsTypeFromPgType(params: { pgTypeName: ColType | `_${ColType}` }): ResolvedTarget {
-  const { isArray, pgType } = parsePgType(params.pgTypeName);
-  const tsType = defaultTypesMap.get(pgType) ?? "any";
-  const property: ResolvedTarget = { kind: "type", value: tsType, type: pgType };
-
-  return isArray ? { kind: "array", value: property } : property;
-}
-
-function isPgTypeArray(pgType: ColType | `_${ColType}`): pgType is `_${ColType}` {
-  return pgType.startsWith("_");
-}
-
-function parsePgType(pgType: ColType | `_${ColType}`) {
-  const isArray = isPgTypeArray(pgType);
-
-  return {
-    isArray: isArray,
-    pgType: isArray ? (pgType.slice(1) as ColType) : pgType,
-  };
 }
 
 interface PgEnumRow {
@@ -927,13 +955,26 @@ interface PgTypeRow {
   oid: number;
   name: ColType;
   typelem: number;
+  arrayTypeOid: number;
+  typeCategory: string;
+  schemaName: string;
+  typeKind: string;
 }
 
 export type PgTypesMap = Map<number, PgTypeRow>;
 
 async function getPgTypes(sql: Sql): Promise<PgTypesMap> {
   const rows = await sql<PgTypeRow[]>`
-        SELECT oid, typname as name, typelem FROM pg_type
+        SELECT
+          pg_type.oid,
+          pg_type.typname as name,
+          pg_type.typelem,
+          pg_type.typarray AS "arrayTypeOid",
+          pg_type.typcategory AS "typeCategory",
+          pg_namespace.nspname AS "schemaName",
+          pg_type.typtype AS "typeKind"
+        FROM pg_type
+        JOIN pg_namespace ON pg_namespace.oid = pg_type.typnamespace
     `;
 
   const map = new Map<number, PgTypeRow>();
@@ -996,9 +1037,14 @@ async function getPgCols(sql: Sql) {
 }
 
 export interface PgFnRow {
+  schemaName: string;
+  isVisible: boolean;
   name: string;
-  arguments: string[];
+  argumentTypeOids: number[];
+  variadicTypeOid: number;
   returnType: string;
+  returnTypeOid: number;
+  returnTypeIsConcrete: boolean;
 }
 
 async function getPgAggregateFunctionNames(sql: Sql): Promise<Set<string>> {
@@ -1012,26 +1058,46 @@ async function getPgAggregateFunctionNames(sql: Sql): Promise<Set<string>> {
 }
 
 async function getPgFunctions(sql: Sql) {
-  const rows = await sql<{ name: string; argumentsString: string; returnType: string }[]>`
+  const rows = await sql<
+    {
+      schemaName: string;
+      isVisible: boolean;
+      name: string;
+      argumentTypeOids: number[];
+      variadicTypeOid: number;
+      returnType: string;
+      returnTypeOid: number;
+      returnTypeIsConcrete: boolean;
+    }[]
+  >`
       SELECT
+          pg_namespace.nspname AS "schemaName",
+          pg_catalog.pg_function_is_visible(pg_proc.oid) AS "isVisible",
           pg_proc.proname AS "name",
-          pg_catalog.pg_get_function_arguments(pg_proc.oid) AS "argumentsString",
-          pg_type.typname AS "returnType"
+          array_to_json(pg_proc.proargtypes::oid[]::int[]) AS "argumentTypeOids",
+          pg_proc.provariadic AS "variadicTypeOid",
+          pg_type.typname AS "returnType",
+          pg_proc.prorettype AS "returnTypeOid",
+          pg_type.typtype <> 'p' AS "returnTypeIsConcrete"
       FROM
           pg_catalog.pg_proc
       JOIN
+          pg_catalog.pg_namespace ON pg_namespace.oid = pg_proc.pronamespace
+      JOIN
           pg_catalog.pg_type ON pg_proc.prorettype = pg_type.oid
       WHERE
-          pg_proc.pronamespace::regnamespace = 'pg_catalog'::regnamespace
+          pg_proc.prokind IN ('f', 'a', 'w')
   `;
 
   return rows.map((row) => ({
+    schemaName: row.schemaName,
+    isVisible: row.isVisible,
     name: row.name,
-    arguments: row.argumentsString
-      .replace(/"/, "")
-      .split(", ")
-      .filter((x) => x !== ""),
+    argumentTypeOids: row.argumentTypeOids,
+    variadicTypeOid: row.variadicTypeOid,
     returnType: row.returnType,
+    returnTypeOid: row.returnTypeOid,
+    returnTypeIsConcrete: row.returnTypeIsConcrete,
   }));
 }
 
