@@ -285,11 +285,30 @@ export class DerivedNullabilityResolver implements DerivedNullability {
   private resolveSourceElements(source: ColumnSource | null): Nullability {
     const found = scopes.resolveSlotSource(source);
 
-    if (found?.kind !== "expression") {
-      return this.declared;
+    switch (found?.kind) {
+      case "expression":
+        return this.resolveElements(found.scope, found.node);
+      case "values":
+        return this.mergeElements({
+          scope: found.scope,
+          nodes: found.nodes,
+          each: (scope, node) => this.resolveElements(scope, node),
+        });
+      case "setop":
+        return this.resolveArmElements(found.scope, found.index);
+      default:
+        return this.declared;
     }
+  }
 
-    return this.resolveElements(found.scope, found.node);
+  private resolveArmElements(scope: ExpressionScope, index: number): Nullability {
+    return mergeItems(
+      (["larg", "rarg"] as const).map((key) => {
+        const arm = scopes.findArmScope(scope, key);
+        const source = arm === undefined ? null : (this.listOutputSources(arm)[index] ?? null);
+        return this.resolveSourceElements(source);
+      }),
+    );
   }
 
   private resolveItem(scope: ExpressionScope, node: Node | undefined): Nullability {
@@ -301,13 +320,7 @@ export class DerivedNullabilityResolver implements DerivedNullability {
   }
 
   private mergeElements({ scope, nodes, each }: MergeElementsOptions) {
-    const inputs = nodes.map((node) => each(scope, node));
-
-    return expressionNullability.mergeNullability({
-      nullClass: "all-args",
-      rule: "array-elements-nonnull-with-nonnull-items",
-      inputs,
-    });
+    return mergeItems(nodes.map((node) => each(scope, node)));
   }
 
   private buildElementRules(): ElementRules {
@@ -361,6 +374,10 @@ export class DerivedNullabilityResolver implements DerivedNullability {
         const args = call.args ?? [];
         const [first] = args;
 
+        if (!scope.builtins.isBuiltinCall(scope, call)) {
+          return this.declared;
+        }
+
         if (name === "array_agg" && this.depths.resolveDepth(scope, first) !== 0) {
           return this.resolveElements(scope, first);
         }
@@ -369,9 +386,7 @@ export class DerivedNullabilityResolver implements DerivedNullability {
           return aggregates.resolveAggregatedElements(scope, call) ?? this.declared;
         }
 
-        const combines = COMBINERS.has(name) && scope.builtins.isBuiltinCall(scope, call);
-
-        if (!combines) {
+        if (!COMBINERS.has(name)) {
           return this.declared;
         }
 
@@ -476,12 +491,13 @@ class ArrayDepthResolver {
       FuncCall: ({ scope, node }, body) => {
         const name = ast.getBuiltinName(body.funcname);
         const args = body.args ?? [];
+        const builtin = scope.builtins.isBuiltinCall(scope, body);
 
-        if (name === "array_agg" && args.length === 1) {
+        if (builtin && name === "array_agg" && args.length === 1) {
           return addLevel(this.mergeNodeDepths(scope, args));
         }
 
-        if (COMBINERS.has(name)) {
+        if (builtin && COMBINERS.has(name)) {
           return this.mergeNodeDepths(scope, args);
         }
 
@@ -589,6 +605,14 @@ function resolveNodeNullability(scope: ExpressionScope, node: Node | undefined):
   return expressionNullability.resolveExpressionNullability(options) ?? UNPROVEN;
 }
 
+function mergeItems(inputs: readonly Nullability[]): Nullability {
+  return expressionNullability.mergeNullability({
+    nullClass: "all-args",
+    rule: "array-elements-nonnull-with-nonnull-items",
+    inputs,
+  });
+}
+
 function mergeConstants(lists: readonly Constants[]): Constants {
   return lists.every((list) => list !== null) ? lists.flat() : null;
 }
@@ -621,7 +645,7 @@ function filterDistinctLiterals(literals: readonly SqlType[]): readonly SqlType[
 }
 
 function resolveLiteralElements(text: string, declared: Nullability): Nullability {
-  const items = text.trim().replace(/"(?:[^"\\]|\\.)*"/g, "x");
+  const items = removeBounds(text.trim()).replace(/"(?:[^"\\]|\\.)*"/g, "x");
 
   if (!items.startsWith("{") || items.includes("\\")) {
     return declared;
@@ -693,6 +717,10 @@ function resolveNamedDepth(scope: ExpressionScope, typeName: TypeName | undefine
 }
 
 function countLiteralDepth(text: string) {
-  const [braces = ""] = text.replaceAll(/\s/g, "").match(/^\{*/) ?? [];
+  const [braces = ""] = removeBounds(text).replaceAll(/\s/g, "").match(/^\{*/) ?? [];
   return braces.length;
+}
+
+function removeBounds(text: string) {
+  return text.replace(/^\s*(?:\[[^\]]*\]\s*)+=\s*/, "");
 }
