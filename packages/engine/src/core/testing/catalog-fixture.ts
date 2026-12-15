@@ -184,12 +184,48 @@ export const SNAPSHOT: CatalogSnapshot = {
   casts: [],
 };
 
+interface BuildCatalogOptions {
+  readonly fingerprint?: CatalogSnapshot["fingerprint"];
+  readonly serverVersion?: CatalogSnapshot["serverVersion"];
+  readonly searchPath?: CatalogSnapshot["searchPath"];
+  readonly checks?: CatalogSnapshot["checks"];
+  readonly functions?: CatalogSnapshot["functions"];
+  readonly operators?: CatalogSnapshot["operators"];
+  readonly casts?: CatalogSnapshot["casts"];
+  readonly relations?: readonly CatalogRelation[];
+  readonly types?: readonly CatalogType[];
+}
+
+export function buildCatalog({
+  relations = [],
+  types = [],
+  ...overrides
+}: BuildCatalogOptions): CatalogSnapshot {
+  return {
+    ...SNAPSHOT,
+    ...overrides,
+    relations: new Map([
+      ...SNAPSHOT.relations,
+      ...relations.map((each) => [each.oid, each] as const),
+    ]),
+    relationsByName: new Map([
+      ...SNAPSHOT.relationsByName,
+      ...relations.map((each) => [buildRelationKey(each.schema, each.name), each.oid] as const),
+    ]),
+    types: new Map([...SNAPSHOT.types, ...types.map((each) => [each.oid, each] as const)]),
+  };
+}
+
 export const OPTIONS: EngineOptions = { arrayElements: "assume-non-null", checkUnions: false };
 
 export const RENDER_OPTIONS: RenderOptions = {
   overrides: { types: {}, columns: {} },
   fieldTransform: null,
 };
+
+export function buildComputedColumn(name: string, typeOid: Oid): DescribedColumn {
+  return { name, typeOid, tableOid: 0, columnNumber: 0 };
+}
 
 export function buildDescribedReply(...columns: DescribedColumn[]): HostReply {
   return { kind: "described", params: [], columns };

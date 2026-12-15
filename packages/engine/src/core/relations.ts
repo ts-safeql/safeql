@@ -28,7 +28,7 @@ import {
 } from "./scope";
 import { ast, type Query, type Statement } from "./ast";
 import { type Nullability, UNPROVEN, buildNonnull } from "./rules";
-import type { Oid, StatementKind } from "./types";
+import type { Oid, ParameterTypeFacts, StatementKind } from "./types";
 import type { ColumnOrigin } from "../render/render";
 import type { Parser } from "./engine";
 
@@ -78,6 +78,7 @@ export interface NamespaceItem {
 interface Context {
   readonly snapshot: CatalogSnapshot;
   readonly catalog: CatalogSnapshotAccessor;
+  readonly params: readonly ParameterTypeFacts[];
   readonly derived: DerivedNullability;
   readonly parser: Parser | null;
 }
@@ -108,6 +109,7 @@ interface BuildSlotColumnOptions {
 interface Base {
   readonly snapshot: CatalogSnapshot;
   readonly catalog: CatalogSnapshotAccessor;
+  readonly params: readonly ParameterTypeFacts[];
   readonly derived: DerivedNullability;
   readonly parser: Parser | null;
   readonly outer: ExpressionScope | null;
