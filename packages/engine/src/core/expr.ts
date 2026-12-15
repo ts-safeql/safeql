@@ -420,7 +420,9 @@ class ExpressionNullabilityResolver {
       by: "and-guard",
     });
 
-    return { ...narrowed, windowInput: scope.windowInput ?? scope };
+    const guarded = { ...narrowed, windowInput: scope.windowInput ?? scope };
+    const countedGroup = args.map((arg) => aggregates.findCountedGroup(scope, arg)).find(Boolean);
+    return countedGroup === undefined ? guarded : { ...guarded, countedGroup };
   }
 
   private listOperandNullabilities(scope: ExpressionScope, node: Node): readonly Nullability[] {

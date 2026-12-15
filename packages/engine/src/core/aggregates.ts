@@ -10,7 +10,7 @@ import {
 } from "./rules";
 import type { FuncCall, Node, SelectStmt, SubLink, WindowDef } from "@pgsql/types";
 import { type ExpressionScope, scopes } from "./scope";
-import { ast } from "./ast";
+import { ast, type Query } from "./ast";
 import { callRules } from "./calls";
 import { expressionNullability } from "./expr";
 import { scopeBuilder } from "./relations";
@@ -52,6 +52,31 @@ class AggregateNullabilityResolver {
 
   isAggregateOrWindowCall(call: FuncCall): boolean {
     return ast.hasAggregateSyntax(call) || this.findBuiltinAggregate(call) !== undefined;
+  }
+
+  findCountedGroup(scope: ExpressionScope, condition: Node): Query | undefined {
+    const expression = ast.unwrap(condition, "A_Expr");
+    const call = ast.unwrap(expression?.lexpr, "FuncCall");
+    const operator = ast.getOperatorName(expression);
+    const bound = ast.getIntegerConstant(expression?.rexpr);
+    const isPositive = (operator === ">" && bound === 0) || (operator === ">=" && bound === 1);
+
+    const isCount =
+      call !== undefined &&
+      this.getFunctionName(call) === "count" &&
+      call.over === undefined &&
+      scope.builtins.isBuiltinCall(scope, call);
+
+    if (
+      !isPositive ||
+      !isCount ||
+      expression?.kind !== "AEXPR_OP" ||
+      !scope.builtins.isBuiltinOperation(scope, expression)
+    ) {
+      return undefined;
+    }
+
+    return this.findAggregateLevel(scope, call)?.query;
   }
 
   resolveAggregateOrWindowCall(scope: ExpressionScope, call: FuncCall): Nullability {
@@ -228,6 +253,10 @@ class AggregateNullabilityResolver {
 
     if (level === null) {
       return "unplaced-aggregate-can-be-null";
+    }
+
+    if (scope.countedGroup !== null && scope.countedGroup === level.query) {
+      return null;
     }
 
     if (scopes.hasEmptyGroupingSet(level.query)) {

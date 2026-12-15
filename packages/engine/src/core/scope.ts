@@ -59,6 +59,7 @@ export interface ExpressionScope {
   readonly windowInput: ExpressionScope | null;
   readonly joinTypes: JoinTypes;
   readonly aggregateInputOf: Query | null;
+  readonly countedGroup: Query | null;
 }
 
 export type ColumnSource =
