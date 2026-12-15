@@ -483,14 +483,14 @@ const TS_TYPE_NAMES: Readonly<Record<string, string>> = {
     record gtsvector pg_node_tree pg_ndistinct pg_dependencies pg_mcv_list`,
 };
 
-const TS_TYPES: Readonly<Record<string, string>> = Object.fromEntries(
+const TS_TYPES: ReadonlyMap<string, string> = new Map(
   Object.entries(TS_TYPE_NAMES).flatMap(([tsType, names]) => {
-    return (names.match(/\S+/g) ?? []).map((name) => [name, tsType]);
+    return (names.match(/\S+/g) ?? []).map((name) => [name, tsType] as const);
   }),
 );
 
 export function toTsTypeName(typeName: string): string | null {
-  return TS_TYPES[typeName] ?? null;
+  return TS_TYPES.get(typeName) ?? null;
 }
 
 const ENFORCING_KINDS = new Set<CatalogRelation["kind"]>(["table", "partitioned", "sequence"]);
