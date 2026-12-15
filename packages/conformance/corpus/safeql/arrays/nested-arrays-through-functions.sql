@@ -15,3 +15,14 @@ SELECT NULLIF(ARRAY[[1, 2]], ARRAY[[3, 4]]) AS kept
 SELECT array_larger(ARRAY[2], ARRAY[[1]]) AS larger
 --> { larger: number[] | null }
 --~ larger is never null: the function is strict and its arrays are not null
+
+--# when an aggregate or window function picks a nested array
+--# then the result has the same dimensions
+SELECT max(pairs) AS largest, percentile_disc(0.5) WITHIN GROUP (ORDER BY pairs) AS middle
+FROM (VALUES (ARRAY[[1, 2], [3, 4]])) AS v (pairs)
+--> { largest: number[][]; middle: number[][] }
+
+--# then a window function keeps them too
+SELECT first_value(pairs) OVER () AS first
+FROM (VALUES (ARRAY[[1, 2], [3, 4]])) AS v (pairs)
+--> { first: number[][] }
