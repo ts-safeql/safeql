@@ -251,6 +251,27 @@ describe("checkFunctionRules", { skip: SERVER_URL === undefined }, () => {
     expect(report.violations).toEqual([]);
   });
 
+  it("should report a NULL an any-arg entry returns for a mix of values and NULLs", async () => {
+    // ARRANGE
+    const setup = `create function pg_catalog.check_mixed_null(int4, int4) returns int4
+      language sql immutable as $$ select case when ($1 is null) = ($2 is null) then 1 end $$;`;
+
+    const rule: FunctionRule = {
+      id: "function-under-test",
+      name: "check_mixed_null",
+      argTypes: [["int4", "int4"]],
+      result: "any-arg",
+      strict: false,
+    };
+
+    // ACT
+    const report = await runCheckFunctionRules({ setup, functionRules: [rule] });
+    const problems = report.violations.map((violation) => violation.problem);
+
+    // ASSERT
+    expect(problems).toEqual(["any-arg, but returned NULL for ((0)::pg_catalog.int4, NULL::int4)"]);
+  });
+
   it("should report a NULL in a later row of a set-returning function", async () => {
     // ARRANGE
     const setup = `create function pg_catalog.check_second_row_null(int4) returns setof int4
