@@ -133,6 +133,55 @@ describe("snapshot", () => {
     expect(snapshot.types.get(1009)).toMatchObject({ name: "_text", element: 25 });
   });
 
+  it("should mark before-insert row triggers, views and nullable columns", async () => {
+    // ARRANGE
+    await database().sql.unsafe(`
+      CREATE TABLE snapshot_triggered (id int, label text);
+      CREATE FUNCTION snapshot_fill() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NEW; END';
+      CREATE TRIGGER snapshot_fill BEFORE INSERT ON snapshot_triggered FOR EACH ROW EXECUTE FUNCTION snapshot_fill();
+      CREATE VIEW snapshot_view AS SELECT id FROM snapshot_triggered;
+    `);
+
+    // ACT
+    const snapshot = await loadFreshSnapshot(false);
+
+    // ASSERT
+    const findRelation = (name: string) => findRelationNamed(snapshot, name);
+
+    expect(findRelation("snapshot_triggered")).toMatchObject({
+      beforeInsertRowTrigger: true,
+      columns: [
+        { name: "id", notNull: "none" },
+        { name: "label", notNull: "none" },
+      ],
+    });
+
+    expect(findRelation("snapshot_view")).toMatchObject({ kind: "view" });
+    expect(findRelation("snapshot_view")?.viewDefinition).toContain("snapshot_triggered");
+    expect(toCatalogAccessor(snapshot).hasUserFunction("snapshot_fill")).toBe(true);
+  });
+
+  it("should list the commands an INSTEAD rule replaces, not a view's SELECT rule", async () => {
+    // ARRANGE
+    await database().sql.unsafe(`
+      CREATE TABLE snapshot_drafted (id int NOT NULL);
+      CREATE TABLE snapshot_drafts (id int);
+      CREATE RULE snapshot_draft AS ON INSERT TO snapshot_drafted DO INSTEAD INSERT INTO snapshot_drafts VALUES (new.id);
+      CREATE RULE snapshot_also AS ON INSERT TO snapshot_drafted DO ALSO NOTIFY snapshot_drafted;
+      CREATE VIEW snapshot_drafts_view AS SELECT id FROM snapshot_drafts;
+    `);
+
+    const host = connectDatabaseHost({ databaseUrl: database().databaseUrl, checkUnions: false });
+
+    // ACT
+    const snapshot = await host.getSnapshot();
+    await host.close();
+
+    // ASSERT
+    expect(findRelationNamed(snapshot, "snapshot_drafted")?.insteadOf).toEqual(["insert"]);
+    expect(findRelationNamed(snapshot, "snapshot_drafts_view")?.insteadOf).toEqual([]);
+  });
+
   it("should leave out a user's function in a schema off the search_path", async () => {
     // ARRANGE
     await database().sql.unsafe(`
@@ -231,6 +280,143 @@ describe("snapshot", () => {
     const signatures = lower.map((row) => row.argTypes);
 
     expect(signatures).toContainEqual([25]);
+  });
+
+  it("should read valid unique indexes with their key columns and partial predicate", async () => {
+    // ARRANGE
+    await database().sql.unsafe(`
+      CREATE TABLE snapshot_keyed (id int PRIMARY KEY, first_name text, last_name text, email text, CONSTRAINT snapshot_keyed_names UNIQUE (first_name, last_name) INCLUDE (email));
+      CREATE UNIQUE INDEX snapshot_keyed_email ON snapshot_keyed (email) WHERE email <> '';
+      CREATE UNIQUE INDEX snapshot_keyed_lower ON snapshot_keyed (lower(last_name));
+      CREATE INDEX snapshot_keyed_plain ON snapshot_keyed (last_name);
+    `);
+
+    // ACT
+    const snapshot = await loadFreshSnapshot(false);
+
+    // ASSERT
+    const unique = { kind: "unique", primary: false, deferrable: false } as const;
+
+    expect(findRelationNamed(snapshot, "snapshot_keyed")?.keyIndexes).toEqual([
+      {
+        name: "snapshot_keyed_email",
+        ...unique,
+        keyColumns: [4],
+        predicate: "(email <> ''::text)",
+      },
+      { name: "snapshot_keyed_lower", ...unique, keyColumns: [0], predicate: null },
+      { name: "snapshot_keyed_names", ...unique, keyColumns: [2, 3], predicate: null },
+      { name: "snapshot_keyed_pkey", ...unique, primary: true, keyColumns: [1], predicate: null },
+    ]);
+  });
+
+  it("should read every INSERT rule's definition for RETURNING through INSTEAD rules", async () => {
+    // ARRANGE
+    await database().sql.unsafe(`
+      CREATE TABLE snapshot_ruled (id int NOT NULL);
+      CREATE TABLE snapshot_ruled_draft (id int);
+      CREATE RULE snapshot_ruled_draft AS ON INSERT TO snapshot_ruled
+        DO INSTEAD INSERT INTO snapshot_ruled_draft VALUES (new.id) RETURNING snapshot_ruled_draft.id;
+      CREATE RULE snapshot_ruled_skip AS ON UPDATE TO snapshot_ruled DO INSTEAD NOTHING;
+    `);
+
+    // ACT
+    const snapshot = await loadFreshSnapshot(false);
+
+    // ASSERT
+    const rules = findRelationNamed(snapshot, "snapshot_ruled")?.insertRules ?? [];
+    const flattened = rules.map((rule) => rule.replace(/\s+/g, " "));
+
+    expect(flattened).toEqual([
+      "CREATE RULE snapshot_ruled_draft AS ON INSERT TO public.snapshot_ruled DO INSTEAD INSERT INTO snapshot_ruled_draft (id) VALUES (new.id) RETURNING snapshot_ruled_draft.id;",
+    ]);
+
+    expect(findRelationNamed(snapshot, "snapshot_ruled_draft")?.insertRules).toEqual([]);
+  });
+
+  it("should read ON CONFLICT refusals, how a column refuses NULL and view checks", async () => {
+    // ARRANGE
+    await database().sql.unsafe(`
+      CREATE DOMAIN snapshot_handle AS text NOT NULL DEFAULT 'x';
+      CREATE TABLE snapshot_hold (
+        seat text CONSTRAINT snapshot_hold_seat UNIQUE DEFERRABLE,
+        slot int4range,
+        handle snapshot_handle DEFAULT NULL,
+        "Line" text CHECK ("Line" IS NOT NULL),
+        CONSTRAINT snapshot_hold_slot EXCLUDE USING gist (slot WITH &&)
+      );
+      CREATE VIEW snapshot_hold_checked AS SELECT seat FROM snapshot_hold WITH CHECK OPTION;
+      CREATE VIEW snapshot_hold_local AS SELECT seat FROM snapshot_hold WITH LOCAL CHECK OPTION;
+      CREATE FUNCTION snapshot_hold_write() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NEW; END';
+      CREATE TRIGGER snapshot_hold_write INSTEAD OF INSERT OR UPDATE ON snapshot_hold_local
+        FOR EACH ROW EXECUTE FUNCTION snapshot_hold_write();
+    `);
+
+    // ACT
+    const snapshot = await loadFreshSnapshot(false);
+
+    // ASSERT
+    const hold = findRelationNamed(snapshot, "snapshot_hold");
+    const local = findRelationNamed(snapshot, "snapshot_hold_local");
+
+    const keyIndexes = hold?.keyIndexes.map(({ name, kind, deferrable }) => {
+      return [name, kind, deferrable];
+    });
+
+    const columns = hold?.columns.map((column) => [column.notNull, column.default]);
+
+    expect(keyIndexes).toEqual([
+      ["snapshot_hold_seat", "unique", true],
+      ["snapshot_hold_slot", "exclusion", false],
+    ]);
+
+    expect(columns).toEqual([
+      ["none", "none"],
+      ["none", "none"],
+      ["none", "null"],
+      ["checked", "none"],
+    ]);
+
+    expect(findRelationNamed(snapshot, "snapshot_hold_checked")?.cascadedCheckOption).toBe(true);
+    expect([local?.cascadedCheckOption, local?.insteadOf]).toEqual([false, ["insert", "update"]]);
+  });
+
+  it("should read only NOT NULL, valid, immediate foreign keys between RLS-free tables", async () => {
+    // ARRANGE
+    await database().sql.unsafe(`
+      CREATE TABLE snapshot_team (id int PRIMARY KEY, name text NOT NULL, UNIQUE (id, name));
+      CREATE TABLE snapshot_hidden_team (id int PRIMARY KEY);
+      ALTER TABLE snapshot_hidden_team ENABLE ROW LEVEL SECURITY;
+      CREATE TABLE snapshot_member (
+        id int PRIMARY KEY,
+        team_id int NOT NULL REFERENCES snapshot_team,
+        optional_team_id int REFERENCES snapshot_team,
+        deferred_team_id int NOT NULL REFERENCES snapshot_team DEFERRABLE INITIALLY IMMEDIATE,
+        pending_team_id int NOT NULL,
+        hidden_team_id int NOT NULL REFERENCES snapshot_hidden_team,
+        team_name text NOT NULL,
+        FOREIGN KEY (team_id, team_name) REFERENCES snapshot_team (id, name)
+      );
+      ALTER TABLE snapshot_member ADD FOREIGN KEY (pending_team_id) REFERENCES snapshot_team NOT VALID;
+      CREATE TABLE snapshot_guarded_member (team_id int NOT NULL REFERENCES snapshot_team);
+      ALTER TABLE snapshot_guarded_member ENABLE ROW LEVEL SECURITY;
+      CREATE TABLE snapshot_parent_member (team_id int NOT NULL REFERENCES snapshot_team);
+      CREATE TABLE snapshot_child_member () INHERITS (snapshot_parent_member);
+    `);
+
+    // ACT
+    const snapshot = await loadFreshSnapshot(false);
+
+    // ASSERT
+    const findRelation = (name: string) => findRelationNamed(snapshot, name);
+    const team = findRelation("snapshot_team")?.oid;
+
+    expect(findRelation("snapshot_member")?.foreignKeys).toEqual([
+      { column: 2, references: team, referencedColumn: 1 },
+    ]);
+
+    expect(findRelation("snapshot_guarded_member")?.foreignKeys).toEqual([]);
+    expect(findRelation("snapshot_parent_member")?.foreignKeys).toEqual([]);
   });
 
   it("should load beside a user function that overloads a built-in it calls", async () => {
