@@ -59,6 +59,8 @@ export class ConformanceServerHandle {
   }
 }
 
+export const STATEMENT_TIMEOUT_MS = 5000;
+
 export class RefusedServerError extends Error {}
 
 export function checkServer(url: string, env: NodeJS.ProcessEnv): URL {
@@ -192,8 +194,19 @@ export class ReservedSessionHandle {
     }
   }
 
+  async runInRolledBackSavepoint<T>(work: () => Promise<T>): Promise<T> {
+    await this.connection.unsafe(OPEN_SAVEPOINT);
+
+    try {
+      return await work();
+    } finally {
+      await this.connection.unsafe(ROLLBACK_SAVEPOINT);
+      await this.connection.unsafe(RELEASE_SAVEPOINT);
+    }
+  }
+
   async isAccepted(literal: string): Promise<boolean> {
-    return (await this.runInSavepoint(`select ${literal}`)) === undefined;
+    return (await this.runInSavepoint(`select ${literal} is null`)) === undefined;
   }
 }
 
