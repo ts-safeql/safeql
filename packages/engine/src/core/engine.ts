@@ -1,6 +1,6 @@
 import type { ParseResult } from "@pgsql/types";
 import { toCatalogAccessor, type CatalogSnapshot, type CatalogSnapshotAccessor } from "./catalog";
-import { UNPROVEN } from "./rules";
+import { UNPROVEN, buildNonnull } from "./rules";
 import { CheckedTypeResolver } from "./checks";
 import {
   buildInternalError,
@@ -132,6 +132,7 @@ function resolveColumns(analysis: Analysis, described: readonly DescribedColumn[
   const [, body] = statement;
   const expressions = listTargetExpressions(body);
   const catalogApplies = !hasNullingClause(tree);
+  const shown = ast.isSingleSettingShown(first) ? SHOWN_SETTING : null;
   const derived = new DerivedNullabilityResolver(options.arrayElements);
   const context = { snapshot, catalog, params: unit.params, builtins, derived, parser };
   const scope = scopeBuilder.buildExpressionScope({ statement, context });
@@ -161,6 +162,7 @@ function resolveColumns(analysis: Analysis, described: readonly DescribedColumn[
       });
 
     const nullability =
+      shown ??
       scopes.findGroupingNull(scope, node) ??
       constant?.nullability ??
       json.nullability ??
@@ -183,6 +185,8 @@ function resolveColumns(analysis: Analysis, described: readonly DescribedColumn[
     return { name: column.name, type: refined, nullability, origin };
   });
 }
+
+const SHOWN_SETTING = buildNonnull("shown-setting-never-null");
 
 function buildFailed(kind: StatementKind, diagnostics: readonly Diagnostic[]): QueryAnalysis {
   return { kind, columns: null, params: [], diagnostics, calls: [] };
