@@ -3,6 +3,7 @@ import postgres from "postgres";
 import { describeError } from "@ts-safeql/shared";
 
 export type Sql = postgres.Sql<Record<string, unknown>>;
+export type ReservedSql = postgres.ReservedSql<Record<string, unknown>>;
 
 interface OpenServerOptions {
   readonly url: string;
@@ -132,6 +133,20 @@ export class ThrowawayDatabaseHandle {
       return { kind: "failed", message: describeServerError(error) };
     }
   }
+
+  async runInRolledBackTransaction<T>(
+    work: (session: ReservedSessionHandle) => Promise<T>,
+  ): Promise<T> {
+    const connection = await this.sql.reserve();
+
+    try {
+      await connection.unsafe("begin");
+      return await work(new ReservedSessionHandle(connection));
+    } finally {
+      await connection.unsafe("rollback").catch(() => undefined);
+      connection.release();
+    }
+  }
 }
 
 const KEEP_SEARCH_PATH_FOR_NEW_SESSIONS = `
@@ -157,3 +172,31 @@ export function describeServerError(error: unknown): string {
   const message = describeError(error);
   return isPostgresError(error) ? `${message} (${error.code})` : message;
 }
+
+export class ReservedSessionHandle {
+  readonly connection: ReservedSql;
+
+  constructor(connection: ReservedSql) {
+    this.connection = connection;
+  }
+
+  async runInSavepoint(statement: string): Promise<unknown> {
+    await this.connection.unsafe(OPEN_SAVEPOINT);
+
+    try {
+      await this.connection.unsafe(`${statement}; ${RELEASE_SAVEPOINT}`).simple();
+      return undefined;
+    } catch (error) {
+      await this.connection.unsafe(`${ROLLBACK_SAVEPOINT}; ${RELEASE_SAVEPOINT}`).simple();
+      return error ?? new Error("statement failed");
+    }
+  }
+
+  async isAccepted(literal: string): Promise<boolean> {
+    return (await this.runInSavepoint(`select ${literal}`)) === undefined;
+  }
+}
+
+const OPEN_SAVEPOINT = "savepoint conformance_attempt";
+const ROLLBACK_SAVEPOINT = "rollback to savepoint conformance_attempt";
+const RELEASE_SAVEPOINT = "release savepoint conformance_attempt";

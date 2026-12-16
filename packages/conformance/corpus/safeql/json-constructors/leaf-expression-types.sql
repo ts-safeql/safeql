@@ -39,7 +39,6 @@ SELECT (
 ) AS items
 FROM member m
 --> { items: { titled: boolean; mine: boolean; lamp: boolean; early: boolean }[] | null }
---~ items is never null: the only member has an item
 
 --# then CASE and greatest() give the type their values share
 SELECT jsonb_build_object(
