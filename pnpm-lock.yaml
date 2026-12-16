@@ -891,6 +891,9 @@ importers:
       '@typescript-eslint/typescript-estree':
         specifier: 'catalog:'
         version: 8.72.0(typescript@6.0.3)
+      dedent:
+        specifier: 'catalog:'
+        version: 1.7.2
       eslint:
         specifier: 'catalog:'
         version: 10.13.0(jiti@2.7.0)
