@@ -1,5 +1,5 @@
 import type { InsertStmt, Node, ResTarget, SelectStmt } from "@pgsql/types";
-import { type CatalogRelationColumn, type CatalogSnapshotAccessor } from "./catalog";
+import type { CatalogRelation, CatalogRelationColumn, CatalogSnapshotAccessor } from "./catalog";
 import { ast, type Query } from "./ast";
 import type { StatementKind } from "./types";
 
@@ -41,7 +41,8 @@ export function buildStatementWrites({ catalog, kind, body }: BuildStatementWrit
   const merges = body.mergeWhenClauses !== undefined;
 
   if (kind === "update" && !merges) {
-    return buildUpdateWrites(catalog, body);
+    const updated = catalog.listWrittenRelations(body.relation, body.relation?.inh === true);
+    return buildUpdateWrites(updated, body.targetList);
   }
 
   if (kind !== "insert") {
@@ -55,7 +56,9 @@ export function buildStatementWrites({ catalog, kind, body }: BuildStatementWrit
   }
 
   const targets = conflict.targetList;
-  const updated = buildUpdateWrites(catalog, { relation: body.relation, targetList: targets });
+  const partitioned = catalog.findRangeRelation(body.relation)?.kind === "partitioned";
+  const relations = catalog.listWrittenRelations(body.relation, partitioned);
+  const updated = buildUpdateWrites(relations, targets);
   const copied = listExcludedCopies(targets);
 
   return (name) => {
@@ -63,14 +66,12 @@ export function buildStatementWrites({ catalog, kind, body }: BuildStatementWrit
   };
 }
 
-function buildUpdateWrites(catalog: CatalogSnapshotAccessor, update: Query): Writes {
-  const relation = catalog.findRangeRelation(update.relation);
-
-  const replaced = catalog.listWithInheritors(relation).some((item) => {
-    return item.beforeUpdateRowTrigger;
-  });
-
-  return replaced ? () => "row" : buildSetWrites(update.targetList);
+function buildUpdateWrites(
+  relations: readonly CatalogRelation[],
+  targets: readonly Node[] | undefined,
+): Writes {
+  const replaced = relations.some((relation) => relation.beforeUpdateRowTrigger);
+  return replaced ? () => "row" : buildSetWrites(targets);
 }
 
 function buildSetWrites(targets: readonly Node[] | undefined): Writes {

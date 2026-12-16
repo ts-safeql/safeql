@@ -323,9 +323,14 @@ export class CatalogSnapshotAccessor {
     return row.oid < FIRST_USER_OID || this.snapshot.searchPath.includes(row.schema);
   }
 
-  listWithInheritors(relation: CatalogRelation | null): readonly CatalogRelation[] {
-    const inheritors = (relation?.inheritors ?? []).map((oid) => this.snapshot.relations.get(oid));
-    return [relation, ...inheritors].filter((item) => item !== undefined && item !== null);
+  listWrittenRelations(
+    rangeVar: RangeVar | undefined,
+    inherited: boolean,
+  ): readonly CatalogRelation[] {
+    const relation = this.findRangeRelation(rangeVar);
+    const inheritors = inherited ? (relation?.inheritors ?? []) : [];
+    const children = inheritors.flatMap((oid) => this.snapshot.relations.get(oid) ?? []);
+    return relation === null ? [] : [relation, ...children];
   }
 
   findRangeRelation(rangeVar: RangeVar | undefined): CatalogRelation | null {

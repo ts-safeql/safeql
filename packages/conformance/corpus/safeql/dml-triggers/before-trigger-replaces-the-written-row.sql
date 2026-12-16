@@ -16,7 +16,7 @@ $$;
 create trigger item_replace before insert or update on item
   for each row execute function replace_row();
 
-create table parent (id int, code item_code);
+create table parent (id int primary key, code item_code);
 create table child () inherits (parent);
 insert into child select 1, (select code from parent);
 
@@ -39,6 +39,14 @@ insert into item (id, code) values (1, 'a') on conflict (id) do update set code 
 --# then a trigger on a child table counts for an UPDATE of its parent
 update parent set code = 'a' returning code
 --> { code: string | null }
+
+--# then a child's trigger does not count for UPDATE ONLY
+update only parent set code = 'a' returning code
+--> { code: string }
+
+--# then a child's trigger does not count for an upsert into its parent
+insert into parent (id, code) values (2, 'a') on conflict (id) do update set code = 'b' returning code
+--> { code: string }
 
 --# then a child's trigger does not count for an INSERT into its parent
 insert into parent (id, code) values (2, 'a') returning code
