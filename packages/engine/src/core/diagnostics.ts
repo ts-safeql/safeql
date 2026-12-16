@@ -15,7 +15,7 @@ import {
 } from "./catalog";
 import { ast } from "./ast";
 import type { Parser } from "./engine";
-import { canProvePredicate } from "./predicates";
+import { PredicateMatcher } from "./predicates";
 import { InsertStatementAccessor } from "./writes";
 import type { Column } from "../render/render";
 
@@ -281,19 +281,8 @@ export class StatementDiagnosticBuilder {
 
     const parsed = this.parser.parse(`SELECT 1 WHERE ${index.predicate}`);
     const [, statement] = parsed.ok ? ast.getFirstStatement(parsed.tree) : [];
-    const textColumns = relation.columns.filter((column) => this.isTextOrEnum(column));
-
-    return canProvePredicate({
-      predicate: statement?.whereClause,
-      condition,
-      textColumns: new Set(textColumns.map((column) => column.name)),
-    });
-  }
-
-  private isTextOrEnum(column: CatalogRelationColumn): boolean {
-    const type = this.catalog.snapshot.types.get(this.catalog.resolveBaseTypeOid(column.typeOid));
-    const isText = type?.schema === "pg_catalog" && ["text", "varchar"].includes(type.name);
-    return isText || type?.kind === "enum";
+    const matcher = new PredicateMatcher({ catalog: this.catalog, relation });
+    return matcher.canProve({ predicate: statement?.whereClause, condition });
   }
 
   private checkDuplicateColumns(columns: readonly Column[]): Diagnostic[] {

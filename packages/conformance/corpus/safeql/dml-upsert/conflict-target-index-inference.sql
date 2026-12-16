@@ -31,6 +31,7 @@ create table request (
   placed_at timestamptz
 );
 create unique index request_one_draft_per_member on request (member_id) where status = 'draft';
+create unique index request_one_gift_per_member on request (member_id, id) where note = 'gift';
 
 --# when the conflict target is compared with the unique indexes of item
 --# then a column with no unique index fails as a target
@@ -54,6 +55,12 @@ insert into request (member_id, status) values (1, 'draft') on conflict (member_
 insert into request (member_id, status) values (1, 'draft')
 on conflict (member_id) where status in ('draft', 'placed') do nothing
 --> !! on-conflict-no-unique-index: ON CONFLICT (member_id) cannot use the partial unique index on (member_id) of "request" without its predicate: write ON CONFLICT (member_id) WHERE (status = 'draft'::request_status).
+
+--# then a WHERE with a value cut to the indexed note matches
+insert into request (id, note) values (1, 'gift')
+on conflict (member_id, id) where note = 'gift card'::varchar(4) do nothing
+returning id
+--> { id: string }
 
 --# then a WHERE with one more condition matches the index
 insert into request (status, note) values ('draft', 'cart')
