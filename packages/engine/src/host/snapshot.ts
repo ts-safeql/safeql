@@ -37,6 +37,7 @@ interface RelationRow {
   readonly kind: string;
   readonly inheritors: readonly Oid[];
   readonly beforeInsertRowTrigger: boolean;
+  readonly beforeUpdateRowTrigger: boolean;
   readonly insteadOf: readonly StatementKind[];
   readonly insertRules: readonly string[];
   readonly columns: readonly CatalogRelationColumn[];
@@ -198,6 +199,10 @@ SELECT
     SELECT 1 FROM pg_trigger tg
     WHERE tg.tgrelid = c.oid AND NOT tg.tgisinternal AND tg.tgenabled <> 'D' AND (tg.tgtype & 7) = 7
   ) AS "beforeInsertRowTrigger",
+  EXISTS (
+    SELECT 1 FROM pg_trigger tg
+    WHERE tg.tgrelid = c.oid AND NOT tg.tgisinternal AND tg.tgenabled <> 'D' AND (tg.tgtype & 19) = 19
+  ) AS "beforeUpdateRowTrigger",
   to_json(ARRAY(SELECT CASE r.ev_type WHEN '2' THEN 'update' WHEN '3' THEN 'insert' ELSE 'delete' END
     FROM pg_rewrite r WHERE r.ev_class = c.oid AND r.is_instead AND r.ev_type <> '1'
     UNION SELECT e.kind FROM pg_trigger tg, (VALUES (4, 'insert'), (8, 'delete'), (16, 'update')) e (bit, kind)

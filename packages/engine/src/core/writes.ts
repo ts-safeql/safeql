@@ -41,7 +41,7 @@ export function buildStatementWrites({ catalog, kind, body }: BuildStatementWrit
   const merges = body.mergeWhenClauses !== undefined;
 
   if (kind === "update" && !merges) {
-    return buildSetWrites(body.targetList);
+    return buildUpdateWrites(catalog, body);
   }
 
   if (kind !== "insert") {
@@ -55,12 +55,22 @@ export function buildStatementWrites({ catalog, kind, body }: BuildStatementWrit
   }
 
   const targets = conflict.targetList;
-  const updated = buildSetWrites(targets);
+  const updated = buildUpdateWrites(catalog, { relation: body.relation, targetList: targets });
   const copied = listExcludedCopies(targets);
 
   return (name) => {
     return updated(name) === "value" || copied.includes(name) ? inserted(name) : "row";
   };
+}
+
+function buildUpdateWrites(catalog: CatalogSnapshotAccessor, update: Query): Writes {
+  const relation = catalog.findRangeRelation(update.relation);
+
+  const replaced = catalog.listWithInheritors(relation).some((item) => {
+    return item.beforeUpdateRowTrigger;
+  });
+
+  return replaced ? () => "row" : buildSetWrites(update.targetList);
 }
 
 function buildSetWrites(targets: readonly Node[] | undefined): Writes {
@@ -83,11 +93,12 @@ function isExcludedCopy(set: ResTarget | undefined): boolean {
 }
 
 function buildInsertWrites(catalog: CatalogSnapshotAccessor, insert: Query): Writes {
-  const columns = catalog.findRangeRelation(insert.relation)?.columns ?? [];
+  const relation = catalog.findRangeRelation(insert.relation);
+  const columns = relation?.columns ?? [];
   const statement = new InsertStatementAccessor(insert);
   const names = statement.listInsertedNames(columns);
 
-  if (names.includes(null)) {
+  if (names.includes(null) || relation?.beforeInsertRowTrigger === true) {
     return () => "row";
   }
 

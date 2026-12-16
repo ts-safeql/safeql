@@ -38,6 +38,7 @@ export interface CatalogRelation {
     "table" | "partitioned" | "view" | "materialized-view" | "foreign" | "sequence" | "composite";
   readonly inheritors: readonly Oid[];
   readonly beforeInsertRowTrigger: boolean;
+  readonly beforeUpdateRowTrigger: boolean;
   readonly insteadOf: readonly StatementKind[];
   readonly insertRules: readonly string[];
   readonly columns: readonly CatalogRelationColumn[];
@@ -320,6 +321,11 @@ export class CatalogSnapshotAccessor {
 
   isOnSearchPath(row: FunctionRow | OperatorRow): boolean {
     return row.oid < FIRST_USER_OID || this.snapshot.searchPath.includes(row.schema);
+  }
+
+  listWithInheritors(relation: CatalogRelation | null): readonly CatalogRelation[] {
+    const inheritors = (relation?.inheritors ?? []).map((oid) => this.snapshot.relations.get(oid));
+    return [relation, ...inheritors].filter((item) => item !== undefined && item !== null);
   }
 
   findRangeRelation(rangeVar: RangeVar | undefined): CatalogRelation | null {

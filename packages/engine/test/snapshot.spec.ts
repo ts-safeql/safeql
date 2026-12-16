@@ -65,6 +65,7 @@ describe("snapshot", () => {
       kind: "table",
       inheritors: [],
       beforeInsertRowTrigger: false,
+      beforeUpdateRowTrigger: false,
       viewDefinition: null,
       columns: [
         {
