@@ -146,3 +146,25 @@ describe("createTypedSqlTag", () => {
     assert.deepEqual(query.values, ["2023-01-01T00:00:00.000Z", "bar"]);
   });
 });
+
+describe("when a typed tag has a transform", () => {
+  it("should run the transform once per value", () => {
+    // ARRANGE
+    const transformed: unknown[] = [];
+
+    const sql = createTypedSqlTag<number>({
+      transform: (value) => {
+        transformed.push(value);
+        return value;
+      },
+    });
+
+    // ACT
+    const query = sql`SELECT * FROM member WHERE id = ${1} OR id = ${2} OR id = ${3}`;
+    const reads = [query.text, query.values, query.query, query.values];
+
+    // ASSERT
+    assert.equal(reads.length, 4);
+    assert.deepEqual(transformed, [1, 2, 3]);
+  });
+});

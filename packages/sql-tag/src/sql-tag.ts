@@ -13,26 +13,22 @@ interface SqlTagOptions<$Value> {
 }
 
 class SqlTag<$Value> {
+  readonly values: unknown[];
+  readonly text: string;
+  readonly query: string;
+
   constructor(
-    private template: TemplateStringsArray,
-    private rawValues: $Value[],
-    private options?: Partial<SqlTagOptions<$Value>>,
-  ) {}
+    template: TemplateStringsArray,
+    rawValues: $Value[],
+    options?: Partial<SqlTagOptions<$Value>>,
+  ) {
+    this.values = options?.transform !== undefined ? rawValues.map(options.transform) : rawValues;
 
-  get values() {
-    return this.options?.transform !== undefined
-      ? this.rawValues.map(this.options.transform)
-      : this.rawValues;
-  }
-
-  get text() {
-    return this.template.reduce(
-      (acc, part, i) => acc + part + (i === this.values.length ? "" : `$${i + 1}`),
+    this.text = template.reduce(
+      (acc, part, i) => acc + part + (i === rawValues.length ? "" : `$${i + 1}`),
       "",
     );
-  }
 
-  get query() {
-    return this.text;
+    this.query = this.text;
   }
 }
