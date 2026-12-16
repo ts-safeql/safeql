@@ -1,6 +1,9 @@
 import type { ParserServices, TSESLint, TSESTree } from "@typescript-eslint/utils";
 import type ts from "typescript";
 import type { Sql } from "postgres";
+import type { StaticValue } from "./ast";
+
+export type { StaticValue };
 
 export type QuerySourceMapEntry = {
   original: {
@@ -15,6 +18,32 @@ export type QuerySourceMapEntry = {
   };
   offset: number;
 };
+
+export type Unresolved = { readonly unresolved: true };
+
+export interface IsImportedFromOptions {
+  node: TSESTree.Identifier;
+  moduleName: string;
+  exportName?: string;
+}
+
+/** Answers a plugin's questions about types, using the TypeScript checker on TypeScript 5 and 6. */
+export interface PluginTypeFacts {
+  getTypeText(node: TSESTree.Node): string;
+  getApparentTypeText(node: TSESTree.Node): string;
+  listPropertyNames(node: TSESTree.Node): readonly string[];
+  listBaseTypeNames(node: TSESTree.Node): readonly string[];
+  getArrayElementTypeText(node: TSESTree.Node): string | null;
+  listTupleElementTypeTexts(node: TSESTree.Node): readonly string[] | null;
+  isImportedFrom(options: IsImportedFromOptions): boolean;
+  /** Returns the expression an identifier is bound to, following it across files of the program. */
+  resolveInitializer(node: TSESTree.Identifier): TSESTree.Expression | null;
+  /** Returns the declarations of the identifier's symbol, with aliases resolved, from any file of the program. */
+  listDeclarations(node: TSESTree.Identifier): readonly TSESTree.Node[];
+  /** Returns the names of the node's type and apparent type that are declared in `moduleName`. */
+  listTypeNamesFrom(node: TSESTree.Node, moduleName: string): readonly string[];
+  getStaticValue(node: TSESTree.Node): StaticValue | Unresolved;
+}
 
 export interface ExpressionContext {
   precedingSQL: string;
@@ -289,5 +318,7 @@ export { PluginManager } from "./resolve";
  * Loads the `typescript` module on first use.
  */
 export { TS as typescript } from "./ts";
+
+export { PluginTypeFactsReader } from "./typefacts-ts";
 
 export * as ast from "./ast";

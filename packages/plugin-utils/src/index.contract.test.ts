@@ -8,7 +8,22 @@ import type {
   SafeQLPlugin,
   ResolveQueryContext,
   QueryNodeSelector,
+  PluginTypeFacts,
 } from "./index";
+
+const _types: PluginTypeFacts = {
+  getTypeText: () => "string",
+  getApparentTypeText: () => "String",
+  listPropertyNames: () => [],
+  listBaseTypeNames: () => [],
+  getArrayElementTypeText: () => null,
+  listTupleElementTypeTexts: () => null,
+  isImportedFrom: () => false,
+  resolveInitializer: () => null,
+  listDeclarations: () => [],
+  listTypeNamesFrom: () => [],
+  getStaticValue: () => ({ unresolved: true }),
+};
 
 const _sourcemap: QuerySourceMapEntry = {
   original: {
