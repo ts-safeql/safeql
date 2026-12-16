@@ -10,7 +10,8 @@
     "lint": "eslint src scripts",
     "lint!": "eslint src scripts --fix",
     "typecheck": "tsc --noEmit",
-    "conformance": "vitest run --config vitest.conformance.ts"
+    "conformance": "vitest run --config vitest.conformance.ts",
+    "function-rules": "node scripts/function-rules.ts"
   },
   "devDependencies": {
     "@ts-safeql/engine": "workspace:*",

@@ -18,6 +18,15 @@ export type { JsonField, JsonLeaf, JsonShape } from "./json";
 
 export type { ColumnWrite } from "./writes";
 
-export { type BuiltinCall, type Nullability, type Proof } from "./rules";
+export {
+  functionRules,
+  type BuiltinCall,
+  operatorRules,
+  type FunctionRule,
+  type NullClass,
+  type Nullability,
+  type OperatorRule,
+  type Proof,
+} from "./rules";
 
 export * from "./engine";
