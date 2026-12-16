@@ -160,6 +160,17 @@ describe("createZodAnnotator", () => {
     expect(result?.fix?.text).toBe("db.query(z.object({ id: z.number() }))");
   });
 
+  it("should report a mismatch when the tag is in parentheses", () => {
+    // ACT
+    const result = driver.run({
+      input: "(query(z.string()))`SELECT 1`;",
+      output: { kind: "type", value: "number" },
+    });
+
+    // ASSERT
+    expect(result?.fix?.text).toBe("query(z.number())");
+  });
+
   it("should render objects, arrays, quoted keys, nullable dates and literals in fixes", () => {
     // ACT
     const result = driver.run({

@@ -52,16 +52,7 @@ const _queryKinds: QueryNodeSelector[] = [
   { kind: "CallExpression", callee: { property: { nameIn: ["execute"] } } },
 ];
 
-const _v5 = {
-  checker: {} as ResolveQueryContext["checker"],
-  parser: {} as ResolveQueryContext["parser"],
-  tsNode: {} as ResolveQueryContext["tsNode"],
-  tsType: {} as ResolveQueryContext["tsType"],
-  tsTypeText: "string",
-};
-
 const _queryContext: ResolveQueryContext = {
-  ..._v5,
   node: {} as TSESTree.CallExpression,
   precedingSQL: "SELECT * FROM users",
   types: _types,
@@ -78,8 +69,6 @@ const _testPlugin: SafeQLPlugin = {
 };
 
 const _typeCheckContext: ResolvedQueryTypeCheckContext = {
-  checker: _v5.checker,
-  parser: _v5.parser,
   terminal: {} as ResolvedQueryTypeCheckContext["terminal"],
   output: null,
   types: _types,
