@@ -246,6 +246,11 @@ class ParseTreeAccessor {
     return first?.stmt;
   }
 
+  isSingleSettingShown(statement: Node | undefined): boolean {
+    const name = this.unwrap(statement, "VariableShowStmt")?.name;
+    return name !== undefined && name.toLowerCase() !== "all";
+  }
+
   getOperatorName(expression: A_Expr | undefined): string | null {
     return this.getBuiltinName(expression?.name);
   }
