@@ -251,8 +251,9 @@ const JSON_NULL: TypedExpression = {
 function evaluateJsonb(snapshot: CatalogSnapshot, node: Node | undefined): Evaluated {
   const operation = ast.unwrap(node, "A_Expr");
   const operator = ast.getOperatorName(operation) ?? "";
+  const shadowed = toCatalogAccessor(snapshot).hasUserOperator(operator);
 
-  if (operation !== undefined && JSONB_OPERATORS.has(operator)) {
+  if (operation !== undefined && JSONB_OPERATORS.has(operator) && !shadowed) {
     return evaluatePath(snapshot, operation);
   }
 
