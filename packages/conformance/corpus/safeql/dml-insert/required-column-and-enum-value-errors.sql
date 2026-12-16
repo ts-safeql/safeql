@@ -58,3 +58,8 @@ INSERT INTO item_change VALUES ((ROW(ROW(1, 2, 3)::price_change)::logged_change)
 --# then a child table fails on its own not-null column child_name
 INSERT INTO item_child (parent_name) VALUES ('test')
 --> !! postgres-error: null value in column "child_name" violates not-null constraint\nHint: Column "child_name" is not nullable and has no default value.
+
+--# when an INSERT writes an unknown enum label
+--# then the insert fails because archived is not a request_status label
+insert into request (status) values ('archived')
+--> !! postgres-error: invalid input value for enum request_status: "archived"
