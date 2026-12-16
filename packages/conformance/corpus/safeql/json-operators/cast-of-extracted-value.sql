@@ -23,3 +23,10 @@ FROM member a
 SELECT (p.meta -> 'score')::numeric AS score, (p.meta -> 'pinned')::boolean AS pinned
 FROM item p
 --> { score: string | null; pinned: boolean | null }
+
+--# then a jsonb null cast to int is an error before pg18 and null on pg18
+SELECT (a.settings -> 'missing')::int AS missing, ('null'::jsonb)::int4 AS null_number
+FROM member a
+--> !! postgres-error: cannot cast jsonb null to type integer
+--> [pg18] { missing: number | null; null_number: null }
+--~ [pg18] runs

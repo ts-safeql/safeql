@@ -1,4 +1,5 @@
 import type {
+  FuncCall,
   InferClause,
   InsertStmt,
   Node,
@@ -13,7 +14,8 @@ import {
   type CatalogSnapshotAccessor,
   type CatalogKeyIndex,
 } from "./catalog";
-import { ast } from "./ast";
+import { ast, type Query } from "./ast";
+import { findConstructorName, findJsonNullCastName } from "./json-paths";
 import type { Parser } from "./engine";
 import { PredicateMatcher } from "./predicates";
 import { InsertStatementAccessor } from "./writes";
@@ -33,7 +35,11 @@ interface CanInferIndexOptions {
 }
 
 export type DiagnosticCode =
-  "postgres-error" | "duplicate-columns" | "on-conflict-no-unique-index" | "internal";
+  | "postgres-error"
+  | "duplicate-columns"
+  | "json-object-odd-arguments"
+  | "on-conflict-no-unique-index"
+  | "internal";
 
 export interface Diagnostic {
   readonly code: DiagnosticCode;
@@ -56,7 +62,12 @@ export class StatementDiagnosticBuilder {
   }
 
   listDiagnostics(columns: readonly Column[] | null): readonly Diagnostic[] {
-    const located = [...this.checkMissingRequiredColumns(), ...this.checkOnConflictTargets()];
+    const located = [
+      ...this.checkMissingRequiredColumns(),
+      ...this.checkJsonObjectOddArguments(),
+      ...this.checkOnConflictTargets(),
+      ...this.checkJsonNullCasts(),
+    ];
 
     return [
       ...located.map((diagnostic) => this.toCharacterPosition(diagnostic)),
@@ -70,6 +81,34 @@ export class StatementDiagnosticBuilder {
     return position === null
       ? diagnostic
       : { ...diagnostic, position: countCharacters(this.sql, position - 1) + 1 };
+  }
+
+  private checkJsonNullCasts(): Diagnostic[] {
+    const { snapshot } = this.catalog;
+
+    if (snapshot.serverVersion >= 180000) {
+      return [];
+    }
+
+    const [, body] = ast.getFirstStatement(this.tree);
+
+    return listResultExpressions(body).flatMap((expression) => {
+      const name = findJsonNullCastName(snapshot, expression);
+      const location = ast.unwrap(expression, "TypeCast")?.location;
+
+      if (name === null) {
+        return [];
+      }
+
+      return [
+        {
+          code: "postgres-error",
+          message: `cannot cast jsonb null to type ${name}`,
+          position: toOneBased(location),
+          hint: "PostgreSQL prepares this statement but refuses every execution (22023).",
+        },
+      ];
+    });
   }
 
   private checkMissingRequiredColumns(): Diagnostic[] {
@@ -361,6 +400,30 @@ export class StatementDiagnosticBuilder {
     const qualified = `${stored.relation.name}.${stored.column.name}`;
     return stored.column.name === column.name ? qualified : `${qualified} (alias: ${column.name})`;
   }
+
+  private findOddJsonObjectBuilder(call: FuncCall): string | null {
+    const name = findConstructorName({ catalog: this.catalog, call });
+    const odd = (call.args ?? []).length % 2 === 1;
+    const located = typeof call.location === "number";
+    return name !== null && JSON_OBJECT_BUILDERS.has(name) && odd && located ? name : null;
+  }
+
+  private checkJsonObjectOddArguments(): Diagnostic[] {
+    const call = ast.collectNodes(this.tree, "FuncCall").find((node) => {
+      return this.findOddJsonObjectBuilder(node);
+    });
+
+    if (call === undefined) {
+      return [];
+    }
+
+    return buildDiagnostic(
+      "json-object-odd-arguments",
+      Number(call.location) + 1,
+      "argument list must have even number of elements",
+      `Hint: The arguments of ${this.findOddJsonObjectBuilder(call)}() must consist of alternating keys and values.`,
+    );
+  }
 }
 
 export interface DatabaseError {
@@ -517,6 +580,16 @@ function checkRefusedArbiters(
   return [{ code: "postgres-error", message, position, hint }];
 }
 
+function listResultExpressions(query: Query): readonly (Node | undefined)[] {
+  const arms = [query.larg, query.rarg].filter((arm) => arm !== undefined);
+  const targets = ast.getTargetList(query) ?? [];
+
+  return [
+    ...targets.map((target) => ast.unwrap(target, "ResTarget")?.val),
+    ...arms.flatMap(listResultExpressions),
+  ];
+}
+
 interface CheckInferredArbitersOptions {
   readonly insert: InsertStmt;
   readonly names: readonly string[];
@@ -556,3 +629,8 @@ function countCharacters(sql: string, bytes: number): number {
 function buildDiagnostic(code: DiagnosticCode, position: number, ...lines: string[]): Diagnostic[] {
   return [{ code, message: lines.join("\n"), position, hint: null }];
 }
+
+const JSON_OBJECT_BUILDERS: ReadonlySet<string> = new Set([
+  "json_build_object",
+  "jsonb_build_object",
+]);
