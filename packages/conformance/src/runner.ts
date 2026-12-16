@@ -7,14 +7,22 @@ import {
   type UnitOutcome,
 } from "@ts-safeql/engine";
 import type { CorpusDirectoryHandle } from "./corpus.ts";
-import { type ThrowawayDatabaseHandle, ConformanceServerHandle } from "./db.ts";
+import { type ThrowawayDatabaseHandle, ConformanceServerHandle, openPool } from "./db.ts";
 import {
   EXPECTED_SERVER_MAJOR,
   ExpectedLineResolver,
   renderOutcomeLines,
+  toSingleLine,
 } from "./expected-lines.ts";
 import { EngineAdapter } from "./engine-adapter.ts";
 import { type Group, buildCaseAddress } from "./group-file.ts";
+import { buildInferredColumns } from "./soundness/inferred.ts";
+import {
+  type StatementPlan,
+  type StatementSoundness,
+  checkStatements,
+  runEmpty,
+} from "./soundness/run.ts";
 
 interface OpenCorpusRunParams {
   readonly corpus: CorpusDirectoryHandle;
@@ -45,16 +53,28 @@ interface CorpusRunFields {
   readonly update: boolean;
 }
 
+interface UncheckedReasonsOptions {
+  readonly db: ThrowawayDatabaseHandle;
+  readonly units: readonly QueryUnit[];
+  readonly outcomes: readonly UnitOutcome[];
+}
+
 interface GroupMeasurements {
   readonly outcomes: readonly UnitOutcome[];
   readonly actual: readonly (readonly string[])[];
+  readonly unchecked: readonly (string | null)[];
+  readonly soundness: readonly StatementSoundness[];
 }
 
 export interface StatementResult {
   readonly id: string;
   readonly expected: readonly string[];
   readonly actual: readonly string[];
+  readonly expectedUnchecked: string | null;
+  readonly unchecked: string | null;
   readonly unknownColumns: readonly string[];
+  readonly soundness: StatementSoundness;
+  readonly expectedNeverNull: readonly string[];
 }
 
 export type GroupResult =
@@ -149,7 +169,19 @@ export class CorpusRunHandle {
     });
 
     const actual = outcomes.map(renderOutcomeLines);
-    const measured: GroupMeasurements = { outcomes, actual };
+    const unchecked = await this.collectUncheckedReasons({ db, units, outcomes });
+
+    const soundness = await this.checkSoundness(
+      db,
+      units.map((unit, index) => ({
+        id: unit.id,
+        sql: unit.sql,
+        columns: buildInferredColumns(outcomes[index]),
+        expectedNeverNull: group.cases[index].neverNull.map((never) => never.column),
+      })),
+    );
+
+    const measured: GroupMeasurements = { outcomes, actual, unchecked, soundness };
 
     if (this.update) {
       this.writeExpectedGroup(group, measured);
@@ -164,26 +196,64 @@ export class CorpusRunHandle {
 
   private buildStatementResults(
     group: Group,
-    { outcomes, actual }: GroupMeasurements,
+    { outcomes, actual, unchecked, soundness }: GroupMeasurements,
   ): StatementResult[] {
     return group.cases.map((entry, index) => {
       return {
         id: buildCaseAddress(group, entry),
         expected: this.update ? actual[index] : this.expected.resolveExpected(entry),
         actual: actual[index],
+        expectedUnchecked: this.update ? unchecked[index] : this.expected.resolveUnchecked(entry),
+        unchecked: unchecked[index],
         unknownColumns: listUnknownColumns(outcomes[index]),
+        soundness: soundness[index],
+        expectedNeverNull: entry.neverNull.map((never) => never.column),
       };
     });
   }
 
-  private writeExpectedGroup(group: Group, { actual }: GroupMeasurements): void {
+  private async collectUncheckedReasons({
+    db,
+    units,
+    outcomes,
+  }: UncheckedReasonsOptions): Promise<(string | null)[]> {
+    const reasons: (string | null)[] = [];
+
+    for (const [index, unit] of units.entries()) {
+      reasons.push(hasDiagnostics(outcomes[index]) ? null : await this.runOnEmpty(db, unit.sql));
+    }
+
+    return reasons;
+  }
+
+  private async runOnEmpty(db: ThrowawayDatabaseHandle, statement: string): Promise<string | null> {
+    const outcome = await runEmpty({ db, statement });
+    return outcome.ran ? null : toSingleLine(outcome.reason);
+  }
+
+  private writeExpectedGroup(group: Group, { actual, unchecked }: GroupMeasurements): void {
     this.corpus.writeGroup({
       ...group,
       cases: group.cases.map((entry, index) => ({
         ...entry,
         expected: actual[index],
+        unchecked: unchecked[index],
       })),
     });
+  }
+
+  private async checkSoundness(
+    db: ThrowawayDatabaseHandle,
+    plans: readonly StatementPlan[],
+  ): Promise<StatementSoundness[]> {
+    const clientAfterSetup = openPool(db.url, 1);
+
+    try {
+      await clientAfterSetup`select 1`;
+      return await checkStatements({ db, plans, parsers: clientAfterSetup.options.parsers });
+    } finally {
+      await clientAfterSetup.end();
+    }
   }
 }
 
@@ -231,6 +301,10 @@ function isUnknownColumn(type: TsType): boolean {
   }
 
   return type.kind === "union" && type.value.some(isUnknownColumn);
+}
+
+function hasDiagnostics(outcome: UnitOutcome): boolean {
+  return outcome.kind === "diagnostics" || outcome.analysis.diagnostics.length > 0;
 }
 
 function listUnknownColumns(outcome: UnitOutcome): string[] {

@@ -8,6 +8,7 @@ import {
   test,
 } from "vitest";
 import { CORPUS_ROOT, CorpusDirectoryHandle } from "./corpus.ts";
+import { describeViolation, listStaleNeverNullReasons } from "./gate.ts";
 import {
   type CorpusRunHandle,
   type GroupResult,
@@ -99,7 +100,21 @@ function getStatementOrSkip({
 }
 
 function assertStatement(expect: ExpectStatic, statement: StatementResult): void {
+  expect
+    .soft(statement.unchecked, "why the statement does not run on an empty database")
+    .toBe(statement.expectedUnchecked);
+
   expect.soft(statement.unknownColumns, "columns typed unknown").toEqual([]);
 
+  expect
+    .soft(listStaleNeverNullReasons(statement), "never-null reasons for columns that returned NULL")
+    .toEqual([]);
+
   expect.soft(statement.actual.join("\n"), "inferred type").toBe(statement.expected.join("\n"));
+
+  const violation = describeViolation(statement);
+
+  if (violation !== null) {
+    expect.fail(`the seeded run returned a value that doesn't fit the inferred type: ${violation}`);
+  }
 }
