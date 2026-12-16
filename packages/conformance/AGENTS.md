@@ -20,10 +20,10 @@ Each statement is a test. It fails when:
   runs every statement, and checks each value against the type, such as a `NULL` in a column typed non-null;
 - a column is typed `unknown`.
 
-After a run in which no group failed or was left out, the gate compares counts per server with
-`baseline.json` and fails if one went up. `neverNull` counts the columns typed `| null` that no seeded run
-returned a NULL in and that have no `is never null` line. The gate lists those columns, so a seed row can
-reach them.
+After a run in which no group failed, was left out or lacked an extension, the gate compares counts per
+server with `baseline.json` and fails if one went up. `neverNull` counts the columns typed `| null` that no
+seeded run returned a NULL in and that have no `is never null` line. The gate lists those columns, so a seed
+row can reach them.
 
 It ratchets three `uncaught` counts the same way. They measure how well the seeded rows test the types. The
 rows of each statement are also checked against three wrong types: `drop-null` makes the columns typed `| null`

@@ -36,8 +36,13 @@ export class CorpusResultsReader {
   }
 
   isFullRun(groupCount: number): boolean {
-    const hasFailed = this.results.some((result) => result.status === "failed");
-    return this.results.length === groupCount && !hasFailed;
+    const counted = this.results.filter((result) => {
+      return result.status === "skipped"
+        ? result.cause === "server-version"
+        : result.status === "checked";
+    });
+
+    return counted.length === groupCount;
   }
 
   collectReferenceReports(): ReferenceReport[] {
