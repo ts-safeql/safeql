@@ -11,6 +11,7 @@
     "lint!": "eslint src scripts --fix",
     "typecheck": "tsc --noEmit",
     "conformance": "vitest run --config vitest.conformance.ts",
+    "conformance:update-baseline": "CONFORMANCE_UPDATE_BASELINE=1 vitest run --config vitest.conformance.ts",
     "function-rules": "node scripts/function-rules.ts"
   },
   "devDependencies": {
