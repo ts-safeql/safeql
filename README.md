@@ -36,7 +36,7 @@ I would first recommend follow the instructions in the [documentation](https://w
 Set up ESLint following [the `typescript-eslint` Getting Started docs](https://typescript-eslint.io/getting-started), to enable TypeScript language support in ESLint.
 
 ```bash
-npm install --save-dev @ts-safeql/eslint-plugin libpg-query
+npm install --save-dev @ts-safeql/eslint-plugin
 ```
 
 ## Sponsors

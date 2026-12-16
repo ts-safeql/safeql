@@ -13,7 +13,7 @@ export function isInEditorEnv(): boolean {
   );
 }
 
-export function isInGitHooksOrLintStaged(): boolean {
+function isInGitHooksOrLintStaged(): boolean {
   return !!(
     false ||
     process.env.GIT_PARAMS ||

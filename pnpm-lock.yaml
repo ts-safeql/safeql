@@ -836,18 +836,12 @@ importers:
       chokidar:
         specifier: ^6.0.0
         version: 6.0.0
-      fp-ts:
-        specifier: ^2.16.11
-        version: 2.16.11
-      pg-connection-string:
-        specifier: 2.14.1
-        version: 2.14.1
+      libpg-query:
+        specifier: ^18.2.1
+        version: 18.2.1
       postgres:
         specifier: 'catalog:'
         version: 3.4.9
-      synckit:
-        specifier: ^0.12.3
-        version: 0.12.3
       ts-pattern:
         specifier: ^5.9.2
         version: 5.9.2
@@ -855,51 +849,33 @@ importers:
         specifier: 'catalog:'
         version: 4.23.15
       zod:
-        specifier: ^4.6.7
+        specifier: 'catalog:'
         version: 4.6.7
     devDependencies:
-      '@ts-safeql/connection-manager':
-        specifier: workspace:*
-        version: link:../connection-manager
       '@ts-safeql/engine':
         specifier: workspace:*
         version: link:../engine
-      '@ts-safeql/generate':
-        specifier: workspace:*
-        version: link:../generate
       '@ts-safeql/shared':
         specifier: workspace:*
         version: link:../shared
-      '@ts-safeql/sql-ast':
-        specifier: workspace:*
-        version: link:../ast-types
       '@ts-safeql/test-utils':
         specifier: workspace:*
         version: link:../test-utils
       '@types/node':
         specifier: 'catalog:'
         version: 24.12.0
-      '@typescript-eslint/eslint-plugin':
-        specifier: 'catalog:'
-        version: 8.72.0(@typescript-eslint/parser@8.72.0(eslint@10.13.0(jiti@2.7.0))(typescript@6.0.3))(eslint@10.13.0(jiti@2.7.0))(typescript@6.0.3)
       '@typescript-eslint/parser':
         specifier: 'catalog:'
         version: 8.72.0(eslint@10.13.0(jiti@2.7.0))(typescript@6.0.3)
       '@typescript-eslint/rule-tester':
         specifier: 'catalog:'
         version: 8.72.0(eslint@10.13.0(jiti@2.7.0))(typescript@6.0.3)
-      '@typescript-eslint/typescript-estree':
-        specifier: 'catalog:'
-        version: 8.72.0(typescript@6.0.3)
       dedent:
         specifier: 'catalog:'
         version: 1.7.2
       eslint:
         specifier: 'catalog:'
         version: 10.13.0(jiti@2.7.0)
-      libpg-query:
-        specifier: ^18.2.1
-        version: 18.2.1
       publint:
         specifier: 'catalog:'
         version: 0.3.25
@@ -1567,9 +1543,6 @@ packages:
       search-insights:
         optional: true
 
-  '@dual-bundle/import-meta-resolve@4.2.1':
-    resolution: {integrity: sha512-id+7YRUgoUX6CgV0DtuhirQWodeeA7Lf4i2x71JS/vtA5pRb/hIGWlw+G6MeXvsM+MXrz0VAydTGElX1rAfgPg==}
-
   '@electric-sql/pglite-socket@0.1.3':
     resolution: {integrity: sha512-LAciWM0M1dCL8hlsxu2venbVZcdxema0BtDfpWYVqr+Y468UADw0pFWidhKw1M8sfJ8rdLT71tjMmnirf/IZRQ==}
     hasBin: true
@@ -2161,10 +2134,6 @@ packages:
 
   '@pgsql/types@18.0.0':
     resolution: {integrity: sha512-jtAY4JU7jdVYZ/Vv3zlZqVP+FRWZokyCLKPPCnAApiaJAElpyyiMC3HRiquBu29kSrVs+rkqZD50SUIb/zyEGw==}
-
-  '@pkgr/core@0.3.6':
-    resolution: {integrity: sha512-SEeaJLb3qBNF/OaXnaR1NmmBbFYk1zC0ZH/52fATcRPLFg/p791YrcyFFy44Bo9sLaGuSuLp5Q6axbb/O+v/RA==}
-    engines: {node: ^14.18.0 || >=16.0.0}
 
   '@pnpm/deps.graph-sequencer@1100.0.1':
     resolution: {integrity: sha512-pOr5+q1fLYKwFN3LAJuGZEnfXDcQ73zqgDHMtGy+K+uIoUqyY+6MeDCWFwfu+4EFuq76I5EPFofoNAI+Bmmq4A==}
@@ -4688,10 +4657,6 @@ packages:
     engines: {node: '>=16'}
     hasBin: true
 
-  synckit@0.12.3:
-    resolution: {integrity: sha512-U+/AXT6LWsxnj2vz9HeUuPWBNgdWxjyIEjEPdbJARC9txmgPzo2VEdqnFo4hHaNyMPtycyVJrSaQYeQv/PoyyA==}
-    engines: {node: ^14.18.0 || >=16.0.0}
-
   tabbable@6.5.1:
     resolution: {integrity: sha512-dMCuwDUY6Noz3zVKLefBC4wq+aJV20yc7vWmM7uTNGwtQSFF5kX7OUIUsxuVajz/bdt5Xqdah3/0NLjth+cM5A==}
 
@@ -5557,8 +5522,6 @@ snapshots:
     transitivePeerDependencies:
       - '@algolia/client-search'
 
-  '@dual-bundle/import-meta-resolve@4.2.1': {}
-
   '@electric-sql/pglite-socket@0.1.3(@electric-sql/pglite@0.4.3)':
     dependencies:
       '@electric-sql/pglite': 0.4.3
@@ -5905,8 +5868,6 @@ snapshots:
   '@pgsql/types@17.6.2': {}
 
   '@pgsql/types@18.0.0': {}
-
-  '@pkgr/core@0.3.6': {}
 
   '@pnpm/deps.graph-sequencer@1100.0.1': {}
 
@@ -8427,11 +8388,6 @@ snapshots:
       csso: 5.0.5
       picocolors: 1.1.1
       sax: 1.6.1
-
-  synckit@0.12.3:
-    dependencies:
-      '@dual-bundle/import-meta-resolve': 4.2.1
-      '@pkgr/core': 0.3.6
 
   tabbable@6.5.1: {}
 

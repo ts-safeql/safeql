@@ -9,7 +9,7 @@ const { site } = useData();
 
 const AGENT_PROMPT = `Set up SafeQL in my project — it's an ESLint plugin that type-checks raw SQL against my real PostgreSQL schema.
 
-1. Install: npm i -D @ts-safeql/eslint-plugin libpg-query
+1. Install: npm i -D @ts-safeql/eslint-plugin
 2. Add to my ESLint flat config:
    import safeql from "@ts-safeql/eslint-plugin/config";
    export default [
