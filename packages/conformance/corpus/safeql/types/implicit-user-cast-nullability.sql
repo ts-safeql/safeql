@@ -3,6 +3,10 @@ CREATE TYPE mood AS ENUM ('ok');
 CREATE TYPE feeling AS ENUM ('ok');
 CREATE FUNCTION no_mood(feeling) RETURNS mood LANGUAGE sql AS $$ SELECT NULL::mood $$;
 CREATE CAST (feeling AS mood) WITH FUNCTION no_mood(feeling) AS IMPLICIT;
+CREATE DOMAIN daily_feeling AS feeling;
+CREATE TYPE answer AS (score int);
+CREATE FUNCTION no_answer(answer) RETURNS boolean LANGUAGE sql AS $$ SELECT NULL::boolean $$;
+CREATE CAST (answer AS boolean) WITH FUNCTION no_answer(answer) AS IMPLICIT;
 
 --# when an implicit user cast turns a value into the type of the others
 --# then CASE and GREATEST can be null
@@ -26,3 +30,16 @@ VALUES ('ok'::mood), ('ok'::feeling)
 --# then values of one type are never null
 SELECT CASE WHEN true THEN 'ok'::feeling ELSE 'ok'::feeling END AS feeling
 --> { feeling: 'ok' }
+
+--# then a recursive query can be null
+WITH RECURSIVE day AS (SELECT 'ok'::mood AS mood UNION SELECT 'ok'::feeling FROM day) SELECT mood FROM day
+--> { mood: 'ok' | null }
+
+--# then a domain and the type under it are one type
+SELECT CASE WHEN true THEN 'ok'::daily_feeling ELSE 'ok'::feeling END AS feeling
+--> { feeling: 'ok' }
+
+--# when an implicit user cast turns a value into a boolean
+--# then AND, OR and NOT can be null
+SELECT NOT ROW(1)::answer AS refused, ROW(1)::answer AND true AS agreed, ROW(1)::answer IS TRUE AS sure
+--> { refused: boolean | null; agreed: boolean | null; sure: boolean }

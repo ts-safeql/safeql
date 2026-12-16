@@ -467,9 +467,15 @@ class ExpressionNullabilityResolver {
         const args = body.args ?? [];
         const guarded = body.boolop === "AND_EXPR" ? this.applyAndGuards(scope, args) : scope;
 
+        const types = args.map((arg) => scope.builtins.resolveType(guarded, arg));
+
         return this.applyRule(
           "boolean-operator-nonnull-with-nonnull-args",
-          args.map((arg) => this.resolveNullability(guarded, arg)),
+          scope.builtins.replaceUserCastArms({
+            types: [...types, scope.builtins.findBuiltinType("bool")],
+            arms: args.map((arg) => this.resolveNullability(guarded, arg)),
+            replacement: USER_CAST,
+          }),
         );
       },
       NullTest: () => this.applyRule("null-test-never-null", []),

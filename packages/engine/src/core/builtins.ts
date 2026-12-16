@@ -482,7 +482,7 @@ export class CatalogBuiltinResolver {
     return inputs.some((input) => this.resolveType(scope, input) === jsonb) ? "jsonb" : "json";
   }
 
-  private findBuiltinType(name: string | undefined): ArgType {
+  findBuiltinType(name: string | undefined): ArgType {
     return this.catalog.findType(["pg_catalog"], name) ?? null;
   }
 
@@ -503,7 +503,8 @@ export class CatalogBuiltinResolver {
 
   replaceUserCastArms({ types, arms, replacement }: ReplaceUserCastArmsOptions) {
     const typed = types.filter((type) => type !== "unknown-literal");
-    const shared = new Set(typed.map((type) => type?.oid)).size <= 1;
+    const bases = typed.map((type) => type && this.catalog.resolveBaseTypeOid(type.oid));
+    const shared = new Set(bases).size <= 1;
 
     return arms.map((arm, index) => {
       const kept = arm.kind === "nullable" || this.canCoerceSafely(types[index] ?? null);
