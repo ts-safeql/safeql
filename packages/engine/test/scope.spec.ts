@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { listColumnResolutions } from "../src/index";
-import { OID, SNAPSHOT } from "../src/core/testing/catalog-fixture";
+import {
+  OID,
+  SNAPSHOT,
+  buildCatalog,
+  buildColumn,
+  buildRelation,
+} from "../src/core/testing/catalog-fixture";
 import { resolveNullabilities, parseTree } from "../src/core/testing/engine";
 
 const TABLES: Readonly<Record<number, string>> = {
@@ -32,6 +38,47 @@ describe("listColumnResolutions", () => {
 
     // ASSERT
     expect(result).toEqual([["j.first_name member.2", "j.id member.1"], ["id team.1"]]);
+  });
+
+  it("should list the references in join conditions, GROUP BY and ORDER BY", () => {
+    // ARRANGE
+    const sql =
+      "select 1 from member m join team t on m.id = t.id group by m.first_name order by m.first_name";
+
+    // ACT
+    const result = listResolutions(sql);
+
+    // ASSERT
+    expect(result).toEqual([
+      "m.id member.1",
+      "t.id team.1",
+      "m.first_name member.2",
+      "m.first_name member.2",
+    ]);
+  });
+
+  it("should leave the types of a later analysis with the same snapshot alone", () => {
+    // ARRANGE
+    const sql = "select nickname from open_member";
+
+    const openMember = buildRelation({
+      oid: 70_010,
+      name: "open_member",
+      columns: [buildColumn({ number: 1, name: "nickname", typeOid: OID.text, notNull: "none" })],
+      overrides: {
+        kind: "view",
+        viewDefinition: "SELECT m.nickname FROM member m WHERE m.nickname IS NOT NULL",
+      },
+    });
+
+    const snapshot = buildCatalog({ relations: [openMember] });
+
+    // ACT
+    listColumnResolutions(parseTree(sql), snapshot);
+    const result = resolveNullabilities({ sql, names: ["nickname"], snapshot });
+
+    // ASSERT
+    expect(result).toEqual(["nonnull"]);
   });
 });
 

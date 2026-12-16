@@ -13,7 +13,7 @@ describe("checkReferences", { skip: SERVER_URL === undefined }, () => {
     const report = await runCheckReferences(sql);
 
     // ASSERT
-    expect(report).toEqual({ checked: 4, undescribed: 0, mismatches: [] });
+    expect(report).toEqual({ checked: 4, unresolved: 0, undescribed: 0, mismatches: [] });
   });
 
   it("should read a correlated reference beside the FROM items its subquery sees", async () => {
@@ -24,7 +24,7 @@ describe("checkReferences", { skip: SERVER_URL === undefined }, () => {
     const report = await runCheckReferences(sql);
 
     // ASSERT
-    expect(report).toEqual({ checked: 2, undescribed: 0, mismatches: [] });
+    expect(report).toEqual({ checked: 2, unresolved: 0, undescribed: 0, mismatches: [] });
   });
 
   it("should give a WITH query only the WITH queries written before it", async () => {
@@ -36,7 +36,7 @@ describe("checkReferences", { skip: SERVER_URL === undefined }, () => {
     const report = await runCheckReferences(sql);
 
     // ASSERT
-    expect(report).toEqual({ checked: 3, undescribed: 0, mismatches: [] });
+    expect(report).toEqual({ checked: 3, unresolved: 0, undescribed: 0, mismatches: [] });
   });
 
   it("should read a modified table by its schema, never as a WITH query of its name", async () => {
@@ -47,19 +47,62 @@ describe("checkReferences", { skip: SERVER_URL === undefined }, () => {
     const report = await runCheckReferences(sql);
 
     // ASSERT
-    expect(report).toEqual({ checked: 1, undescribed: 0, mismatches: [] });
+    expect(report).toEqual({ checked: 1, unresolved: 0, undescribed: 0, mismatches: [] });
   });
 
-  it("should end a FROM clause at its next keyword, not at one in a string or comment", async () => {
+  it("should compare the references in a join condition and in ORDER BY", async () => {
     // ARRANGE
-    const sql =
-      "select m.id from member m /* where */ join team t on t.name = ')where' where m.id > 0";
+    const sql = "select 1 from member m join team t on m.id = t.id order by t.name";
 
     // ACT
     const report = await runCheckReferences(sql);
 
     // ASSERT
-    expect(report).toEqual({ checked: 2, undescribed: 0, mismatches: [] });
+    expect(report).toEqual({ checked: 3, unresolved: 0, undescribed: 0, mismatches: [] });
+  });
+
+  it("should read a LATERAL item's reference past a later item of the same name", async () => {
+    // ARRANGE
+    const sql = "select (select x.v from lateral (select m.id as v) x, team m) as v from member m";
+
+    // ACT
+    const report = await runCheckReferences(sql);
+
+    // ASSERT
+    expect(report).toEqual({ checked: 2, unresolved: 0, undescribed: 0, mismatches: [] });
+  });
+
+  it("should read a column PostgreSQL casts to fit a UNION at its own table", async () => {
+    // ARRANGE
+    const sql = "select id from member union all select id::bigint from team";
+
+    // ACT
+    const report = await runCheckReferences(sql);
+
+    // ASSERT
+    expect(report).toEqual({ checked: 2, unresolved: 0, undescribed: 0, mismatches: [] });
+  });
+
+  it("should count a reference the engine does not resolve", async () => {
+    // ARRANGE
+    const sql = "select public.member.id from public.member";
+
+    // ACT
+    const report = await runCheckReferences(sql);
+
+    // ASSERT
+    expect(report).toEqual({ checked: 0, unresolved: 1, undescribed: 0, mismatches: [] });
+  });
+
+  it("should count the references of a statement Postgres refuses", async () => {
+    // ARRANGE
+    const sql = "select id from member where missing = 1";
+
+    // ACT
+    const report = await runCheckReferences(sql);
+
+    // ASSERT
+    expect(report).toEqual({ checked: 0, unresolved: 0, undescribed: 2, mismatches: [] });
   });
 
   it("should report a column Postgres reads at another position than the snapshot", async () => {
@@ -74,16 +117,17 @@ describe("checkReferences", { skip: SERVER_URL === undefined }, () => {
         const snapshot = await loadSnapshot(db.sql, { checkUnions: false });
         await db.sql.unsafe("alter table member drop column first_name");
         await db.sql.unsafe("alter table member add column first_name text");
-        return new ReferenceOriginReader(db.sql, snapshot).checkReferences([{ id: "stmt", sql }]);
+        return new ReferenceOriginReader(db, snapshot).checkReferences([{ id: "stmt", sql }]);
       },
     });
 
     // ASSERT
     expect(report).toEqual({
       checked: 1,
+      unresolved: 0,
       undescribed: 0,
       mismatches: [
-        'stmt: "m"."first_name" at 7 resolves to public.member column 2, Postgres reads public.member column 3',
+        "stmt: m.first_name at 7 resolves to public.member column 2, Postgres reads public.member column 3",
       ],
     });
   });
@@ -95,7 +139,7 @@ function runCheckReferences(sql: string) {
     setup: `create table member (id int primary key, first_name text not null); create table team (id int primary key, name text not null);`,
     use: async (db) => {
       const snapshot = await loadSnapshot(db.sql, { checkUnions: false });
-      return new ReferenceOriginReader(db.sql, snapshot).checkReferences([{ id: "stmt", sql }]);
+      return new ReferenceOriginReader(db, snapshot).checkReferences([{ id: "stmt", sql }]);
     },
   });
 }

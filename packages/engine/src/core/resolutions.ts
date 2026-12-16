@@ -1,4 +1,4 @@
-import type { ColumnRef, ParseResult } from "@pgsql/types";
+import type { ColumnRef, Node, ParseResult } from "@pgsql/types";
 import { toCatalogAccessor, type CatalogSnapshot } from "./catalog";
 import { UNPROVEN } from "./rules";
 import { scopeBuilder } from "./relations";
@@ -55,13 +55,17 @@ function resolveReference(
 }
 
 function collectResolutions(scope: ExpressionScope): readonly ColumnResolution[] {
-  const { targetList, returningClause, whereClause, havingClause } = scope.query;
+  const { query } = scope;
 
   const nodes = ast.collectOutsideSubqueries([
-    targetList,
-    returningClause,
-    whereClause,
-    havingClause,
+    query.targetList,
+    query.returningClause,
+    query.fromClause?.flatMap(listJoinConditions),
+    query.usingClause?.flatMap(listJoinConditions),
+    query.whereClause,
+    query.groupClause,
+    query.havingClause,
+    query.sortClause,
   ]);
 
   const own = nodes.flatMap(([key, node]) => {
@@ -83,4 +87,15 @@ function collectResolutions(scope: ExpressionScope): readonly ColumnResolution[]
   });
 
   return [...own, ...[...sublinks, ...scope.bodies].flatMap(collectResolutions)];
+}
+
+function listJoinConditions(item: Node | undefined): readonly Node[] {
+  const join = ast.unwrap(item, "JoinExpr");
+
+  if (join === undefined) {
+    return [];
+  }
+
+  const own = join.quals === undefined ? [] : [join.quals];
+  return [...own, ...listJoinConditions(join.larg), ...listJoinConditions(join.rarg)];
 }
