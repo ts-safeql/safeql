@@ -79,7 +79,38 @@ describe("JSON paths", () => {
     // ASSERT
     expect(result).toBe("nullable");
   });
+
+  it("should type a cast of a constant JSON null as null from PostgreSQL 18", () => {
+    // ARRANGE
+    const postgres17 = buildCatalog({ serverVersion: 170000 });
+    const postgres18 = buildCatalog({ serverVersion: 180000 });
+    const constant = "select ('null'::jsonb)::int4";
+    const reached = `select ('{"a": null}'::jsonb -> 'a')::int4`;
+    const number = `select ('{"a": 1}'::jsonb -> 'a')::int4`;
+
+    // ACT
+    const result = [
+      resolveColumn(constant, postgres18),
+      resolveColumn(reached, postgres18),
+      resolveColumn(constant, postgres17),
+      resolveColumn(number, postgres18),
+    ].map((column) => column.type.kind);
+
+    // ASSERT
+    expect(result).toEqual(["null", "null", "scalar", "scalar"]);
+  });
 });
+
+function resolveColumn(sql: string, snapshot: CatalogSnapshot) {
+  const [column] =
+    resolveAnalysis({
+      sql,
+      main: buildDescribedReply(buildComputedColumn("v", OID.int4)),
+      settings: { snapshot },
+    }).columns ?? [];
+
+  return column;
+}
 
 function resolveKind(sql: string, snapshot: CatalogSnapshot): Nullability["kind"] {
   const [column] =

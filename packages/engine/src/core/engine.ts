@@ -17,6 +17,7 @@ import {
 } from "./expr";
 import { DerivedNullabilityResolver } from "./derived";
 import { JsonShapeBuilder } from "./json";
+import { resolveJsonNullCast } from "./json-paths";
 import { scopeBuilder } from "./relations";
 import { scopes } from "./scope";
 import { CatalogBuiltinResolver } from "./builtins";
@@ -151,6 +152,7 @@ function resolveColumns(analysis: Analysis, described: readonly DescribedColumn[
 
     const constant =
       derived.resolveSetOperationColumn({ scope, index, type: json.type }) ??
+      resolveJsonNullCast(snapshot, expressions[index]) ??
       constantLiterals.resolveTypedConstant({
         catalog,
         expression: expressions[index],

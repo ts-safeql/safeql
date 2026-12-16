@@ -2,7 +2,7 @@ import { aggregates } from "./aggregates";
 import type { CatalogSnapshotAccessor, CatalogType } from "./catalog";
 import { scopeBuilder } from "./relations";
 import { joins } from "./joins";
-import { type ExpressionScope, scopes } from "./scope";
+import { type ArgType, type ExpressionScope, isType, scopes } from "./scope";
 import { callRules } from "./calls";
 import type {
   A_Const,
@@ -277,8 +277,7 @@ class ExpressionNullabilityResolver {
       return typedBy.some((arg) => this.canBeJsonb(scope, arg));
     }
 
-    const type = scope.builtins.resolveType(scope, node);
-    return type === null || (type !== "unknown-literal" && type.name === "jsonb");
+    return canHoldJsonb(scope, scope.builtins.resolveType(scope, node));
   }
 
   private evaluateCast(scope: ExpressionScope, cast: TypeCast): Nullability {
@@ -298,10 +297,7 @@ class ExpressionNullabilityResolver {
       return domain;
     }
 
-    const losesJsonNull =
-      scope.snapshot.serverVersion >= 180000 && isJsonbScalar(scope.catalog, typeName);
-
-    if (losesJsonNull && this.canBeJsonb(scope, arg)) {
+    if (isNullableJsonbCast(scope, typeName) && this.canBeJsonb(scope, arg)) {
       return this.applyRule("jsonb-scalar-cast-can-be-null", []);
     }
 
@@ -556,10 +552,20 @@ class ExpressionNullabilityResolver {
   }
 }
 
-function isJsonbScalar(catalog: CatalogSnapshotAccessor, typeName: TypeName | undefined): boolean {
+export function isNullableJsonbCast(
+  scope: ExpressionScope,
+  typeName: TypeName | undefined,
+): boolean {
+  const { catalog, snapshot } = scope;
   const type = catalog.findCastType(typeName);
-  const base = catalog.snapshot.types.get(catalog.resolveBaseTypeOid(type?.oid ?? 0));
-  return base !== undefined && JSONB_SCALAR_CAST_NAMES.has(catalog.toTypeName(base));
+  const base = snapshot.types.get(catalog.resolveBaseTypeOid(type?.oid ?? 0));
+  const isScalar = base !== undefined && JSONB_SCALAR_CAST_NAMES.has(catalog.toTypeName(base));
+  const refusesNull = catalog.listDomainChain(type?.oid ?? 0).some((item) => item.domainNotNull);
+  return snapshot.serverVersion >= 180000 && isScalar && !refusesNull;
+}
+
+export function canHoldJsonb({ catalog }: ExpressionScope, type: ArgType): boolean {
+  return type === null || (isType(type) && catalog.findBaseType(type).name === "jsonb");
 }
 
 export const expressionNullability = new ExpressionNullabilityResolver();
