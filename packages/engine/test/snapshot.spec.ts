@@ -419,6 +419,56 @@ describe("snapshot", () => {
     expect(findRelation("snapshot_parent_member")?.foreignKeys).toEqual([]);
   });
 
+  it("should load single-column checks only when check unions are on", async () => {
+    // ARRANGE
+    await database().sql.unsafe(
+      "CREATE TABLE snapshot_checked (status text CHECK (status IN ('open', 'closed')), a int, b int, CHECK (a < b))",
+    );
+
+    // ACT
+    const [checked, unchecked] = await Promise.all([
+      loadFreshSnapshot(true),
+      loadFreshSnapshot(false),
+    ]);
+
+    // ASSERT
+    const relation = findRelationNamed(checked, "snapshot_checked")?.oid;
+    const relationChecks = checked.checks.filter((check) => check.relation === relation);
+
+    expect(relationChecks).toEqual([
+      { relation, column: 1, domain: 0, definition: expect.stringContaining("open") },
+    ]);
+
+    expect(unchecked.checks).toEqual([]);
+  });
+
+  it("should load domain checks and leave out NOT VALID and NO INHERIT checks", async () => {
+    // ARRANGE
+    await database().sql.unsafe(`
+      CREATE DOMAIN snapshot_mood AS text CHECK (VALUE IN ('ok', 'sad'));
+      CREATE TABLE snapshot_unchecked (a text CHECK (a IN ('x')) NO INHERIT, b text);
+      ALTER TABLE snapshot_unchecked ADD CONSTRAINT b_listed CHECK (b IN ('y')) NOT VALID;
+    `);
+
+    const sql = postgres(database().databaseUrl, { onnotice: () => {} });
+
+    // ACT
+    const snapshot = await loadSnapshot(sql, { checkUnions: true });
+    await sql.end();
+
+    // ASSERT
+    const relation = findRelationNamed(snapshot, "snapshot_unchecked")?.oid;
+    const domain = [...snapshot.types.values()].find((type) => type.name === "snapshot_mood");
+    const relationChecks = snapshot.checks.filter((check) => check.relation === relation);
+    const domainChecks = snapshot.checks.filter((check) => check.domain === domain?.oid);
+
+    expect(relationChecks).toEqual([]);
+
+    expect(domainChecks).toEqual([
+      { relation: 0, column: 0, domain: domain?.oid, definition: expect.stringContaining("sad") },
+    ]);
+  });
+
   it("should load beside a user function that overloads a built-in it calls", async () => {
     // ARRANGE
     await database().sql.unsafe(
@@ -533,6 +583,115 @@ describe("fingerprint on a host kept open", () => {
 
     // ACT
     await database().sql.unsafe("ALTER TABLE team ADD COLUMN fingerprint_change text");
+    const after = await loadFingerprint(host);
+
+    // ASSERT
+    expect(after).not.toBe(before);
+  });
+
+  it("should change after a foreign key drop or a table turning on row-level security", async () => {
+    // ARRANGE
+    await database().sql.unsafe(
+      "CREATE TABLE fingerprint_member (team_id int NOT NULL CONSTRAINT fingerprint_team REFERENCES team)",
+    );
+
+    const before = await loadFingerprint(host);
+
+    // ACT
+    await database().sql.unsafe("ALTER TABLE fingerprint_member DROP CONSTRAINT fingerprint_team");
+    const dropped = await loadFingerprint(host);
+    await database().sql.unsafe("ALTER TABLE team ENABLE ROW LEVEL SECURITY");
+    const guarded = await loadFingerprint(host);
+
+    // ASSERT
+    expect(new Set([before, dropped, guarded]).size).toBe(3);
+  });
+
+  it("should load a NOT VALID NOT NULL as not-valid and refingerprint on validation", async ({
+    skip,
+  }) => {
+    // ARRANGE
+    const [{ server_version_num }] = await database().sql`SHOW server_version_num`;
+
+    if (Number(server_version_num) < 180000) {
+      skip();
+    }
+
+    await database().sql.unsafe(`
+      CREATE TABLE fingerprint_legacy (id int PRIMARY KEY, x int);
+      ALTER TABLE fingerprint_legacy ADD CONSTRAINT fingerprint_legacy_x NOT NULL x NOT VALID;
+    `);
+
+    const pending = await loadFreshSnapshot(false);
+    const before = await loadFingerprint(host);
+
+    // ACT
+    await database().sql.unsafe(
+      "ALTER TABLE fingerprint_legacy VALIDATE CONSTRAINT fingerprint_legacy_x",
+    );
+
+    const validated = await loadFingerprint(host);
+
+    // ASSERT
+    const [, xColumn] = findRelationNamed(pending, "fingerprint_legacy")?.columns ?? [];
+
+    expect(xColumn?.notNull).toBe("not-valid");
+    expect(validated).not.toBe(before);
+  });
+
+  it.each([
+    ["a unique index", "CREATE UNIQUE INDEX ON fingerprint_fact (code)"],
+    ["a domain's NOT NULL", "ALTER DOMAIN fingerprint_code SET NOT NULL"],
+    [
+      "a before-insert row trigger",
+      "CREATE TRIGGER fingerprint_fact_fill BEFORE INSERT ON fingerprint_fact FOR EACH ROW EXECUTE FUNCTION suppress_redundant_updates_trigger()",
+    ],
+    [
+      "an INSTEAD rule",
+      "CREATE RULE fingerprint_fact_skip AS ON INSERT TO fingerprint_fact DO INSTEAD NOTHING",
+    ],
+    ["a cast", "CREATE CAST (fingerprint_code AS int4) WITH INOUT"],
+    [
+      "a function",
+      "CREATE FUNCTION fingerprint_code_length(fingerprint_code) RETURNS int LANGUAGE sql AS 'SELECT 0'",
+    ],
+    ["a column's NOT NULL", "ALTER TABLE fingerprint_fact ALTER COLUMN code SET NOT NULL"],
+    ["an enum value", "ALTER TYPE fingerprint_mood ADD VALUE 'calm'"],
+    [
+      "a view's query",
+      "CREATE OR REPLACE VIEW fingerprint_view AS SELECT code FROM fingerprint_fact WHERE code IS NOT NULL",
+    ],
+  ])("should change after %s, which the snapshot reads", async (_, change) => {
+    // ARRANGE
+    await database().sql.unsafe(`
+      DROP TABLE IF EXISTS fingerprint_fact CASCADE;
+      DROP DOMAIN IF EXISTS fingerprint_code CASCADE;
+      DROP TYPE IF EXISTS fingerprint_mood;
+      CREATE DOMAIN fingerprint_code AS text;
+      CREATE TYPE fingerprint_mood AS ENUM ('sad');
+      CREATE TABLE fingerprint_fact (code fingerprint_code);
+      CREATE VIEW fingerprint_view AS SELECT code FROM fingerprint_fact;
+    `);
+
+    const before = await loadFingerprint(host);
+
+    // ACT
+    await database().sql.unsafe(change);
+    const after = await loadFingerprint(host);
+
+    // ASSERT
+    expect(after).not.toBe(before);
+  });
+
+  it("should change after CREATE OPERATOR", async () => {
+    // ARRANGE
+    const before = await loadFingerprint(host);
+
+    // ACT
+    await database().sql.unsafe(
+      "CREATE OPERATOR public.=== (LEFTARG = int4, RIGHTARG = int4, FUNCTION = int4eq)",
+    );
+
     const after = await loadFingerprint(host);
 
     // ASSERT
