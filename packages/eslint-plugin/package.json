@@ -48,8 +48,8 @@
     "dev": "unbuild --stub",
     "test": "vitest",
     "bench": "tsx bench/bench.mts",
-    "lint": "eslint src",
-    "lint!": "eslint src --fix",
+    "lint": "eslint src test",
+    "lint!": "eslint src test --fix",
     "publint": "publint",
     "typecheck": "tsc -b",
     "clean": "rm -rf dist"
