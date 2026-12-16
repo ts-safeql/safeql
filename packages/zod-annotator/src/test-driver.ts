@@ -2,8 +2,8 @@ import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
 import parser, { createProgram } from "@typescript-eslint/parser";
-import { TSESLint, type ParserServices, type TSESTree } from "@typescript-eslint/utils";
-import type { PluginResolvedTarget } from "@ts-safeql/plugin-utils";
+import { TSESLint, type TSESTree } from "@typescript-eslint/utils";
+import { PluginContextBuilder, type PluginResolvedTarget } from "@ts-safeql/plugin-utils";
 import { createZodAnnotator } from "./annotator";
 
 const PACKAGE_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -83,10 +83,7 @@ export class AnnotatorTestDriver {
       jsxPragma: null,
     });
 
-    const parserServices = services as ParserServices;
-    const checker = parserServices.program?.getTypeChecker();
-
-    if (!checker) {
+    if (services.program === null) {
       throw new Error("Expected TypeScript checker to be available");
     }
 
@@ -101,10 +98,9 @@ export class AnnotatorTestDriver {
         : createZodAnnotator({ schemaArgIndex: params.schemaArgIndex });
 
     return annotator({
+      ...new PluginContextBuilder(services).buildTargetContext(node),
       node,
       output: params.output,
-      checker,
-      parser: parserServices,
       sourceCode: new TSESLint.SourceCode(source, ast),
       getComparableString: () => "",
     });

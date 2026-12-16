@@ -1,5 +1,4 @@
-import type { ParserServices, TSESLint } from "@typescript-eslint/utils";
-import type ts from "typescript";
+import type { TSESLint, TSESTree } from "@typescript-eslint/utils";
 
 import type {
   QuerySourceMapEntry,
@@ -9,7 +8,7 @@ import type {
   ResolveQueryContext,
   QueryNodeSelector,
   PluginTypeFacts,
-} from "./index";
+} from "../src/index";
 
 const _types: PluginTypeFacts = {
   getTypeText: () => "string",
@@ -53,13 +52,20 @@ const _queryKinds: QueryNodeSelector[] = [
   { kind: "CallExpression", callee: { property: { nameIn: ["execute"] } } },
 ];
 
+const _v5 = {
+  checker: {} as ResolveQueryContext["checker"],
+  parser: {} as ResolveQueryContext["parser"],
+  tsNode: {} as ResolveQueryContext["tsNode"],
+  tsType: {} as ResolveQueryContext["tsType"],
+  tsTypeText: "string",
+};
+
 const _queryContext: ResolveQueryContext = {
-  checker: {} as ts.TypeChecker,
-  parser: {} as ParserServices,
+  ..._v5,
+  node: {} as TSESTree.CallExpression,
   precedingSQL: "SELECT * FROM users",
-  tsNode: {} as ts.Node,
-  tsType: {} as ts.Type,
-  tsTypeText: "{ id: number }",
+  types: _types,
+  unstable_typescript: null,
 };
 
 const _testPlugin: SafeQLPlugin = {
@@ -72,10 +78,11 @@ const _testPlugin: SafeQLPlugin = {
 };
 
 const _typeCheckContext: ResolvedQueryTypeCheckContext = {
+  checker: _v5.checker,
+  parser: _v5.parser,
   terminal: {} as ResolvedQueryTypeCheckContext["terminal"],
   output: null,
-  checker: {} as ts.TypeChecker,
-  parser: {} as ParserServices,
+  types: _types,
   sourceCode: {} as TSESLint.SourceCode,
   getComparableString: () => "string",
   resolveExpectedType: () => null,

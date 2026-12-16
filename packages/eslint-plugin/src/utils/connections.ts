@@ -82,7 +82,7 @@ export class ConnectionOpener {
     const pending = this.connections.get(key);
     this.connections.delete(key);
     const connected = await pending?.catch(() => undefined);
-    await connected?.host.close();
+    await connected?.host.close().catch(() => undefined);
   }
 
   private resolveOpening(request: WorkerRequest): Opening {

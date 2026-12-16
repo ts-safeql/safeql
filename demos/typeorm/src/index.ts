@@ -18,7 +18,7 @@ async function run() {
 
   const persons = await sql<{ id: number; name: string }[]>`SELECT id, name FROM person`;
 
-  const personStarships = await sql<{ id: number; name: string; starships: string[] | null }[]>`
+  const personStarships = await sql<{ id: number; name: string; starships: string[] }[]>`
     SELECT
       person.id,
       person.name,

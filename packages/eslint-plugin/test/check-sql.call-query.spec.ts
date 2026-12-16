@@ -19,6 +19,11 @@ const callQueryCustomMethodPlugin = {
   config: {},
 };
 
+const callTypeCheckPlugin = {
+  package: path.resolve(__dirname, "../src/rules/ts-fixture/call-type-check-plugin.ts"),
+  config: {},
+};
+
 describe("check-sql", () => {
   ruleTester.run("call expression plugin query", checkSqlRule, {
     valid: [
@@ -318,6 +323,49 @@ describe("check-sql", () => {
         db.run<{ one: number }>();
       `,
         errors: [{ messageId: "missingTypeAnnotations" }],
+      },
+    ],
+  });
+
+  ruleTester.run("call expression plugin that checks types itself", checkSqlRule, {
+    valid: [
+      {
+        name: "accepts the type the query returns",
+        options: buildOptions({ plugins: [callTypeCheckPlugin] }),
+        code: normalizeIndent`
+        declare function sql<T>(strings: TemplateStringsArray): T;
+
+        declare const db: {
+          run(fragment: unknown): unknown;
+        };
+
+        db.run(sql<{ one: number }>\`1\`);
+      `,
+      },
+    ],
+    invalid: [
+      {
+        name: "sees that a declared field is optional",
+        options: buildOptions({ plugins: [callTypeCheckPlugin] }),
+        code: normalizeIndent`
+        declare function sql<T>(strings: TemplateStringsArray): T;
+
+        declare const db: {
+          run(fragment: unknown): unknown;
+        };
+
+        db.run(sql<{ one?: number }>\`1\`);
+      `,
+        output: normalizeIndent`
+        declare function sql<T>(strings: TemplateStringsArray): T;
+
+        declare const db: {
+          run(fragment: unknown): unknown;
+        };
+
+        db.run(sql<{ one: number }>\`1\`);
+      `,
+        errors: [{ messageId: "incorrectTypeAnnotations" }],
       },
     ],
   });

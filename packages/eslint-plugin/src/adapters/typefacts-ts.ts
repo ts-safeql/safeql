@@ -1,5 +1,5 @@
 import { quoteStringLiteral, type TsType, type TypeScriptNullable } from "@ts-safeql/engine";
-import { typescript as TS } from "@ts-safeql/plugin-utils";
+import { PluginContextBuilder, typescript as TS } from "@ts-safeql/plugin-utils";
 import { defaultTypeMapping, doesMatchPattern, normalizeIndent } from "@ts-safeql/shared";
 import type { ParserServicesWithTypeInformation, TSESTree } from "@typescript-eslint/utils";
 import type * as ts from "typescript";
@@ -37,6 +37,7 @@ interface AnnotationContext {
 }
 
 export class TsTypeFactsResolver {
+  readonly contexts: PluginContextBuilder;
   private readonly services: ParserServicesWithTypeInformation;
   private readonly checker: ts.TypeChecker;
   private readonly flags: typeof ts.TypeFlags;
@@ -52,6 +53,7 @@ export class TsTypeFactsResolver {
     const F = TS.TypeFlags;
 
     this.services = services;
+    this.contexts = new PluginContextBuilder(services);
     this.checker = services.program.getTypeChecker();
     this.flags = F;
     this.isStrict = compilerOptions.strictNullChecks ?? compilerOptions.strict ?? false;

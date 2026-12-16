@@ -6,7 +6,7 @@ import { readCatalogChecksum, readCatalogWithChecksum, type LoadedCatalog } from
 
 export const DEFAULT_POOL_SIZE = 10;
 
-const WITHOUT_STATEMENT_TIMEOUT = { statement_timeout: "0" };
+const LINT_STATEMENT_TIMEOUT = { statement_timeout: "5min" };
 const MAX_REPLIES = 5000;
 
 export interface PostgresDatabaseHostOptions {
@@ -31,7 +31,7 @@ export class PostgresDatabaseHost {
       );
     }
 
-    Object.assign(options.sql.options.connection, WITHOUT_STATEMENT_TIMEOUT);
+    Object.assign(options.sql.options.connection, LINT_STATEMENT_TIMEOUT);
 
     this.key = options.key;
     this.sql = options.sql;
@@ -104,7 +104,10 @@ export class PostgresDatabaseHost {
   private recordReplies(session: Map<string, HostReply>, replies: HostReplies): void {
     for (const [id, reply] of replies) {
       session.delete(id);
-      session.set(id, reply);
+
+      if (reply.kind === "described" || !reply.isTransient) {
+        session.set(id, reply);
+      }
     }
 
     for (const oldest of session.keys()) {
@@ -143,7 +146,11 @@ export class PostgresDatabaseHost {
           };
         } catch (error) {
           if (error instanceof postgres.PostgresError && !isServerStateError(error)) {
-            return { kind: "error", error: toDatabaseError(error) };
+            const reply = { kind: "error", error: toDatabaseError(error) } as const;
+
+            return hasCodePrefix(error, TRANSIENT_CODE_PREFIXES)
+              ? { ...reply, isTransient: true }
+              : reply;
           }
 
           throw error;
@@ -153,10 +160,18 @@ export class PostgresDatabaseHost {
   }
 }
 
-const SERVER_STATE_CODE_PREFIXES = ["08", "40", "53", "55P03", "57", "58"];
+const TRANSIENT_CODE_PREFIXES = ["40", "55P03", "57014"];
+const SERVER_STATE_CODE_PREFIXES = ["08", "53", "57", "58"];
 
 function isServerStateError(error: postgres.PostgresError): boolean {
-  return SERVER_STATE_CODE_PREFIXES.some((prefix) => error.code.startsWith(prefix));
+  return (
+    hasCodePrefix(error, SERVER_STATE_CODE_PREFIXES) &&
+    !hasCodePrefix(error, TRANSIENT_CODE_PREFIXES)
+  );
+}
+
+function hasCodePrefix(error: postgres.PostgresError, prefixes: readonly string[]): boolean {
+  return prefixes.some((prefix) => error.code.startsWith(prefix));
 }
 
 type ServerError = Readonly<{ message: string; code?: string; position?: string; hint?: string }>;

@@ -406,7 +406,7 @@ describe("check-sql", () => {
         output: `
           type JsonbColType = { foo: string; };
 
-          sql<{ jsonb_col: JsonbColType; jsonb_col_nullable: JsonbColType | null; jsonb_col_not_overriden: any | null }>\`
+          sql<{ jsonb_col: JsonbColType; jsonb_col_nullable: JsonbColType | null; jsonb_col_not_overriden: any }>\`
             select
               jsonb_col,
               jsonb_col_nullable,

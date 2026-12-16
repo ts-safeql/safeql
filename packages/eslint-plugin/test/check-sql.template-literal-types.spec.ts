@@ -32,7 +32,7 @@ describe("check-sql", () => {
       `,
         output: normalizeIndent`
         function run(value: \`\${number}\`) {
-          conn.query<{ col: string | null }>(sql\`SELECT \${value} AS col\`);
+          conn.query<{ col: string }>(sql\`SELECT \${value} AS col\`);
         }
       `,
         errors: [{ messageId: "missingTypeAnnotations" }],
@@ -47,7 +47,7 @@ describe("check-sql", () => {
       `,
         output: normalizeIndent`
         function run(value: \`prefix-\${string}\`) {
-          conn.query<{ col: string | null }>(sql\`SELECT \${value} AS col\`);
+          conn.query<{ col: string }>(sql\`SELECT \${value} AS col\`);
         }
       `,
         errors: [{ messageId: "missingTypeAnnotations" }],
@@ -64,7 +64,7 @@ describe("check-sql", () => {
         output: normalizeIndent`
         type Money = \`\${number}\` & { readonly __brand: "Money" };
         function run(amount: Money) {
-          conn.query<{ col: string | null }>(sql\`SELECT \${amount} AS col\`);
+          conn.query<{ col: string }>(sql\`SELECT \${amount} AS col\`);
         }
       `,
         errors: [{ messageId: "missingTypeAnnotations" }],
@@ -79,7 +79,7 @@ describe("check-sql", () => {
       `,
         output: normalizeIndent`
         function run(values: \`\${number}\`[]) {
-          conn.query<{ col: string[] | null }>(sql\`SELECT \${values} AS col\`);
+          conn.query<{ col: string[] }>(sql\`SELECT \${values} AS col\`);
         }
       `,
         errors: [{ messageId: "missingTypeAnnotations" }],
@@ -96,7 +96,7 @@ describe("check-sql", () => {
         output: normalizeIndent`
         type Money = \`\${number}\` & { readonly __brand: "Money" };
         function run(amounts: Money[]) {
-          conn.query<{ col: string[] | null }>(sql\`SELECT \${amounts} AS col\`);
+          conn.query<{ col: string[] }>(sql\`SELECT \${amounts} AS col\`);
         }
       `,
         errors: [{ messageId: "missingTypeAnnotations" }],
@@ -113,7 +113,7 @@ describe("check-sql", () => {
           {
             messageId: "invalidQuery",
             data: {
-              error: 'column "nullable_int" is of type integer but expression is of type text',
+              error: `column "nullable_int" is of type integer but expression is of type text\nHint: You will need to rewrite or cast the expression.`,
             },
           },
         ],
@@ -146,7 +146,7 @@ describe("check-sql", () => {
       `,
         output: normalizeIndent`
         function run(value: Uppercase<string>) {
-          conn.query<{ col: string | null }>(sql\`SELECT \${value} AS col\`);
+          conn.query<{ col: string }>(sql\`SELECT \${value} AS col\`);
         }
       `,
         errors: [{ messageId: "missingTypeAnnotations" }],
@@ -164,7 +164,7 @@ describe("check-sql", () => {
           {
             messageId: "invalidQuery",
             data: {
-              error: 'column "nullable_int" is of type integer but expression is of type text',
+              error: `column "nullable_int" is of type integer but expression is of type text\nHint: You will need to rewrite or cast the expression.`,
             },
           },
         ],

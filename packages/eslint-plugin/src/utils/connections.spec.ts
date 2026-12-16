@@ -159,6 +159,28 @@ describe("ConnectionOpener", () => {
     await opener.close(alone);
   });
 
+  it("should finish closing when a plugin's connection fails to end", async () => {
+    // ARRANGE
+    const plugin = writePlugin({
+      name: "unclosable",
+      hooks: `createConnection: {
+        cacheKey: "unclosable",
+        handler: async () => Object.assign(postgres(), { end: () => Promise.reject(new Error("lost")) }),
+      }`,
+    });
+
+    const request = buildWorkerRequest(projectDir(), { kind: "plugins", plugins: [plugin] });
+    const opener = new ConnectionOpener();
+    const opened = await opener.open(request);
+
+    // ACT
+    await opener.close(request);
+    const reopened = await opener.open(request);
+
+    // ASSERT
+    expect(reopened.host).not.toBe(opened.host);
+  });
+
   it("should name a plugin whose connection hook throws before it returns a promise", async () => {
     // ARRANGE
     const plugin = writePlugin({

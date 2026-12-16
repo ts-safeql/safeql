@@ -32,7 +32,7 @@ describe("check-sql", () => {
     invalid: [
       invalidQueryAt({
         code: "sql`select idd from member`",
-        error: 'column "idd" does not exist',
+        error: `column "idd" does not exist\nHint: Perhaps you meant to reference the column "member.id".`,
         line: 1,
         columns: [12, 15],
       }),

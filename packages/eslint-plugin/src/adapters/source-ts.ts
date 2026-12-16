@@ -1,5 +1,5 @@
 import type { ParameterTypeFacts, QuerySourceMapEntry, QueryUnit } from "@ts-safeql/engine";
-import { quoteLiteral } from "@ts-safeql/plugin-utils";
+import { quoteLiteral, type SafeQLPlugin } from "@ts-safeql/plugin-utils";
 import type { TSESLint, TSESTree } from "@typescript-eslint/utils";
 import { isLastQueryContextOneOf } from "../utils/query-context";
 import type { Parameter, TsTypeFactsResolver } from "./typefacts-ts";
@@ -7,6 +7,7 @@ import type { Parameter, TsTypeFactsResolver } from "./typefacts-ts";
 interface SourceContext {
   readonly facts: TsTypeFactsResolver | null;
   readonly sourceCode: Readonly<TSESLint.SourceCode>;
+  readonly plugins: readonly SafeQLPlugin[];
 }
 
 export type SourceQuery =
@@ -59,6 +60,19 @@ export class TemplateQueryBuilder {
 
   private addExpression(expression: TSESTree.Expression): StoppedQuery | null {
     const original = this.getOriginal(expression);
+    const fragment = this.resolvePluginFragment(expression);
+
+    if (fragment === false) {
+      return { kind: "skip" };
+    }
+
+    if (typeof fragment === "string") {
+      const placeholders = new PluginPlaceholderScanner(fragment).replace(this.draft.index);
+      this.draft.index = placeholders.nextIndex;
+      this.addText(original, placeholders.text);
+      return null;
+    }
+
     const { facts } = this.context;
     const parameter = facts?.resolveParameter(facts.createRef(expression)) ?? UNTYPED_PARAMETER;
 
@@ -79,6 +93,26 @@ export class TemplateQueryBuilder {
       end: to - quasiStart + 1,
       text: this.context.sourceCode.text.slice(from - 2, to + 1),
     };
+  }
+
+  private resolvePluginFragment(expression: TSESTree.Expression): string | false | undefined {
+    const { facts, plugins } = this.context;
+
+    if (facts === null || plugins.length === 0) {
+      return undefined;
+    }
+
+    const expressionContext = facts.contexts.buildExpressionContext(expression, this.draft.sql);
+
+    for (const plugin of plugins) {
+      const fragment = plugin.onExpression?.({ node: expression, context: expressionContext });
+
+      if (fragment !== undefined) {
+        return fragment;
+      }
+    }
+
+    return undefined;
   }
 
   private addParameter(original: Original, parameter: Parameter) {

@@ -5,6 +5,7 @@ import {
   runBatch,
   type RunBatchParams,
   type Engine,
+  type HostReplies,
   type HostRequest,
   type QueryAnalysis,
   type QueryUnit,
@@ -54,6 +55,30 @@ describe("runBatch", () => {
     // ASSERT
     expect(requestIds).toEqual([["main:select 0", "main:select 1"]]);
     expect(ids).toEqual(["q0", "q1", "q2"]);
+  });
+
+  it("should check a query again after its describe failed for a moment", async () => {
+    // ARRANGE
+    const error = { message: "canceling statement", code: "55P03", position: null, hint: null };
+    const { host } = createRecordingHost();
+    const engine = createEngine({ parse: () => ({ ok: true, tree: {} }) });
+    const cache = new ResultCache();
+    const batch = buildUnits(["select 0"]);
+
+    const failingHost = {
+      ...host,
+      resolveRequests: async ([{ id }]: readonly HostRequest[]): Promise<HostReplies> => {
+        return new Map([[id, { kind: "error", error, isTransient: true }]]);
+      },
+    };
+
+    // ACT
+    const failed = await run({ engine, host: failingHost, batch, cache });
+    const checked = await run({ engine, host, batch, cache });
+
+    // ASSERT
+    expect(failed).toMatchObject([{ kind: "diagnostics" }]);
+    expect(checked).toMatchObject([{ kind: "ok" }]);
   });
 
   it("should parse each unit it analyzes once", async () => {

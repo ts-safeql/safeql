@@ -24,7 +24,7 @@ describe("check-sql", () => {
         output: normalizeIndent`
         type ID<T> = string & { readonly __brand: "ID"; readonly __type?: T };
         function run(id: ID<"User">) {
-          conn.query<{ col: string | null }>(sql\`SELECT \${id} AS col\`);
+          conn.query<{ col: string }>(sql\`SELECT \${id} AS col\`);
         }
       `,
         errors: [{ messageId: "missingTypeAnnotations" }],
@@ -41,7 +41,7 @@ describe("check-sql", () => {
         output: normalizeIndent`
         type NumericId = number & { readonly __brand: "NumericId" };
         function run(id: NumericId) {
-          conn.query<{ col: number | null }>(sql\`SELECT \${id} AS col\`);
+          conn.query<{ col: number }>(sql\`SELECT \${id} AS col\`);
         }
       `,
         errors: [{ messageId: "missingTypeAnnotations" }],
@@ -58,7 +58,7 @@ describe("check-sql", () => {
         output: normalizeIndent`
         type ID<T> = { readonly __brand: "ID"; readonly __type?: T } & string;
         function run(id: ID<"User">) {
-          conn.query<{ col: string | null }>(sql\`SELECT \${id} AS col\`);
+          conn.query<{ col: string }>(sql\`SELECT \${id} AS col\`);
         }
       `,
         errors: [{ messageId: "missingTypeAnnotations" }],
@@ -75,7 +75,7 @@ describe("check-sql", () => {
         output: normalizeIndent`
         type Tagged = string & { readonly __a: 1 } & { readonly __b: 2 };
         function run(id: Tagged) {
-          conn.query<{ col: string | null }>(sql\`SELECT \${id} AS col\`);
+          conn.query<{ col: string }>(sql\`SELECT \${id} AS col\`);
         }
       `,
         errors: [{ messageId: "missingTypeAnnotations" }],
@@ -92,7 +92,7 @@ describe("check-sql", () => {
         output: normalizeIndent`
         type Weird = string & { id: number; createdAt: string };
         function run(value: Weird) {
-          conn.query<{ col: string | null }>(sql\`SELECT \${value} AS col\`);
+          conn.query<{ col: string }>(sql\`SELECT \${value} AS col\`);
         }
       `,
         errors: [{ messageId: "missingTypeAnnotations" }],
@@ -109,7 +109,7 @@ describe("check-sql", () => {
         output: normalizeIndent`
         type ID<T> = string & { readonly __brand: "ID"; readonly __type?: T };
         function run(ids: ID<"User">[]) {
-          conn.query<{ col: string[] | null }>(sql\`SELECT \${ids} AS col\`);
+          conn.query<{ col: string[] }>(sql\`SELECT \${ids} AS col\`);
         }
       `,
         errors: [{ messageId: "missingTypeAnnotations" }],
@@ -143,7 +143,7 @@ describe("check-sql", () => {
         output: normalizeIndent`
         type ID<T> = string & { readonly __brand: "ID"; readonly __type?: T };
         function run(ids: (ID<"User"> | null)[]) {
-          conn.query<{ col: string[] | null }>(sql\`SELECT \${ids} AS col\`);
+          conn.query<{ col: string[] }>(sql\`SELECT \${ids} AS col\`);
         }
       `,
         errors: [{ messageId: "missingTypeAnnotations" }],
@@ -161,7 +161,7 @@ describe("check-sql", () => {
           {
             messageId: "invalidQuery",
             data: {
-              error: 'column "nullable_int" is of type integer but expression is of type text',
+              error: `column "nullable_int" is of type integer but expression is of type text\nHint: You will need to rewrite or cast the expression.`,
             },
           },
         ],

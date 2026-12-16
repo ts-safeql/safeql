@@ -2,9 +2,10 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 import parser from "@typescript-eslint/parser";
-import type ts from "typescript";
-import type { ParserServices, TSESTree } from "@typescript-eslint/utils";
+import type { TSESTree } from "@typescript-eslint/utils";
+import { estree } from "./ast-estree";
 import { matchesQueryNodeSelector, type SafeQLPlugin } from "./index";
+import { PluginContextBuilder } from "./typefacts-ts";
 
 export interface PluginTestDriverOptions {
   plugin: SafeQLPlugin;
@@ -65,27 +66,28 @@ export class PluginTestDriver {
   toSQL(source: string): ToSQLResult {
     const { ast, services } = this.parse(source);
 
-    const checker = services.program?.getTypeChecker();
-    const nodeMap = services.esTreeNodeToTSNodeMap;
-
     setParentPointers(ast);
 
-    const allTemplates = findAllTaggedTemplates(ast);
+    const allTemplates = estree
+      .listDescendants(ast)
+      .filter((node): node is TSESTree.TaggedTemplateExpression => {
+        return node.type === "TaggedTemplateExpression";
+      });
+
     if (allTemplates.length === 0) {
       throw new Error("No TaggedTemplateExpression found in source");
     }
 
-    if (!checker) {
+    if (services.program === null) {
       return { skipped: true };
     }
 
+    const contexts = new PluginContextBuilder(services);
     let taggedTemplate: TSESTree.TaggedTemplateExpression | undefined;
     if (this.plugin.onTarget) {
       for (const t of allTemplates) {
-        const result = this.plugin.onTarget({
-          node: t,
-          context: { checker, parser: services },
-        });
+        const result = this.plugin.onTarget({ node: t, context: contexts.buildTargetContext(t) });
+
         if (result !== undefined && result !== false) {
           taggedTemplate = t;
         }
@@ -96,38 +98,29 @@ export class PluginTestDriver {
       return { skipped: true };
     }
 
-    return { sql: this.buildSQL(taggedTemplate, checker, nodeMap) };
+    return { sql: this.buildSQL(taggedTemplate, contexts) };
   }
 
   toBuilderSQL(source: string): ToSQLResult {
     const { ast, services } = this.parse(source);
 
-    const checker = services.program?.getTypeChecker();
-    const nodeMap = services.esTreeNodeToTSNodeMap;
-
     setParentPointers(ast);
 
-    if (!checker || !this.plugin.resolveQuery) {
+    if (services.program === null || !this.plugin.resolveQuery) {
       return { skipped: true };
     }
 
-    const calls = findAllCallExpressions(ast);
-    const terminal = calls.find((call) => this.isTerminalCallExpression(call));
+    const terminal = estree.listDescendants(ast).find((node): node is TSESTree.CallExpression => {
+      return node.type === "CallExpression" && this.isTerminalCallExpression(node);
+    });
+
     if (!terminal) {
       throw new Error("No terminal builder CallExpression found in source");
     }
 
-    const tsNode = nodeMap.get(terminal);
-    const tsType = checker.getTypeAtLocation(tsNode);
-
-    const result = this.plugin.resolveQuery({
-      checker,
-      parser: services,
-      precedingSQL: "",
-      tsNode,
-      tsType,
-      tsTypeText: checker.typeToString(tsType),
-    });
+    const result = this.plugin.resolveQuery(
+      new PluginContextBuilder(services).buildResolveQueryContext(terminal),
+    );
 
     return result === "skip" ? { skipped: true } : { sql: result.text };
   }
@@ -140,8 +133,7 @@ export class PluginTestDriver {
 
   private buildSQL(
     template: TSESTree.TaggedTemplateExpression,
-    checker: ts.TypeChecker,
-    nodeMap: ParserServices["esTreeNodeToTSNodeMap"],
+    contexts: PluginContextBuilder,
   ): string {
     const { quasis, expressions } = template.quasi;
     let sql = "";
@@ -152,17 +144,8 @@ export class PluginTestDriver {
       if (i >= expressions.length) continue;
 
       const expr = expressions[i];
-      const tsNode = nodeMap.get(expr);
-      const tsType = checker.getTypeAtLocation(tsNode);
 
-      const context = {
-        precedingSQL: sql,
-        tsTypeText: checker.typeToString(tsType),
-        checker,
-        tsNode,
-        tsType,
-      };
-
+      const context = contexts.buildExpressionContext(expr, sql);
       const result = this.plugin.onExpression?.({ node: expr, context });
 
       if (typeof result === "string") {
@@ -182,56 +165,12 @@ export class PluginTestDriver {
   }
 }
 
-function isASTNode(value: unknown): value is TSESTree.Node {
-  return typeof value === "object" && value !== null && "type" in value;
-}
-
-function getNodeValues(node: TSESTree.Node): unknown[] {
-  return Object.entries(node)
-    .filter(([k]) => k !== "parent")
-    .map(([, v]) => v);
-}
-
-function forEachChild(node: TSESTree.Node, fn: (child: TSESTree.Node) => void): void {
-  for (const value of getNodeValues(node)) {
-    if (Array.isArray(value)) {
-      for (const child of value) {
-        if (isASTNode(child)) fn(child);
-      }
-    } else if (isASTNode(value)) {
-      fn(value);
-    }
-  }
-}
-
-function findAllTaggedTemplates(node: TSESTree.Node): TSESTree.TaggedTemplateExpression[] {
-  const results: TSESTree.TaggedTemplateExpression[] = [];
-
-  if (node.type === "TaggedTemplateExpression") {
-    results.push(node);
-  }
-
-  forEachChild(node, (child) => results.push(...findAllTaggedTemplates(child)));
-
-  return results;
-}
-
-function findAllCallExpressions(node: TSESTree.Node): TSESTree.CallExpression[] {
-  const results: TSESTree.CallExpression[] = [];
-
-  if (node.type === "CallExpression") {
-    results.push(node);
-  }
-
-  forEachChild(node, (child) => results.push(...findAllCallExpressions(child)));
-
-  return results;
-}
-
 function setParentPointers(node: TSESTree.Node, parent?: TSESTree.Node): void {
   if (parent) {
     node.parent = parent;
   }
 
-  forEachChild(node, (child) => setParentPointers(child, node));
+  for (const child of estree.listChildren(node)) {
+    setParentPointers(child, node);
+  }
 }

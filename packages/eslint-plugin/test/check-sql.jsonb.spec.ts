@@ -244,7 +244,7 @@ describe("check-sql", () => {
           \`
         `,
         output: `
-          sql<{ id: number; jsonb_tbl: { id: number; first_name: string; middle_name: string | null; last_name: string; role: 'owner' | 'admin' | 'editor' | 'contributor' | 'viewer' | 'guest'; created_at: Date }[] | null; jsonb_tbl_star: { id: number; first_name: string; middle_name: string | null; last_name: string; role: 'owner' | 'admin' | 'editor' | 'contributor' | 'viewer' | 'guest'; created_at: Date }[] | null; jsonb_tbl_col: number[] | null; jsonb_object: { firstName: string }[] | null }>\`
+          sql<{ id: number; jsonb_tbl: { id: number; first_name: string; middle_name: string | null; last_name: string; role: 'owner' | 'admin' | 'editor' | 'contributor' | 'viewer' | 'guest'; created_at: string }[]; jsonb_tbl_star: { id: number; first_name: string; middle_name: string | null; last_name: string; role: 'owner' | 'admin' | 'editor' | 'contributor' | 'viewer' | 'guest'; created_at: string }[]; jsonb_tbl_col: number[]; jsonb_object: { firstName: string }[] }>\`
             SELECT
               team.id,
               jsonb_agg(c) as jsonb_tbl,
