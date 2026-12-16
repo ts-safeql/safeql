@@ -285,4 +285,9 @@ export function definePlugin<TConfig extends Record<string, unknown> = {}>(
 
 export { PluginManager } from "./resolve";
 
+/**
+ * Loads the `typescript` module on first use.
+ */
+export { TS as typescript } from "./ts";
+
 export * as ast from "./ast";
