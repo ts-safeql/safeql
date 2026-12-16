@@ -1,8 +1,4 @@
-import type {
-  ParserServices,
-  ParserServicesWithTypeInformation,
-  TSESTree,
-} from "@typescript-eslint/utils";
+import type { ParserServicesWithTypeInformation, TSESTree } from "@typescript-eslint/utils";
 import type * as ts from "typescript";
 import { TypeScriptSymbolResolver, UNRESOLVED } from "./ast";
 import type {
@@ -14,7 +10,6 @@ import type {
   TargetContext,
   Unresolved,
   UnstableTypeScriptAccess,
-  V5NodeContext,
 } from "./index";
 import { TS, TSEstree } from "./ts";
 
@@ -42,11 +37,7 @@ export class PluginContextBuilder {
   }
 
   buildTargetContext(node: TSESTree.Node): TargetContext {
-    return {
-      types: this.types,
-      unstable_typescript: this.buildUnstableTypeScriptAccess(node),
-      ...this.buildV5Context(node),
-    };
+    return { types: this.types, unstable_typescript: this.buildUnstableTypeScriptAccess(node) };
   }
 
   buildExpressionContext(node: TSESTree.Expression, precedingSQL: string): ExpressionContext {
@@ -55,7 +46,6 @@ export class PluginContextBuilder {
       types: this.types,
       typeText: this.types.getTypeText(node),
       unstable_typescript: this.buildUnstableTypeScriptAccess(node),
-      ...this.buildV5Context(node),
     };
   }
 
@@ -65,20 +55,11 @@ export class PluginContextBuilder {
       precedingSQL: "",
       types: this.types,
       unstable_typescript: this.buildUnstableTypeScriptAccess(node),
-      ...this.buildV5Context(node),
     };
   }
 
   buildUnstableTypeScriptAccess(node: TSESTree.Node): UnstableTypeScriptAccess {
     return { checker: this.checker, tsNode: this.services.esTreeNodeToTSNodeMap.get(node) };
-  }
-
-  private buildV5Context(node: TSESTree.Node): V5NodeContext {
-    const tsNode = this.services.esTreeNodeToTSNodeMap.get(node);
-    const tsType = this.checker.getTypeAtLocation(tsNode);
-    const tsTypeText = this.checker.typeToString(tsType);
-    const parser = this.services as ParserServices;
-    return { checker: this.checker, parser, tsNode, tsType, tsTypeText };
   }
 }
 

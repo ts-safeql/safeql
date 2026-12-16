@@ -784,7 +784,7 @@ class QueryOutcomeChecker {
     const results = site.query?.typeCheck?.({
       terminal: tag,
       output: output === null ? null : toPluginTarget(output),
-      ...facts.contexts.buildTargetContext(tag),
+      types: facts.contexts.types,
       sourceCode: this.sourceCode,
       getComparableString,
       resolveExpectedType: (typeNode) => {

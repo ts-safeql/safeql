@@ -1,4 +1,4 @@
-import type { ParserServices, TSESLint, TSESTree } from "@typescript-eslint/utils";
+import type { TSESLint, TSESTree } from "@typescript-eslint/utils";
 import type { Sql } from "postgres";
 import type * as ts from "typescript";
 import type { StaticValue } from "./ast";
@@ -51,20 +51,7 @@ export interface UnstableTypeScriptAccess {
   readonly tsNode: ts.Node;
 }
 
-export interface V5NodeContext {
-  checker: ts.TypeChecker;
-  parser: ParserServices;
-  tsNode: ts.Node;
-  tsType: ts.Type;
-  tsTypeText: string;
-}
-
 export interface ExpressionContext {
-  checker: ts.TypeChecker;
-  parser: ParserServices;
-  tsNode: ts.Node;
-  tsType: ts.Type;
-  tsTypeText: string;
   precedingSQL: string;
   types: PluginTypeFacts;
   typeText: string;
@@ -72,18 +59,11 @@ export interface ExpressionContext {
 }
 
 export interface TargetContext {
-  checker: ts.TypeChecker;
-  parser: ParserServices;
   types: PluginTypeFacts;
   unstable_typescript: UnstableTypeScriptAccess | null;
 }
 
 export interface ResolveQueryContext {
-  checker: ts.TypeChecker;
-  parser: ParserServices;
-  tsNode: ts.Node;
-  tsType: ts.Type;
-  tsTypeText: string;
   node: TSESTree.CallExpression;
   precedingSQL: string;
   types: PluginTypeFacts;
@@ -131,8 +111,6 @@ export function matchesQueryNodeSelector(
  * the database actually produced.
  */
 export interface ResolvedQueryTypeCheckContext {
-  checker: ts.TypeChecker;
-  parser: ParserServices;
   terminal: TSESTree.CallExpression;
   output: PluginResolvedTarget | null;
   types: PluginTypeFacts;
@@ -286,8 +264,6 @@ function isLiteralOfType(literalValue: string, typeName: string): boolean {
 }
 
 export interface TypeCheckContext {
-  checker: ts.TypeChecker;
-  parser: ParserServices;
   node: TSESTree.TaggedTemplateExpression;
   output: PluginResolvedTarget;
   types: PluginTypeFacts;
