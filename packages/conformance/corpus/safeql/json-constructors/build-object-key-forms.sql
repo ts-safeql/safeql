@@ -31,6 +31,11 @@ SELECT jsonb_build_object(1, p.id, true, p.title) AS j
 FROM item p
 --> { j: { '1': number; true: string } }
 
+--# then the query fails because a key has no value
+SELECT json_build_object('id', p.id, 'title') AS j
+FROM item p
+--> !! json-object-odd-arguments: argument list must have even number of elements\nHint: The arguments of json_build_object() must consist of alternating keys and values.
+
 --# when the arguments are passed as a VARIADIC array
 --# then the built object comes back as any
 SELECT jsonb_build_object(VARIADIC ARRAY['a', 'b', 'c', 'd']) AS j

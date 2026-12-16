@@ -18,6 +18,12 @@ insert into item values ('1', '2', array['3'::jsonb]);
 insert into item select 'null', 'null', array['null'::jsonb]
 where current_setting('server_version_num')::int >= 180000;
 
+--# when a constant JSON null is cast to int4
+--# then the cast fails up to PostgreSQL 17 and is null on 18
+select ('null'::jsonb)::int4 as n
+--> !! postgres-error: cannot cast jsonb null to type integer
+--> [pg18] { n: null }
+
 --# when a JSON number read from a jsonb column is cast to int4
 --# then the result is number, and nullable on PostgreSQL 18
 select quantity::int4 as n from item
