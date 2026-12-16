@@ -33,6 +33,7 @@ const JSON_CASTS = new Set(["json", "jsonb"]);
 const TEXT_CASTS = new Set(["text", "varchar"]);
 const TEXT_ARRAY_CASTS = new Set(["_text", "_varchar"]);
 const INTEGER_CASTS = new Set(["int2", "int4", "int8"]);
+const KEPT_SPACE = /[^\S \t\n\r\v\f]/;
 const PROVEN = buildNonnull("constant-json-path-never-null");
 
 function parseJson(text: unknown): Evaluated {
@@ -122,7 +123,8 @@ function evaluateConstructor(snapshot: CatalogSnapshot, call: FuncCall): Evaluat
 }
 
 function parseArrayLiteral(text: unknown): readonly (string | null)[] | null {
-  const braced = typeof text === "string" ? /^\{(.*)\}$/s.exec(text.trim()) : null;
+  const isPlain = typeof text === "string" && !KEPT_SPACE.test(text);
+  const braced = isPlain ? /^\{(.*)\}$/s.exec(text.trim()) : null;
   const [, inner] = braced ?? [];
 
   if (inner === undefined || inner.trim() === "") {
