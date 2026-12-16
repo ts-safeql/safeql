@@ -81,3 +81,7 @@ SELECT first_name FROM v_except_left_non_null
 --# then an EXCEPT with a nullable left arm gives a nullable column
 SELECT nullable_col FROM v_except_left_nullable
 --> { nullable_col: string | null }
+
+--# then a UNION ALL of count() arms is a non-null string
+SELECT n FROM v_union_count
+--> { n: string }
