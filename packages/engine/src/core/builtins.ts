@@ -357,6 +357,9 @@ export class CatalogBuiltinResolver {
   private resolveOperationType(scope: ExpressionScope, expression: A_Expr): ArgType {
     switch (expression.kind) {
       case "AEXPR_OP":
+      case "AEXPR_LIKE":
+      case "AEXPR_ILIKE":
+      case "AEXPR_SIMILAR":
         return this.resolveOperatorType(scope, expression);
       case "AEXPR_NULLIF":
         return this.resolveComparedType(scope, expression);
@@ -365,9 +368,6 @@ export class CatalogBuiltinResolver {
       case "AEXPR_DISTINCT":
       case "AEXPR_NOT_DISTINCT":
       case "AEXPR_IN":
-      case "AEXPR_LIKE":
-      case "AEXPR_ILIKE":
-      case "AEXPR_SIMILAR":
       case "AEXPR_BETWEEN":
       case "AEXPR_NOT_BETWEEN":
       case "AEXPR_BETWEEN_SYM":

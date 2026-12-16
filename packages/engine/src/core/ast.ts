@@ -174,7 +174,7 @@ class ParseTreeAccessor {
 
   listCaseResults(caseExpr: CaseExpr): readonly Node[] {
     const results = (caseExpr.args ?? []).map((arm) => this.unwrap(arm, "CaseWhen")?.result);
-    return [...results, caseExpr.defresult].filter((node) => node !== undefined);
+    return [caseExpr.defresult, ...results].filter((node) => node !== undefined);
   }
 
   isNullConstant(node: Node | undefined): boolean {
