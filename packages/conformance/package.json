@@ -20,7 +20,7 @@
     "@types/node": "catalog:",
     "dedent": "catalog:",
     "eslint": "catalog:",
-    "libpg-query": "^18.2.1",
+    "libpg-query": "catalog:",
     "postgres": "catalog:",
     "typescript": "catalog:",
     "vitest": "catalog:",

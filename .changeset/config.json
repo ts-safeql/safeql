@@ -2,7 +2,18 @@
   "$schema": "https://unpkg.com/@changesets/config@2.1.1/schema.json",
   "changelog": "@changesets/cli/changelog",
   "commit": false,
-  "fixed": [["@ts-safeql/eslint-plugin", "@ts-safeql/generate"]],
+  "fixed": [
+    [
+      "@ts-safeql/eslint-plugin",
+      "@ts-safeql/plugin-auth-aws",
+      "@ts-safeql/plugin-kysely",
+      "@ts-safeql/plugin-postgres-js",
+      "@ts-safeql/plugin-slonik",
+      "@ts-safeql/plugin-utils",
+      "@ts-safeql/sql-tag",
+      "@ts-safeql/zod-annotator"
+    ]
+  ],
   "linked": [],
   "access": "public",
   "baseBranch": "main",
