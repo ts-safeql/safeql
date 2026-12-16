@@ -1,7 +1,10 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterAll, describe, expect, it } from "vitest";
+import parser from "@typescript-eslint/parser";
+import { Linter, type FlatConfig } from "@typescript-eslint/utils/ts-eslint";
+import { describe, expect, it } from "vitest";
+import { rules } from "../src/index";
 import {
   checkSqlRule,
   ruleTester,
@@ -11,67 +14,49 @@ import {
 const { databaseUrl, withConnection } = setupCheckSqlRuleTester();
 
 describe("when a file has three queries", () => {
-  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "safeql-batching-"));
-  const openedLog = path.join(tempDir, "opened.log");
-  const pluginPath = path.join(tempDir, "logged-connection-plugin.ts");
-
-  fs.writeFileSync(
-    pluginPath,
-    String.raw`
-import fs from "node:fs";
-import postgres from "postgres";
-
-export default {
-  factory(config: { databaseUrl: string; openedLog: string }) {
-    return {
-      name: "safeql-batching-logged-connection",
-      createConnection: {
-        cacheKey: "safeql-batching-logged-connection",
-        async handler() {
-          fs.appendFileSync(config.openedLog, "opened\n");
-          return postgres(config.databaseUrl);
-        },
-      },
-    };
-  },
-};
-`,
-  );
-
-  afterAll(() => {
-    fs.rmSync(tempDir, { recursive: true, force: true });
-  });
-
-  const connection = {
-    keepAlive: false,
-    targets: [{ tag: "sql" }],
-    plugins: [{ package: pluginPath, config: { databaseUrl, openedLog } }],
-  };
-
-  ruleTester.run("a file with three queries", checkSqlRule, {
-    valid: [
-      {
-        name: "three annotated queries",
-        options: withConnection(connection),
-        code: `
-          sql<{ id: number }>\`SELECT id FROM member\`;
-          sql<{ name: string }>\`SELECT name FROM team\`;
-          sql<{ one: number }>\`SELECT 1 AS one\`;
-        `,
-      },
-    ],
-    invalid: [],
-  });
-
   it("should open one connection for the whole file", () => {
     // ARRANGE
-    const expected = ["opened"];
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "safeql-batching-"));
+    const openedLog = path.join(tempDir, "opened.log");
+    const fixtureDir = path.resolve(__dirname, "../src/rules/ts-fixture");
+
+    const connections = {
+      keepAlive: false,
+      targets: [{ tag: "sql" }],
+      plugins: [
+        {
+          package: path.join(fixtureDir, "logged-connection-plugin.ts"),
+          config: { databaseUrl, openedLog },
+        },
+      ],
+    };
+
+    const config: FlatConfig.Config = {
+      files: ["**/*.ts"],
+      plugins: { safeql: { rules } },
+      languageOptions: {
+        parser,
+        parserOptions: { projectService: true, tsconfigRootDir: fixtureDir },
+      },
+      rules: { "safeql/check-sql": ["error", { connections }] },
+    };
+
+    const code = `
+      sql<{ id: number }>\`SELECT id FROM member\`;
+      sql<{ name: string }>\`SELECT name FROM team\`;
+      sql<{ one: number }>\`SELECT 1 AS one\`;
+    `;
+
+    const linter = new Linter({ configType: "flat", cwd: fixtureDir });
 
     // ACT
-    const opened = fs.readFileSync(openedLog, "utf8").split("\n").filter(Boolean);
+    const messages = linter.verify(code, config, path.join(fixtureDir, "file.ts"));
+    const opened = fs.readFileSync(openedLog, "utf8");
+    fs.rmSync(tempDir, { recursive: true });
 
     // ASSERT
-    expect(opened).toEqual(expected);
+    expect(messages).toEqual([]);
+    expect(opened).toBe("opened\n");
   });
 });
 

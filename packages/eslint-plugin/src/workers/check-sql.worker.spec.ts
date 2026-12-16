@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
@@ -129,33 +130,8 @@ describe("check-sql worker", () => {
 
   it("should describe over a plugin connection without calling rule-only hooks", async () => {
     // ARRANGE
-    const pluginPath = path.join(projectDir(), "worker-hook-plugin.ts");
-
-    fs.writeFileSync(
-      pluginPath,
-      String.raw`
-import postgres from "postgres";
-
-export default {
-  factory(config: { databaseUrl: string }) {
-    return {
-      name: "safeql-worker-rule-only-hook-guard",
-      createConnection: {
-        cacheKey: "safeql-worker-rule-only-hook-guard://" + config.databaseUrl,
-        async handler() {
-          return postgres(config.databaseUrl);
-        },
-      },
-      resolveQuery() {
-        throw new Error("resolveQuery must not be called in worker path");
-      },
-    };
-  },
-};
-`,
-    );
-
-    const plugins = [{ package: pluginPath, config: { databaseUrl: databaseUrl } }];
+    const pluginPath = path.resolve(__dirname, "../rules/ts-fixture/rule-only-hook-plugin.ts");
+    const plugins = [{ package: pluginPath, config: { databaseUrl } }];
 
     // ACT
     const [response] = await handleRequests([
@@ -171,11 +147,13 @@ export default {
 
   it("should return a plugin that fails to load during migrations as a fatal error", async () => {
     // ARRANGE
+    const databaseName = buildDatabaseName();
+
     const connection = {
       kind: "migrations",
       migrationsDir: ".",
       connectionUrl: databaseUrl,
-      databaseName: "safeql_worker_unloadable_migrate_plugin",
+      databaseName,
       watchMode: false,
       plugins: [{ package: path.join(projectDir(), "missing-plugin.ts"), config: {} }],
     } as const;
@@ -184,11 +162,15 @@ export default {
     const [response] = await handleRequests([buildWorkerRequest(projectDir(), connection)]);
 
     // ASSERT
-    expect(response).toMatchObject({ kind: "fatal" });
+    expect(response).toMatchObject({
+      kind: "fatal",
+      error: { kind: "plugin", message: expect.stringContaining("missing-plugin.ts") },
+    });
   });
 
   it("should share one migrations database between connections with different plugins", async () => {
     // ARRANGE
+    const databaseName = buildDatabaseName();
     const migratePluginPath = path.join(projectDir(), "table-migrate-plugin.ts");
 
     fs.writeFileSync(
@@ -212,7 +194,7 @@ export default {
         kind: "migrations",
         migrationsDir: ".",
         connectionUrl: databaseUrl,
-        databaseName: "safeql_worker_shared_migrations",
+        databaseName,
         watchMode: false,
         plugins: [{ package: migratePluginPath, config: { table } }],
       } as const;
@@ -234,7 +216,7 @@ export default {
     ]);
 
     const admin = postgres(databaseUrl, { onnotice: () => {} });
-    await admin.unsafe("DROP DATABASE IF EXISTS safeql_worker_shared_migrations WITH (FORCE)");
+    await admin.unsafe(`DROP DATABASE IF EXISTS ${databaseName} WITH (FORCE)`);
     await admin.end();
 
     // ASSERT
@@ -244,6 +226,7 @@ export default {
 
   it("should not check a migrations database's catalog again on a cached re-lint", async () => {
     // ARRANGE
+    const databaseName = buildDatabaseName();
     const migrationsDir = "trusted-migrations";
     fs.mkdirSync(path.join(projectDir(), migrationsDir));
 
@@ -256,7 +239,7 @@ export default {
       kind: "migrations",
       migrationsDir,
       connectionUrl: databaseUrl,
-      databaseName: "safeql_worker_trusted_migrations",
+      databaseName,
       watchMode: false,
       plugins: [],
     } as const;
@@ -266,14 +249,14 @@ export default {
     await handleRequests([{ ...request, keepAlive: true }]);
 
     const admin = postgres(databaseUrl, { onnotice: () => {} });
-    const migrated = postgres(buildMigrationsDatabaseUrl(databaseUrl, connection.databaseName));
+    const migrated = postgres(buildMigrationsDatabaseUrl(databaseUrl, databaseName));
     await migrated.unsafe("ALTER TABLE trusted_profile ALTER COLUMN bio DROP NOT NULL");
     await migrated.end();
 
     // ACT
     const [response] = await handleRequests([request]);
 
-    await admin.unsafe("DROP DATABASE IF EXISTS safeql_worker_trusted_migrations WITH (FORCE)");
+    await admin.unsafe(`DROP DATABASE IF EXISTS ${databaseName} WITH (FORCE)`);
     await admin.end();
 
     // ASSERT
@@ -283,3 +266,7 @@ export default {
     });
   });
 });
+
+function buildDatabaseName() {
+  return `safeql_worker_${randomUUID().replaceAll("-", "")}`;
+}
