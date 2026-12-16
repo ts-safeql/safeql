@@ -247,6 +247,13 @@ export class CatalogSnapshotAccessor {
     return relation === undefined || column === undefined ? null : { relation, column };
   }
 
+  listFamilyOids(type: CatalogType): readonly Oid[] {
+    const base = this.findBaseType(type);
+    const element = this.findElementType(base);
+    const domains = this.listDomainChain(type.oid).map(({ oid }) => oid);
+    return [...domains, base.oid, ...(element === null ? [] : this.listFamilyOids(element))];
+  }
+
   listDomainChain(oid: Oid): readonly CatalogType[] {
     const type = this.snapshot.types.get(oid);
     return type?.kind === "domain" ? [type, ...this.listDomainChain(type.domainBase)] : [];

@@ -15,6 +15,7 @@ import {
   type ExpressionScope,
   type DerivedNullability,
   SourceCache,
+  isType,
   scopes,
 } from "./scope";
 import { scopeBuilder } from "./relations";
@@ -22,6 +23,7 @@ import {
   type NullClass,
   type Nullability,
   LITERAL,
+  USER_CAST,
   UNPROVEN,
   toElementNullability,
   buildNullable,
@@ -184,7 +186,13 @@ export class DerivedNullabilityResolver implements DerivedNullability {
         return expressionNullability.mergeNullability({
           nullClass: "all-args",
           rule: "values-nonnull-with-nonnull-rows",
-          inputs: source.nodes.map((node) => resolveNodeNullability(source.scope, node)),
+          inputs: source.scope.builtins.replaceUserCastArms({
+            types: source.nodes.map((node) => {
+              return source.scope.builtins.resolveType(source.scope, node);
+            }),
+            arms: source.nodes.map((node) => resolveNodeNullability(source.scope, node)),
+            replacement: USER_CAST,
+          }),
         });
       case "elements":
         return this.resolveElements(source.scope, source.array);
@@ -205,10 +213,8 @@ export class DerivedNullabilityResolver implements DerivedNullability {
       return known;
     }
 
-    const typeOids = anchor.map((found) => {
-      const type = scope.builtins.resolveSourceType(found);
-      return typeof type === "object" ? type?.oid : undefined;
-    });
+    const types = anchor.map((found) => scope.builtins.resolveSourceType(found));
+    const typeOids = types.map((type) => (isType(type) ? type.oid : undefined));
 
     const resolveAll = (sources: readonly (ColumnSource | null)[]) => {
       return sources.map((found) => ({
@@ -219,11 +225,19 @@ export class DerivedNullabilityResolver implements DerivedNullability {
     };
 
     const solution = runRecursiveSteps(resolveAll(anchor), (bound) => {
-      return resolveAll(
-        source.step(
-          bound.map((column, index) => ({ kind: "known", ...column, typeOid: typeOids[index] })),
-        ),
+      const stepped = source.step(
+        bound.map((column, index) => ({ kind: "known", ...column, typeOid: typeOids[index] })),
       );
+
+      return resolveAll(stepped).map((column, index) => {
+        const [nullability = UNPROVEN] = scope.builtins.replaceUserCastArms({
+          types: [scope.builtins.resolveSourceType(stepped[index] ?? null), types[index] ?? null],
+          arms: [column.nullability],
+          replacement: USER_CAST,
+        });
+
+        return { ...column, nullability };
+      });
     });
 
     this.solved.set(anchor, solution);
@@ -310,7 +324,13 @@ export class DerivedNullabilityResolver implements DerivedNullability {
     const nullability = expressionNullability.mergeNullability({
       nullClass,
       rule: "set-operation-nonnull-with-nonnull-arms",
-      inputs: arms.map((arm) => arm.nullability),
+      inputs: scope.builtins.replaceUserCastArms({
+        types: this.listArmSources(scope, index).map((source) => {
+          return scope.builtins.resolveSourceType(source);
+        }),
+        arms: arms.map((arm) => arm.nullability),
+        replacement: USER_CAST,
+      }),
     });
 
     if (!literals.every((list) => list !== null)) {
@@ -370,11 +390,15 @@ export class DerivedNullabilityResolver implements DerivedNullability {
     }
   }
 
-  private resolveArmElements(scope: ExpressionScope, index: number): Nullability {
-    const sources = (["larg", "rarg"] as const).map((key) => {
+  private listArmSources(scope: ExpressionScope, index: number): readonly (ColumnSource | null)[] {
+    return (["larg", "rarg"] as const).map((key) => {
       const arm = scopes.findArmScope(scope, key);
       return arm === undefined ? null : (this.listOutputSources(arm)[index] ?? null);
     });
+  }
+
+  private resolveArmElements(scope: ExpressionScope, index: number): Nullability {
+    const sources = this.listArmSources(scope, index);
 
     return mergeItems(
       scope.builtins.replaceUserCastArms({
