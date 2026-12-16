@@ -1,0 +1,48 @@
+import { describe, expect, it } from "vitest";
+import { OID, buildCatalog } from "../src/core/testing/catalog-fixture";
+import { resolveAnalysis } from "../src/core/testing/engine";
+
+describe("duplicate column diagnostics", () => {
+  it.each([
+    ["the first repeated name", "id id", "select |id, id from member"],
+    ["an alias", "id id", "select 1 |id, 2 id"],
+    ["an alias of a string with the same text", "id id", "select 'id' as |id, 2 as id"],
+    ["a name written in upper case", "id id", "select m.|ID, t.ID from member m, team t"],
+    [
+      "the result, not a WITH query of that name",
+      "id id",
+      "with id as (select 1) select a.|id, b.id from a, b",
+    ],
+    ["the first arm of a UNION", "id id", "select 1 |id, 2 id union select 3 id, 4 id"],
+    ["the SELECT of a star", "id id", "with m as (select 1) |select * from member, team"],
+    ["the SELECT of a star over a join", "id id", "|select * from a join b on a.id = b.id"],
+    ["a column written after a star", "id name id", "select m.*, |t.id from member m, team t"],
+    ["the RETURNING of a star", "id id", "update member set role = 'a' from team |returning *"],
+    [
+      "a name after text outside ASCII",
+      "note id id",
+      "select 'é' as note, m.|id, t.id from member m, team t",
+    ],
+  ])("should point at %s", (_, names, marked) => {
+    // ARRANGE
+    const sql = marked.replace("|", "");
+
+    const columns = names.split(" ").map((name) => {
+      return { name, typeOid: OID.int4, tableOid: 0, columnNumber: 0 };
+    });
+
+    const main = { kind: "described", params: [], columns } as const;
+
+    // ACT
+    const { diagnostics } = resolveAnalysis({
+      sql,
+      main,
+      settings: { snapshot: buildCatalog({}) },
+    });
+
+    const positions = diagnostics.map((each) => each.position);
+
+    // ASSERT
+    expect(positions).toEqual([marked.indexOf("|") + 1]);
+  });
+});

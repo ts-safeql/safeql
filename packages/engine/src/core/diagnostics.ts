@@ -1,4 +1,4 @@
-import type { InsertStmt, Node, ParseResult, SelectStmt } from "@pgsql/types";
+import type { InsertStmt, Node, ParseResult, ResTarget, SelectStmt } from "@pgsql/types";
 import {
   type CatalogRelation,
   type CatalogRelationColumn,
@@ -6,13 +6,15 @@ import {
 } from "./catalog";
 import { ast } from "./ast";
 import { InsertStatementAccessor } from "./writes";
+import type { Column } from "../render/render";
 
 interface StatementDiagnosticBuilderOptions {
   readonly catalog: CatalogSnapshotAccessor;
+  readonly sql: string;
   readonly tree: ParseResult;
 }
 
-export type DiagnosticCode = "postgres-error" | "internal";
+export type DiagnosticCode = "postgres-error" | "duplicate-columns" | "internal";
 
 export interface Diagnostic {
   readonly code: DiagnosticCode;
@@ -23,15 +25,20 @@ export interface Diagnostic {
 
 export class StatementDiagnosticBuilder {
   private readonly catalog: CatalogSnapshotAccessor;
+  private readonly sql: string;
   private readonly tree: ParseResult;
 
-  constructor({ catalog, tree }: StatementDiagnosticBuilderOptions) {
+  constructor({ catalog, sql, tree }: StatementDiagnosticBuilderOptions) {
     this.catalog = catalog;
+    this.sql = sql;
     this.tree = tree;
   }
 
-  listDiagnostics(): readonly Diagnostic[] {
-    return [...this.checkMissingRequiredColumns()];
+  listDiagnostics(columns: readonly Column[] | null): readonly Diagnostic[] {
+    return [
+      ...this.checkMissingRequiredColumns(),
+      ...(columns === null ? [] : this.checkDuplicateColumns(columns)),
+    ];
   }
 
   private checkMissingRequiredColumns(): Diagnostic[] {
@@ -190,6 +197,83 @@ export class StatementDiagnosticBuilder {
     const tableRequires = isConstrained(column.notNull) && !relation.beforeInsertRowTrigger;
     return tableRequires || domains.some((domain) => domain.domainNotNull);
   }
+
+  private checkDuplicateColumns(columns: readonly Column[]): Diagnostic[] {
+    const duplicates = columns.filter(
+      (column) => columns.filter((other) => other.name === column.name).length > 1,
+    );
+
+    if (duplicates.length === 0) {
+      return [];
+    }
+
+    const names = duplicates.map((column) => this.formatSourceName(column)).join(", ");
+
+    return buildDiagnostic(
+      "duplicate-columns",
+      this.findFirstPosition(columns, duplicates),
+      `Duplicate columns: ${names}`,
+    );
+  }
+
+  private findFirstPosition(columns: readonly Column[], duplicates: readonly Column[]): number {
+    const targets = this.listResultTargets();
+    const isPlain = targets.map(({ val }) => this.resolveExpandedWidth(val) === 1);
+    const firstStar = isPlain.indexOf(false);
+    const lastStar = isPlain.lastIndexOf(false);
+
+    for (const [index, column] of columns.entries()) {
+      const fromEnd = targets.length - columns.length + index;
+      const written = index < firstStar ? index : fromEnd;
+
+      if (duplicates.includes(column) && (index < firstStar || fromEnd > lastStar)) {
+        return this.findNamePosition(targets.slice(written), column.name);
+      }
+    }
+
+    const start = this.getCharacterOffset(targets.at(0));
+    const keywords = [...this.sql.slice(0, start).matchAll(/\b(?:select|returning)\b/gi)];
+    return (keywords.at(-1)?.index ?? 0) + 1;
+  }
+
+  private listResultTargets(): ResTarget[] {
+    let [, body] = ast.getFirstStatement(this.tree);
+
+    while (ast.isSetOperation(body) && body.larg !== undefined) {
+      body = body.larg;
+    }
+
+    return (ast.getTargetList(body) ?? []).map((node) => ast.unwrap(node, "ResTarget") ?? {});
+  }
+
+  private findNamePosition([target, next]: readonly ResTarget[], name: string): number {
+    const start = this.getCharacterOffset(target);
+
+    if (next === undefined) {
+      return start + 1;
+    }
+
+    const written = this.sql.slice(start, this.getCharacterOffset(next));
+    const expression = written.slice(0, written.lastIndexOf(","));
+    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const matches = [...expression.matchAll(new RegExp(`\\b${escaped}\\b`, "gi"))];
+    return start + (matches.at(-1)?.index ?? 0) + 1;
+  }
+
+  private getCharacterOffset(target: ResTarget | undefined): number {
+    return countCharacters(this.sql, target?.location ?? 0);
+  }
+
+  private formatSourceName(column: Column): string {
+    const stored = this.catalog.findStoredColumn(column.origin);
+
+    if (stored === null) {
+      return column.name;
+    }
+
+    const qualified = `${stored.relation.name}.${stored.column.name}`;
+    return stored.column.name === column.name ? qualified : `${qualified} (alias: ${column.name})`;
+  }
 }
 
 export interface DatabaseError {
@@ -253,4 +337,13 @@ function formatMissingColumnsMessage(missing: readonly CatalogRelationColumn[]):
   }
 
   return `null value in columns ${names} violates not-null constraint\nHint: Columns ${names} are not nullable and have no default value.`;
+}
+
+function countCharacters(sql: string, bytes: number): number {
+  const encoded = new TextEncoder().encode(sql);
+  return new TextDecoder().decode(encoded.subarray(0, bytes)).length;
+}
+
+function buildDiagnostic(code: DiagnosticCode, position: number, ...lines: string[]): Diagnostic[] {
+  return [{ code, message: lines.join("\n"), position, hint: null }];
 }
