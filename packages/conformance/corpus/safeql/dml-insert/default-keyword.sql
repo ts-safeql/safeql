@@ -31,6 +31,15 @@ create table tag (
 
 create table item (id int primary key, name text not null);
 
+--# when VALUES uses DEFAULT for a column that has a default
+--# then DEFAULT for a serial id returns id and the defaulted name
+INSERT INTO request (id) VALUES (DEFAULT) RETURNING *
+--> { id: number; name: string }
+
+--# then positional DEFAULT and NULL return optional as nullable
+INSERT INTO tag VALUES (DEFAULT, 'test', NULL) RETURNING *
+--> { id: number; name: string; optional: string | null }
+
 --# when DEFAULT fills a not-null column that has no default
 --# then DEFAULT VALUES fails on code and email, the columns with no default
 insert into member default values
