@@ -861,6 +861,9 @@ importers:
       '@ts-safeql/connection-manager':
         specifier: workspace:*
         version: link:../connection-manager
+      '@ts-safeql/engine':
+        specifier: workspace:*
+        version: link:../engine
       '@ts-safeql/generate':
         specifier: workspace:*
         version: link:../generate
