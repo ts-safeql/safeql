@@ -1,0 +1,439 @@
+import type { Comparison, Diagnostic } from "@ts-safeql/engine";
+import type {
+  IncorrectTypeAnnotationReport,
+  QuerySourceMapEntry,
+  ResolvedQueryTypeCheckResult,
+} from "@ts-safeql/plugin-utils";
+import type { TSESLint, TSESTree } from "@typescript-eslint/utils";
+import type { RuleFixer, SourceCode } from "@typescript-eslint/utils/ts-eslint";
+import { match } from "ts-pattern";
+import { EnforceTypeOption, RuleOptions } from "./RuleOptions";
+
+export const messages = {
+  typeInferenceFailed: "Type inference failed {{error}}",
+  error: "{{error}}",
+  invalidQuery: "Invalid Query: {{error}}",
+  missingTypeAnnotations: "Query is missing type annotation\n\tFix with: {{fix}}",
+  incorrectTypeAnnotations: `Query has incorrect type annotation.\n\tExpected: {{expected}}\n\t  Actual: {{actual}}`,
+  invalidTypeAnnotations: `Query has invalid type annotation (SafeQL does not support it. If you think it should, please open an issue)`,
+  pluginError: `{{error}}`,
+  pluginSuggestion: "Apply suggested plugin fix",
+  typeReferenceSkipped: `Type annotation not checked: {{type}} refers to a type, and this linter gives SafeQL no type information. Write the type inline to check it.`,
+};
+
+export type RuleMessage = keyof typeof messages;
+
+export type RuleContext = Readonly<TSESLint.RuleContext<RuleMessage, RuleOptions>>;
+
+type DiagnosticError = {
+  message: string;
+  hint: string | null;
+  position: number | null;
+  sourcemaps: readonly QuerySourceMapEntry[];
+};
+
+interface PositionedDiagnosticError {
+  readonly message: string;
+  readonly position: number;
+  readonly sourcemaps: readonly QuerySourceMapEntry[];
+}
+
+interface InvalidQueryParams {
+  readonly node: TSESTree.Expression;
+  readonly message: string;
+}
+
+interface BaseErrorParams {
+  readonly tag: TSESTree.Node;
+  readonly error: { message: string };
+  readonly hint?: string;
+}
+
+interface InvalidConfigParams {
+  readonly tag: TSESTree.Node;
+  readonly message: string;
+}
+
+interface IncorrectTypeAnnotationsParams {
+  readonly typeParameter: TSESTree.TSTypeParameterInstantiation;
+  readonly expected: string | null;
+  readonly actual: string | null;
+  readonly enforceType: EnforceTypeOption | undefined;
+}
+
+type DiagnosticsFinding = {
+  kind: "diagnostics";
+  tag: TSESTree.Node;
+  diagnostics: readonly Diagnostic[];
+  sourcemaps: readonly QuerySourceMapEntry[];
+};
+
+type TypeCheckFinding = {
+  kind: "type-check";
+  result: ResolvedQueryTypeCheckResult;
+  defaultNode: TSESTree.Node;
+  enforceType: EnforceTypeOption | undefined;
+};
+
+type ComparisonFinding = {
+  kind: "comparison";
+  comparison: Comparison;
+  tag: TSESTree.Node;
+  baseNode: TSESTree.Node;
+  typeParameter: TSESTree.TSTypeParameterInstantiation | undefined;
+  enforceType: EnforceTypeOption | undefined;
+};
+
+export type CheckSqlFinding = Readonly<
+  | { kind: "base-error"; tag: TSESTree.Node; error: { message: string }; hint?: string }
+  | { kind: "invalid-config"; tag: TSESTree.Node; message: string }
+  | { kind: "invalid-query"; node: TSESTree.Expression; message: string }
+  | { kind: "type-reference-skipped"; node: TSESTree.Node }
+  | DiagnosticsFinding
+  | TypeCheckFinding
+  | ComparisonFinding
+>;
+
+interface FixableReport {
+  node: TSESTree.Node;
+  loc?: TSESTree.SourceLocation;
+  messageId: RuleMessage;
+  suggestionId: RuleMessage;
+  data: Record<string, unknown>;
+  fix: TSESLint.ReportFixFunction | undefined;
+  enforceType: EnforceTypeOption | undefined;
+}
+
+export class CheckSqlReporter {
+  private readonly locator: QueryErrorLocator;
+
+  constructor(private readonly context: RuleContext) {
+    this.locator = new QueryErrorLocator(context.sourceCode);
+  }
+
+  report(finding: CheckSqlFinding) {
+    switch (finding.kind) {
+      case "base-error":
+        return this.reportBaseError(finding);
+      case "invalid-config":
+        return this.reportInvalidConfig(finding);
+      case "invalid-query":
+        return this.reportInvalidQuery(finding);
+      case "type-reference-skipped":
+        return this.reportTypeReferenceSkipped(finding.node);
+      case "diagnostics":
+        return this.reportFirstDiagnostic(finding);
+      case "type-check":
+        return this.reportTypeCheckResult(finding);
+      case "comparison":
+        return this.reportComparison(finding);
+    }
+  }
+
+  private reportInvalidQuery(params: InvalidQueryParams) {
+    this.context.report({
+      messageId: "invalidQuery",
+      node: params.node,
+      data: { error: params.message },
+    });
+  }
+
+  private reportBaseError(params: BaseErrorParams) {
+    const { tag, error, hint = null } = params;
+    const data = { error: formatError(error.message, hint) };
+    this.context.report({ node: tag, messageId: "error", data });
+  }
+
+  private reportInvalidConfig(params: InvalidConfigParams) {
+    this.context.report({
+      node: params.tag,
+      messageId: "invalidQuery",
+      loc: this.context.sourceCode.getLocFromIndex(getNodeStartOffset(params.tag)),
+      data: { error: params.message },
+    });
+  }
+
+  private reportTypeReferenceSkipped(node: TSESTree.Node) {
+    const type = this.context.sourceCode.getText(node);
+    this.context.report({ node, messageId: "typeReferenceSkipped", data: { type } });
+  }
+
+  private reportFirstDiagnostic(params: DiagnosticsFinding) {
+    const [diagnostic] = params.diagnostics;
+
+    switch (diagnostic.code) {
+      case "internal":
+        return this.reportBaseError({ tag: params.tag, error: diagnostic });
+      default:
+        return this.reportDiagnostic(params.tag, { ...diagnostic, sourcemaps: params.sourcemaps });
+    }
+  }
+
+  private reportTypeCheckResult(params: TypeCheckFinding) {
+    const { result, enforceType } = params;
+
+    if (isIncorrectTypeAnnotationReport(result)) {
+      return this.reportIncorrectTypeAnnotations({ ...result, enforceType });
+    }
+
+    const { fix } = result;
+
+    this.reportFixable({
+      node: result.node ?? params.defaultNode,
+      messageId: "pluginError",
+      suggestionId: "pluginSuggestion",
+      data: { error: result.message },
+      fix: fix && ((fixer) => fixer.replaceText(fix.node, fix.text)),
+      enforceType,
+    });
+  }
+
+  private reportComparison(params: ComparisonFinding) {
+    const { tag, baseNode, typeParameter, enforceType } = params;
+
+    return match(params.comparison)
+      .with({ kind: "equal" }, () => undefined)
+      .with({ kind: "missing" }, ({ fixText }) => {
+        const data = { fix: fixText };
+
+        this.reportFixable({
+          node: tag,
+          loc: baseNode.loc,
+          messageId: "missingTypeAnnotations",
+          suggestionId: "missingTypeAnnotations",
+          data,
+          fix: (fixer: RuleFixer) => fixer.insertTextAfterRange(baseNode.range, `<${fixText}>`),
+          enforceType,
+        });
+      })
+      .with({ kind: "unsupported-annotation" }, () => {
+        if (typeParameter) {
+          const [annotation] = typeParameter.params;
+
+          this.context.report({
+            node: annotation,
+            messageId: "invalidTypeAnnotations",
+          });
+        }
+      })
+      .with({ kind: "different" }, ({ expectedText, fixText }) => {
+        if (typeParameter) {
+          this.reportIncorrectTypeAnnotations({
+            typeParameter,
+            expected: expectedText,
+            actual: fixText === "" ? null : fixText,
+            enforceType,
+          });
+        }
+      })
+      .exhaustive();
+  }
+
+  private reportDiagnostic(tag: TSESTree.Node, error: DiagnosticError) {
+    const { position } = error;
+    const data = { error: formatError(error.message, error.hint) };
+
+    if (position === null) {
+      return this.context.report({ node: tag, messageId: "invalidQuery", data });
+    }
+
+    this.context.report({
+      node: tag,
+      messageId: "invalidQuery",
+      loc: this.locator.findErrorLocation(tag, { ...error, position }),
+      data,
+    });
+  }
+
+  private reportIncorrectTypeAnnotations(params: IncorrectTypeAnnotationsParams) {
+    const { typeParameter, actual } = params;
+    const newValue = actual === null ? "" : `<${actual}>`;
+    const [annotation] = typeParameter.params;
+
+    this.reportFixable({
+      node: annotation,
+      messageId: "incorrectTypeAnnotations",
+      suggestionId: "incorrectTypeAnnotations",
+      data: { expected: params.expected, actual: actual ?? "No result columns" },
+      fix: (fixer) => fixer.replaceText(typeParameter, newValue),
+      enforceType: params.enforceType,
+    });
+  }
+
+  private reportFixable(params: FixableReport) {
+    const { suggestionId, fix, enforceType, ...report } = params;
+
+    if (fix !== undefined && enforceType === "suggest") {
+      const suggest = [{ messageId: suggestionId, data: report.data, fix }];
+      return this.context.report({ ...report, suggest });
+    }
+
+    this.context.report({ ...report, fix });
+  }
+}
+
+function formatError(message: string, hint: string | null): string {
+  return [message, hint && `Hint: ${hint}`].filter(Boolean).join("\n");
+}
+
+function isIncorrectTypeAnnotationReport(
+  result: ResolvedQueryTypeCheckResult,
+): result is IncorrectTypeAnnotationReport {
+  return "kind" in result && result.kind === "incorrect-type-annotation";
+}
+
+function getNodeStartOffset(node: TSESTree.Node) {
+  const [start] = "quasi" in node ? node.quasi.range : node.range;
+  return start;
+}
+
+const ERROR_TOKEN_PATTERNS: RegExp[] = [
+  /syntax error at or near "([^"]+)"/,
+  /column "?([^\s"]+)"? of relation "[^"]+" does not exist/,
+  /column "?([^\s"]+)"? does not exist/,
+  /relation "([^"]+)" does not exist/,
+  /type "([^"]+)" does not exist/,
+  /missing FROM-clause entry for table "([^"]+)"/,
+  /function ([\w.]+)\(/,
+];
+
+interface FindNearestMatchIndexParams {
+  readonly text: string;
+  readonly searchText: string;
+  readonly position: number;
+}
+
+interface GetSourceLocationParams {
+  readonly tag: TSESTree.Node;
+  readonly range: [number, number];
+  readonly extendToWord: boolean;
+}
+
+class QueryErrorLocator {
+  constructor(private readonly sourceCode: Readonly<SourceCode>) {}
+
+  findErrorLocation(tag: TSESTree.Node, error: PositionedDiagnosticError) {
+    const { sourcemaps, position } = error;
+
+    const matchingSourceMap = sourcemaps.find(
+      (sourceMap) => position >= sourceMap.generated.start && position < sourceMap.generated.end,
+    );
+
+    const [sourceStart, sourceEnd]: [number, number] = matchingSourceMap
+      ? [
+          matchingSourceMap.original.start + matchingSourceMap.offset,
+          matchingSourceMap.original.start + matchingSourceMap.original.text.length,
+        ]
+      : this.getSourceRange(position, sourcemaps);
+
+    const errorToken = this.extractErrorToken(error.message);
+
+    if (errorToken !== undefined) {
+      const [, tagEnd] = tag.range;
+      const templateText = this.sourceCode.text.slice(getNodeStartOffset(tag), tagEnd);
+
+      const [fragmentStart, fragmentEnd] = matchingSourceMap
+        ? [
+            matchingSourceMap.original.start,
+            matchingSourceMap.original.start + matchingSourceMap.original.text.length,
+          ]
+        : [0, templateText.length];
+
+      const tokenIndex = this.findNearestMatchIndex({
+        text: templateText.slice(fragmentStart, fragmentEnd),
+        searchText: errorToken,
+        position: sourceStart - fragmentStart,
+      });
+
+      if (tokenIndex !== undefined) {
+        const start = fragmentStart + tokenIndex;
+
+        return this.getSourceLocation({
+          tag,
+          range: [start, start + errorToken.length],
+          extendToWord: false,
+        });
+      }
+    }
+
+    return this.getSourceLocation({
+      tag,
+      range: [sourceStart, sourceEnd],
+      extendToWord: matchingSourceMap === undefined,
+    });
+  }
+
+  private extractErrorToken(message: string): string | undefined {
+    for (const pattern of ERROR_TOKEN_PATTERNS) {
+      const [, token] = message.match(pattern) ?? [];
+
+      if (token !== undefined) {
+        return token;
+      }
+    }
+
+    return undefined;
+  }
+
+  private getSourceRange(
+    position: number,
+    sourceMaps: readonly QuerySourceMapEntry[],
+  ): [number, number] {
+    let positionOffset = 0;
+
+    for (const sourceMap of sourceMaps) {
+      if (position < sourceMap.generated.end) {
+        continue;
+      }
+
+      positionOffset += sourceMap.original.text.length - sourceMap.generated.text.length;
+    }
+
+    return [position + positionOffset, position + positionOffset + 1];
+  }
+
+  private findNearestMatchIndex({ text, searchText, position }: FindNearestMatchIndexParams) {
+    let closestIndex: number | undefined;
+
+    for (
+      let currentIndex = text.indexOf(searchText);
+      currentIndex !== -1;
+      currentIndex = text.indexOf(searchText, currentIndex + 1)
+    ) {
+      if (
+        closestIndex === undefined ||
+        Math.abs(currentIndex - position) < Math.abs(closestIndex - position)
+      ) {
+        closestIndex = currentIndex;
+      }
+    }
+
+    return closestIndex;
+  }
+
+  private getSourceLocation({
+    tag,
+    range,
+    extendToWord,
+  }: GetSourceLocationParams): TSESTree.SourceLocation {
+    const tagStart = getNodeStartOffset(tag);
+    const [rangeStart, rangeEnd] = range;
+    const start = this.sourceCode.getLocFromIndex(tagStart + rangeStart);
+    const end = this.sourceCode.getLocFromIndex(tagStart + rangeEnd);
+
+    if (!extendToWord) {
+      return { start, end };
+    }
+
+    const lineTail = this.sourceCode.getLines()[start.line - 1].substring(start.column);
+    const wordLength = (lineTail.match(/^[\w.{}'$"]+/)?.at(0)?.length ?? 1) - 1;
+
+    return {
+      start,
+      end: {
+        line: end.line,
+        column: end.column + wordLength,
+      },
+    };
+  }
+}
