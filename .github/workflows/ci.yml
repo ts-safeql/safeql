@@ -95,3 +95,28 @@ jobs:
         run: pnpm --filter @ts-safeql/engine test -- --run
         env:
           SAFEQL_TEST_DATABASE_URL: postgres://postgres:postgres@localhost:554${{ matrix.postgres-version }}/postgres
+
+  function-rules:
+    name: function rules (${{ matrix.postgres-version }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    strategy:
+      matrix:
+        postgres-version: [16, 17, 18]
+      fail-fast: false
+    env:
+      TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
+      TURBO_TEAM: ${{ vars.TURBO_TEAM }}
+    steps:
+      - uses: actions/checkout@v6
+      - run: docker compose up -d --wait pg${{ matrix.postgres-version }}
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24.17.0
+          cache: "pnpm"
+      - run: pnpm install
+      - run: pnpm build --filter='@ts-safeql/conformance^...'
+      - run: pnpm --filter @ts-safeql/conformance function-rules
+        env:
+          CONFORMANCE_DATABASE_URL: postgres://postgres:postgres@localhost:554${{ matrix.postgres-version }}/postgres

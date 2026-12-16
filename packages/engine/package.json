@@ -26,6 +26,7 @@
     "build": "unbuild",
     "dev": "unbuild --stub",
     "test": "vitest",
+    "bench:budgets": "tsx bench/budgets.mjs",
     "lint": "eslint src test",
     "lint!": "eslint src test --fix",
     "typecheck": "tsc --noEmit",
@@ -36,6 +37,7 @@
     "@types/node": "catalog:",
     "eslint": "catalog:",
     "libpg-query": "^18.2.1",
+    "tsx": "catalog:",
     "typescript": "catalog:",
     "unbuild": "catalog:",
     "vitest": "catalog:"

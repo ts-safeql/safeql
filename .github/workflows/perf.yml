@@ -2,12 +2,15 @@ name: Performance
 
 # Benchmarks generate() and the lint rule on the PR and base branches on the same
 # runner, then compares. Timings vary ~3x across runners, so only the delta counts.
+# Also checks the engine budgets (memory, describe statements, snapshot round
+# trips, relative describe latency), and fails when one is over.
 
 on:
   pull_request:
     paths:
       - "packages/generate/**"
       - "packages/eslint-plugin/**"
+      - "packages/engine/**"
       - ".github/workflows/perf.yml"
   workflow_dispatch:
 
@@ -38,6 +41,8 @@ jobs:
         with:
           persist-credentials: false
 
+      - run: docker compose up -d --wait postgres
+
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v6
         with:
@@ -50,6 +55,11 @@ jobs:
           pnpm build --filter='./packages/**'
           pnpm --filter @ts-safeql/generate bench "$GITHUB_WORKSPACE/pr-generate.json"
           pnpm --filter @ts-safeql/eslint-plugin bench "$GITHUB_WORKSPACE/pr-eslint.json"
+
+      # When this fails, the budgets report fails the job, after the comparisons that do not need it.
+      - name: Engine budgets bench
+        continue-on-error: true
+        run: pnpm --filter @ts-safeql/engine bench:budgets "$GITHUB_WORKSPACE/pr-budgets.json"
 
       # No base ref on manual runs, so the comparison is PR-only.
       - name: Checkout base
@@ -75,14 +85,18 @@ jobs:
           pnpm --filter @ts-safeql/generate bench "$GITHUB_WORKSPACE/base-generate.json"
           pnpm --filter @ts-safeql/eslint-plugin bench "$GITHUB_WORKSPACE/base-eslint.json"
 
-      - name: Compare
+      - name: Compare and check budgets
         id: compare
-        if: github.event_name == 'pull_request'
+        if: always()
         run: |
           rc=0
-          node packages/generate/bench/compare.mjs base-generate.json pr-generate.json msPerQueryDistinct 25 "generate() performance" >> perf-summary.md || rc=1
-          printf '\n' >> perf-summary.md
-          node packages/generate/bench/compare.mjs base-eslint.json pr-eslint.json msRuleOverhead 40 "check-sql lint-rule overhead" >> perf-summary.md || rc=1
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            node packages/generate/bench/compare.mjs base-generate.json pr-generate.json msPerQueryDistinct 25 "generate() performance" >> perf-summary.md || rc=1
+            printf '\n' >> perf-summary.md
+            node packages/generate/bench/compare.mjs base-eslint.json pr-eslint.json msRuleOverhead 40 "check-sql lint-rule overhead" >> perf-summary.md || rc=1
+            printf '\n' >> perf-summary.md
+          fi
+          node packages/engine/bench/budget-report.mjs pr-budgets.json >> perf-summary.md || rc=1
           cat perf-summary.md
           exit $rc
 
