@@ -30,9 +30,29 @@ create table request_item (
 );
 
 --# when UPDATE FROM or DELETE USING joins another table
+--# then RETURNING returns columns of both the target and the joined table
+update request o set status = 'placed', placed_at = now()
+from member c
+where c.id = o.member_id
+returning o.id, c.email, o.placed_at, o.status
+--> { id: string; email: string; placed_at: Date | null; status: 'draft' | 'placed' | 'shipped' | 'cancelled' }
+--~ placed_at is never null: the statement sets placed_at to now()
+
 --# then the generated line_total and the joined title are non-null
 update request_item ol set quantity = ol.quantity + 1
 from item p
 where p.id = ol.item_id and p.discontinued_at is null
 returning ol.line_total, p.title
 --> { line_total: string; title: string }
+
+--# then DELETE USING returns the joined display_name as nullable
+delete from request o using member c where c.id = o.member_id and c.email = $1 returning o.id, c.display_name
+--> { id: string; display_name: string | null }
+
+--# then a LEFT JOIN in FROM makes the joined email and id nullable
+update request o set note = c.display_name
+from request o2
+left join member c on c.id = o2.member_id
+where o2.id = o.id
+returning o.note, c.email, c.id as member_id
+--> { note: string | null; email: string | null; member_id: number | null }

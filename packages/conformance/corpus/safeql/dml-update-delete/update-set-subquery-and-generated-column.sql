@@ -18,6 +18,18 @@ insert into item values (-1, 'Lamp', 10);
 insert into request_item values (-1, -1, 1, 12);
 
 --# when UPDATE SET assigns from a subquery or to a generated column
+--# then price set from a max() subquery is a non-null string
+update item set price = (select max(ol.unit_price) from request_item ol where ol.item_id = item.id) returning id, price
+--> { id: number; price: string }
+
+--# then setting a generated column to a value fails
+update request_item set line_total = 0
+--> !! postgres-error: column "line_total" can only be updated to DEFAULT
+
 --# then line_total set to DEFAULT is a non-null string
 update request_item set line_total = default, quantity = 3 where request_id = 1 returning line_total
 --> { line_total: string }
+
+--# then title and price set from a row subquery are non-null strings
+update item set (title, price) = (select p2.title, p2.price from item p2 where p2.id = 1) where id = 2 returning title, price
+--> { title: string; price: string }
