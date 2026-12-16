@@ -161,6 +161,243 @@ describe("checkFunctionRules", { skip: SERVER_URL === undefined }, () => {
       "all-args, but returned NULL for (('2020-01-01')::pg_catalog.text, ('A b,c')::pg_catalog.text, ('2020-01-01')::pg_catalog.text, ('2020-01-01')::pg_catalog.text)",
     ]);
   });
+
+  it("should sample an all-args entry over non-null arguments only", async () => {
+    // ARRANGE
+    const rule: FunctionRule = {
+      id: "function-under-test",
+      name: "lower",
+      argTypes: [["text"]],
+      result: "all-args",
+      strict: true,
+    };
+
+    // ACT
+    const report = await runCheckFunctionRules({ functionRules: [rule] });
+
+    // ASSERT
+    expect(report.violations).toEqual([]);
+  });
+
+  it("should sample a never-null entry with NULL in every position", async () => {
+    // ARRANGE
+    const rule: FunctionRule = {
+      id: "function-under-test",
+      name: "lower",
+      argTypes: [["text"]],
+      result: "never-null",
+      strict: true,
+    };
+
+    // ACT
+    const report = await runCheckFunctionRules({ functionRules: [rule] });
+    const problems = report.violations.map((violation) => violation.problem);
+
+    // ASSERT
+    expect(problems).toEqual(["never-null, but returned NULL for (NULL::text)"]);
+  });
+
+  it("should sample a first-arg entry with a non-null first argument", async () => {
+    // ARRANGE
+    const rule: FunctionRule = {
+      id: "function-under-test",
+      name: "concat_ws",
+      argTypes: "every-overload",
+      result: "first-arg",
+      strict: false,
+    };
+
+    // ACT
+    const report = await runCheckFunctionRules({ functionRules: [rule] });
+
+    // ASSERT
+    expect(report.violations).toEqual([]);
+  });
+
+  it("should sample a first-arg entry with NULL in its other arguments", async () => {
+    // ARRANGE
+    const rule: FunctionRule = {
+      id: "function-under-test",
+      name: "left",
+      argTypes: [["text", "int4"]],
+      result: "first-arg",
+      strict: true,
+    };
+
+    // ACT
+    const report = await runCheckFunctionRules({ functionRules: [rule] });
+    const problems = report.violations.map((violation) => violation.problem);
+
+    // ASSERT
+    expect(problems).toEqual([
+      "first-arg, but returned NULL for (('')::pg_catalog.text, NULL::int4)",
+    ]);
+  });
+
+  it("should sample an any-arg entry with at least one non-null argument", async () => {
+    // ARRANGE
+    const rule: FunctionRule = {
+      id: "function-under-test",
+      name: "array_cat",
+      argTypes: "every-overload",
+      result: "any-arg",
+      strict: false,
+    };
+
+    // ACT
+    const report = await runCheckFunctionRules({ functionRules: [rule] });
+
+    // ASSERT
+    expect(report.violations).toEqual([]);
+  });
+
+  it("should report a NULL an any-arg entry returns for a mix of values and NULLs", async () => {
+    // ARRANGE
+    const setup = `create function pg_catalog.check_mixed_null(int4, int4) returns int4
+      language sql immutable as $$ select case when ($1 is null) = ($2 is null) then 1 end $$;`;
+
+    const rule: FunctionRule = {
+      id: "function-under-test",
+      name: "check_mixed_null",
+      argTypes: [["int4", "int4"]],
+      result: "any-arg",
+      strict: false,
+    };
+
+    // ACT
+    const report = await runCheckFunctionRules({ setup, functionRules: [rule] });
+    const problems = report.violations.map((violation) => violation.problem);
+
+    // ASSERT
+    expect(problems).toEqual(["any-arg, but returned NULL for ((0)::pg_catalog.int4, NULL::int4)"]);
+  });
+
+  it("should report a NULL in a later row of a set-returning function", async () => {
+    // ARRANGE
+    const setup = `create function pg_catalog.check_second_row_null(int4) returns setof int4
+      language sql strict immutable as $$ values (1), (null::int4) $$;`;
+
+    const rule: FunctionRule = {
+      id: "function-under-test",
+      name: "check_second_row_null",
+      argTypes: [["int4"]],
+      result: "all-args",
+      strict: true,
+    };
+
+    // ACT
+    const report = await runCheckFunctionRules({ setup, functionRules: [rule] });
+    const problems = report.violations.map((violation) => violation.problem);
+
+    // ASSERT
+    expect(problems).toEqual(["all-args, but returned NULL for ((0)::pg_catalog.int4)"]);
+  });
+
+  it("should report a NULL returned for non-null arguments of an all-args entry", async () => {
+    // ARRANGE
+    const rule: FunctionRule = {
+      id: "function-under-test",
+      name: "regexp_match",
+      argTypes: [["text", "text"]],
+      result: "all-args",
+      strict: true,
+    };
+
+    // ACT
+    const report = await runCheckFunctionRules({ functionRules: [rule] });
+
+    // ASSERT
+    expect(report.violations).toEqual([
+      {
+        rule: "function-under-test",
+        target: "regexp_match(text, text)",
+        problem: "all-args, but returned NULL for (('')::pg_catalog.text, ('a')::pg_catalog.text)",
+      },
+    ]);
+  });
+
+  it("should never judge the NULLs of a maybe-null entry", async () => {
+    // ARRANGE
+    const rule: FunctionRule = {
+      id: "function-under-test",
+      name: "regexp_match",
+      argTypes: [["text", "text"]],
+      result: "maybe-null",
+      strict: true,
+    };
+
+    // ACT
+    const report = await runCheckFunctionRules({ functionRules: [rule] });
+
+    // ASSERT
+    expect(report.violations).toEqual([]);
+  });
+
+  it("should report an entry marked strict whose function is not", async () => {
+    // ARRANGE
+    const rule: FunctionRule = {
+      id: "function-under-test",
+      name: "concat_ws",
+      argTypes: "every-overload",
+      result: "first-arg",
+      strict: true,
+    };
+
+    // ACT
+    const report = await runCheckFunctionRules({ functionRules: [rule] });
+    const problems = report.violations.map((violation) => violation.problem);
+
+    // ASSERT
+    expect(problems).toEqual(["marked strict, but not proisstrict"]);
+  });
+
+  it("should report an overload no sample exercises, so an untested class never passes", async () => {
+    // ARRANGE
+    const failing: FunctionRule = {
+      id: "function-under-test",
+      name: "regclass",
+      argTypes: [["text"]],
+      result: "all-args",
+      strict: true,
+    };
+
+    const untyped: FunctionRule = {
+      id: "function-under-test",
+      name: "lseg",
+      argTypes: [["point", "point"]],
+      result: "all-args",
+      strict: true,
+    };
+
+    // ACT
+    const report = await runCheckFunctionRules({ functionRules: [failing, untyped] });
+    const problems = report.violations.map((violation) => violation.problem);
+
+    // ASSERT
+    expect(problems).toEqual([
+      "never ran: every sample raised an error",
+      "no argument samples for point",
+    ]);
+  });
+
+  it("should report a built-in operator in a strict group whose function is not strict", async () => {
+    // ARRANGE
+    const operatorRules: OperatorRule[] = [
+      { id: "concat-under-test", names: ["||"], result: "all-args", strict: true },
+      { id: "comparison-under-test", names: ["="], result: "all-args", strict: false },
+    ];
+
+    // ACT
+    const report = await runCheckFunctionRules({ operatorRules });
+    const targets = report.violations.map((violation) => violation.target);
+
+    // ASSERT
+    expect(targets).toEqual([
+      "anycompatiblearray || anycompatible",
+      "anycompatible || anycompatiblearray",
+      "anycompatiblearray || anycompatiblearray",
+    ]);
+  });
 });
 
 interface RunCheckFunctionRulesOptions {
