@@ -29,7 +29,8 @@ export function toCastLiterals(type: string, literals: readonly string[]): strin
 }
 
 export function buildArrayValues(column: ColumnType, values: readonly string[]): string[] {
-  const lists = [[], values.slice(0, 1), values, [...values, NULL_VALUE], [NULL_VALUE]];
+  const filled = [values.slice(0, 1), values];
+  const lists = [[], ...filled, ...filled.map((list) => [...list, NULL_VALUE]), [NULL_VALUE]];
   const arrays = new Set(lists.map((list) => `array[${list.join(", ")}]`));
   return [...arrays].map((array) => `${array}::${column.element}[]::${column.type}`);
 }
