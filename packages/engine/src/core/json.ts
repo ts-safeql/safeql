@@ -43,7 +43,7 @@ export type SqlSource = Readonly<{ type: Oid; column: ColumnOrigin | null }>;
 
 export type JsonShape = Readonly<
   | { kind: "leaf"; leaf: JsonLeaf; from: SqlSource | null }
-  | { kind: "literal"; value: string | number | boolean }
+  | { kind: "literal"; value: string | number | boolean; type: Oid | null }
   | { kind: "null" }
   | {
       kind: "object";
@@ -134,7 +134,7 @@ export class JsonShapeBuilder {
 
     if (type.kind === "array" && type.element.kind === "json") {
       const element = Array.from({ length: depth }).reduce(toElementShape, resolveShape());
-      const shape = element.kind === "any" ? null : element;
+      const shape = hasUnknown(element) ? null : element;
       return { type: { ...type, element: { ...type.element, shape } }, nullability: null };
     }
 
@@ -144,7 +144,7 @@ export class JsonShapeBuilder {
 
     const json = resolveShape();
     const nullability = node === undefined ? null : this.resolveNullability(scope, node);
-    return { type: json.kind === "any" ? type : { ...type, shape: json }, nullability };
+    return { type: hasUnknown(json) ? type : { ...type, shape: json }, nullability };
   }
 
   private fromNode(scope: ExpressionScope, node: Node | undefined): JsonShape {
@@ -343,7 +343,7 @@ export class JsonShapeBuilder {
     const value = constant?.kind === "value" ? constant : null;
 
     if (value?.lossless) {
-      return { kind: "literal", value: value.value };
+      return { kind: "literal", value: value.value, type: null };
     }
 
     if (typeof value?.value === "number") {
@@ -523,12 +523,23 @@ export class JsonShapeBuilder {
     const types = typed.map((source) => scope.builtins.resolveSourceType(source)).filter(isType);
     const shapes = typed.map((source) => this.fromSourceType(scope, source));
     const keepsText = shapes.every((shape) => shape.kind === "leaf" && shape.leaf === "string");
+    const shared = this.findCommonType(scope, sources);
+    const isJson = shared !== null && JSON_TYPES.has(scope.catalog.toTypeName(shared));
 
     return sources.map((source) => {
       return keepsText || !isUntypedConstant(source)
-        ? this.fromSource(scope, source)
+        ? setLiteralType(this.fromSource(scope, source), isJson ? null : shared)
         : buildUnion(types.map((type) => this.fromSourceType(scope, toCastSource(source, type))));
     });
+  }
+
+  private findCommonType(
+    scope: ExpressionScope,
+    sources: readonly (ColumnSource | null)[],
+  ): CatalogType | null {
+    const types = sources.map((source) => scope.builtins.resolveSourceType(source));
+    const type = scope.builtins.findCommonType(types);
+    return isType(type) ? type : null;
   }
 
   private fromSourceType(scope: ExpressionScope, source: ColumnSource | null): JsonShape {
@@ -647,12 +658,13 @@ export class JsonShapeBuilder {
 
   private listResults(scope: ExpressionScope, sources: readonly ColumnSource[]): ResultShape[] {
     const json = sources.some((source) => this.isJsonValued(scope, source));
+    const type = this.findCommonType(scope, sources);
 
     return this.collectSharedShapes(scope, sources).map((shape, index) => {
       const source = sources[index];
       const constant = findPlainJson(source, json);
       const empty = constant !== null || isEmptyArray(source, shape);
-      return { shape: constant ?? setColumn(shape, null), constant: empty };
+      return { shape: constant ?? setResultType(shape, type), constant: empty };
     });
   }
 
@@ -752,17 +764,23 @@ function listMembers(shape: JsonShape): readonly JsonShape[] {
   return shape.kind === "union" ? shape.members : [shape];
 }
 
+function hasUnknown(shape: JsonShape): boolean {
+  return listMembers(shape).some((member) => member.kind === "any");
+}
+
+function setLiteralType(shape: JsonShape, type: CatalogType | null): JsonShape {
+  return shape.kind === "literal" ? { ...shape, type: type?.oid ?? null } : shape;
+}
+
 function buildUnion(shapes: readonly JsonShape[]): JsonShape {
   const members = shapes.flatMap(listMembers);
 
-  if (members.length === 0 || members.some((member) => member.kind === "any")) {
+  if (members.length === 0 || members.some((each) => each.kind === "any" && each.from === null)) {
     return ANY;
   }
 
-  const leaves = new Set<string>(members.map((shape) => (shape.kind === "leaf" ? shape.leaf : "")));
-  const kept = members.filter((m) => m.kind !== "literal" || !leaves.has(typeof m.value));
-  const [only] = kept;
-  return kept.length === 1 ? only : { kind: "union", members: kept };
+  const [only] = members;
+  return members.length === 1 ? only : { kind: "union", members };
 }
 
 function listOf(element: JsonShape, elements: Nullability): JsonShape {
@@ -773,6 +791,12 @@ function setColumn(shape: JsonShape, column: ColumnOrigin | null): JsonShape {
   return "from" in shape && shape.from !== null
     ? { ...shape, from: { ...shape.from, column } }
     : shape;
+}
+
+function setResultType(shape: JsonShape, type: CatalogType | null): JsonShape {
+  return shape.kind === "any" && shape.from !== null && type !== null
+    ? { kind: "any", from: { type: type.oid, column: null } }
+    : setColumn(shape, null);
 }
 
 function isFilled(node: Node | undefined) {
@@ -809,6 +833,12 @@ function mergeResults(results: readonly ResultShape[]): JsonShape {
   const built = new Set(members.filter((each) => !each.constant).map((each) => each.shape.kind));
   const kept = members.filter((each) => !each.constant || !built.has(each.shape.kind));
   const shapes = kept.map((each) => each.shape);
+  const unknown = shapes.find((shape) => shape.kind === "any");
+
+  if (unknown !== undefined) {
+    return unknown;
+  }
+
   const canBeEmpty = members.some((each) => each.constant && each.shape.kind === "object");
   return buildUnion(canBeEmpty ? shapes.map(setKeysOptional) : shapes);
 }

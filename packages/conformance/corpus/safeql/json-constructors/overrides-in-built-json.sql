@@ -53,3 +53,28 @@ SELECT jsonb_build_object('team_id', d.team_id) AS j FROM (SELECT team_id FROM m
 --# then an expression over a column drops the column override
 SELECT jsonb_build_object('coalesce', coalesce(team_id, 0), 'case', CASE WHEN id > 0 THEN team_id END, 'cast', team_id::int) AS j FROM member
 --> { j: { coalesce: number; case: number | null; cast: number } }
+
+--# when a built value mixes a column that has an override with other values
+--# then an array of JSON columns takes the column override
+SELECT jsonb_build_array(settings) AS j, jsonb_build_array(id) AS ids FROM member
+--> { j: Settings[]; ids: number[] }
+
+--# then a constant next to an overridden column keeps its own type
+SELECT jsonb_build_array(team_id, 0) AS j FROM member
+--> { j: (TeamId | number)[] }
+
+--# then a constant in another arm of a union keeps its own type
+SELECT jsonb_build_object('team_id', u.team_id) AS j FROM (SELECT team_id FROM member UNION ALL SELECT 0) AS u
+--> { j: { team_id: TeamId | number } }
+
+--# then a constant takes the type override of the results it is read with
+SELECT jsonb_build_object('key', CASE WHEN id > 0 THEN key ELSE '00000000-0000-0000-0000-000000000000' END) AS j FROM member
+--> { j: { key: Uuid } }
+
+--# then a constant next to a domain is not a value of the domain
+SELECT jsonb_build_object('codes', ARRAY[code, 'x']) AS j FROM member
+--> { j: { codes: (MemberCode | 'x')[] } }
+
+--# then a JSON column with a JSON default takes the type override
+SELECT jsonb_build_object('draft', coalesce(draft, '{}')) AS j FROM member
+--> { j: { draft: Json } }
