@@ -1,5 +1,5 @@
 import { aggregates } from "./aggregates";
-import type { FuncCall, Node, SubLink, TypeName } from "@pgsql/types";
+import type { FuncCall, Node, SubLink, TypeCast, TypeName } from "@pgsql/types";
 import { ast, type NodeHandlers } from "./ast";
 import {
   type Constant,
@@ -443,26 +443,25 @@ export class DerivedNullabilityResolver implements DerivedNullability {
         }
 
         const array = ast.unwrap(arg, "A_ArrayExpr");
-        const built = scope.builtins.isBuiltinCast(scope, cast);
 
         if (array === undefined) {
+          const built = scope.builtins.isBuiltinCast(scope, cast);
           const nested = this.depths.resolveDepth(scope, arg) !== 0;
           return built && nested ? this.resolveElements(scope, arg) : this.declared;
         }
 
-        const scalar = { ...typeName, arrayBounds: undefined };
+        const scalar = buildElementTypeName(scope, typeName);
+        const arrayBounds = typeName?.arrayBounds ?? [];
 
         const items = (array.elements ?? []).map((node) => ({
           TypeCast: {
             arg: node,
             location: array?.location,
-            typeName: isArrayValued(scope, node) ? typeName : scalar,
+            typeName: isArrayValued(scope, node) ? { ...scalar, arrayBounds } : scalar,
           },
         }));
 
-        return built
-          ? this.mergeElements({ scope, nodes: items, each: resolveItem })
-          : this.declared;
+        return this.mergeElements({ scope, nodes: items, each: resolveItem });
       },
       SubLink: (scope, sublink) => {
         const { inner, source } = findSubqueryColumn(scope, sublink);
@@ -590,6 +589,22 @@ class ArrayDepthResolver {
     return rule === undefined ? 0 : rule({ scope, node });
   }
 
+  private resolveCastDepth(scope: ExpressionScope, cast: TypeCast): Depth {
+    const array = ast.unwrap(cast.arg, "A_ArrayExpr");
+
+    if (array === undefined) {
+      return scope.builtins.isBuiltinCast(scope, cast) ? this.resolveDepth(scope, cast.arg) : 1;
+    }
+
+    const items = (array.elements ?? []).map((arg) => {
+      return isArrayValued(scope, arg)
+        ? this.resolveCastDepth(scope, { ...cast, arg })
+        : this.resolveDepth(scope, arg);
+    });
+
+    return addLevel(mergeDepths(items));
+  }
+
   private mergeNodeDepths(scope: ExpressionScope, nodes: readonly (Node | undefined)[]) {
     return mergeDepths(nodes.map((node) => this.resolveDepth(scope, node)));
   }
@@ -674,16 +689,15 @@ class ArrayDepthResolver {
       TypeCast: ({ scope }, body) => {
         const { typeName, arg } = body;
 
-        if (typeName?.arrayBounds === undefined) {
-          return resolveNamedDepth(scope, typeName);
+        const declared = typeName?.arrayBounds ? 1 : resolveNamedDepth(scope, typeName);
+
+        if (declared !== 1) {
+          return declared;
         }
 
         const text = ast.getStringConstant(arg);
-
-        return Math.max(
-          1,
-          (text === null ? this.resolveDepth(scope, arg) : countLiteralDepth(text)) ?? 1,
-        );
+        const depth = text === null ? this.resolveCastDepth(scope, body) : countLiteralDepth(text);
+        return Math.max(1, depth ?? 1);
       },
       ColumnRef: ({ scope, node }, body) => {
         const slot = scopes.findLocated(scope, body)?.slot;
@@ -933,6 +947,21 @@ function mergeDepths(depths: readonly Depth[]): Depth {
 
 function findDeepest(depths: readonly Depth[]): Depth {
   return depths.includes(null) ? null : Math.max(...depths.filter((depth) => depth !== null));
+}
+
+function buildElementTypeName(scope: ExpressionScope, typeName: TypeName | undefined): TypeName {
+  if (typeName?.arrayBounds !== undefined) {
+    return { ...typeName, arrayBounds: undefined };
+  }
+
+  const { types } = scope.snapshot;
+  const named = scope.catalog.findCastType(typeName);
+  const array = types.get(scope.catalog.resolveBaseTypeOid(named?.oid ?? 0));
+  const element = types.get(array?.element ?? 0);
+
+  return element === undefined
+    ? { ...typeName }
+    : { names: [element.schema, element.name].map((sval) => ({ String: { sval } })) };
 }
 
 function resolveOidDepth(scope: ExpressionScope, oid: Oid) {
