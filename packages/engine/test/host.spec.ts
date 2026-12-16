@@ -171,6 +171,36 @@ describe("snapshot", () => {
     expect(cached).toBe(before);
     expect(reloaded.fingerprint).not.toBe(before.fingerprint);
   });
+
+  it("should keep the snapshot it checked while another call's reload fails", async () => {
+    // ARRANGE
+    const sql = postgres(database().databaseUrl, { prepare: false });
+    const host = new PostgresDatabaseHost({ key: "shared", sql, checkUnions: false });
+    const loaded = await host.getSnapshot();
+
+    const readStatement = sql.unsafe.bind(sql);
+    const reloadFailed = Promise.withResolvers<void>();
+    const lost = new Error("connection lost");
+
+    const stubs = [
+      (text: string) => reloadFailed.promise.then(() => readStatement(text)),
+      () => Promise.resolve([{ checksum: "changed" }]),
+      () => ({ simple: () => Promise.reject(lost) }),
+    ];
+
+    Object.assign(sql, { unsafe: (text: string) => stubs.shift()?.(text) });
+
+    // ACT
+    const checked = host.getSnapshot();
+    const failing = host.getSnapshot();
+    await expect(failing).rejects.toBe(lost);
+    reloadFailed.resolve();
+    const kept = await checked;
+    await sql.end();
+
+    // ASSERT
+    expect(kept).toBe(loaded);
+  });
 });
 
 describe("PostgresDatabaseHost", () => {
