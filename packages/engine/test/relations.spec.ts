@@ -39,7 +39,59 @@ const PRICED: readonly CatalogRelation[] = [
   buildPriced({ oid: 70_033, name: "priced_remote", inheritors: [], kind: "foreign" }),
 ];
 
-const EXTENDED = buildCatalog({ relations: PRICED });
+const DRAFT_COLUMNS = [
+  buildColumn({ number: 1, name: "id", typeOid: OID.int4, notNull: "none" }),
+  buildColumn({ number: 2, name: "name", typeOid: OID.text, notNull: "none" }),
+];
+
+const INTO_DRAFT = "INSERT INTO team_draft (id, name) VALUES (new.id, new.name)";
+const DRAFT_RETURNING = "RETURNING team_draft.id, team_draft.name";
+
+const RULED: readonly CatalogRelation[] = [
+  buildRelation({ oid: 70_020, name: "team_draft", columns: DRAFT_COLUMNS }),
+  buildRelation({
+    oid: 70_021,
+    name: "team_draft_filled",
+    columns: DRAFT_COLUMNS,
+    overrides: { beforeInsertRowTrigger: true },
+  }),
+  buildRuledTeam({
+    oid: 70_022,
+    name: "ruled_team",
+    rules: [`DO INSTEAD ${INTO_DRAFT} ${DRAFT_RETURNING}`],
+  }),
+  buildRuledTeam({
+    oid: 70_023,
+    name: "named_team",
+    rules: [
+      `DO INSTEAD INSERT INTO team_draft (id, name) VALUES (new.id, 'draft'::text) ${DRAFT_RETURNING}`,
+    ],
+  }),
+  buildRuledTeam({
+    oid: 70_024,
+    name: "guarded_team",
+    rules: [`WHERE (new.id > 0) DO INSTEAD ${INTO_DRAFT} ${DRAFT_RETURNING}`],
+  }),
+  buildRuledTeam({
+    oid: 70_025,
+    name: "audited_team",
+    rules: [`DO ALSO ${INTO_DRAFT}`, `DO INSTEAD ${INTO_DRAFT} ${DRAFT_RETURNING}`],
+  }),
+  buildRuledTeam({
+    oid: 70_026,
+    name: "twice_team",
+    rules: [`DO INSTEAD (${INTO_DRAFT}; ${INTO_DRAFT} ${DRAFT_RETURNING})`],
+  }),
+  buildRuledTeam({
+    oid: 70_027,
+    name: "filled_team",
+    rules: [
+      "DO INSTEAD INSERT INTO team_draft_filled (id, name) VALUES (new.id, new.name) RETURNING team_draft_filled.id, team_draft_filled.name",
+    ],
+  }),
+];
+
+const EXTENDED = buildCatalog({ relations: [...RULED, ...PRICED] });
 
 describe("relation columns", () => {
   it("should cite no built-in from a generated column, whose positions are elsewhere", () => {
@@ -100,6 +152,40 @@ describe("relation columns", () => {
       "nullable",
     ]);
   });
+
+  it("should give written values in RETURNING through a one-action INSTEAD rule", () => {
+    // ARRANGE
+    const cases = [
+      {
+        sql: "insert into ruled_team (id, name) values (1, 'a') returning name, id",
+        names: ["name", "id"],
+      },
+      {
+        sql: "insert into ruled_team (id, name) values ($1, 'a'), (2, 'b') returning *",
+        names: ["id", "name"],
+      },
+      {
+        sql: "insert into ruled_team (id, name) select id, first_name from member returning *",
+        names: ["id", "name"],
+      },
+      { sql: "insert into named_team (id) values (1) returning id, name", names: ["id", "name"] },
+    ];
+
+    // ACT
+    const result = cases.flatMap(({ sql, names }) => resolveNullabilities(sql, names));
+
+    // ASSERT
+    expect(result).toEqual([
+      "nonnull",
+      "nonnull",
+      "nullable",
+      "nonnull",
+      "nonnull",
+      "nonnull",
+      "nonnull",
+      "nonnull",
+    ]);
+  });
 });
 
 interface BuildPricedOptions {
@@ -129,6 +215,29 @@ function buildPriced({ oid, name, inheritors, kind = "table" }: BuildPricedOptio
       ...generated,
     ],
     overrides: { kind, inheritors },
+  });
+}
+
+interface BuildRuledTeamOptions {
+  readonly oid: Oid;
+  readonly name: string;
+  readonly rules: readonly string[];
+}
+
+function buildRuledTeam({ oid, name, rules }: BuildRuledTeamOptions) {
+  return buildRelation({
+    oid,
+    name,
+    columns: [
+      buildColumn({ number: 1, name: "id", typeOid: OID.int4 }),
+      buildColumn({ number: 2, name: "name", typeOid: OID.text }),
+    ],
+    overrides: {
+      insteadOf: ["insert"],
+      insertRules: rules.map(
+        (rule) => `CREATE RULE ${name}_rule AS ON INSERT TO public.${name} ${rule};`,
+      ),
+    },
   });
 }
 
