@@ -1,5 +1,5 @@
 import postgres from "postgres";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 import { buildDescribeRequest } from "../src/core/testing/catalog-fixture";
 import { connectDatabaseHost, PostgresDatabaseHost, type HostReply } from "../src/index";
 import { countStatements, runThroughProxy, useBenchDatabase } from "../src/host/testing/harness";
@@ -170,6 +170,36 @@ describe("snapshot", () => {
     // ASSERT
     expect(cached).toBe(before);
     expect(reloaded.fingerprint).not.toBe(before.fingerprint);
+  });
+
+  it("should keep the snapshot it checked while another call's reload fails", async () => {
+    // ARRANGE
+    const sql = postgres(database().databaseUrl, { prepare: false });
+    onTestFinished(() => sql.end());
+    const host = new PostgresDatabaseHost({ key: "shared", sql, checkUnions: false });
+    const loaded = await host.getSnapshot();
+
+    const readStatement = sql.unsafe.bind(sql);
+    const reloadFailed = Promise.withResolvers<void>();
+    const lost = new Error("connection lost");
+
+    const stubs = [
+      (text: string) => reloadFailed.promise.then(() => readStatement(text)),
+      () => Promise.resolve([{ checksum: "changed" }]),
+      () => ({ simple: () => Promise.reject(lost) }),
+    ];
+
+    Object.assign(sql, { unsafe: (text: string) => stubs.shift()?.(text) });
+
+    // ACT
+    const checked = host.getSnapshot();
+    const failing = host.getSnapshot();
+    await expect(failing).rejects.toBe(lost);
+    reloadFailed.resolve();
+    const kept = await checked;
+
+    // ASSERT
+    expect(kept).toBe(loaded);
   });
 });
 

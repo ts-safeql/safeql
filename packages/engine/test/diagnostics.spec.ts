@@ -71,4 +71,33 @@ describe("diagnostics placed by the parser", () => {
     // ASSERT
     expect(positions).toEqual([marked.indexOf("|") + 1]);
   });
+
+  it("should say a deferrable arbiter is refused once a row is inserted", () => {
+    // ARRANGE
+    const deferrable = {
+      name: "member_name_key",
+      kind: "unique",
+      primary: false,
+      deferrable: true,
+      keyColumns: [1],
+      predicate: null,
+    } as const;
+
+    const member = { ...MEMBER, keyIndexes: [deferrable] };
+    const main = { kind: "described", params: [], columns: null } as const;
+
+    // ACT
+    const { diagnostics } = resolveAnalysis({
+      sql: "insert into member (name) values ('a') on conflict (name) do nothing",
+      main,
+      settings: { snapshot: buildCatalog({ relations: [member] }) },
+    });
+
+    const hints = diagnostics.map((each) => each.hint);
+
+    // ASSERT
+    expect(hints).toEqual([
+      "PostgreSQL prepares this statement but refuses it once a row is inserted (55000).",
+    ]);
+  });
 });

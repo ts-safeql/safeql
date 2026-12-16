@@ -50,6 +50,17 @@ describe("analysis work", () => {
     expect(large).toBeLessThanOrEqual(2.1 * small);
   });
 
+  it("should find every operator of a sum of 3000 terms", () => {
+    // ARRANGE
+    const tree = parseTree(`SELECT ${Array(3000).fill("1").join(" + ")}`);
+
+    // ACT
+    const operators = ast.collectNodes(tree, "A_Expr");
+
+    // ASSERT
+    expect(operators).toHaveLength(2999);
+  });
+
   it("should scale linearly with the depth of views that each read the one below twice", () => {
     // ACT
     const small = countTableReads(4);
