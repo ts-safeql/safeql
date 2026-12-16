@@ -28,10 +28,10 @@ export function toCastLiterals(type: string, literals: readonly string[]): strin
   return literals.map((literal) => `${literal}::${type}`);
 }
 
-export function buildArrayValues(column: ColumnType, value: string | undefined): string[] {
-  const filled = value === undefined ? [] : [`array[${value}]`, `array[${value}, null]`];
-  const arrays = ["array[]", ...filled, "array[null]"];
-  return arrays.map((array) => `${array}::${column.element}[]::${column.type}`);
+export function buildArrayValues(column: ColumnType, values: readonly string[]): string[] {
+  const lists = [[], values.slice(0, 1), values, [...values, NULL_VALUE], [NULL_VALUE]];
+  const arrays = new Set(lists.map((list) => `array[${list.join(", ")}]`));
+  return [...arrays].map((array) => `${array}::${column.element}[]::${column.type}`);
 }
 
 export function buildCompositeValues(type: string, rows: readonly (readonly string[])[]): string[] {

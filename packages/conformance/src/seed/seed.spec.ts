@@ -270,6 +270,26 @@ describe("SeedDataProvisioner", { skip: SERVER_URL === undefined }, () => {
     expect(answer).toEqual([{ price: true, offer_label: true, array_price: true, label: true }]);
   });
 
+  it("should give an array column every sample of its element type", async () => {
+    // ARRANGE
+    const setup = dedent`
+      create type status as enum ('open', 'closed');
+      create table request (history status[] not null);
+    `;
+
+    // ACT
+    const { answer } = await runInDatabase(setup, (db) => {
+      return runSeed({
+        db,
+        state: "full",
+        query: "select distinct unnest(history)::text as status from request order by 1",
+      });
+    });
+
+    // ASSERT
+    expect(answer).toEqual([{ status: "closed" }, { status: "open" }, { status: null }]);
+  });
+
   it("should seed an enum whose only label is spelled like a number", async () => {
     // ARRANGE
     const setup = dedent`
