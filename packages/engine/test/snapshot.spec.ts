@@ -167,7 +167,7 @@ describe("snapshot", () => {
       CREATE TABLE snapshot_drafted (id int NOT NULL);
       CREATE TABLE snapshot_drafts (id int);
       CREATE RULE snapshot_draft AS ON INSERT TO snapshot_drafted DO INSTEAD INSERT INTO snapshot_drafts VALUES (new.id);
-      CREATE RULE snapshot_also AS ON INSERT TO snapshot_drafted DO ALSO NOTIFY snapshot_drafted;
+      CREATE RULE snapshot_also AS ON UPDATE TO snapshot_drafted DO ALSO NOTIFY snapshot_drafted;
       CREATE VIEW snapshot_drafts_view AS SELECT id FROM snapshot_drafts;
     `);
 
