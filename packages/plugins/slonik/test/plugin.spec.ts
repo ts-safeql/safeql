@@ -196,6 +196,16 @@ const cases: Case[] = [
     output: { sql: "SELECT /* skipped */" },
   },
   {
+    name: "sql.identifier with a template literal",
+    input: "sql.unsafe`SELECT * FROM ${sql.identifier([`users`])}`",
+    output: { sql: 'SELECT * FROM "users"' },
+  },
+  {
+    name: "a token whose variable is assigned again → query skipped",
+    input: "let token: unknown = sql.json({}); token = sql.jsonb({}); sql.unsafe`SELECT ${token}`",
+    output: { sql: "SELECT /* skipped */" },
+  },
+  {
     name: "plain variable (default $N)",
     input: "const x = 42; sql.unsafe`SELECT ${x}`",
     output: { sql: "SELECT $1" },
@@ -575,6 +585,14 @@ describe("slonik integration", () => {
         options: withConnection(),
         code: toSlonikSource(
           'import { invalidWhere } from "./fragments"; sql.unsafe`SELECT * FROM person ${invalidWhere}`',
+        ),
+        errors: [{ messageId: "invalidQuery" }],
+      },
+      {
+        name: "fragment holding a typed token is inlined and checked",
+        options: withConnection(),
+        code: toSlonikSource(
+          "const where = sql.fragment`WHERE nonexistent = ${sql.json({ a: 1 })}`; sql.unsafe`SELECT * FROM person ${where}`",
         ),
         errors: [{ messageId: "invalidQuery" }],
       },

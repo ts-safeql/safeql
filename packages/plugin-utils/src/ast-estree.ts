@@ -69,11 +69,13 @@ class EstreeNodeAccessor {
     const parts: string[] = [];
 
     for (const node of params.nodes) {
-      if (node?.type !== "Literal" || typeof node.value !== "string") {
+      const value = this.getStringValue(node);
+
+      if (value === undefined) {
         return undefined;
       }
 
-      parts.push(node.value);
+      parts.push(value);
     }
 
     return parts;
