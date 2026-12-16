@@ -1,5 +1,5 @@
 import postgres from "postgres";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 import { buildDescribeRequest } from "../src/core/testing/catalog-fixture";
 import { connectDatabaseHost, PostgresDatabaseHost, type HostReply } from "../src/index";
 import { countStatements, runThroughProxy, useBenchDatabase } from "../src/host/testing/harness";
@@ -175,6 +175,7 @@ describe("snapshot", () => {
   it("should keep the snapshot it checked while another call's reload fails", async () => {
     // ARRANGE
     const sql = postgres(database().databaseUrl, { prepare: false });
+    onTestFinished(() => sql.end());
     const host = new PostgresDatabaseHost({ key: "shared", sql, checkUnions: false });
     const loaded = await host.getSnapshot();
 
@@ -196,7 +197,6 @@ describe("snapshot", () => {
     await expect(failing).rejects.toBe(lost);
     reloadFailed.resolve();
     const kept = await checked;
-    await sql.end();
 
     // ASSERT
     expect(kept).toBe(loaded);
