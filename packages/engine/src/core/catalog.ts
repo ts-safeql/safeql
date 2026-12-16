@@ -53,6 +53,8 @@ export interface CatalogType {
   readonly name: string;
   readonly kind: "base" | "composite" | "domain" | "enum" | "pseudo" | "range" | "multirange";
   readonly element: Oid;
+  readonly category: string;
+  readonly preferred: boolean;
   readonly domainBase: Oid;
   readonly domainNotNull: boolean;
   readonly domainHasDefault: boolean;
@@ -297,10 +299,16 @@ export class CatalogSnapshotAccessor {
     return this.typesByName.has(name);
   }
 
-  isBeforeCatalog(schema: string | null): boolean {
-    const index = this.snapshot.searchPath.indexOf(schema ?? "");
-    const catalogIndex = this.snapshot.searchPath.indexOf("pg_catalog");
-    return index !== -1 && catalogIndex !== -1 && index < catalogIndex;
+  getPathRank(row: FunctionRow | OperatorRow): number {
+    return this.snapshot.searchPath.indexOf(row.schema);
+  }
+
+  findBaseType(type: CatalogType): CatalogType {
+    return this.snapshot.types.get(this.resolveBaseTypeOid(type.oid)) ?? type;
+  }
+
+  findElementType(type: CatalogType): CatalogType | null {
+    return this.snapshot.types.get(type.element) ?? null;
   }
 
   isOnSearchPath(row: FunctionRow | OperatorRow): boolean {
@@ -493,7 +501,7 @@ export function toJsonLeaf(value: string | number | boolean): JsonLeaf {
 }
 
 export function isArrayType(type: CatalogType): boolean {
-  return type.element !== 0 && type.name.startsWith("_");
+  return type.kind === "base" && type.element !== 0 && type.name.startsWith("_");
 }
 
 export const FIRST_USER_OID = 16384;

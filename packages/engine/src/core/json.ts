@@ -1,4 +1,4 @@
-import { FIRST_USER_OID, toJsonLeaf, type CatalogType } from "./catalog";
+import { FIRST_USER_OID, isArrayType, toJsonLeaf, type CatalogType } from "./catalog";
 import { constantLiterals, expressionNullability } from "./expr";
 import { type ColumnSource, type ExpressionScope, isType, SourceCache, scopes } from "./scope";
 import type {
@@ -316,7 +316,7 @@ export class JsonShapeBuilder {
 
   private fromPlainType(scope: ExpressionScope, type: CatalogType): JsonShape {
     const elements = toElementNullability(this.inputs.policy);
-    const element = type.name.startsWith("_") ? scope.snapshot.types.get(type.element) : undefined;
+    const element = isArrayType(type) ? scope.snapshot.types.get(type.element) : undefined;
 
     if (element !== undefined) {
       return listOf(this.fromType(scope, element), elements);

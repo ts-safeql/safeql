@@ -19,6 +19,15 @@ describe("analysis work", () => {
     // ASSERT
     expect(large).toBeLessThanOrEqual(2.2 * small);
   });
+
+  it("should scale linearly with the number of operators in an expression", () => {
+    // ACT
+    const small = countOperatorReads(100);
+    const large = countOperatorReads(200);
+
+    // ASSERT
+    expect(large).toBeLessThanOrEqual(2.1 * small);
+  });
 });
 
 function countChainReads(length: number) {
@@ -26,16 +35,27 @@ function countChainReads(length: number) {
 }
 
 function countArgumentReads(sql: string, columns: DescribedColumn[]) {
+  return countReads({ sql, columns, read: "args" });
+}
+
+interface CountReadsOptions {
+  readonly sql: string;
+  readonly columns: DescribedColumn[];
+  readonly read: "args" | "lexpr";
+}
+
+function countReads({ sql, columns, read }: CountReadsOptions) {
   const tree = parseTree(sql);
+  const nodes = ast.collectNodes(tree, read === "args" ? "FuncCall" : "A_Expr");
   let reads = 0;
 
-  for (const call of ast.collectNodes(tree, "FuncCall")) {
-    const args = call.args;
+  for (const node of nodes) {
+    const value = Reflect.get(node, read);
 
-    Object.defineProperty(call, "args", {
+    Object.defineProperty(node, read, {
       get() {
         reads++;
-        return args;
+        return value;
       },
     });
   }
@@ -53,6 +73,11 @@ function countArgumentReads(sql: string, columns: DescribedColumn[]) {
   expect(analysis.columns).toHaveLength(columns.length);
   expect(reads).toBeGreaterThan(0);
   return reads;
+}
+
+function countOperatorReads(length: number) {
+  const sql = `SELECT jsonb_build_object('a', ${Array(length).fill("m.id").join(" + ")}) AS c0 FROM member m`;
+  return countReads({ sql, columns: [buildComputedColumn("c0", OID.json)], read: "lexpr" });
 }
 
 function buildChain(length: number): string {
