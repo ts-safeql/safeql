@@ -297,7 +297,7 @@ class ExpressionNullabilityResolver {
       return domain;
     }
 
-    if (isJsonbScalarCast(scope, typeName) && this.canBeJsonb(scope, arg)) {
+    if (isNullableJsonbCast(scope, typeName) && this.canBeJsonb(scope, arg)) {
       return this.applyRule("jsonb-scalar-cast-can-be-null", []);
     }
 
@@ -552,12 +552,16 @@ class ExpressionNullabilityResolver {
   }
 }
 
-export function isJsonbScalarCast(scope: ExpressionScope, typeName: TypeName | undefined): boolean {
+export function isNullableJsonbCast(
+  scope: ExpressionScope,
+  typeName: TypeName | undefined,
+): boolean {
   const { catalog, snapshot } = scope;
   const type = catalog.findCastType(typeName);
   const base = snapshot.types.get(catalog.resolveBaseTypeOid(type?.oid ?? 0));
   const isScalar = base !== undefined && JSONB_SCALAR_CAST_NAMES.has(catalog.toTypeName(base));
-  return snapshot.serverVersion >= 180000 && isScalar;
+  const refusesNull = catalog.listDomainChain(type?.oid ?? 0).some((item) => item.domainNotNull);
+  return snapshot.serverVersion >= 180000 && isScalar && !refusesNull;
 }
 
 export function canHoldJsonb({ catalog }: ExpressionScope, type: ArgType): boolean {

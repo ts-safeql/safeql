@@ -8,7 +8,7 @@ import {
   canHoldJsonb,
   constantLiterals,
   expressionNullability,
-  isJsonbScalarCast,
+  isNullableJsonbCast,
 } from "./expr";
 import { callRules, isArrayArgument, isArrayValued } from "./calls";
 import { findConstructorName } from "./json-paths";
@@ -979,7 +979,7 @@ function findDeepest(depths: readonly Depth[]): Depth {
 }
 
 function canCastJsonNulls(scope: ExpressionScope, cast: TypeCast): boolean {
-  if (!isJsonbScalarCast(scope, buildElementTypeName(scope, cast.typeName))) {
+  if (!isNullableJsonbCast(scope, buildElementTypeName(scope, cast.typeName))) {
     return false;
   }
 

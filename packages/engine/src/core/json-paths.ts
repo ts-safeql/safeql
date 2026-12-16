@@ -253,11 +253,23 @@ function evaluateJsonb(snapshot: CatalogSnapshot, node: Node | undefined): Evalu
   const operator = ast.getOperatorName(operation) ?? "";
   const shadowed = toCatalogAccessor(snapshot).hasUserOperator(operator);
 
-  if (operation !== undefined && JSONB_OPERATORS.has(operator) && !shadowed) {
-    return evaluatePath(snapshot, operation);
+  if (operation === undefined) {
+    return isJsonbDocument(snapshot, node) ? evaluateDocument(snapshot, node) : null;
   }
 
-  return evaluateDocument(snapshot, node);
+  const isPath = JSONB_OPERATORS.has(operator) && !shadowed;
+  const isJsonb = isPath && isJsonbDocument(snapshot, operation.lexpr);
+  return isJsonb ? evaluatePath(snapshot, operation) : null;
+}
+
+function isJsonbDocument(snapshot: CatalogSnapshot, node: Node | undefined): boolean {
+  const [key, body] = ast.getEntry(node);
+
+  if (key === "TypeCast") {
+    return findCastTypeName(snapshot, body) === "jsonb";
+  }
+
+  return key === "FuncCall" && (ast.listNames(body.funcname).at(-1) ?? "").startsWith("jsonb_");
 }
 
 function evaluatePath(snapshot: CatalogSnapshot, expression: A_Expr): Evaluated {

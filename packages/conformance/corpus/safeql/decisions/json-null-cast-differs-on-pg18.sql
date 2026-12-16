@@ -6,6 +6,7 @@
 
 --# setup
 create domain amount as jsonb;
+create domain shoe_size as int4 not null;
 
 create table item (
   quantity jsonb not null,
@@ -32,6 +33,10 @@ select price::int4 as price from item
 select sizes::int4[] as sizes from item
 --> { sizes: number[] }
 --> [pg18] { sizes: (number | null)[] }
+
+--# then elements cast to a NOT NULL domain are never null
+select coalesce(array['1'::jsonb])::shoe_size[]::int4[] as sizes
+--> { sizes: number[] }
 
 --# when a number constant is cast to a number type
 --# then it is non-null on every version, as a constant is no jsonb
