@@ -71,6 +71,11 @@ const targetCases: Case[] = [
     output: { skipped: true },
   },
   {
+    name: "sql tag passed as a call argument through an optional chain is skipped",
+    source: toKyselySource("declare const q: any; q.where(sql`id = 1`?.$castTo())"),
+    output: { skipped: true },
+  },
+  {
     name: "nested fragment inside another sql template is skipped on its own",
     source: toKyselySource("sql`select * from person where ${sql`id = ${1}`}`"),
     output: { sql: "select * from person where id = $N" },
@@ -146,6 +151,11 @@ const expressionCases: Case[] = [
     output: { sql: "select * from person where /* skipped */" },
   },
   {
+    name: "a helper named by a variable -> skip query",
+    source: toKyselySource('const raw = "ref"; sql`select ${sql[raw]("person.id")} from person`'),
+    output: { sql: "select /* skipped */ from person" },
+  },
+  {
     name: "sql.join static array -> expanded params",
     source: toKyselySource("sql`select * from person where id in (${sql.join([1, 2, 3])})`"),
     output: { sql: "select * from person where id in ($N, $N, $N)" },
@@ -159,6 +169,11 @@ const expressionCases: Case[] = [
     name: "sql.join with a separator held in a variable -> skip query rather than guess",
     source: toKyselySource("const sep = sql` AND `; sql`select ${sql.join([1, 2], sep)}`"),
     output: { sql: "select /* skipped */" },
+  },
+  {
+    name: "a fragment that interpolates itself -> positional param",
+    source: toKyselySource("var cond: any = sql`id = ${cond}`; sql`select ${cond}`"),
+    output: { sql: "select id = $N" },
   },
   {
     name: "nested sql fragment is spliced in",

@@ -645,6 +645,7 @@ class KyselyBuilderResolver {
 
 class KyselyExpressionSqlBuilder {
   private readonly types: PluginTypeFacts;
+  private readonly openInitializers = new Set<TSESTree.Expression>();
 
   constructor(types: PluginTypeFacts) {
     this.types = types;
@@ -658,8 +659,7 @@ class KyselyExpressionSqlBuilder {
     }
 
     if (expression.type === "Identifier") {
-      const initializer = this.types.resolveInitializer(expression);
-      return initializer ? this.buildExpressionSQL(initializer) : undefined;
+      return this.buildVariableSQL(expression);
     }
 
     if (expression.type !== "CallExpression" || !isKyselyTag(expression.callee, this.types)) {
@@ -667,6 +667,20 @@ class KyselyExpressionSqlBuilder {
     }
 
     return this.buildHelperSQL(expression);
+  }
+
+  private buildVariableSQL(identifier: TSESTree.Identifier): string | false | undefined {
+    const initializer = this.types.resolveInitializer(identifier);
+
+    if (!initializer || this.openInitializers.has(initializer)) {
+      return undefined;
+    }
+
+    this.openInitializers.add(initializer);
+    const sql = this.buildExpressionSQL(initializer);
+    this.openInitializers.delete(initializer);
+
+    return sql;
   }
 
   private buildHelperSQL(call: TSESTree.CallExpression): string | false | undefined {
@@ -705,6 +719,9 @@ class KyselyExpressionSqlBuilder {
 
       case "join":
         return this.buildJoinSQL(call);
+
+      case undefined:
+        return false;
 
       default:
         return undefined;
@@ -810,6 +827,7 @@ function isChainParent(parent: TSESTree.Node, child: TSESTree.Node): boolean {
       return parent.callee === child;
     case "AwaitExpression":
       return parent.argument === child;
+    case "ChainExpression":
     case "TSAsExpression":
     case "TSNonNullExpression":
       return parent.expression === child;

@@ -83,18 +83,23 @@ export class BuilderFragmentTypeChecker {
     anchor: TSESTree.Node,
     tag: ts.TaggedTemplateExpression,
   ): TSESTree.TaggedTemplateExpression | undefined {
-    const [start, end] = [tag.getStart(), tag.getEnd()];
+    const start = tag.getStart();
+    const end = tag.getEnd();
+    let node: TSESTree.Node | undefined = ast.estree.getRoot(anchor);
 
-    const found = ast.estree.findDescendant(ast.estree.getRoot(anchor), (node) => {
-      if (node.type !== "TaggedTemplateExpression") {
-        return false;
+    while (node !== undefined) {
+      const [nodeStart, nodeEnd]: TSESTree.Range = node.range;
+
+      if (node.type === "TaggedTemplateExpression" && nodeStart === start && nodeEnd === end) {
+        return node;
       }
 
-      const [nodeStart, nodeEnd] = node.range;
-      return nodeStart === start && nodeEnd === end;
-    });
+      node = ast.estree
+        .listChildren(node)
+        .find(({ range: [childStart, childEnd] }) => childStart <= start && childEnd >= end);
+    }
 
-    return found?.type === "TaggedTemplateExpression" ? found : undefined;
+    return undefined;
   }
 
   private getActualType(
