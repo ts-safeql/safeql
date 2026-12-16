@@ -5,6 +5,8 @@ import {
   SNAPSHOT,
   buildComputedColumn,
   buildDescribedReply,
+  buildCatalog,
+  buildFunctionRow,
 } from "../src/core/testing/catalog-fixture";
 import { resolveAnalysis } from "../src/core/testing/engine";
 
@@ -28,6 +30,26 @@ describe("JSON paths", () => {
     expect(result).toEqual(Array(7).fill("nonnull"));
   });
 
+  it("should type a constant path that misses or reaches null as nullable", () => {
+    // ARRANGE
+    const queries = [
+      `select '{}'::jsonb ->> 'x'`,
+      `select '{"a": null}'::jsonb ->> 'a'`,
+      `select '[1, 2]'::jsonb -> 2`,
+      `select '[1]'::jsonb -> '0'`,
+      `select '{"0": 1}'::jsonb -> 0`,
+      `select '"a"'::jsonb ->> 'a'`,
+      `select '{"a": 1}'::jsonb #>> '{a,NULL}'`,
+      `select jsonb_build_object('a', null) ->> 'a'`,
+    ];
+
+    // ACT
+    const result = queries.map((sql) => resolveKind(sql, SNAPSHOT));
+
+    // ASSERT
+    expect(result).toEqual(Array(8).fill("nullable"));
+  });
+
   it("should treat a number cast to text as an object key, never an array index", () => {
     // ARRANGE
     const queries = [`select '{"1": 1}'::jsonb ->> 1::text`, `select '[1, 2]'::jsonb ->> 1::text`];
@@ -37,6 +59,25 @@ describe("JSON paths", () => {
 
     // ASSERT
     expect(result).toEqual(["nonnull", "nullable"]);
+  });
+
+  it("should leave the path nullable for a constructor named like a user's function", () => {
+    // ARRANGE
+    const user = buildFunctionRow({
+      name: "jsonb_build_object",
+      schema: "public",
+      oid: 70_000,
+      args: [OID.text, OID.text],
+      result: OID.json,
+    });
+
+    const snapshot = buildCatalog({ functions: [user] });
+
+    // ACT
+    const result = resolveKind("select jsonb_build_object('name', 'value') ->> 'name'", snapshot);
+
+    // ASSERT
+    expect(result).toBe("nullable");
   });
 });
 
