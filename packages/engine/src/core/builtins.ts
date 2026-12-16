@@ -60,6 +60,13 @@ interface ReplaceUserCastArmsOptions {
   readonly replacement: Nullability;
 }
 
+interface HasNoUserCastsOptions {
+  readonly casts: readonly CastRow[];
+  readonly source: CatalogType;
+  readonly target?: CatalogType;
+  readonly implicitOnly: boolean;
+}
+
 export class CatalogBuiltinResolver {
   private readonly catalog: CatalogSnapshotAccessor;
   private readonly params: Oids;
@@ -502,9 +509,7 @@ export class CatalogBuiltinResolver {
   }
 
   replaceUserCastArms({ types, arms, replacement }: ReplaceUserCastArmsOptions) {
-    const typed = types.filter((type) => type !== "unknown-literal");
-    const bases = typed.map((type) => type && this.catalog.resolveBaseTypeOid(type.oid));
-    const shared = new Set(bases).size <= 1;
+    const shared = this.isSharedType(types);
 
     return arms.map((arm, index) => {
       const kept = arm.kind === "nullable" || this.canCoerceSafely(types[index] ?? null);
@@ -512,10 +517,20 @@ export class CatalogBuiltinResolver {
     });
   }
 
+  canCombineSafely(types: readonly ArgType[]): boolean {
+    return this.isSharedType(types) || types.every((type) => this.canCoerceSafely(type));
+  }
+
+  private isSharedType(types: readonly ArgType[]): boolean {
+    const typed = types.filter((type) => type !== "unknown-literal");
+    const bases = typed.map((type) => type && this.catalog.resolveBaseTypeOid(type.oid));
+    return new Set(bases).size <= 1;
+  }
+
   private canCoerceSafely(type: ArgType): boolean {
     return (
       !isType(type) ||
-      hasNoUserCasts({ casts: this.listCastRows(type), source: type, implicitOnly: true })
+      this.hasNoUserCasts({ casts: this.listCastRows(type), source: type, implicitOnly: true })
     );
   }
 
@@ -531,7 +546,23 @@ export class CatalogBuiltinResolver {
     }
 
     const source = sourceOf();
-    return isType(source) && hasNoUserCasts({ casts, source, target, implicitOnly: false });
+    return isType(source) && this.hasNoUserCasts({ casts, source, target, implicitOnly: false });
+  }
+
+  private hasNoUserCasts({ casts, source, target, implicitOnly }: HasNoUserCastsOptions): boolean {
+    const sources = new Set(this.catalog.listFamilyOids(source));
+    const targets = target === undefined ? null : new Set(this.catalog.listFamilyOids(target));
+
+    const isUserCastBetween = (cast: CastRow) => {
+      return (
+        isUserCast(cast) &&
+        (!implicitOnly || cast.context === "i") &&
+        sources.has(cast.sourceType) &&
+        (targets === null || targets.has(cast.targetType))
+      );
+    };
+
+    return !casts.some(isUserCastBetween);
   }
 
   private canRelabel(source: CatalogType, target: CatalogType): boolean {
@@ -546,7 +577,8 @@ export class CatalogBuiltinResolver {
   }
 
   private listCastRows(type: CatalogType): readonly CastRow[] {
-    return listFamilyOids(type)
+    return this.catalog
+      .listFamilyOids(type)
       .filter((oid) => this.catalog.hasUserCast(oid))
       .flatMap((oid) => this.catalog.findCastRows(oid));
   }
@@ -567,33 +599,6 @@ function listArguments(call: FuncCall): readonly Node[] {
     : [];
 
   return [...(call.args ?? []), ...ordered];
-}
-
-function listFamilyOids(type: CatalogType): Oids {
-  return [type.oid, type.domainBase, type.element].filter((oid) => oid !== 0);
-}
-
-interface HasNoUserCastsOptions {
-  readonly casts: readonly CastRow[];
-  readonly source: CatalogType;
-  readonly target?: CatalogType;
-  readonly implicitOnly: boolean;
-}
-
-function hasNoUserCasts({ casts, source, target, implicitOnly }: HasNoUserCastsOptions): boolean {
-  const sources = new Set(listFamilyOids(source));
-  const targets = target === undefined ? null : new Set(listFamilyOids(target));
-
-  const isUserCastBetween = (cast: CastRow) => {
-    return (
-      isUserCast(cast) &&
-      (!implicitOnly || cast.context === "i") &&
-      sources.has(cast.sourceType) &&
-      (targets === null || targets.has(cast.targetType))
-    );
-  };
-
-  return !casts.some(isUserCastBetween);
 }
 
 function findRowType(scope: ExpressionScope, node: Node | undefined): ArgType {

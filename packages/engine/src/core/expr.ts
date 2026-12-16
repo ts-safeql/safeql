@@ -482,7 +482,10 @@ class ExpressionNullabilityResolver {
       BooleanTest: () => this.applyRule("boolean-test-never-null", []),
       A_Expr: (scope, body) => this.evaluateAExpr(scope, body),
       CoalesceExpr: (scope, body) => {
-        if (joins.isEitherSidePresent(scope, body.args ?? [])) {
+        const args = body.args ?? [];
+        const types = args.map((arg) => scope.builtins.resolveType(scope, arg));
+
+        if (scope.builtins.canCombineSafely(types) && joins.isEitherSidePresent(scope, args)) {
           return buildNonnull("matched-join-key-never-null");
         }
 

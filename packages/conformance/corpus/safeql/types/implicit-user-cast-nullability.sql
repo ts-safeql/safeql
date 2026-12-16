@@ -4,6 +4,11 @@ CREATE TYPE feeling AS ENUM ('ok');
 CREATE FUNCTION no_mood(feeling) RETURNS mood LANGUAGE sql AS $$ SELECT NULL::mood $$;
 CREATE CAST (feeling AS mood) WITH FUNCTION no_mood(feeling) AS IMPLICIT;
 CREATE DOMAIN daily_feeling AS feeling;
+CREATE DOMAIN morning_feeling AS daily_feeling;
+CREATE TABLE morning (id int NOT NULL, mood feeling NOT NULL);
+CREATE TABLE evening (id int NOT NULL, mood mood NOT NULL);
+INSERT INTO morning VALUES (1, 'ok');
+INSERT INTO evening VALUES (2, 'ok');
 CREATE TYPE answer AS (score int);
 CREATE FUNCTION no_answer(answer) RETURNS boolean LANGUAGE sql AS $$ SELECT NULL::boolean $$;
 CREATE CAST (answer AS boolean) WITH FUNCTION no_answer(answer) AS IMPLICIT;
@@ -38,6 +43,15 @@ WITH RECURSIVE day AS (SELECT 'ok'::mood AS mood UNION SELECT 'ok'::feeling FROM
 --# then a domain and the type under it are one type
 SELECT CASE WHEN true THEN 'ok'::daily_feeling ELSE 'ok'::feeling END AS feeling
 --> { feeling: 'ok' }
+
+--# then a domain over a domain can be null too
+SELECT CASE WHEN true THEN 'ok'::morning_feeling ELSE 'ok'::mood END AS mood
+--> { mood: 'ok' | null }
+
+--# then COALESCE over both sides of a FULL JOIN can be null
+SELECT COALESCE(m.mood, e.mood) AS mood, COALESCE(m.id, e.id) AS id
+FROM morning m FULL JOIN evening e ON m.id = e.id
+--> { mood: 'ok' | null; id: number }
 
 --# when an implicit user cast turns a value into a boolean
 --# then AND, OR and NOT can be null
