@@ -17,6 +17,12 @@ CREATE TABLE request (
 );
 
 --# when a LATERAL subquery has its own aliases or reads an outer alias
+--# then the alias list renames count() to n and the nullable sum() to total
+SELECT r.name, s.n, s.total
+FROM item r
+CROSS JOIN LATERAL (SELECT count(*), sum(price) FROM request WHERE item_id = r.id) AS s (n, total)
+--> { name: string; n: string; total: string | null }
+
 --# then swapped aliases give a the nullable floor and b the string name
 SELECT x.a, x.b
 FROM item r

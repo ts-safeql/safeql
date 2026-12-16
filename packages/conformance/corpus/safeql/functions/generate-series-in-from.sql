@@ -31,6 +31,16 @@ SELECT n, ord FROM generate_series(10, 30, 10) WITH ORDINALITY AS t (n, ord)
 SELECT generate_series FROM generate_series(1, 3)
 --> { generate_series: number }
 
+--# then over a left joined table only the min() column is nullable
+WITH days AS (
+  SELECT d::date AS day FROM generate_series(now(), now() + interval '6 days', interval '1 day') AS d
+)
+SELECT days.day, count(e.id) AS items, min(e.name) AS min_item_name
+FROM days
+LEFT JOIN item e ON e.starts_at::date = days.day
+GROUP BY days.day
+--> { day: Date; items: string; min_item_name: string | null }
+
 --# then a series WITH query cross joined to a table gives a number column
 WITH hours AS (SELECT h FROM generate_series(0, 23) AS h)
 SELECT e.name, hours.h FROM item e CROSS JOIN hours

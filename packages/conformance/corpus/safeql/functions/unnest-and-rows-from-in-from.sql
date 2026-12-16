@@ -50,6 +50,17 @@ LEFT JOIN LATERAL unnest(e.labels) AS l (label) ON l.label LIKE 'x%'
 SELECT e.id, i, e.labels[i] AS label FROM item e, generate_subscripts(e.labels, 1) AS i
 --> { id: number; i: number; label: string | null }
 
+--# when a WITH query over unnest() is left joined and counted
+--# then the count() of unnested labels comes back as a bigint string
+WITH labels AS (
+  SELECT e.id, l FROM item e, unnest(e.labels) AS l
+)
+SELECT e.name, count(labels.l) AS label_count
+FROM item e
+LEFT JOIN labels ON labels.id = e.id
+GROUP BY e.name
+--> { name: string; label_count: string }
+
 --# when unnest() in FROM takes an ARRAY[] constructor
 --# then a NULL element in the literal makes the column nullable
 SELECT x FROM unnest(ARRAY[1, NULL, 3]) AS x

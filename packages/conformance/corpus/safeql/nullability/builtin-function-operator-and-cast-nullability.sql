@@ -31,6 +31,10 @@ SELECT lower(first_name) AS lowered, upper(last_name) AS raised, to_char(salary,
 SELECT id + 1 AS next_id, first_name || ' ' || last_name AS full_name, salary * 2 AS double_salary, -id AS negated, id % 3 AS bucket, joined_on + 1 AS next_day, tags || 'x'::text AS more_tags, first_name = last_name AS same FROM member
 --> { next_id: number; full_name: string; double_salary: string; negated: number; bucket: number; next_day: Date; more_tags: string[]; same: boolean }
 
+--# then only an array cast of a nullable column has nullable elements
+SELECT tags::varchar[] AS varchar_tags, ARRAY[id]::bigint[] AS ids, '{1,2}'::integer[] AS literal, ARRAY[nickname]::varchar[] AS maybe_nicknames FROM member
+--> { varchar_tags: string[]; ids: string[]; literal: number[]; maybe_nicknames: (string | null)[] }
+
 --# then a non-null timestamptz compared with now() is non-null
 SELECT expires_at < now() AS expired FROM member
 --> { expired: boolean }

@@ -23,6 +23,12 @@ CREATE TABLE request_change (
 );
 
 --# when UNION arms mix literals and columns
+--# then an enum cast to text with a literal arm gives a string
+SELECT state::text AS status FROM request
+UNION ALL
+SELECT 'other'
+--> { status: string }
+
 --# then two literal arms give a union of the literals
 SELECT 'low' AS band
 UNION ALL
@@ -34,6 +40,26 @@ SELECT 'none' AS label
 UNION ALL
 SELECT title FROM item
 --> { label: string }
+
+--# then a literal in each table arm gives a union of the literals
+SELECT 'cart' AS source, id FROM request WHERE state = 'cart'
+UNION ALL
+SELECT 'refund', request_id FROM request_change
+UNION ALL
+SELECT 'item', request_id FROM request_item
+--> { source: 'cart' | 'refund' | 'item'; id: number }
+
+--# then count() in each arm gives a string n
+SELECT 'orders' AS kind, count(*) AS n FROM request
+UNION ALL
+SELECT 'refunds', count(*) FROM request_change
+--> { kind: 'orders' | 'refunds'; n: string }
+
+--# then sum() in each arm gives a nullable total
+SELECT 'refunded' AS kind, sum(amount) AS total FROM request_change
+UNION ALL
+SELECT 'sold', sum(unit_price * quantity) FROM request_item
+--> { kind: 'refunded' | 'sold'; total: string | null }
 
 --# then a VALUES arm gives a string sku and title
 SELECT sku, title FROM item

@@ -43,6 +43,11 @@ SELECT xmlagg(profile) AS profiles, string_agg(first_name, ',') AS names FROM me
 SELECT array_agg(nicknames) AS nickname_sets FROM member
 --> { nickname_sets: string[][] | null }
 
+--# when a less common aggregate is taken in a scalar subquery
+--# then every aggregate except regr_count() is nullable
+SELECT t.id, (SELECT bool_or(m.active) FROM member m WHERE m.team_id = t.id) AS any_active, (SELECT variance(m.score) FROM member m WHERE m.team_id = t.id) AS spread, (SELECT regr_count(m.score, m.flags) FROM member m WHERE m.team_id = t.id) AS pairs FROM team t
+--> { id: number; any_active: boolean | null; spread: number | null; pairs: string }
+
 --# when a less common aggregate is wrapped in COALESCE
 --# then COALESCE of the boolean and bit aggregates is non-null
 SELECT coalesce(bool_and(active), true) AS all_active, coalesce(bool_or(active), false) AS any_active, coalesce(every(active), true) AS every_active, coalesce(bit_and(flags), 0) AS common_flags, coalesce(bit_or(flags), 0) AS any_flags FROM member

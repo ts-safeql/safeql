@@ -31,3 +31,8 @@ select psa.pid from pg_stat_activity psa where psa.pid IS NOT NULL
 --# then an optional column checked with IS NOT NULL in WHERE is non-null
 SELECT nullable_col FROM test_nullability WHERE nullable_col IS NOT NULL
 --> { nullable_col: string }
+
+--# when IS NOT NULL is selected over a left joined VALUES list
+--# then the IS NOT NULL result is a non-null boolean
+SELECT a.id, t.metadata IS NOT NULL AS "exists" FROM UNNEST(ARRAY[1, 2]) AS a(id) LEFT JOIN (VALUES (1, 'foo'), (2, null)) AS t(id, metadata) ON t.id = a.id
+--> { id: number; exists: boolean }

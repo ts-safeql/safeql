@@ -48,3 +48,7 @@ select p.id, (select array_agg(c.id order by c.created_at) from note c where c.i
 --# then COALESCE of array_agg() and '{}' is a non-null number array
 select p.id, coalesce((select array_agg(c.id) from note c where c.item_id = p.id), '{}') as note_ids from item p
 --> { id: number; note_ids: number[] }
+
+--# then jsonb_agg() is nullable
+select a.id, (select jsonb_agg(p.title) from item p where p.member_id = a.id) as titles from member a
+--> { id: number; titles: string[] | null }

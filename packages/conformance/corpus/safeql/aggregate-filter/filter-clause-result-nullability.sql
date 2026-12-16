@@ -51,6 +51,10 @@ select member_id, array_agg(coupon) filter (where coupon is not null) as coupons
 select member_id, coalesce(max(placed_at) filter (where status = 'shipped'), min(placed_at)) as reference from request group by member_id
 --> { member_id: number; reference: Date }
 
+--# then a filtered jsonb_agg() per group is a nullable number array
+select member_id, jsonb_agg(id) filter (where status = 'paid') as paid from request group by member_id
+--> { member_id: number; paid: number[] | null }
+
 --# then a filtered percentile_cont() per group is a nullable number
 select item_id, percentile_cont(0.5) within group (order by quantity) filter (where gift_wrap) as median_wrapped from request_item group by item_id
 --> { item_id: number; median_wrapped: number | null }
@@ -72,7 +76,16 @@ select member_id, count(distinct status) filter (where coupon is not null) as ki
 select request_id, sum(quantity) filter (where unit_price > $1) as pricey from request_item group by request_id
 --> { request_id: number; pricey: string | null }
 
+--# when json_agg() of left joined rows has FILTER (WHERE id IS NOT NULL)
+--# then json_agg() is a nullable array of team rows with a number id
+select json_agg(team.*) filter (where team.id is not null) as member_team from member left join member_team on member.id = member_team.member_id left join team on team.id = member_team.team_id where member.id = $1
+--> { member_team: { id: number }[] | null }
+
 --# when a FILTER clause sits inside HAVING or a scalar subquery
 --# then a filtered count in HAVING leaves member_id a non-null number
 select member_id from request group by member_id having count(*) filter (where status = 'cancelled') > 1
 --> { member_id: number }
+
+--# then a filtered count(*) in a scalar subquery is a non-null string
+select c.id, (select count(*) filter (where o.status = 'paid') from request o where o.member_id = c.id) as paid from member c
+--> { id: number; paid: string }

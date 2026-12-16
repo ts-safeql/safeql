@@ -16,3 +16,7 @@ SELECT last_value, is_called FROM ticket_seq_view
 --# then a same-named table in another schema has its own column types
 SELECT last_value, note FROM archive.ticket_seq
 --> { last_value: string | null; note: string }
+
+--# then a WITH query named like the sequence shadows it
+WITH ticket_seq AS (SELECT 'x'::text AS last_value) SELECT last_value FROM ticket_seq
+--> { last_value: 'x' }

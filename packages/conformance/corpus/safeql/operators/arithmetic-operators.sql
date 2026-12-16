@@ -1,6 +1,15 @@
 --# setup
 CREATE TABLE member (score double precision);
 
+--# when count() results are added
+--# then count() plus count() is a bigint string
+SELECT count(1) + count(1)
+--> { '?column?': string }
+
+--# then count() plus an integer is a bigint string
+SELECT count(1) + 1
+--> { '?column?': string }
+
 --# when integers are combined with arithmetic operators
 --# then + gives a number
 SELECT 1 + 2

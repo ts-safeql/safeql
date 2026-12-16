@@ -40,3 +40,12 @@ SELECT 'foo' IS DISTINCT FROM 'bar'
 --# then IS NOT DISTINCT FROM gives a boolean
 SELECT 'foo' IS NOT DISTINCT FROM 'bar'
 --> { '?column?': boolean }
+
+--# when booleans are combined
+--# then AND gives a boolean
+SELECT true AND false
+--> { '?column?': boolean }
+
+--# then OR gives a boolean
+SELECT true OR false
+--> { '?column?': boolean }

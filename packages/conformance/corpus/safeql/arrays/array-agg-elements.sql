@@ -80,12 +80,35 @@ SELECT p.id, (SELECT array_agg(r.body) FROM note r WHERE r.item_id = p.id) AS bo
 FROM item p
 --> { id: number; bodies: (string | null)[] | null }
 
+--# then array_agg() of WITH query arrays per group is a non-null 2D array
+WITH carts AS (
+  SELECT o.member_id, array_agg(li.item_id) AS items
+  FROM request o
+  JOIN request_item li ON li.request_id = o.id
+  GROUP BY o.id
+)
+SELECT c.email, array_agg(carts.items) AS carts
+FROM member c
+LEFT JOIN carts ON carts.member_id = c.id
+GROUP BY c.email
+--> { email: string; carts: number[][] }
+
 --# when array_agg() takes json and jsonb columns
 --# then the arrays of JSON values are typed any[] and nullable
 SELECT array_agg(p.attributes) AS attrs, array_agg(o.notes) AS notes
 FROM item p
 CROSS JOIN request o
 --> { attrs: any[] | null; notes: any[] | null }
+
+--# when array_agg() reads a UNION ALL with a NULL branch
+--# then the array of titles and NULL has nullable elements
+SELECT array_agg(x.v) AS values
+FROM (
+  SELECT p.title AS v FROM item p
+  UNION ALL
+  SELECT NULL
+) x
+--> { values: (string | null)[] }
 
 --# when array_agg() takes bigint, numeric and real values
 --# then bigint and numeric elements come back as strings, real as numbers
