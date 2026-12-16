@@ -1,4 +1,5 @@
 import {
+  loadSnapshot,
   type EngineOptions,
   type IdentifierCase,
   type RenderOptions,
@@ -16,6 +17,8 @@ import {
 } from "./expected-lines.ts";
 import { EngineAdapter } from "./engine-adapter.ts";
 import { type Group, buildCaseAddress } from "./group-file.ts";
+import { type PostgresAnalysisReport, PostgresAnalysisReader } from "./postgres-analysis.ts";
+import { type ReferenceReport, ReferenceOriginReader } from "./reference-check.ts";
 import { buildInferredColumns } from "./soundness/inferred.ts";
 import {
   type StatementPlan,
@@ -78,12 +81,19 @@ export interface StatementResult {
 }
 
 export type GroupResult =
-  | { readonly groupId: string; readonly status: "skipped"; readonly reason: string }
+  | {
+      readonly groupId: string;
+      readonly status: "skipped";
+      readonly cause: "server-version" | "missing-extension";
+      readonly reason: string;
+    }
   | { readonly groupId: string; readonly status: "failed"; readonly problem: string }
   | {
       readonly groupId: string;
       readonly status: "checked";
       readonly statements: readonly StatementResult[];
+      readonly references: ReferenceReport;
+      readonly analysis: PostgresAnalysisReport;
     };
 
 export class CorpusRunHandle {
@@ -109,7 +119,12 @@ export class CorpusRunHandle {
     const minVersion = group.minVersion ?? 0;
 
     if (this.serverVersion < minVersion) {
-      return { groupId, status: "skipped", reason: `needs server_version_num ${minVersion}` };
+      return {
+        groupId,
+        status: "skipped",
+        cause: "server-version",
+        reason: `needs server_version_num ${minVersion}`,
+      };
     }
 
     if (group.cases.length === 0) {
@@ -146,7 +161,12 @@ export class CorpusRunHandle {
 
         switch (setup.kind) {
           case "missing-extension":
-            return { groupId, status: "skipped", reason: setup.message };
+            return {
+              groupId,
+              status: "skipped",
+              cause: "missing-extension",
+              reason: setup.message,
+            };
           case "failed":
             return { groupId, status: "failed", problem: `setup failed: ${setup.message}` };
           case "ready":
@@ -181,6 +201,13 @@ export class CorpusRunHandle {
       })),
     );
 
+    const snapshot = await loadSnapshot(db.sql, { checkUnions: false });
+    const references = await new ReferenceOriginReader(db, snapshot).checkReferences(units);
+
+    const analysis = await new PostgresAnalysisReader(db).checkStatements(
+      units.map((unit, index) => ({ id: unit.id, sql: unit.sql, outcome: outcomes[index] })),
+    );
+
     const measured: GroupMeasurements = { outcomes, actual, unchecked, soundness };
 
     if (this.update) {
@@ -190,6 +217,8 @@ export class CorpusRunHandle {
     return {
       groupId: group.id,
       status: "checked",
+      references,
+      analysis,
       statements: this.buildStatementResults(group, measured),
     };
   }

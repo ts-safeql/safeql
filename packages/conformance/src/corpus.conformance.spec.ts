@@ -4,21 +4,40 @@ import {
   afterAll,
   beforeAll,
   describe,
+  expect,
   inject,
+  it,
   test,
 } from "vitest";
+import {
+  BASELINE_PATH,
+  buildServerKey,
+  checkBaseline,
+  loadBaseline,
+  updateBaseline,
+  writeBaseline,
+} from "./baseline.ts";
 import { CORPUS_ROOT, CorpusDirectoryHandle } from "./corpus.ts";
-import { describeViolation, listStaleNeverNullReasons } from "./gate.ts";
+import {
+  ANALYSIS_CHECKS,
+  CorpusResultsReader,
+  describeViolation,
+  formatNeverNullLine,
+  formatSoundnessLine,
+  listStaleNeverNullReasons,
+} from "./gate.ts";
 import {
   type CorpusRunHandle,
   type GroupResult,
   type StatementResult,
   openCorpusRun,
 } from "./runner.ts";
+import { MUTATIONS } from "./soundness/mutants.ts";
 
 const { url, update, poolSize } = inject("conformance");
 const directory = new CorpusDirectoryHandle(CORPUS_ROOT);
 const groups = directory.loadGroups();
+const results = new Map<string, GroupResult>();
 let corpus: CorpusRunHandle | undefined;
 
 beforeAll(async () => {
@@ -41,6 +60,7 @@ for (const group of groups) {
 
     beforeAll(async () => {
       result = await getCorpus().checkGroup(group);
+      results.set(group.id, result);
 
       if (result.status === "failed") {
         throw new Error(result.problem);
@@ -73,6 +93,81 @@ for (const group of groups) {
   });
 }
 
+describe("gate", () => {
+  it("should keep every ratcheted count within baseline.json", (context) => {
+    // ARRANGE
+    const reader = new CorpusResultsReader(listFullRunResults(context));
+    const baseline = loadBaseline(BASELINE_PATH);
+
+    const measured = {
+      server: buildServerKey(getCorpus().serverMajor),
+      counts: {
+        neverNull: reader.countNeverNull(),
+        uncaughtDropNull: reader.listUncaught("drop-null").length,
+        uncaughtWidenToString: reader.listUncaught("widen-to-string").length,
+        uncaughtDropArray: reader.listUncaught("drop-array").length,
+        builtinMismatches: reader.listAnalysisMismatches("builtin").length,
+        sourceMismatches: reader.listAnalysisMismatches("source").length,
+        outerJoinMismatches: reader.listAnalysisMismatches("outerJoin").length,
+      },
+    };
+
+    // ACT
+    const check = checkBaseline(baseline, measured);
+
+    if (process.env.CONFORMANCE_UPDATE_BASELINE === "1") {
+      writeBaseline(BASELINE_PATH, updateBaseline(baseline, measured));
+    }
+
+    console.log(
+      [
+        ...reader.listNeverNull().map(formatNeverNullLine),
+        ...MUTATIONS.flatMap((mutation) => {
+          return reader.listUncaught(mutation).map((id) => `uncaught ${mutation}: ${id}`);
+        }),
+        ...ANALYSIS_CHECKS.flatMap((check) => {
+          return reader
+            .listAnalysisMismatches(check)
+            .map((line) => `postgres analysis ${check}: ${line}`);
+        }),
+        `postgres analysis: ${reader.countAnalyzed("statements")} statements and ${reader.countAnalyzed("cited")} built-in calls compared, ${reader.countAnalyzed("unchecked")} casts without a call to compare`,
+        ...Object.entries(measured.counts).map(([count, value]) => {
+          return `baseline ${measured.server}.${count}: ${value}`;
+        }),
+        ...check.lower.map((line) => `baseline can go down: ${line}`),
+      ].join("\n"),
+    );
+
+    // ASSERT
+    expect(check.problems).toEqual([]);
+  });
+
+  it("should resolve every column reference the way PostgreSQL reads it", (context) => {
+    // ARRANGE
+    const reader = new CorpusResultsReader(listFullRunResults(context));
+
+    // ACT
+    const mismatches = reader.collectReferenceReports().flatMap((report) => report.mismatches);
+
+    console.log(
+      `reference check: ${reader.countReferences("checked")} references compared, ${reader.countReferences("unresolved")} the engine does not resolve, ${reader.countReferences("undescribed")} not in the parse tree, ${mismatches.length} mismatches`,
+    );
+
+    // ASSERT
+    expect(mismatches).toEqual([]);
+  });
+
+  afterAll(() => {
+    if (isFullRun()) {
+      const summaries = new CorpusResultsReader([...results.values()]).buildSoundnessBySuite();
+
+      console.log(
+        summaries.map((summary) => `soundness ${formatSoundnessLine(summary)}`).join("\n"),
+      );
+    }
+  });
+});
+
 function getCorpus(): CorpusRunHandle {
   if (corpus === undefined) {
     throw new Error("the corpus run did not open");
@@ -97,6 +192,22 @@ function getStatementOrSkip({
   }
 
   return context.skip(result?.status === "skipped" ? result.reason : undefined);
+}
+
+function listFullRunResults(context: TestContext): GroupResult[] {
+  if (update) {
+    return context.skip("-u writes the expected types; run without it for the gate");
+  }
+
+  if (!isFullRun()) {
+    return context.skip("the gate needs every group, and this run left some out or failed");
+  }
+
+  return [...results.values()];
+}
+
+function isFullRun(): boolean {
+  return !update && new CorpusResultsReader([...results.values()]).isFullRun(groups.length);
 }
 
 function assertStatement(expect: ExpectStatic, statement: StatementResult): void {
