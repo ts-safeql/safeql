@@ -116,6 +116,32 @@ describe("getStaticValue", () => {
     assert.equal(value, 5);
   });
 
+  it("should apply a default when a type assertion wraps an object literal source", () => {
+    // ARRANGE
+    const { symbols, sourceFile } = createProject({
+      "main.ts": "const { a = 5 } = {} as { a?: number }; export const target = a;",
+    });
+
+    // ACT
+    const value = symbols.getStaticValue(getInitializerOf(sourceFile, "target"));
+
+    // ASSERT
+    assert.equal(value, 5);
+  });
+
+  it("should apply a default when a type assertion wraps an array literal source", () => {
+    // ARRANGE
+    const { symbols, sourceFile } = createProject({
+      "main.ts": "const [first = 5] = [] as number[]; export const target = first;",
+    });
+
+    // ACT
+    const value = symbols.getStaticValue(getInitializerOf(sourceFile, "target"));
+
+    // ASSERT
+    assert.equal(value, 5);
+  });
+
   it("should leave a default unresolved when an accessor provides the key", () => {
     // ARRANGE
     const { symbols, sourceFile } = createProject({
@@ -127,6 +153,32 @@ describe("getStaticValue", () => {
 
     // ASSERT
     assert.equal(value, ast.UNRESOLVED);
+  });
+
+  it("should leave a default unresolved when an array spread may provide the element", () => {
+    // ARRANGE
+    const { symbols, sourceFile } = createProject({
+      "main.ts": `declare const rest: number[]; const [first, second = 5] = [...rest]; export const target = second;`,
+    });
+
+    // ACT
+    const value = symbols.getStaticValue(getInitializerOf(sourceFile, "target"));
+
+    // ASSERT
+    assert.equal(value, ast.UNRESOLVED);
+  });
+
+  it("should apply a default when the array literal source has a hole at the element", () => {
+    // ARRANGE
+    const { symbols, sourceFile } = createProject({
+      "main.ts": "const [first = 5] = [, 1]; export const target = first;",
+    });
+
+    // ACT
+    const value = symbols.getStaticValue(getInitializerOf(sourceFile, "target"));
+
+    // ASSERT
+    assert.equal(value, 5);
   });
 
   it("should resolve a destructured binding to the bound value over its default", () => {

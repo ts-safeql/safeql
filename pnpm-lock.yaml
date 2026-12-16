@@ -964,6 +964,9 @@ importers:
 
   packages/plugin-utils:
     dependencies:
+      '@typescript-eslint/typescript-estree':
+        specifier: 'catalog:'
+        version: 8.72.0(typescript@6.0.3)
       postgres:
         specifier: 'catalog:'
         version: 3.4.9

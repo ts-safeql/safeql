@@ -54,6 +54,7 @@
     "vitest": "catalog:"
   },
   "dependencies": {
+    "@typescript-eslint/typescript-estree": "catalog:",
     "postgres": "catalog:",
     "tsx": "catalog:"
   },

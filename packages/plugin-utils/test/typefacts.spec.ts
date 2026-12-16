@@ -1,0 +1,218 @@
+import { parseForESLint } from "@typescript-eslint/parser";
+import type { TSESTree } from "@typescript-eslint/utils";
+import dedent from "dedent";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { PluginTypeFactsReader, typescript as TS } from "../src/index";
+
+let rootDir: string;
+
+beforeAll(() => {
+  rootDir = fs.mkdtempSync(path.join(os.tmpdir(), "safeql-plugin-typefacts-"));
+});
+
+afterAll(() => fs.rmSync(rootDir, { recursive: true, force: true }));
+
+describe("PluginTypeFactsReader", () => {
+  it("should read a node's type text, elements and property names", () => {
+    // ARRANGE
+    const { types, target } = readTarget({
+      "main.ts": dedent`
+        const row = { id: 1, tags: ["a"], pair: [1, "b"] as [number, string] };
+        export const target = [row, row.id, row.tags, row.pair];
+      `,
+    });
+
+    const [row, id, tags, pair] = listElements(target);
+
+    // ACT
+    const facts = {
+      names: types.listPropertyNames(row),
+      text: types.getTypeText(id),
+      apparentText: types.getApparentTypeText(id),
+      element: types.getArrayElementTypeText(tags),
+      elementOfNumber: types.getArrayElementTypeText(id),
+      pair: types.listTupleElementTypeTexts(pair),
+    };
+
+    // ASSERT
+    expect(facts).toEqual({
+      names: ["id", "tags", "pair"],
+      text: "number",
+      apparentText: "Number",
+      element: "string",
+      elementOfNumber: null,
+      pair: ["number", "string"],
+    });
+  });
+
+  it("should follow an imported name to its value and declaration in another file", () => {
+    // ARRANGE
+    const { types, target } = readTarget({
+      "tables.ts": `const schema = "app"; export const table = [schema, "users"];`,
+      "main.ts": `import { table } from "./tables.js"; export const target = table;`,
+    });
+
+    const identifier = assertIdentifier(target);
+
+    // ACT
+    const initializer = types.resolveInitializer(identifier);
+    const value = initializer && types.getStaticValue(initializer);
+    const declarations = types.listDeclarations(identifier);
+
+    // ASSERT
+    expect(value).toEqual(["app", "users"]);
+    expect(declarations).toMatchObject([{ type: "VariableDeclarator" }]);
+  });
+
+  it("should read nothing from an imported file that does not parse", () => {
+    // ARRANGE
+    const { types, target } = readTarget({
+      "broken.ts": "export const ok = 1; const a = ;",
+      "main.ts": `import { ok } from "./broken.js"; export const target = ok;`,
+    });
+
+    const identifier = assertIdentifier(target);
+
+    // ACT
+    const found = [types.resolveInitializer(identifier), types.listDeclarations(identifier)];
+
+    // ASSERT
+    expect(found).toEqual([null, []]);
+  });
+
+  it("should match the name a package exports and not the name a local file gives it", () => {
+    // ARRANGE
+    const { types, target } = readTarget({
+      "node_modules/pkg/index.d.ts": "export declare const other: unknown;",
+      "barrel.ts": `export { other as f } from "pkg";`,
+      "main.ts": `import { f } from "./barrel.js"; export const target = f;`,
+    });
+
+    const node = assertIdentifier(target);
+
+    // ACT
+    const matched = ["f", "other"].filter((exportName) => {
+      return types.isImportedFrom({ node, moduleName: "pkg", exportName });
+    });
+
+    // ASSERT
+    expect(matched).toEqual(["other"]);
+  });
+
+  it("should read a shorthand property's value as the variable it names", () => {
+    // ARRANGE
+    const { types, target } = readTarget({
+      "node_modules/pkg/index.d.ts": "export declare const tag: unknown;",
+      "main.ts": `import { tag } from "pkg"; const id = 1; export const target = { id, tag };`,
+    });
+
+    const [id, tag] = listShorthandValues(target);
+
+    // ACT
+    const facts = [
+      types.getStaticValue(id),
+      types.isImportedFrom({ node: tag, moduleName: "pkg" }),
+    ];
+
+    // ASSERT
+    expect(facts).toEqual([1, true]);
+  });
+
+  it("should name a type that an ambient module declares", () => {
+    // ARRANGE
+    const { types, target } = readTarget({
+      "virtual.d.ts": `declare module "virtual-pkg" { export interface Row { id: number } }`,
+      "main.ts": dedent`
+        /// <reference path="./virtual.d.ts" />
+        import type { Row } from "virtual-pkg";
+        export const target = { id: 1 } as Row;
+      `,
+    });
+
+    // ACT
+    const names = types.listTypeNamesFrom(target, "virtual-pkg");
+
+    // ASSERT
+    expect(new Set(names)).toEqual(new Set(["Row"]));
+  });
+
+  it("should name every base of an instance of a generic class", () => {
+    // ARRANGE
+    const { types, target } = readTarget({
+      "main.ts": dedent`
+        class Base {}
+        class Middle<T> extends Base { value?: T }
+        class Derived<T> extends Middle<T> {}
+        export const target = new Derived<number>();
+      `,
+    });
+
+    // ACT
+    const names = types.listBaseTypeNames(target);
+
+    // ASSERT
+    expect(names).toEqual(["Middle", "Base"]);
+  });
+});
+
+function readTarget(files: Record<string, string>) {
+  const projectDir = fs.mkdtempSync(path.join(rootDir, "project-"));
+
+  for (const [name, content] of Object.entries(files)) {
+    const file = path.join(projectDir, name);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, content);
+  }
+
+  const filePath = path.join(projectDir, "main.ts");
+
+  const program = TS.createProgram([filePath], {
+    strict: true,
+    module: TS.ModuleKind.NodeNext,
+    moduleResolution: TS.ModuleResolutionKind.NodeNext,
+    noEmit: true,
+  });
+
+  const code = files["main.ts"];
+  const { ast, services } = parseForESLint(code, { filePath, programs: [program], range: true });
+  const exported = ast.body.at(-1);
+
+  if (services.program === null || exported?.type !== "ExportNamedDeclaration") {
+    throw new Error("Expected type information and an exported target");
+  }
+
+  if (exported.declaration?.type !== "VariableDeclaration") {
+    throw new Error("Expected the target to be a variable");
+  }
+
+  const [{ init }] = exported.declaration.declarations;
+
+  if (init === null) {
+    throw new Error("Expected the target to have a value");
+  }
+
+  return { types: new PluginTypeFactsReader(services), target: init };
+}
+
+function listElements(node: TSESTree.Expression): TSESTree.Node[] {
+  return node.type === "ArrayExpression" ? node.elements.filter((element) => element !== null) : [];
+}
+
+function listShorthandValues(node: TSESTree.Expression): TSESTree.Identifier[] {
+  const properties = node.type === "ObjectExpression" ? node.properties : [];
+
+  return properties
+    .map((property) => (property.type === "Property" ? property.value : property))
+    .filter((value) => value.type === "Identifier");
+}
+
+function assertIdentifier(node: TSESTree.Expression): TSESTree.Identifier {
+  if (node.type !== "Identifier") {
+    throw new Error(`Expected an identifier, got ${node.type}`);
+  }
+
+  return node;
+}
