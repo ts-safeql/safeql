@@ -29,6 +29,23 @@ interface ListCandidatesOptions {
   readonly exactTypes: readonly ArgType[];
 }
 
+interface PseudoType {
+  readonly family: "same" | "compatible";
+  readonly holds: "element" | "array" | "range" | "multirange";
+  readonly accepts: "any" | "array" | "scalar" | "enum" | "range" | "multirange";
+}
+
+interface PolymorphicBinding {
+  readonly overload: Overload;
+  readonly types: readonly ArgType[];
+  readonly family: PseudoType["family"];
+}
+
+interface BoundType {
+  readonly holds: PseudoType["holds"];
+  readonly type: ArgType;
+}
+
 export class OverloadResolver {
   constructor(private readonly catalog: CatalogSnapshotAccessor) {}
 
@@ -199,11 +216,17 @@ export class OverloadResolver {
   }
 
   private canTake(overload: Overload, types: readonly ArgType[]): boolean {
-    const elements = this.listPolymorphicElements(overload, types);
-
     return (
       overload.args.every((arg, index) => this.canReach(types[index] ?? null, arg)) &&
-      (!elements.some(isType) || elements.includes(null) || this.findCommonType(elements) !== null)
+      FAMILIES.every((family) => this.canShareElement({ overload, types, family }))
+    );
+  }
+
+  private canShareElement(binding: PolymorphicBinding): boolean {
+    const elements = this.listElements(binding);
+
+    return (
+      !elements.some(isType) || elements.includes(null) || this.findSharedElement(binding) !== null
     );
   }
 
@@ -244,59 +267,82 @@ export class OverloadResolver {
   }
 
   private resolveOverloadResult(overload: Overload, types: readonly ArgType[]): ArgType {
-    const result = this.catalog.snapshot.types.get(overload.row.resultType);
-    const element = this.findCommonType(this.listPolymorphicElements(overload, types));
+    const result = this.findPseudoType(overload.row.resultType);
 
-    switch (PSEUDO_TYPES[result?.name ?? ""]?.holds) {
+    if (result === undefined) {
+      return this.catalog.findResultType(overload.row.resultType);
+    }
+
+    const binding = { overload, types, family: result.family };
+    const element = this.findSharedElement(binding);
+
+    switch (result.holds) {
       case "element":
         return element;
       case "array":
         return isType(element) ? this.catalog.findArrayType(element.oid) : null;
       case "range":
-        return types.find((type) => isType(type) && type.kind === "range") ?? null;
       case "multirange":
-        return types.find((type) => isType(type) && type.kind === "multirange") ?? null;
-      case undefined:
-        return this.catalog.findResultType(overload.row.resultType);
+        return this.findBoundType(binding, result.holds);
     }
   }
 
-  private listPolymorphicElements({ args }: Overload, types: readonly ArgType[]): ArgType[] {
-    return args.flatMap((arg, index) => {
-      const type = types[index] ?? null;
-      const pseudo = PSEUDO_TYPES[this.catalog.snapshot.types.get(arg)?.name ?? ""];
+  private findBoundType(binding: PolymorphicBinding, kind: PseudoType["holds"]): ArgType {
+    const bound = this.listBoundTypes(binding).filter(({ holds }) => holds === kind);
+    return bound.map(({ type }) => type).find(isType) ?? null;
+  }
 
-      switch (pseudo?.holds) {
-        case "element":
-          return [type];
-        case "array":
-        case "range":
-        case "multirange":
-          return [isType(type) ? this.catalog.findElementType(type) : type];
-        case undefined:
-          return [];
-      }
+  private findSharedElement(binding: PolymorphicBinding): ArgType {
+    const elements = this.listElements(binding);
+    const [first = null, ...rest] = elements.filter((type) => type !== "unknown-literal");
+
+    switch (binding.family) {
+      case "same":
+        return rest.every((type) => type === first) ? first : null;
+      case "compatible":
+        return this.findCommonType(elements);
+    }
+  }
+
+  private listElements(binding: PolymorphicBinding): readonly ArgType[] {
+    return this.listBoundTypes(binding).map(({ holds, type }) => {
+      return holds === "element" || !isType(type) ? type : this.catalog.findElementType(type);
     });
+  }
+
+  private listBoundTypes({ overload, types, family }: PolymorphicBinding): readonly BoundType[] {
+    return overload.args.flatMap((arg, index) => {
+      const pseudo = this.findPseudoType(arg);
+      const type = types[index] ?? null;
+
+      if (pseudo?.family !== family) {
+        return [];
+      }
+
+      const bound = pseudo.holds !== "element" && isType(type);
+      return [{ holds: pseudo.holds, type: bound ? this.catalog.findBaseType(type) : type }];
+    });
+  }
+
+  private findPseudoType(oid: Oid): PseudoType | undefined {
+    return PSEUDO_TYPES[this.catalog.snapshot.types.get(oid)?.name ?? ""];
   }
 }
 
-interface PseudoType {
-  readonly holds: "element" | "array" | "range" | "multirange";
-  readonly accepts: "any" | "array" | "scalar" | "enum" | "range" | "multirange";
-}
+const FAMILIES = ["same", "compatible"] as const;
 
 const PSEUDO_TYPES: Readonly<Record<string, PseudoType | undefined>> = {
-  anyelement: { holds: "element", accepts: "any" },
-  anycompatible: { holds: "element", accepts: "any" },
-  anyenum: { holds: "element", accepts: "enum" },
-  anynonarray: { holds: "element", accepts: "scalar" },
-  anycompatiblenonarray: { holds: "element", accepts: "scalar" },
-  anyarray: { holds: "array", accepts: "array" },
-  anycompatiblearray: { holds: "array", accepts: "array" },
-  anyrange: { holds: "range", accepts: "range" },
-  anycompatiblerange: { holds: "range", accepts: "range" },
-  anymultirange: { holds: "multirange", accepts: "multirange" },
-  anycompatiblemultirange: { holds: "multirange", accepts: "multirange" },
+  anyelement: { family: "same", holds: "element", accepts: "any" },
+  anycompatible: { family: "compatible", holds: "element", accepts: "any" },
+  anyenum: { family: "same", holds: "element", accepts: "enum" },
+  anynonarray: { family: "same", holds: "element", accepts: "scalar" },
+  anycompatiblenonarray: { family: "compatible", holds: "element", accepts: "scalar" },
+  anyarray: { family: "same", holds: "array", accepts: "array" },
+  anycompatiblearray: { family: "compatible", holds: "array", accepts: "array" },
+  anyrange: { family: "same", holds: "range", accepts: "range" },
+  anycompatiblerange: { family: "compatible", holds: "range", accepts: "range" },
+  anymultirange: { family: "same", holds: "multirange", accepts: "multirange" },
+  anycompatiblemultirange: { family: "compatible", holds: "multirange", accepts: "multirange" },
 };
 
 function canPseudoTake(pseudo: PseudoType | undefined, type: CatalogType): boolean {

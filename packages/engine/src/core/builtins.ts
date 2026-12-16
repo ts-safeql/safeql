@@ -347,7 +347,15 @@ export class CatalogBuiltinResolver {
   }
 
   private resolveCommonType(scope: ExpressionScope, nodes: readonly Node[]): ArgType {
-    return this.overloads.findCommonType(nodes.map((node) => this.resolveType(scope, node)));
+    const types = nodes.map((node) => this.resolveType(scope, node));
+
+    return types.every((type) => type === "unknown-literal")
+      ? this.findBuiltinType("text")
+      : this.overloads.findCommonType(types);
+  }
+
+  private findBuiltinType(name: string | undefined): ArgType {
+    return this.catalog.findType(["pg_catalog"], name) ?? null;
   }
 
   private isBuiltinOperator([name, types]: OperatorCheck, expression: A_Expr): boolean {

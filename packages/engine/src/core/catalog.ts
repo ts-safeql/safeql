@@ -501,7 +501,7 @@ export function toJsonLeaf(value: string | number | boolean): JsonLeaf {
 }
 
 export function isArrayType(type: CatalogType): boolean {
-  return type.element !== 0 && type.name.startsWith("_");
+  return type.kind === "base" && type.element !== 0 && type.name.startsWith("_");
 }
 
 export const FIRST_USER_OID = 16384;
