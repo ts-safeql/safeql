@@ -65,6 +65,16 @@ when matched then update set price = s.price
 returning s.price as imported_price, p.title, merge_action() as action
 --> { imported_price: string; title: string; action: string }
 
+--# then an INSERT action inside WITH fails without the title
+with added as (
+  merge into item p
+  using item_import s on p.sku = s.sku
+  when not matched then insert (sku, price) values (s.sku, s.price)
+  returning p.id
+)
+select id from added
+--> !! postgres-error: null value in column "title" violates not-null constraint\nHint: Column "title" is not nullable and has no default value.
+
 --# then old_price from a left-joined source is nullable
 merge into item p
 using (

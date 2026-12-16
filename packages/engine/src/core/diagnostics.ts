@@ -488,13 +488,16 @@ function buildMergeInsert(relation: RangeVar | undefined, clause: MergeWhenClaus
 function listInserts(tree: ParseResult): readonly InsertStmt[] {
   const [kind, body] = ast.getFirstStatement(tree);
 
-  const merged = ast
-    .collectNodes(body.mergeWhenClauses, "MergeWhenClause")
-    .filter((clause) => clause.commandType === "CMD_INSERT")
-    .map((clause) => buildMergeInsert(body.relation, clause));
-
+  const merges = [body, ...ast.collectNodes(body.withClause, "MergeStmt")];
   const nested = ast.collectNodes(body.withClause, "InsertStmt");
-  return [...(kind === "insert" ? [body] : []), ...nested, ...merged];
+  return [...(kind === "insert" ? [body] : []), ...nested, ...merges.flatMap(listMergeInserts)];
+}
+
+function listMergeInserts({ relation, mergeWhenClauses }: Query): readonly InsertStmt[] {
+  return ast
+    .collectNodes(mergeWhenClauses, "MergeWhenClause")
+    .filter((clause) => clause.commandType === "CMD_INSERT")
+    .map((clause) => buildMergeInsert(relation, clause));
 }
 
 function formatMissingColumnsMessage(missing: readonly CatalogRelationColumn[]): string {
