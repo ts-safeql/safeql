@@ -8,8 +8,8 @@ import { describe, expect, it } from "vitest";
 import { AnnotationResolver } from "./annotation-ts";
 import { TsTypeFactsResolver } from "./typefacts-ts";
 
-const ANY: ComparableType = { kind: "type", value: "any" };
 const NUMBER: ComparableType = { kind: "type", value: "number" };
+const STRING: ComparableType = { kind: "type", value: "string" };
 const options = { nullAsOptional: false, nullAsUndefined: false, inferLiterals: true };
 
 describe("AnnotationResolver", () => {
@@ -21,23 +21,19 @@ describe("AnnotationResolver", () => {
   );
 
   it.each([
-    "{ x: number } & { x: string }",
-    "{ x: number } & { x?: number }",
-    "{ x: any } & { x: number }",
-    "{ x: any[] } & { x: number[] }",
-  ])("should reject conflicting fields in %s", checkConflict);
-
-  it.each([
-    "({ x: number } | { y: string })",
-    "{ [key: string]: number }",
-    "{ (): void }",
-    "{ new (): object }",
-    "{ method(): string }",
-    "number[]",
-    "{ [K in 'x']: number }",
-    "(true extends false ? never : { x: number })",
-    "Partial<{ x: number }>",
-  ])("should keep %s opaque throughout the enclosing type", checkOperand);
+    ["{ x: string }", "{ x: never }"],
+    ["{ x?: number }", "{ x: number }"],
+    ["{ x: any }", "{ x: any }"],
+    ["({ x: number } | { y: string })", "{ x: number } | { x: number;y: string }"],
+    ["{ [key: string]: number }", "{ x: number } & { [key: string]: number }"],
+    ["{ (): void }", "{ x: number } & { (): void }"],
+    ["{ new (): object }", "{ x: number } & { new (): object }"],
+    ["{ method(): string }", "{ method: () => string;x: number }"],
+    ["number[]", "{ x: number } & number[]"],
+    ["{ [K in 'x']: number }", "{ x: number }"],
+    ["(true extends false ? never : { x: number })", "{ x: number }"],
+    ["Partial<{ x: number }>", "{ x: number }"],
+  ])("should read { x: number } & %s as %s", checkOperand);
 
   it("should preserve grouping in an array of a reserved union", checkGrouping);
 
@@ -144,7 +140,7 @@ describe("AnnotationResolver", () => {
     const actual: ComparableType = {
       kind: "object",
       value: [
-        ["x", ANY],
+        ["x", { kind: "array", value: { kind: "union", value: [NUMBER, STRING] } }, true],
         ["y", NUMBER],
         ["z", NUMBER],
       ],
@@ -155,14 +151,16 @@ describe("AnnotationResolver", () => {
     expect(results).toEqual(["equal", "equal"]);
   }
 
-  function checkConflict(annotation: string) {
-    const results = compareBoth({ annotation, actual: ANY });
+  function checkOperand(operand: string, text: string) {
+    const code = dedent`
+      type Row = { x: number } & ${operand};
+      type Alias = Row;
+    `;
 
-    expect(results).toEqual(["different", "different"]);
-  }
+    const comparer = new AnnotationComparer(options);
+    const texts = resolveTypes(code).map((type) => comparer.toComparableText(type));
 
-  function checkOperand(operand: string) {
-    checkConflict(`{ data: ({ x: number } & ${operand})[] }`);
+    expect(texts).toEqual([text, text]);
   }
 
   function checkGrouping() {
