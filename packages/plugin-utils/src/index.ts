@@ -358,6 +358,6 @@ export { TS as typescript } from "./ts";
 
 export { PluginContextBuilder, PluginTypeFactsReader } from "./typefacts-ts";
 
-export { quoteLiteral } from "./sql-text";
+export { quoteIdentifier, quoteIdentifierPath, quoteLiteral } from "./sql-text";
 
 export * as ast from "./ast";

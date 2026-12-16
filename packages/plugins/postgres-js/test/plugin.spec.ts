@@ -79,6 +79,11 @@ const cases: Case[] = [
     output: { sql: 'INSERT INTO users ("name", "age") values ($N, $N)' },
   },
   {
+    name: "insert helper whose values are only known at runtime",
+    source: `import postgres from "postgres"; const sql = postgres(); function insert(name: string, age: number) { return sql\`INSERT INTO users \${sql({ name, age })}\`; }`,
+    output: { sql: 'INSERT INTO users ("name", "age") values ($N, $N)' },
+  },
+  {
     name: "multi-row insert helper",
     source: `import postgres from "postgres"; const sql = postgres(); const users = [{ name: "Murray", age: 68 }, { name: "Walter", age: 80 }]; sql\`INSERT INTO users \${sql(users)}\``,
     output: { sql: 'INSERT INTO users ("name", "age") values ($N, $N), ($N, $N)' },
@@ -92,6 +97,11 @@ const cases: Case[] = [
     name: "array value helper",
     source: `import postgres from "postgres"; const sql = postgres(); sql\`SELECT * FROM users WHERE age IN \${sql([68, 75, 23])}\``,
     output: { sql: "SELECT * FROM users WHERE age IN ($N, $N, $N)" },
+  },
+  {
+    name: "array value helper whose values are only known at runtime",
+    source: `import postgres from "postgres"; const sql = postgres(); function find(a: number, b: number) { return sql\`SELECT * FROM users WHERE age IN \${sql([a, b])}\`; }`,
+    output: { sql: "SELECT * FROM users WHERE age IN ($N, $N)" },
   },
   {
     name: "array value helper in VALUES clause",
@@ -136,6 +146,11 @@ const cases: Case[] = [
   {
     name: "a user's own namespaced Sql type is not a postgres client",
     source: `namespace db { export type Sql = (strings: TemplateStringsArray) => void; } function run(sql: db.Sql) { return sql\`SELECT 1\`; }`,
+    output: { skipped: true },
+  },
+  {
+    name: "a user's own generic Sql type is not a postgres client",
+    source: `type Sql<T> = (strings: TemplateStringsArray) => T; function run(sql: Sql<number>) { return sql\`SELECT 1\`; }`,
     output: { skipped: true },
   },
   {
@@ -228,6 +243,41 @@ sql\`SELECT \${sql.typed.rect({ x: 13, y: 37, width: 42, height: 80 })}\``,
     name: "helper resolves via the last-positioned keyword, so a CAST's `AS` selects the `as` builder, mirroring postgres.js `Builder.build`",
     source: `import postgres from "postgres"; const sql = postgres(); const row = { status: "active" }; sql\`SELECT CAST(created_at AS date), \${sql(row)}\``,
     output: { sql: 'SELECT CAST(created_at AS date), $N AS "status"' },
+  },
+  {
+    name: "insert helper whose column argument is only known at runtime",
+    source: `import postgres from "postgres"; const sql = postgres(); function insert(name: string, column: string) { return sql\`INSERT INTO users \${sql({ name, age: 1 }, column)}\`; }`,
+    output: { sql: "INSERT INTO users /* skipped */" },
+  },
+  {
+    name: "matrix values helper with a row only known at runtime",
+    source: `import postgres from "postgres"; const sql = postgres(); function list(row: [string, string]) { return sql\`SELECT * FROM (VALUES \${sql([["a", "b"], row])}) AS data(a, b)\`; }`,
+    output: { sql: "SELECT * FROM (VALUES /* skipped */) AS data(a, b)" },
+  },
+  {
+    name: "insert helper with a property that refers to itself",
+    source: `import postgres from "postgres"; const sql = postgres(); function insert(name: string) { var ignored: unknown = ignored; return sql\`INSERT INTO users \${sql({ name, ignored }, "name")}\`; }`,
+    output: { sql: 'INSERT INTO users ("name") values ($N)' },
+  },
+  {
+    name: "a client that refers to itself is not a postgres client",
+    source: "var sql: any = sql; sql`SELECT 1`",
+    output: { skipped: true },
+  },
+  {
+    name: "a variable that refers to itself is a parameter",
+    source: `import postgres from "postgres"; const sql = postgres(); var self: any = self; sql\`SELECT \${self}\``,
+    output: { sql: "SELECT $1" },
+  },
+  {
+    name: "raw sql fragment helper with undefined in its text",
+    source: `import postgres from "postgres"; const sql = postgres(); sql\`SELECT \${sql.unsafe(\`'\${undefined}'\`)}\``,
+    output: { sql: "SELECT 'undefined'" },
+  },
+  {
+    name: "insert helper with a property built from many shared objects",
+    source: `import postgres from "postgres"; const sql = postgres(); const a0 = { id: 1 }; ${Array.from({ length: 40 }, (_, i) => `const a${i + 1} = { l: a${i}, r: a${i} };`).join(" ")} function insert(name: string) { return sql\`INSERT INTO users \${sql({ name, ignored: a40 }, "name")}\`; }`,
+    output: { sql: 'INSERT INTO users ("name") values ($N)' },
   },
 ];
 
@@ -432,6 +482,17 @@ async function withISql(sql: ISql) {
         ),
         output: toPostgresSource(
           'const user = { name: "Murray", age: 68 }; sql<{ id: number }[]>`INSERT INTO users ${sql(user)} RETURNING id`',
+        ),
+        errors: [{ messageId: "missingTypeAnnotations" }],
+      },
+      {
+        name: "dynamic insert helper with runtime values is linted",
+        options: withConnection(),
+        code: toPostgresSource(
+          "function insert(name: string, age: number) { return sql`INSERT INTO users ${sql({ name, age })} RETURNING id`; }",
+        ),
+        output: toPostgresSource(
+          "function insert(name: string, age: number) { return sql<{ id: number }[]>`INSERT INTO users ${sql({ name, age })} RETURNING id`; }",
         ),
         errors: [{ messageId: "missingTypeAnnotations" }],
       },
