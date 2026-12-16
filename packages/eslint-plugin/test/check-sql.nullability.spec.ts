@@ -23,6 +23,14 @@ describe("check-sql", () => {
         }),
         code: "sql<{ middle_name?: string | undefined }>`select middle_name from member`",
       },
+      {
+        name: "nullAsOptional leaves a non-null column required",
+        options: withConnection(connections.withTag, {
+          nullAsUndefined: true,
+          nullAsOptional: true,
+        }),
+        code: "sql<{ id: number; middle_name?: string | undefined }>`select id, middle_name from member`",
+      },
     ],
     invalid: [
       {
