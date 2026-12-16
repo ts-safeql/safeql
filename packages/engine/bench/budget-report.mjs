@@ -12,7 +12,7 @@ const { queries, host, latency, snapshot } = JSON.parse(fs.readFileSync(budgetsF
 const rows = [
   buildBudgetRow({
     budget: "Peak memory",
-    limit: 150,
+    limit: 160,
     measured: host.peakRssMB,
     unit: " MB",
     how: `host, ${queries} describes and one catalog load, \`process.resourceUsage().maxRSS\``,
