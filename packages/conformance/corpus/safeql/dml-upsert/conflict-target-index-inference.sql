@@ -34,6 +34,18 @@ create unique index request_one_draft_per_member on request (member_id) where st
 create unique index request_one_gift_per_member on request (member_id, id) where note = 'gift';
 
 --# when the conflict target is compared with the unique indexes of item
+--# then ON CONSTRAINT with RETURNING * returns every item column
+insert into item (sku, title, price) values ('A-1', 'Lamp', 10)
+on conflict on constraint item_sku_key do update set title = excluded.title
+returning *
+--> { id: number; sku: string; title: string; price: string; currency: string | null; discontinued_at: Date | null }
+
+--# then a lower(title) target matches the expression index
+insert into item (sku, title, price) values ('A-1', 'Lamp', 10)
+on conflict (lower(title)) do update set price = excluded.price
+returning title, price
+--> { title: string; price: string }
+
 --# then a column with no unique index fails as a target
 insert into item (sku, title, price) values ('A-1', 'Lamp', 10) on conflict (title) do nothing
 --> !! on-conflict-no-unique-index: ON CONFLICT (title) matches no unique index or constraint of "item": none has exactly (title) as its key.
@@ -42,7 +54,24 @@ insert into item (sku, title, price) values ('A-1', 'Lamp', 10) on conflict (tit
 insert into item (sku, title, price) values ('A-1', 'Lamp', 10) on conflict (sku, title) do nothing
 --> !! on-conflict-no-unique-index: ON CONFLICT (sku, title) matches no unique index or constraint of "item": none has exactly (sku, title) as its key.
 
+--# when ON CONFLICT has no target
+--# then DO NOTHING returns the item id
+insert into item (sku, title, price) values ('A-1', 'Lamp', 10) on conflict do nothing returning id
+--> { id: number }
+
+--# then DO UPDATE fails without a target or constraint name
+insert into item (sku, title, price) values ('A-1', 'Lamp', 10) on conflict do update set price = excluded.price
+--> !! postgres-error: ON CONFLICT DO UPDATE requires inference specification or constraint name
+
 --# when the conflict target is a partial unique index
+--# then the index WHERE matches, and note and placed_at are nullable
+insert into request (member_id, status, note) values (1, 'draft', 'cart')
+on conflict (member_id) where status = 'draft' do update set note = excluded.note
+returning id, note, placed_at
+--> { id: string; note: string | null; placed_at: Date | null }
+--~ runtime error: insert or update on table "request" violates foreign key constraint "request_member_id_fkey" (23503)
+--~ note is never null: both the insert and the update write 'cart'
+
 --# then a target without the index WHERE fails
 insert into request (member_id, status) values (1, 'draft') on conflict (member_id) do nothing
 --> !! on-conflict-no-unique-index: ON CONFLICT (member_id) cannot use the partial unique index on (member_id) of "request" without its predicate: write ON CONFLICT (member_id) WHERE (status = 'draft'::request_status).
@@ -67,3 +96,23 @@ insert into request (status, note) values ('draft', 'cart')
 on conflict (member_id) where status = 'draft' and note is not null do nothing
 returning id
 --> { id: string }
+
+--# when a composite key target lists the columns in another order
+--# then the reversed target matches the composite primary key
+insert into item_stock (item_id, team, on_hand) values (1, 'east', 5)
+on conflict (team, item_id) do nothing
+returning item_id, team
+--> { item_id: number; team: string }
+--~ runtime error: insert or update on table "item_stock" violates foreign key constraint "item_stock_item_id_fkey" (23503)
+
+--# when ON CONSTRAINT names a constraint that does not exist
+--# then the insert fails because the constraint is missing
+insert into item (sku, title, price) values ('A-1', 'Lamp', 10) on conflict on constraint item_title_key do nothing
+--> !! postgres-error: constraint "item_title_key" for table "item" does not exist
+
+--# when the target adds a WHERE that the unique index does not have
+--# then the full sku index matches and the id comes back as a number
+insert into item (sku, title, price) values ('A-1', 'Lamp', 10)
+on conflict (sku) where price > 0 do nothing
+returning id
+--> { id: number }
