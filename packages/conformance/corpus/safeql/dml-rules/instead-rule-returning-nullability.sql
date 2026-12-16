@@ -37,6 +37,11 @@ insert into team select id, name from team_draft returning id, name
 insert into team (id, name) values (1, $1) returning upper(name) as shout, id
 --> { shout: string | null; id: number }
 
+--# then the id from an INSERT in a WITH query is nullable
+with moved as (insert into team (id, name) values ($1, 'core') returning id)
+select id, count(*) over () as total from moved
+--> { id: number | null; total: string }
+
 --# then a LEFT JOIN SELECT with COALESCE returns id and name as non-null
 insert into team (id, name)
 select m.id, coalesce(s.slug, m.first_name)
