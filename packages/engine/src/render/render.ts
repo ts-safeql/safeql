@@ -211,6 +211,8 @@ class TypeRenderer {
         };
       case "union":
         return { kind: "union", value: shape.members.map((member) => this.renderShape(member)) };
+      case "null":
+        return NULL_TYPE;
       case "record":
         return { kind: "type", value: "Record<string, string | null>", type: "hstore" };
       case "any":

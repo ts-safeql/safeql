@@ -1,0 +1,49 @@
+--# setup
+
+CREATE TABLE member (
+  id int PRIMARY KEY,
+  name text NOT NULL,
+  nickname text,
+  tags text[],
+  settings jsonb NOT NULL
+);
+
+--# when a CASE or COALESCE can return a JSON null
+--# then the JSON null stays in the type through subqueries and other defaults
+SELECT
+  s.latest,
+  coalesce(s.latest, '{}') AS defaulted,
+  jsonb_build_object('latest', s.latest) AS nested
+FROM (
+  SELECT coalesce(CASE WHEN m.id > 1 THEN jsonb_build_object('name', m.name) END, 'null'::jsonb) AS latest
+  FROM member m
+) s
+--> { latest: { name: string } | null; defaulted: { name: string } | null; nested: { latest: { name: string } | null } }
+
+--# then nothing after the JSON null is typed, as COALESCE never reaches it
+SELECT coalesce('null'::jsonb, jsonb_build_object('name', m.name)) AS latest
+FROM member m
+--> { latest: null }
+
+--# then ABSENT ON NULL leaves its key out
+SELECT JSON_OBJECT('name': m.name, 'settings': m.settings ABSENT ON NULL) AS j
+FROM member m
+--> { j: { name: string; settings?: any } }
+
+--# when an untyped constant is a default for a value that is not JSON
+--# then '{}' is an empty array next to an array, and text next to text
+SELECT jsonb_build_object(
+  'tags', coalesce(m.tags, '{}'),
+  'nickname', CASE WHEN m.id > 1 THEN m.nickname ELSE '{}' END
+) AS j
+FROM member m
+--> { j: { tags: string[]; nickname: string | null } }
+
+--# then an empty array adds nothing to the type of the other array
+SELECT jsonb_build_object('names', coalesce(ARRAY(SELECT m.nickname FROM member m), '{}')) AS j
+--> { j: { names: (string | null)[] } }
+
+--# then the constant keeps its own NULL elements
+SELECT jsonb_build_object('tags', coalesce(m.tags, '{a,NULL}')) AS j
+FROM member m
+--> { j: { tags: string[] | (string | null)[] } }

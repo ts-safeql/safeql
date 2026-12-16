@@ -562,6 +562,6 @@ export function isArrayValued(scope: ExpressionScope, node: Node | undefined): b
 }
 
 function buildArrayCall({ lexpr, rexpr, location }: A_Expr, name: string): FuncCall {
-  const funcname = ["pg_catalog", name].map((sval) => ({ String: { sval } }));
+  const funcname = ast.buildNames(["pg_catalog", name]);
   return { funcname, args: [lexpr, rexpr].filter((side) => side !== undefined), location };
 }

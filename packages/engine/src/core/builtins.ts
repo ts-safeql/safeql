@@ -4,6 +4,7 @@ import {
   type ColumnSource,
   type ExpressionScope,
   SourceCache,
+  isType,
   scopes,
 } from "./scope";
 import { ast } from "./ast";
@@ -601,10 +602,6 @@ function listArguments(call: FuncCall): readonly Node[] {
     : [];
 
   return [...(call.args ?? []), ...ordered];
-}
-
-function isType(type: ArgType): type is CatalogType {
-  return type !== null && type !== "unknown-literal";
 }
 
 function isBuiltinRow(row: OverloadRow): boolean {

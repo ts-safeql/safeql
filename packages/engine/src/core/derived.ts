@@ -961,7 +961,7 @@ function buildElementTypeName(scope: ExpressionScope, typeName: TypeName | undef
 
   return element === undefined
     ? { ...typeName }
-    : { names: [element.schema, element.name].map((sval) => ({ String: { sval } })) };
+    : { names: ast.buildNames([element.schema, element.name]) };
 }
 
 function resolveOidDepth(scope: ExpressionScope, oid: Oid) {

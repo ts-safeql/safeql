@@ -115,6 +115,10 @@ class ParseTreeAccessor {
     return (list ?? []).map((item) => this.getSval(item));
   }
 
+  buildNames(names: readonly string[]): Node[] {
+    return names.map((sval) => ({ String: { sval } }));
+  }
+
   getBuiltinName(list: readonly Node[] | undefined): string | null {
     const [first, second, ...rest] = this.listNames(list);
 

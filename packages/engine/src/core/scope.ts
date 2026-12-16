@@ -118,6 +118,10 @@ interface AddGroupedKeysOptions {
 
 export type ArgType = CatalogType | "unknown-literal" | null;
 
+export function isType(type: ArgType): type is CatalogType {
+  return type !== null && type !== "unknown-literal";
+}
+
 interface FindQualifiedOptions {
   readonly scope: ExpressionScope | null;
   readonly qualifier: string;
