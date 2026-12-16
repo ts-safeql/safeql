@@ -166,6 +166,10 @@ export class CatalogBuiltinResolver {
         return this.resolveReturningType(body.output, "json");
       case "JsonSerializeExpr":
         return this.resolveReturningType(body.output, "text");
+      case "XmlExpr":
+        return this.findBuiltinType(body.op === "IS_DOCUMENT" ? "bool" : "xml");
+      case "XmlSerialize":
+        return this.catalog.findCastType(body.typeName);
       case "FuncCall":
         return this.resolveCallType(scope, body);
       default:
