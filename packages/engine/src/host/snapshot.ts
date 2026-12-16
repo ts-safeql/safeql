@@ -197,7 +197,8 @@ SELECT
   ), '[]'::json) AS inheritors,
   EXISTS (
     SELECT 1 FROM pg_trigger tg
-    WHERE tg.tgrelid = c.oid AND NOT tg.tgisinternal AND tg.tgenabled <> 'D' AND (tg.tgtype & 7) = 7
+    WHERE (tg.tgrelid = c.oid OR (c.relkind = 'p' AND tg.tgrelid IN (SELECT relid FROM pg_partition_tree(c.oid))))
+      AND NOT tg.tgisinternal AND tg.tgenabled <> 'D' AND (tg.tgtype & 7) = 7
   ) AS "beforeInsertRowTrigger",
   EXISTS (
     SELECT 1 FROM pg_trigger tg
