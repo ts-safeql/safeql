@@ -45,3 +45,18 @@ insert into item (sku, title, price) values ('A-1', 'Lamp', 10) on conflict (sku
 --# then a target without the index WHERE fails
 insert into request (member_id, status) values (1, 'draft') on conflict (member_id) do nothing
 --> !! on-conflict-no-unique-index: ON CONFLICT (member_id) cannot use the partial unique index on (member_id) of "request" without its predicate: write ON CONFLICT (member_id) WHERE (status = 'draft'::request_status).
+
+--# then a WHERE that ignores the status column fails
+insert into request (member_id, status) values (1, 'draft') on conflict (member_id) where true do nothing
+--> !! on-conflict-no-unique-index: ON CONFLICT (member_id) cannot use the partial unique index on (member_id) of "request" without its predicate: write ON CONFLICT (member_id) WHERE (status = 'draft'::request_status).
+
+--# then a WHERE on another status fails
+insert into request (member_id, status) values (1, 'draft')
+on conflict (member_id) where status in ('draft', 'placed') do nothing
+--> !! on-conflict-no-unique-index: ON CONFLICT (member_id) cannot use the partial unique index on (member_id) of "request" without its predicate: write ON CONFLICT (member_id) WHERE (status = 'draft'::request_status).
+
+--# then a WHERE with one more condition matches the index
+insert into request (status, note) values ('draft', 'cart')
+on conflict (member_id) where status = 'draft' and note is not null do nothing
+returning id
+--> { id: string }

@@ -110,6 +110,7 @@ export function createEngine(parser: Parser): Engine {
 
       const diagnostics = new StatementDiagnosticBuilder({
         catalog,
+        parser,
         sql: unit.sql,
         tree: parsed.tree,
       }).listDiagnostics(columns);

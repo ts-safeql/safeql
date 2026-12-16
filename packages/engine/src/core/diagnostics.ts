@@ -1,4 +1,5 @@
 import type {
+  InferClause,
   InsertStmt,
   Node,
   OnConflictClause,
@@ -13,13 +14,22 @@ import {
   type CatalogKeyIndex,
 } from "./catalog";
 import { ast } from "./ast";
+import type { Parser } from "./engine";
+import { canProvePredicate } from "./predicates";
 import { InsertStatementAccessor } from "./writes";
 import type { Column } from "../render/render";
 
 interface StatementDiagnosticBuilderOptions {
   readonly catalog: CatalogSnapshotAccessor;
+  readonly parser: Parser;
   readonly sql: string;
   readonly tree: ParseResult;
+}
+
+interface CanInferIndexOptions {
+  readonly index: CatalogKeyIndex;
+  readonly relation: CatalogRelation;
+  readonly infer: InferClause | undefined;
 }
 
 export type DiagnosticCode =
@@ -34,11 +44,13 @@ export interface Diagnostic {
 
 export class StatementDiagnosticBuilder {
   private readonly catalog: CatalogSnapshotAccessor;
+  private readonly parser: Parser;
   private readonly sql: string;
   private readonly tree: ParseResult;
 
-  constructor({ catalog, sql, tree }: StatementDiagnosticBuilderOptions) {
+  constructor({ catalog, parser, sql, tree }: StatementDiagnosticBuilderOptions) {
     this.catalog = catalog;
+    this.parser = parser;
     this.sql = sql;
     this.tree = tree;
   }
@@ -246,7 +258,42 @@ export class StatementDiagnosticBuilder {
     }
 
     const key = findColumnNumbers(relation, names);
-    return key === null ? [] : checkInferredArbiters({ insert, relation, names, key });
+
+    if (key === null) {
+      return [];
+    }
+
+    const candidates = relation.keyIndexes.filter((index) => hasInferableKey(index, key));
+
+    const usable = candidates.filter((index) => {
+      return index.kind === "unique" && this.canInferIndex({ index, relation, infer });
+    });
+
+    return checkInferredArbiters({ insert, names, candidates, usable });
+  }
+
+  private canInferIndex({ index, relation, infer }: CanInferIndexOptions): boolean {
+    const condition = infer?.whereClause;
+
+    if (index.predicate === null || condition === undefined) {
+      return index.predicate === null;
+    }
+
+    const parsed = this.parser.parse(`SELECT 1 WHERE ${index.predicate}`);
+    const [, statement] = parsed.ok ? ast.getFirstStatement(parsed.tree) : [];
+    const textColumns = relation.columns.filter((column) => this.isTextOrEnum(column));
+
+    return canProvePredicate({
+      predicate: statement?.whereClause,
+      condition,
+      textColumns: new Set(textColumns.map((column) => column.name)),
+    });
+  }
+
+  private isTextOrEnum(column: CatalogRelationColumn): boolean {
+    const type = this.catalog.snapshot.types.get(this.catalog.resolveBaseTypeOid(column.typeOid));
+    const isText = type?.schema === "pg_catalog" && ["text", "varchar"].includes(type.name);
+    return isText || type?.kind === "enum";
   }
 
   private checkDuplicateColumns(columns: readonly Column[]): Diagnostic[] {
@@ -477,32 +524,28 @@ function checkRefusedArbiters(
 
   const [message, state] = refusal;
   const position = toOneBased(clause?.infer?.location ?? clause?.location);
-  const hint = `PostgreSQL prepares this statement but refuses every execution (${state}).`;
+  const hint = `PostgreSQL prepares this statement but refuses it once a row is inserted (${state}).`;
   return [{ code: "postgres-error", message, position, hint }];
 }
 
 interface CheckInferredArbitersOptions {
   readonly insert: InsertStmt;
-  readonly relation: CatalogRelation;
   readonly names: readonly string[];
-  readonly key: ReadonlySet<number>;
+  readonly candidates: readonly CatalogKeyIndex[];
+  readonly usable: readonly CatalogKeyIndex[];
 }
 
 function checkInferredArbiters({
   insert,
-  relation,
   names,
-  key,
+  candidates,
+  usable,
 }: CheckInferredArbitersOptions): Diagnostic[] {
   const clause = insert.onConflictClause;
-  const infer = clause?.infer;
-  const candidates = relation.keyIndexes.filter((index) => hasInferableKey(index, key));
-  const inferable = candidates.filter((index) => index.kind === "unique");
-  const certain = inferable.filter((index) => index.predicate === null);
-  const whereGiven = infer?.whereClause !== undefined;
   const [candidate] = candidates;
 
-  if ((whereGiven ? inferable : certain).length > 0) {
+  if (usable.length > 0) {
+    const certain = usable.filter((index) => index.predicate === null);
     return checkRefusedArbiters(clause, certain);
   }
 
@@ -510,7 +553,7 @@ function checkInferredArbiters({
     {
       code: "on-conflict-no-unique-index",
       message: formatNoArbiterMessage({ insert, target: `(${names.join(", ")})`, candidate }),
-      position: toOneBased(infer?.location),
+      position: toOneBased(clause?.infer?.location),
       hint: "PostgreSQL prepares this statement but refuses every execution (42P10).",
     },
   ];
