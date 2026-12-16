@@ -13,6 +13,42 @@ import {
   resolveNullabilities as nullabilitiesIn,
 } from "../src/core/testing/engine";
 
+const RELATIONS: readonly CatalogRelation[] = [
+  buildTable({
+    oid: 70_008,
+    name: "drafted",
+    notNull: "enforced",
+    overrides: { insteadOf: ["insert"] },
+  }),
+  buildRelation({
+    oid: 70_009,
+    name: "slogan",
+    columns: [
+      buildColumn({ number: 1, name: "id", typeOid: OID.int4 }),
+      buildColumn({ number: 2, name: "line", typeOid: OID.text, notNull: "checked" }),
+    ],
+  }),
+  ...[
+    { name: "checked_member", overrides: { cascadedCheckOption: true } },
+    { name: "open_member", overrides: {} },
+    { name: "triggered_member", overrides: { insteadOf: ["insert" as const] } },
+  ].map(({ name, overrides }, index) => {
+    return buildRelation({
+      oid: 70_010 + index,
+      name,
+      columns: [
+        buildColumn({ number: 1, name: "id", typeOid: OID.int4, notNull: "none" }),
+        buildColumn({ number: 2, name: "nickname", typeOid: OID.text, notNull: "none" }),
+      ],
+      overrides: {
+        kind: "view",
+        viewDefinition: "SELECT m.id, m.nickname FROM member m WHERE m.nickname IS NOT NULL",
+        ...overrides,
+      },
+    });
+  }),
+];
+
 const GENERATED = [
   { name: "doubled", generation: "(quantity * 2)" },
   { name: "filled", generation: "COALESCE(discount, 0)" },
@@ -91,7 +127,9 @@ const RULED: readonly CatalogRelation[] = [
   }),
 ];
 
-const EXTENDED = buildCatalog({ relations: [...RULED, ...PRICED] });
+const EXTENDED = buildCatalog({ relations: [...RELATIONS, ...RULED, ...PRICED] });
+
+const WALK = "with recursive w (id) as (select id from member union all select id from w)";
 
 describe("relation columns", () => {
   it("should cite no built-in from a generated column, whose positions are elsewhere", () => {
@@ -151,6 +189,53 @@ describe("relation columns", () => {
       "assumed",
       "nullable",
     ]);
+  });
+
+  it("should type a recursive WITH column as non-null only when its recursive arm's is", () => {
+    // ARRANGE
+    const statements = [
+      "with recursive t (n) as (select 1 union all select n + 1 from t where n < 5) select n from t",
+      "with recursive t (n) as (select 1 union all select null::int4 from t where n < 5) select n from t",
+      "with recursive t (n, m) as (select 1, 1 union all select m, null::int4 from t where n < 5) select n from t",
+    ];
+
+    // ACT
+    const result = statements.flatMap((sql) => resolveNullabilities(sql, ["n"]));
+
+    // ASSERT
+    expect(result).toEqual(["nonnull", "nullable", "nullable"]);
+  });
+
+  it("should type a stored NOT NULL domain column nullable but a cast into it not", () => {
+    // ARRANGE
+    const statements = [
+      "select m.email from member m",
+      "select m.nickname::email from member m",
+      "select m.email::email from member m",
+    ];
+
+    // ACT
+    const result = statements.flatMap((sql) => resolveNullabilities(sql, ["email"]));
+
+    // ASSERT
+    expect(result).toEqual(["nullable", "nonnull", "nullable"]);
+  });
+
+  it("should type RETURNING as nullable for the command an INSTEAD rule rewrites", () => {
+    // ARRANGE
+    const cases = [
+      {
+        sql: "insert into drafted (id) values ($1) returning id, new.id as next",
+        names: ["id", "next"],
+      },
+      { sql: "update drafted set id = 1 returning id", names: ["id"] },
+    ];
+
+    // ACT
+    const result = cases.flatMap(({ sql, names }) => resolveNullabilities(sql, names));
+
+    // ASSERT
+    expect(result).toEqual(["nullable", "nullable", "nonnull"]);
   });
 
   it("should give written values in RETURNING through a one-action INSTEAD rule", () => {
@@ -222,7 +307,71 @@ describe("relation columns", () => {
       "nullable",
     ]);
   });
+
+  it("should type a CYCLE mark set to NULL as nullable", () => {
+    // ARRANGE
+    const sql = `${WALK} cycle id set is_cycle to null default 'n' using route select is_cycle from w`;
+
+    // ACT
+    const result = resolveNullabilities(sql, ["is_cycle"]);
+
+    // ASSERT
+    expect(result).toEqual(["nullable"]);
+  });
+
+  it("should type RETURNING non-null where the row meets NOT VALID NOT NULL or CHECK", () => {
+    // ARRANGE
+    const cases = [
+      { sql: "insert into member (id) values (1) returning pending_id", names: ["pending_id"] },
+      { sql: "update member set first_name = 'a' returning pending_id", names: ["pending_id"] },
+      { sql: "insert into slogan (id) values (1) returning line", names: ["line"] },
+      { sql: "update slogan set id = 2 returning line", names: ["line"] },
+      { sql: "delete from member returning pending_id", names: ["pending_id"] },
+      { sql: "select line from slogan", names: ["line"] },
+    ];
+
+    // ACT
+    const result = cases.flatMap(({ sql, names }) => resolveNullabilities(sql, names));
+
+    // ASSERT
+    expect(result).toEqual(["nonnull", "nonnull", "nonnull", "nonnull", "nullable", "nullable"]);
+  });
+
+  it("should follow an updatable view's WHERE in RETURNING only under a CHECK OPTION", () => {
+    // ARRANGE
+    const cases = [
+      {
+        sql: "insert into open_member (id) values (1) returning id, nickname",
+        names: ["id", "nickname"],
+      },
+      { sql: "update checked_member set id = 2 returning id, nickname", names: ["id", "nickname"] },
+      { sql: "delete from open_member returning nickname", names: ["nickname"] },
+      { sql: "insert into triggered_member (id) values (1) returning id", names: ["id"] },
+    ];
+
+    // ACT
+    const result = cases.flatMap(({ sql, names }) => resolveNullabilities(sql, names));
+
+    // ASSERT
+    expect(result).toEqual(["nonnull", "nullable", "nonnull", "nonnull", "nonnull", "nullable"]);
+  });
 });
+
+interface BuildTableOptions {
+  readonly oid: Oid;
+  readonly name: string;
+  readonly notNull: "enforced" | "none";
+  readonly overrides?: Partial<CatalogRelation>;
+}
+
+function buildTable({ oid, name, notNull, overrides = {} }: BuildTableOptions): CatalogRelation {
+  return buildRelation({
+    oid,
+    name,
+    columns: [buildColumn({ number: 1, name: "id", typeOid: OID.int4, notNull })],
+    overrides,
+  });
+}
 
 interface BuildPricedOptions {
   readonly oid: Oid;
