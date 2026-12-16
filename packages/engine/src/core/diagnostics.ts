@@ -1,8 +1,16 @@
-import type { InsertStmt, Node, ParseResult, ResTarget, SelectStmt } from "@pgsql/types";
+import type {
+  InsertStmt,
+  Node,
+  OnConflictClause,
+  ParseResult,
+  ResTarget,
+  SelectStmt,
+} from "@pgsql/types";
 import {
   type CatalogRelation,
   type CatalogRelationColumn,
   type CatalogSnapshotAccessor,
+  type CatalogKeyIndex,
 } from "./catalog";
 import { ast } from "./ast";
 import { InsertStatementAccessor } from "./writes";
@@ -14,7 +22,8 @@ interface StatementDiagnosticBuilderOptions {
   readonly tree: ParseResult;
 }
 
-export type DiagnosticCode = "postgres-error" | "duplicate-columns" | "internal";
+export type DiagnosticCode =
+  "postgres-error" | "duplicate-columns" | "on-conflict-no-unique-index" | "internal";
 
 export interface Diagnostic {
   readonly code: DiagnosticCode;
@@ -35,10 +44,20 @@ export class StatementDiagnosticBuilder {
   }
 
   listDiagnostics(columns: readonly Column[] | null): readonly Diagnostic[] {
+    const located = [...this.checkMissingRequiredColumns(), ...this.checkOnConflictTargets()];
+
     return [
-      ...this.checkMissingRequiredColumns(),
+      ...located.map((diagnostic) => this.toCharacterPosition(diagnostic)),
       ...(columns === null ? [] : this.checkDuplicateColumns(columns)),
     ];
+  }
+
+  private toCharacterPosition(diagnostic: Diagnostic): Diagnostic {
+    const { position } = diagnostic;
+
+    return position === null
+      ? diagnostic
+      : { ...diagnostic, position: countCharacters(this.sql, position - 1) + 1 };
   }
 
   private checkMissingRequiredColumns(): Diagnostic[] {
@@ -198,6 +217,38 @@ export class StatementDiagnosticBuilder {
     return tableRequires || domains.some((domain) => domain.domainNotNull);
   }
 
+  private checkOnConflictTargets(): readonly Diagnostic[] {
+    return ast.collectNodes(this.tree, "InsertStmt").flatMap((insert) => {
+      return this.checkOnConflictTarget(insert);
+    });
+  }
+
+  private checkOnConflictTarget(insert: InsertStmt): Diagnostic[] {
+    const clause = insert.onConflictClause;
+    const infer = clause?.infer;
+    const relation = this.findInsertTarget(insert);
+    const constraint = infer?.conname;
+
+    if (clause !== undefined && infer === undefined) {
+      return checkRefusedArbiters(clause, relation?.keyIndexes ?? []);
+    }
+
+    const named = relation?.keyIndexes.filter((index) => index.name === constraint) ?? [];
+
+    if (typeof constraint === "string") {
+      return checkRefusedArbiters(clause, named);
+    }
+
+    const names = (infer?.indexElems ?? []).map(findPlainColumnName);
+
+    if (names.length === 0 || relation === null || !names.every((name) => name !== null)) {
+      return [];
+    }
+
+    const key = findColumnNumbers(relation, names);
+    return key === null ? [] : checkInferredArbiters({ insert, relation, names, key });
+  }
+
   private checkDuplicateColumns(columns: readonly Column[]): Diagnostic[] {
     const duplicates = columns.filter(
       (column) => columns.filter((other) => other.name === column.name).length > 1,
@@ -337,6 +388,132 @@ function formatMissingColumnsMessage(missing: readonly CatalogRelationColumn[]):
   }
 
   return `null value in columns ${names} violates not-null constraint\nHint: Columns ${names} are not nullable and have no default value.`;
+}
+
+function findPlainColumnName(element: Node): string | null {
+  const index = ast.unwrap(element, "IndexElem");
+  const name = index?.name;
+
+  const decorated = [index?.expr, index?.collation, index?.opclass].some(
+    (part) => part !== undefined,
+  );
+
+  return !decorated && typeof name === "string" ? name : null;
+}
+
+function findColumnNumbers(
+  relation: CatalogRelation,
+  names: readonly string[],
+): Set<number> | null {
+  const numbers = names.map(
+    (name) => relation.columns.find((column) => column.name === name)?.number,
+  );
+
+  return numbers.every((number) => number !== undefined) ? new Set(numbers) : null;
+}
+
+function hasInferableKey(index: CatalogKeyIndex, key: ReadonlySet<number>): boolean {
+  const indexKey = new Set(index.keyColumns);
+  const exact = indexKey.size === key.size && [...key].every((number) => indexKey.has(number));
+  return exact && index.kind !== "exclusion";
+}
+
+function formatWrittenName(insert: InsertStmt): string {
+  const range = insert.relation;
+  const schema = range?.schemaname;
+  const name = String(range?.relname);
+  return typeof schema === "string" ? `${schema}.${name}` : name;
+}
+
+interface FormatNoArbiterMessageOptions {
+  readonly insert: InsertStmt;
+  readonly target: string;
+  readonly candidate: CatalogKeyIndex | undefined;
+}
+
+function formatNoArbiterMessage({
+  insert,
+  target,
+  candidate,
+}: FormatNoArbiterMessageOptions): string {
+  const table = `"${formatWrittenName(insert)}"`;
+
+  if (candidate === undefined) {
+    return `ON CONFLICT ${target} matches no unique index or constraint of ${table}: none has exactly ${target} as its key.`;
+  }
+
+  if (candidate.kind === "temporal") {
+    const key = candidate.primary ? "primary key" : "unique constraint";
+    return `ON CONFLICT ${target} matches no unique index or constraint of ${table}: its ${key} on ${target} uses WITHOUT OVERLAPS, and ON CONFLICT cannot infer a temporal key.`;
+  }
+
+  return `ON CONFLICT ${target} cannot use the partial unique index on ${target} of ${table} without its predicate: write ON CONFLICT ${target} WHERE ${candidate.predicate}.`;
+}
+
+function findArbiterRefusal(updates: boolean, arbiters: readonly CatalogKeyIndex[]) {
+  if (updates && arbiters.some((index) => index.kind !== "unique")) {
+    return ["ON CONFLICT DO UPDATE not supported with exclusion constraints", "42809"];
+  }
+
+  if (!arbiters.some((index) => index.deferrable)) {
+    return null;
+  }
+
+  return [
+    "ON CONFLICT does not support deferrable unique constraints/exclusion constraints as arbiters",
+    "55000",
+  ];
+}
+
+function checkRefusedArbiters(
+  clause: OnConflictClause | undefined,
+  arbiters: readonly CatalogKeyIndex[],
+): Diagnostic[] {
+  const refusal = findArbiterRefusal(clause?.action === "ONCONFLICT_UPDATE", arbiters);
+
+  if (refusal === null) {
+    return [];
+  }
+
+  const [message, state] = refusal;
+  const position = toOneBased(clause?.infer?.location ?? clause?.location);
+  const hint = `PostgreSQL prepares this statement but refuses every execution (${state}).`;
+  return [{ code: "postgres-error", message, position, hint }];
+}
+
+interface CheckInferredArbitersOptions {
+  readonly insert: InsertStmt;
+  readonly relation: CatalogRelation;
+  readonly names: readonly string[];
+  readonly key: ReadonlySet<number>;
+}
+
+function checkInferredArbiters({
+  insert,
+  relation,
+  names,
+  key,
+}: CheckInferredArbitersOptions): Diagnostic[] {
+  const clause = insert.onConflictClause;
+  const infer = clause?.infer;
+  const candidates = relation.keyIndexes.filter((index) => hasInferableKey(index, key));
+  const inferable = candidates.filter((index) => index.kind === "unique");
+  const certain = inferable.filter((index) => index.predicate === null);
+  const whereGiven = infer?.whereClause !== undefined;
+  const [candidate] = candidates;
+
+  if ((whereGiven ? inferable : certain).length > 0) {
+    return checkRefusedArbiters(clause, certain);
+  }
+
+  return [
+    {
+      code: "on-conflict-no-unique-index",
+      message: formatNoArbiterMessage({ insert, target: `(${names.join(", ")})`, candidate }),
+      position: toOneBased(infer?.location),
+      hint: "PostgreSQL prepares this statement but refuses every execution (42P10).",
+    },
+  ];
 }
 
 function countCharacters(sql: string, bytes: number): number {

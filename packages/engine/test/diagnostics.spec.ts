@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { OID, buildCatalog } from "../src/core/testing/catalog-fixture";
+import { OID, buildCatalog, buildColumn, buildRelation } from "../src/core/testing/catalog-fixture";
 import { resolveAnalysis } from "../src/core/testing/engine";
+
+const MEMBER = buildRelation({
+  oid: 80_000,
+  name: "member",
+  columns: [buildColumn({ number: 1, name: "name", typeOid: OID.text, notNull: "none" })],
+});
 
 describe("duplicate column diagnostics", () => {
   it.each([
@@ -38,6 +44,26 @@ describe("duplicate column diagnostics", () => {
       sql,
       main,
       settings: { snapshot: buildCatalog({}) },
+    });
+
+    const positions = diagnostics.map((each) => each.position);
+
+    // ASSERT
+    expect(positions).toEqual([marked.indexOf("|") + 1]);
+  });
+});
+
+describe("diagnostics placed by the parser", () => {
+  it("should count characters, not bytes, before the position", () => {
+    // ARRANGE
+    const marked = "insert into member (name) values ('é') on conflict |(name) do nothing";
+    const main = { kind: "described", params: [], columns: null } as const;
+
+    // ACT
+    const { diagnostics } = resolveAnalysis({
+      sql: marked.replace("|", ""),
+      main,
+      settings: { snapshot: buildCatalog({ relations: [MEMBER] }) },
     });
 
     const positions = diagnostics.map((each) => each.position);
