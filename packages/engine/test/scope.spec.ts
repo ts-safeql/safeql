@@ -57,6 +57,17 @@ describe("listColumnResolutions", () => {
     ]);
   });
 
+  it("should list no table column for an ORDER BY name that is an output alias", () => {
+    // ARRANGE
+    const sql = "select first_name as id from member order by id, lower(id::text)";
+
+    // ACT
+    const result = listResolutions(sql);
+
+    // ASSERT
+    expect(result).toEqual(["first_name member.2", "id member.1"]);
+  });
+
   it("should leave the types of a later analysis with the same snapshot alone", () => {
     // ARRANGE
     const sql = "select nickname from open_member";

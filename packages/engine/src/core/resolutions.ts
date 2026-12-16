@@ -3,7 +3,7 @@ import { toCatalogAccessor, type CatalogSnapshot } from "./catalog";
 import { UNPROVEN } from "./rules";
 import { scopeBuilder } from "./relations";
 import { type ExpressionScope, scopes } from "./scope";
-import { ast } from "./ast";
+import { type Query, ast } from "./ast";
 import { CatalogBuiltinResolver } from "./builtins";
 import type { ColumnOrigin } from "../render/render";
 
@@ -65,7 +65,7 @@ function collectResolutions(scope: ExpressionScope): readonly ColumnResolution[]
     query.whereClause,
     query.groupClause,
     query.havingClause,
-    query.sortClause,
+    query.sortClause?.filter((item) => !isOutputAlias(query, item)),
   ]);
 
   const own = nodes.flatMap(([key, node]) => {
@@ -87,6 +87,17 @@ function collectResolutions(scope: ExpressionScope): readonly ColumnResolution[]
   });
 
   return [...own, ...[...sublinks, ...scope.bodies].flatMap(collectResolutions)];
+}
+
+function isOutputAlias({ targetList }: Query, item: Node): boolean {
+  const reference = ast.unwrap(ast.unwrap(item, "SortBy")?.node, "ColumnRef");
+  const [name, ...rest] = ast.listNames(reference?.fields);
+
+  return (
+    name !== undefined &&
+    rest.length === 0 &&
+    (targetList ?? []).some((target) => ast.unwrap(target, "ResTarget")?.name === name)
+  );
 }
 
 function listJoinConditions(item: Node | undefined): readonly Node[] {
