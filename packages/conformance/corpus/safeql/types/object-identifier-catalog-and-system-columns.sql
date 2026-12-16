@@ -37,6 +37,19 @@ SELECT array_agg(a.target) AS targets, array_agg(a.object_id) AS ids
 FROM item_audit a
 --> { targets: string[] | null; ids: number[] | null }
 
+--# then pg_class columns are non-null
+SELECT c.oid, c.relname, c.relkind, c.reltuples, c.relnamespace::regnamespace AS schema
+FROM pg_class c
+WHERE c.relname = 'item_audit'
+--> { oid: number; relname: string; relkind: string; reltuples: number; schema: string }
+
+--# then pg_type columns joined to pg_attribute are non-null
+SELECT t.oid::regtype AS type, t.typname, t.typlen, t.typarray
+FROM pg_type t
+JOIN pg_attribute att ON att.atttypid = t.oid
+WHERE att.attrelid = 'request'::regclass AND att.attnum > 0
+--> { type: string; typname: string; typlen: number; typarray: number }
+
 --# then ctid, xmin and cmin are strings and tableoid is a number
 SELECT b.ctid, b.xmin, b.cmin, b.tableoid
 FROM request b

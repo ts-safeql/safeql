@@ -24,3 +24,7 @@ SELECT id FROM member WHERE mood = $1::hidden.mood AND code = $2::hidden.code
 --# then a hidden enum cast gives the label union, nullable for a parameter
 SELECT $1::hidden.mood AS wanted, 'calm'::hidden.mood AS literal
 --> { wanted: 'calm' | 'busy' | null; literal: 'calm' | 'busy' }
+
+--# then jsonb_build_object() gives hidden enum labels and composite fields
+SELECT jsonb_build_object('mood', mood, 'code', code, 'spot', spot) AS j FROM member
+--> { j: { mood: 'calm' | 'busy'; code: string; spot: { x: number | null; y: number | null } | null } }

@@ -22,6 +22,10 @@ SELECT code, rank, note FROM member
 SELECT email FROM member
 --> { email: string }
 
+--# then a literal cast to a domain is non-null
+SELECT 5::positive_int AS five, 'abc'::short_code AS code
+--> { five: number; code: string }
+
 --# then a nullable column cast to a domain is nullable
 SELECT last_name::maybe_note AS n FROM member
 --> { n: string | null }

@@ -41,6 +41,10 @@ select coalesce(percentile_disc(0.5) within group (order by weight_g), 0) as typ
 select c.id, (select percentile_cont(0.5) within group (order by oi.quantity) from request o join request_item oi on oi.request_id = o.id where o.member_id = c.id) as median_units from member c
 --> { id: number; median_units: number | null }
 
+--# then rank() in a scalar subquery is a non-null string
+select p.id, (select rank(p.price) within group (order by q.price desc) from item q) as price_rank from item p
+--> { id: number; price_rank: string }
+
 --# then percentile_cont() per group cast to int is a non-null number
 select percentile_cont(0.5) within group (order by quantity)::int as median_int from request_item group by request_id
 --> { median_int: number }

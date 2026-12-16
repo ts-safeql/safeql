@@ -10,6 +10,10 @@ SELECT 1 as x
 SELECT 0
 --> { '?column?': number }
 
+--# then now() comes back as a non-null Date
+SELECT now()
+--> { now: Date }
+
 --# then a string literal comes back as its literal type
 SELECT 'a' AS a
 --> { a: 'a' }
@@ -21,3 +25,7 @@ SELECT NULL AS nothing
 --# then a string literal cast to text keeps its literal type
 SELECT 'x'::text AS kept
 --> { kept: 'x' }
+
+--# then a string literal cast to char(2) comes back as a string
+SELECT 'abc'::char(2) AS truncated
+--> { truncated: string }

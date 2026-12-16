@@ -31,6 +31,12 @@ FROM request b
 CROSS JOIN LATERAL (SELECT lower(b.during) AS starts, upper(b.during) AS ends) w
 --> { id: number; starts: Date | null; ends: Date | null }
 
+--# then VALUES of outer columns give literal labels and a nullable weight
+SELECT r.name, v.label, v.weight
+FROM item r
+CROSS JOIN LATERAL (VALUES ('floor', r.floor), ('capacity', r.capacity)) AS v (label, weight)
+--> { name: string; label: 'floor' | 'capacity'; weight: number | null }
+
 --# then a UNION ALL of outer columns gives a nullable value
 SELECT g.name, contact.value
 FROM member g

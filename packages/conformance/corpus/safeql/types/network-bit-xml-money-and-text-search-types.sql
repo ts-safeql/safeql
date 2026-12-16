@@ -44,6 +44,23 @@ FROM item r
 --> { name: string; rate: string; key: string }
 
 --# when built-in functions take bit, xml, money, network and search values
+--# then to_tsvector() is a string; plainto_tsquery(), ts_rank() and @@ nullable
+SELECT to_tsvector('english', b.member) AS doc, plainto_tsquery('english', b.member) AS q, ts_rank(r.search, b.query) AS rank, r.search @@ b.query AS hit
+FROM request b
+JOIN item r ON r.id = b.item_id
+--> { doc: string; q: string | null; rank: number | null; hit: boolean | null }
+--~ q is never null: plainto_tsquery() of the not-null member is never NULL
+
+--# then bits is a number and broadcast a string; the rest are nullable
+SELECT host(r.network) AS host, masklen(r.subnet) AS bits, r.network << r.subnet AS inside, broadcast(r.subnet) AS broadcast, family(r.network) AS family
+FROM item r
+--> { host: string | null; bits: number; inside: boolean | null; broadcast: string; family: number | null }
+
+--# then &, ::int, get_bit() and bit_count() of a NOT NULL bit are non-null
+SELECT r.flags & B'1010' AS masked, r.flags::int AS as_int, get_bit(r.flags, 0) AS first, bit_count(r.flags) AS ones
+FROM item r
+--> { masked: string; as_int: number; first: number; ones: string }
+
 --# then xmlelement(), xpath() and xmlforest() results are nullable
 SELECT xmlelement(name item, r.name) AS element, xpath('/plan/@floors', r.floor_plan) AS floors, xmlforest(r.id, r.name) AS forest
 FROM item r
@@ -56,3 +73,8 @@ SELECT xmlagg(xmlelement(name member, b.member)) AS members, XMLSERIALIZE(CONTEN
 FROM request b
 --> { members: string | null; text_form: string | null }
 --~ text_form is never null: XMLSERIALIZE() of a built element is its text
+
+--# then money arithmetic, casts and sum() OVER come back as string
+SELECT r.rate * 2 AS double_rate, r.rate::numeric AS rate_number, sum(r.rate) OVER () AS total
+FROM item r
+--> { double_rate: string; rate_number: string; total: string }

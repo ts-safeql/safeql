@@ -60,3 +60,7 @@ SELECT id, tag, lessor FROM request_child
 --# then the parent's generated column is nullable
 SELECT id, body_length FROM note
 --> { id: number; body_length: number | null }
+
+--# then SELECT FROM ONLY the parent has the generated column non-null
+SELECT id, body_length FROM ONLY note
+--> { id: number; body_length: number }

@@ -24,6 +24,17 @@ INSERT INTO member (id, first_name, email, path) VALUES (7, 'Ann', 'ann@example.
 INSERT INTO team VALUES ('core', 7);
 
 --# when extensions are installed and a query uses the built-in =
+--# then a column compared with the built-in = in WHERE is non-null
+SELECT last_name FROM member WHERE last_name = 'smith'
+--> { last_name: string }
+
+--# then a left joined column compared with = in WHERE is non-null
+SELECT t.name, m.first_name
+FROM team t
+LEFT JOIN member m ON m.id = t.lead_id
+WHERE m.first_name = 'ann'
+--> { name: string; first_name: string }
+
 --# then a WITH query filtering a left join on id has only last_name nullable
 WITH leads AS (
   SELECT t.name, m.last_name
@@ -73,3 +84,7 @@ SELECT t.name, m.email, lower(m.email) AS lowered
 FROM team t
 LEFT JOIN member m ON m.id = t.lead_id
 --> { name: string; email: string | null; lowered: string | null }
+
+--# then hstore each() in FROM gives a string key and a nullable value
+SELECT m.id, kv.key, kv.value FROM member m, each(m.attrs) AS kv
+--> { id: number; key: string; value: string | null }

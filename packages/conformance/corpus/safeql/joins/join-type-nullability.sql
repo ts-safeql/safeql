@@ -60,3 +60,9 @@ SELECT
 --# then the literal name is a number and the joined tname is nullable
 SELECT 1 AS name, t.name AS tname FROM member m LEFT JOIN team t ON t.id = m.id
 --> { name: number; tname: string | null }
+
+--# then CROSS JOINed count() subselects are non-null numbers
+SELECT t.total, u.cnt
+FROM (SELECT count(*)::int AS total FROM member) t
+CROSS JOIN (SELECT count(*)::int AS cnt FROM team) u
+--> { total: number; cnt: number }

@@ -35,3 +35,8 @@ SELECT 'foo' SIMILAR TO 'f.*'
 --# then NOT SIMILAR TO gives a boolean
 SELECT 'foo' NOT SIMILAR TO 'f.*'
 --> { '?column?': boolean }
+
+--# when a pattern match sits inside jsonb_build_object()
+--# then NOT LIKE on a varchar column gives a boolean field
+SELECT jsonb_build_object('key', email NOT LIKE '%@example.com') AS col FROM member
+--> { col: { key: boolean } }
