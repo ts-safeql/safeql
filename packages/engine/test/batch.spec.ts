@@ -164,7 +164,7 @@ function createRecordingEngine(options?: RecordingEngineOptions) {
     parseUnit: (unit) => ({
       unit,
       parsed: { ok: true, tree: {} },
-      describes: [buildDescribeRequest(`main:${unit.sql}`, unit.sql)],
+      describe: buildDescribeRequest(`main:${unit.sql}`, unit.sql),
     }),
     resolveAnalysis({ parsedUnit }) {
       analyzed.push(parsedUnit.unit.id);

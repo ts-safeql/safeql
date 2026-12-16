@@ -1,5 +1,6 @@
 import type {
   A_Expr,
+  CaseExpr,
   ColumnRef,
   FuncCall,
   IntoClause,
@@ -68,6 +69,9 @@ export interface Query {
 export type Statement = readonly [StatementKind, Query];
 
 type OutsideSubqueryNode = readonly ["ColumnRef", ColumnRef] | readonly ["SubLink", SubLink];
+
+export type Selection =
+  Readonly<{ kind: "element" | "slice" }> | Readonly<{ kind: "field"; name: string | undefined }>;
 
 class ParseTreeAccessor {
   getEntry(node: Node | undefined): NodeEntry | readonly [undefined, undefined] {
@@ -143,6 +147,34 @@ class ParseTreeAccessor {
 
   getBuiltinCastTarget(typeName: TypeName | undefined): string | null {
     return this.getCastTarget(typeName) === null ? null : this.getBuiltinName(typeName?.names);
+  }
+
+  listSelections(steps: readonly Node[] | undefined): readonly Selection[] {
+    return (steps ?? []).reduce<readonly Selection[]>((found, step) => {
+      const subscript = this.unwrap(step, "A_Indices");
+
+      if (subscript === undefined) {
+        return [...found, { kind: "field", name: this.getSval(step) }];
+      }
+
+      const last = found.at(-1);
+      const isNew = last === undefined || last.kind === "field";
+      const others = isNew ? found : found.slice(0, -1);
+      const kind = subscript.is_slice === true ? "slice" : "element";
+      return [...others, !isNew && last.kind === "slice" ? last : { kind }];
+    }, []);
+  }
+
+  listJsonInputs(values: readonly Node[] | undefined): readonly (Node | undefined)[] {
+    return (values ?? []).map((value) => {
+      const pair = this.unwrap(value, "JsonKeyValue");
+      return (pair?.value ?? this.unwrap(value, "JsonValueExpr"))?.raw_expr;
+    });
+  }
+
+  listCaseResults(caseExpr: CaseExpr): readonly Node[] {
+    const results = (caseExpr.args ?? []).map((arm) => this.unwrap(arm, "CaseWhen")?.result);
+    return [caseExpr.defresult, ...results].filter((node) => node !== undefined);
   }
 
   isNullConstant(node: Node | undefined): boolean {

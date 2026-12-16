@@ -10,4 +10,4 @@ SELECT
 --# when || joins an array that is never NULL with a CASE that can be NULL
 --# then the result is never NULL
 SELECT ARRAY[1] || CASE WHEN random() < 0 THEN ARRAY[2] END AS joined
---> { joined: (number | null)[] }
+--> { joined: number[] }

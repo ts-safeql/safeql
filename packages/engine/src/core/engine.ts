@@ -38,7 +38,7 @@ export type ParseOutcome = Readonly<
 export interface ParsedUnit {
   readonly unit: QueryUnit;
   readonly parsed: ParseOutcome;
-  readonly describes: readonly HostRequest[];
+  readonly describe: HostRequest;
 }
 
 export interface ResolveAnalysisParams {
@@ -71,8 +71,7 @@ export function createEngine(parser: Parser): Engine {
   return {
     parseUnit(unit) {
       const parsed = parser.parse(unit.sql);
-      const describes = [buildMainDescribe(unit.sql)];
-      return { unit, parsed, describes };
+      return { unit, parsed, describe: buildMainDescribe(unit.sql) };
     },
 
     resolveAnalysis({ parsedUnit, snapshot, replies, options }) {
@@ -121,7 +120,7 @@ export function createEngine(parser: Parser): Engine {
 }
 
 function buildMainDescribe(sql: string): HostRequest {
-  return { id: `main:${sql}`, sql, purpose: "main" };
+  return { id: `main:${sql}`, sql };
 }
 
 function resolveColumns(analysis: Analysis, described: readonly DescribedColumn[]): Column[] {

@@ -59,7 +59,7 @@ export async function runBatch(params: RunBatchParams): Promise<readonly UnitOut
     return outcomes;
   }
 
-  const describes = pending.flatMap(({ parsedUnit }) => parsedUnit.describes);
+  const describes = pending.map(({ parsedUnit }) => parsedUnit.describe);
   const replies = await host.resolveRequests(pickUniqueById(describes));
 
   const buildOutcome = (id: string, analysis: QueryAnalysis): UnitOutcome => {

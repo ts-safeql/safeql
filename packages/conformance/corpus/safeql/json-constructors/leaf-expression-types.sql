@@ -26,6 +26,36 @@ CREATE FUNCTION near(int, int) RETURNS boolean LANGUAGE sql AS 'SELECT true';
 CREATE OPERATOR <~> (LEFTARG = int, RIGHTARG = int, FUNCTION = near);
 
 --# when a leaf of a built object is an expression
+--# then a test inside a subquery is a boolean leaf
+SELECT (
+  SELECT jsonb_agg(jsonb_build_object(
+    'titled', i.title IS NOT NULL,
+    'mine', i.member_id = m.id AND NOT i.id IN (2, 3),
+    'lamp', i.title LIKE 'l%',
+    'early', i.id BETWEEN 1 AND 5
+  ))
+  FROM item i
+  WHERE i.member_id = m.id
+) AS items
+FROM member m
+--> { items: { titled: boolean; mine: boolean; lamp: boolean; early: boolean }[] | null }
+--~ items is never null: the only member has an item
+
+--# then CASE and greatest() give the type their values share
+SELECT jsonb_build_object(
+  'note', CASE WHEN m.id > 5 THEN m.nickname IS NULL ELSE m.credit > 1 END,
+  'total', sum(CASE WHEN m.id > 5 THEN 1 ELSE 0 END) OVER (),
+  'most', greatest(m.id, m.credit)
+) AS stats
+FROM member m
+--> { stats: { note: boolean; total: number; most: number } }
+
+--# then a leaf of a UNION arm or an array subquery keeps its type
+SELECT jsonb_build_object('known', m.nickname IS NOT NULL) AS info FROM member m
+UNION ALL
+SELECT jsonb_build_object('known', i.title IS NOT NULL) FROM item i
+--> { info: { known: boolean } }
+
 --# then mixed number types pick the operator and function Postgres runs
 SELECT jsonb_build_object(
   'half', m.id / 2.0,
@@ -50,3 +80,13 @@ SELECT jsonb_build_object(
 ) AS called
 FROM member m
 --> { called: { rank: number | null; code: number | null; label: string | null; same: number | null; near: boolean | null } }
+
+--# then an array element, a composite field and a range bound keep their types
+SELECT jsonb_build_object(
+  'score', m.scores[1],
+  'city', (m.home).city,
+  'zip', (m.home).zip,
+  'since', lower(m.active)
+) AS parts
+FROM member m
+--> { parts: { score: number | null; city: string | null; zip: number | null; since: number | null } }

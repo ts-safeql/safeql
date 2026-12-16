@@ -34,7 +34,7 @@ export interface EngineOptions {
 }
 
 /** Asks the host to describe one statement, so the engine core does no I/O. */
-export type HostRequest = Readonly<{ id: string; sql: string; purpose: "main" | "expressions" }>;
+export type HostRequest = Readonly<{ id: string; sql: string }>;
 
 /** Identifies a Postgres type, table or function, and keys every catalog row. */
 export type Oid = number;

@@ -6,7 +6,6 @@ SELECT
 --> { joined: (number | null)[]; chosen: (number | null)[] }
 
 --# when || adds a number to an array slice
---# then the elements are nullable, as the function it runs is not known
+--# then the result is never NULL and its elements can be
 SELECT (ARRAY[NULL::int, 1])[1:1] || 2 AS appended
---> { appended: (number | null)[] | null }
---~ appended is never null: array_append() is never NULL
+--> { appended: (number | null)[] }

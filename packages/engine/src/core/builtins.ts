@@ -1,4 +1,12 @@
-import type { A_Expr, FuncCall, Node, ParseResult, TypeCast } from "@pgsql/types";
+import type {
+  A_Expr,
+  A_Indirection,
+  FuncCall,
+  JsonOutput,
+  Node,
+  ParseResult,
+  TypeCast,
+} from "@pgsql/types";
 import {
   type ArgType,
   type ColumnSource,
@@ -7,7 +15,7 @@ import {
   isType,
   scopes,
 } from "./scope";
-import { ast } from "./ast";
+import { ast, type Selection } from "./ast";
 import { expressionNullability } from "./expr";
 import { type Overload, OverloadResolver } from "./overloads";
 import { scopeBuilder } from "./relations";
@@ -113,9 +121,55 @@ export class CatalogBuiltinResolver {
     switch (key) {
       case "A_Expr":
         return this.resolveOperationType(scope, body);
+      case "BoolExpr":
+      case "NullTest":
+      case "BooleanTest":
+      case "JsonIsPredicate":
+        return this.findBuiltinType("bool");
+      case "GroupingFunc":
+        return this.findBuiltinType("int4");
+      case "SQLValueFunction":
+        return this.findBuiltinType(
+          VALUE_FUNCTION_TYPES[String(body.op).replace(/_N$/, "")] ?? "name",
+        );
       case "CoalesceExpr":
       case "MinMaxExpr":
         return this.resolveCommonType(scope, body.args ?? []);
+      case "CaseExpr":
+        return this.resolveCommonType(scope, ast.listCaseResults(body));
+      case "CollateClause":
+        return this.resolveType(scope, body.arg);
+      case "A_Indirection":
+        return this.resolveIndirectionType(scope, body);
+      case "JsonFuncExpr":
+        return this.resolveReturningType(body.output, JSON_FUNCTION_TYPES[String(body.op)]);
+      case "JsonObjectConstructor":
+      case "JsonArrayConstructor":
+        return this.resolveReturningType(
+          body.output,
+          this.findConstructedType(scope, ast.listJsonInputs(body.exprs)),
+        );
+      case "JsonObjectAgg":
+        return this.resolveReturningType(
+          body.constructor?.output,
+          this.findConstructedType(scope, [body.arg?.value?.raw_expr]),
+        );
+      case "JsonArrayAgg":
+        return this.resolveReturningType(
+          body.constructor?.output,
+          this.findConstructedType(scope, [body.arg?.raw_expr]),
+        );
+      case "JsonArrayQueryConstructor":
+        return this.resolveReturningType(body.output, undefined);
+      case "JsonParseExpr":
+      case "JsonScalarExpr":
+        return this.resolveReturningType(body.output, "json");
+      case "JsonSerializeExpr":
+        return this.resolveReturningType(body.output, "text");
+      case "XmlExpr":
+        return this.findBuiltinType(body.op === "IS_DOCUMENT" ? "bool" : "xml");
+      case "XmlSerialize":
+        return this.catalog.findCastType(body.typeName);
       case "FuncCall":
         return this.resolveCallType(scope, body);
       default:
@@ -301,15 +355,45 @@ export class CatalogBuiltinResolver {
   }
 
   private resolveOperationType(scope: ExpressionScope, expression: A_Expr): ArgType {
-    return expression.kind === "AEXPR_OP" ? this.resolveOperatorType(scope, expression) : null;
+    switch (expression.kind) {
+      case "AEXPR_OP":
+      case "AEXPR_LIKE":
+      case "AEXPR_ILIKE":
+      case "AEXPR_SIMILAR":
+        return this.resolveOperatorType(scope, expression);
+      case "AEXPR_NULLIF":
+        return this.resolveComparedType(scope, expression);
+      case "AEXPR_OP_ANY":
+      case "AEXPR_OP_ALL":
+      case "AEXPR_DISTINCT":
+      case "AEXPR_NOT_DISTINCT":
+      case "AEXPR_IN":
+      case "AEXPR_BETWEEN":
+      case "AEXPR_NOT_BETWEEN":
+      case "AEXPR_BETWEEN_SYM":
+      case "AEXPR_NOT_BETWEEN_SYM":
+        return this.findBuiltinType("bool");
+      case undefined:
+        return null;
+    }
   }
 
   private resolveOperatorType(scope: ExpressionScope, expression: A_Expr): ArgType {
+    const { candidates, types } = this.listOperatorCandidates(scope, expression);
+    return this.overloads.resolveResultType(candidates, types);
+  }
+
+  private resolveComparedType(scope: ExpressionScope, expression: A_Expr): ArgType {
+    const { candidates, types } = this.listOperatorCandidates(scope, expression);
+    return this.overloads.resolveFirstArgument(candidates, types);
+  }
+
+  private listOperatorCandidates(scope: ExpressionScope, expression: A_Expr) {
     const sides = [expression.lexpr, expression.rexpr].filter((side) => side !== undefined);
     const types = sides.map((side) => this.resolveType(scope, side));
     const name = ast.listNames(expression.name).at(-1) ?? "";
     const candidates = this.overloads.listOperators({ names: expression.name, name, types });
-    return this.overloads.resolveResultType(candidates, types);
+    return { candidates, types };
   }
 
   private resolveCallType(scope: ExpressionScope, call: FuncCall): ArgType {
@@ -352,6 +436,50 @@ export class CatalogBuiltinResolver {
     return types.every((type) => type === "unknown-literal")
       ? this.findBuiltinType("text")
       : this.overloads.findCommonType(types);
+  }
+
+  private resolveIndirectionType(scope: ExpressionScope, body: A_Indirection): ArgType {
+    return ast.listSelections(body.indirection).reduce<ArgType>(
+      (type, selection) => {
+        return isType(type)
+          ? this.findSelectedType(this.catalog.findBaseType(type), selection)
+          : null;
+      },
+      this.resolveType(scope, body.arg),
+    );
+  }
+
+  private findSelectedType(type: CatalogType, selection: Selection): CatalogType | null {
+    switch (selection.kind) {
+      case "slice":
+        return type;
+      case "element":
+        return this.catalog.toTypeName(type) === "jsonb"
+          ? type
+          : this.catalog.findElementType(type);
+      case "field": {
+        const relation = this.catalog.snapshot.relations.get(type.relation);
+        const column = relation?.columns.find(({ name }) => name === selection.name);
+        return this.catalog.snapshot.types.get(column?.typeOid ?? 0) ?? null;
+      }
+    }
+  }
+
+  private resolveReturningType(
+    output: JsonOutput | undefined,
+    otherwise: string | undefined,
+  ): ArgType {
+    return output?.typeName === undefined
+      ? this.findBuiltinType(otherwise)
+      : this.catalog.findCastType(output.typeName);
+  }
+
+  private findConstructedType(
+    scope: ExpressionScope,
+    inputs: readonly (Node | undefined)[],
+  ): "json" | "jsonb" {
+    const jsonb = this.findBuiltinType("jsonb");
+    return inputs.some((input) => this.resolveType(scope, input) === jsonb) ? "jsonb" : "json";
   }
 
   private findBuiltinType(name: string | undefined): ArgType {
@@ -477,6 +605,20 @@ function findRowType(scope: ExpressionScope, node: Node | undefined): ArgType {
     ? (scope.catalog.findType(["pg_catalog"], "record") ?? null)
     : named;
 }
+
+const VALUE_FUNCTION_TYPES: Readonly<Record<string, string | undefined>> = {
+  SVFOP_CURRENT_DATE: "date",
+  SVFOP_CURRENT_TIME: "timetz",
+  SVFOP_CURRENT_TIMESTAMP: "timestamptz",
+  SVFOP_LOCALTIME: "time",
+  SVFOP_LOCALTIMESTAMP: "timestamp",
+};
+
+const JSON_FUNCTION_TYPES: Readonly<Record<string, string | undefined>> = {
+  JSON_EXISTS_OP: "bool",
+  JSON_QUERY_OP: "jsonb",
+  JSON_VALUE_OP: "text",
+};
 
 const BETWEEN_OPERATORS: Readonly<Record<string, readonly string[]>> = {
   AEXPR_BETWEEN: [">=", "<="],

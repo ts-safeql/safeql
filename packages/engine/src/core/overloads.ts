@@ -89,6 +89,22 @@ export class OverloadResolver {
     return rest.every((type) => type === first) ? first : null;
   }
 
+  resolveFirstArgument(candidates: readonly Overload[], types: readonly ArgType[]): ArgType {
+    const [first = null] = types;
+    const given = first === "unknown-literal" ? types.find(isType) : first;
+    const actual = given && this.catalog.findBaseType(given);
+
+    const [only = null, ...others] = new Set(
+      candidates.map(({ args: [arg] }) => this.catalog.findResultType(arg) ?? actual),
+    );
+
+    if (others.length === 0) {
+      return only;
+    }
+
+    return isType(first) ? first : null;
+  }
+
   findCommonType(types: readonly ArgType[]): ArgType {
     const typed = types.filter((type) => type !== "unknown-literal");
     const known = typed.filter(isType);

@@ -170,8 +170,6 @@ export class JsonShapeBuilder {
         scope.builtins.recordCall({ scope, call: body, kind: aggregate ? kind : "json" });
         return shape;
       }
-      case "A_Expr":
-        return this.fromSourceType(scope, { kind: "expression", scope, node });
       case "SubLink":
         return this.fromSublink(scope, body);
       case "CoalesceExpr":
@@ -194,7 +192,7 @@ export class JsonShapeBuilder {
         return this.buildArray({ scope, elements, shapes });
       }
       default:
-        return ANY;
+        return this.fromSourceType(scope, { kind: "expression", scope, node });
     }
   }
 
@@ -650,13 +648,6 @@ export class JsonShapeBuilder {
 
   private isJsonValued(scope: ExpressionScope, source: ColumnSource): boolean {
     const type = scope.builtins.resolveSourceType(source);
-
-    if (type === null) {
-      const members = listMembers(this.fromSource(scope, source));
-      const nested = members.some((member) => NESTED_KINDS.has(member.kind));
-      return nested && source.kind === "expression" && !isPgArray(source.node);
-    }
-
     return isType(type) && JSON_TYPES.has(scope.catalog.toTypeName(type));
   }
 }
@@ -685,7 +676,6 @@ const NULL_SHAPE: JsonShape = { kind: "null" };
 const BUILT = buildNonnull("json-built-value-never-null");
 const NUMBER_TYPES = new Set(["int2", "int4", "int8", "float4", "float8", "numeric"]);
 const JSON_TYPES = new Set(["json", "jsonb"]);
-const NESTED_KINDS = new Set<JsonShape["kind"]>(["array", "object"]);
 const NULLABLE_KINDS = new Set<JsonShape["kind"]>(["any", "null"]);
 const TO_JSON = new Set(["to_json", "to_jsonb", "row_to_json", "array_to_json"]);
 
@@ -820,16 +810,6 @@ function mergeResults(results: readonly ResultShape[]): JsonShape {
 function buildNestedList(list: JsonShape, depth: number): JsonShape {
   const levels = Array.from({ length: depth - 1 });
   return levels.reduce<JsonShape>((element) => ({ ...list, element, elements: BUILT }), list);
-}
-
-function isPgArray(node: Node | undefined): boolean {
-  const [key, body] = ast.getEntry(node);
-
-  if (key === "SubLink") {
-    return body.subLinkType === "ARRAY_SUBLINK";
-  }
-
-  return key === "A_ArrayExpr" || (key === "FuncCall" && ast.getCalleeName(body) === "array_agg");
 }
 
 function isJsonReturning(scope: ExpressionScope, output: JsonOutput | undefined): boolean {

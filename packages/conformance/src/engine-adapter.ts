@@ -5,7 +5,6 @@ import {
   createEngine,
   ResultCache,
   type PostgresDatabaseHost,
-  type RunBatchParams,
   type Engine,
   type EngineOptions,
   type ParseOutcome,
@@ -24,7 +23,6 @@ interface RunUnitsOptions {
 
 interface RunUnitsResult {
   readonly outcomes: readonly UnitOutcome[];
-  readonly expressionDescribes: number;
 }
 
 export class EngineAdapter {
@@ -38,20 +36,19 @@ export class EngineAdapter {
 
   async runUnits(units: readonly QueryUnit[], options: RunUnitsOptions): Promise<RunUnitsResult> {
     await loadModule();
-    const describes = new Set<string>();
     const host = openHost(options);
 
     try {
       const outcomes = await runBatch({
         engine: this.engine,
-        host: createDescribeCountingHost(host, describes),
+        host,
         cache: this.cache,
         units,
         options: options.engine,
         renderOptions: options.render,
       });
 
-      return { outcomes, expressionDescribes: describes.size };
+      return { outcomes };
     } finally {
       await host.close();
     }
@@ -80,19 +77,4 @@ function openHost(options: RunUnitsOptions): PostgresDatabaseHost {
     checkUnions: options.engine.checkUnions,
     poolSize: 2,
   });
-}
-
-function createDescribeCountingHost(
-  host: PostgresDatabaseHost,
-  describes: Set<string>,
-): RunBatchParams["host"] {
-  return {
-    getSnapshot: () => host.getSnapshot(),
-    resolveRequests(requests) {
-      const scoped = requests.filter((request) => request.purpose === "expressions");
-
-      for (const request of scoped) describes.add(request.id);
-      return host.resolveRequests(requests);
-    },
-  };
 }
