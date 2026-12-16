@@ -1,6 +1,10 @@
 import type { TSESTree } from "@typescript-eslint/utils";
-import { ast, definePlugin, type TargetContext, type TargetMatch } from "@ts-safeql/plugin-utils";
-import ts from "typescript";
+import {
+  ast,
+  definePlugin,
+  quoteIdentifierPath,
+  type PluginTypeFacts,
+} from "@ts-safeql/plugin-utils";
 
 export default definePlugin({
   name: "postgres-js",
@@ -10,600 +14,494 @@ export default definePlugin({
       connectionDefaults: {
         targets: [{ tag: "sql", transform: "{type}[]" }],
       },
-      onTarget,
-      onExpression,
+      onTarget: ({ node, context }) => {
+        const tags = new PostgresTagResolver(context.types);
+
+        if (!tags.isPostgresTag(node.tag)) {
+          return undefined;
+        }
+
+        if (isNestedFragment(node) || tags.isFragmentVariable(node)) {
+          return false;
+        }
+
+        return {};
+      },
+      onExpression: ({ node, context }) => {
+        const builder = new PostgresExpressionSqlBuilder(context.types);
+        return builder.buildExpressionSQL(node, context.precedingSQL);
+      },
     };
   },
 });
 
+const { estree } = ast;
+
+const runtimeValue = Symbol("runtimeValue");
+
+const unresolvedValue = Symbol("unresolvedValue");
+
 type StaticValue =
-  | undefined
   | null
+  | undefined
   | string
   | number
   | boolean
   | bigint
+  | typeof runtimeValue
   | StaticValue[]
   | { [key: string]: StaticValue };
 
-function onTarget({
-  node,
-  context,
-}: {
-  node: TSESTree.TaggedTemplateExpression;
-  context: TargetContext;
-}): TargetMatch | false | undefined {
-  const tsNode = context.parser.esTreeNodeToTSNodeMap.get(node);
+const POSTGRES_CLIENT_TYPE_NAMES = new Set(["Sql", "TransactionSql", "ReservedSql", "ISql"]);
 
-  if (!ts.isTaggedTemplateExpression(tsNode)) {
-    return undefined;
+class PostgresExpressionSqlBuilder {
+  private readonly types: PluginTypeFacts;
+  private readonly tags: PostgresTagResolver;
+  private readonly values: StaticValueReader;
+  private readonly openInitializers = new Set<TSESTree.Expression>();
+
+  constructor(types: PluginTypeFacts) {
+    this.types = types;
+    this.tags = new PostgresTagResolver(types);
+    this.values = new StaticValueReader(types);
   }
 
-  if (!isTypeScriptPostgresTag(tsNode.tag, context.checker)) {
-    return undefined;
-  }
+  buildExpressionSQL(node: TSESTree.Expression, precedingSQL: string): string | false | undefined {
+    const expression = estree.unwrap(node);
 
-  if (isTypeScriptNestedFragment(tsNode) || isTypeScriptFragmentVariable(tsNode, context.checker)) {
-    return false;
-  }
+    if (expression.type === "TaggedTemplateExpression" && this.tags.isPostgresTag(expression.tag)) {
+      return this.buildTemplateSQL(expression.quasi);
+    }
 
-  return {};
-}
+    if (expression.type === "Identifier") {
+      return this.buildVariableSQL(expression, precedingSQL);
+    }
 
-function onExpression({
-  context,
-}: {
-  node: TSESTree.Expression;
-  context: { checker: ts.TypeChecker; precedingSQL: string; tsNode: ts.Node };
-}): string | false | undefined {
-  return buildTypeScriptExpressionSQL(context.tsNode, context.checker, context.precedingSQL);
-}
-
-const unresolvedValue = Symbol("unresolvedValue");
-
-function buildTypeScriptExpressionSQL(
-  node: ts.Node,
-  checker: ts.TypeChecker,
-  precedingSQL: string,
-): string | false | undefined {
-  const expression = ast.unwrap({ node: node });
-
-  if (
-    ts.isTaggedTemplateExpression(expression) &&
-    isTypeScriptPostgresTag(expression.tag, checker)
-  ) {
-    return buildTypeScriptTemplateSQL(expression.template, checker);
-  }
-
-  if (ts.isIdentifier(expression)) {
-    const initializer = ast.findInitializer({ identifier: expression, checker: checker });
-
-    if (!initializer) {
+    if (expression.type !== "CallExpression" || !this.tags.isPostgresTag(expression.callee)) {
       return undefined;
     }
 
-    return buildTypeScriptExpressionSQL(initializer, checker, precedingSQL);
+    if (isTypedHelperCall(expression)) {
+      return "$N";
+    }
+
+    if (isUnsafeHelperCall(expression)) {
+      return this.buildUnsafeHelperSQL(expression);
+    }
+
+    return this.buildDynamicHelperSQL(expression, precedingSQL);
   }
 
-  if (!ts.isCallExpression(expression) || !isTypeScriptPostgresHelperCall(expression, checker)) {
-    return undefined;
+  private buildVariableSQL(
+    identifier: TSESTree.Identifier,
+    precedingSQL: string,
+  ): string | false | undefined {
+    const initializer = this.types.resolveInitializer(identifier);
+
+    if (!initializer || this.openInitializers.has(initializer)) {
+      return undefined;
+    }
+
+    this.openInitializers.add(initializer);
+    const sql = this.buildExpressionSQL(initializer, precedingSQL);
+    this.openInitializers.delete(initializer);
+
+    return sql;
   }
 
-  if (isTypeScriptTypedHelperCall(expression)) {
-    return "$N";
+  private buildUnsafeHelperSQL(call: TSESTree.CallExpression): string | undefined {
+    const [sqlArg] = call.arguments;
+    const value = this.values.getStaticValue(sqlArg);
+    return typeof value === "string" ? value : undefined;
   }
 
-  if (isTypeScriptUnsafeHelperCall(expression)) {
-    return buildTypeScriptUnsafeHelperSQL(expression, checker);
+  private buildTemplateSQL(template: TSESTree.TemplateLiteral) {
+    return estree.resolveTemplateText(template, (node, precedingSQL) => {
+      return this.buildExpressionSQL(node, precedingSQL) ?? "$N";
+    });
   }
 
-  return buildTypeScriptDynamicHelperSQL(expression, checker, precedingSQL);
-}
+  private buildDynamicHelperSQL(
+    call: TSESTree.CallExpression,
+    precedingSQL: string,
+  ): string | false | undefined {
+    const [firstArg, ...columnArgs] = call.arguments;
+    const firstValue = this.values.getStaticValue(firstArg);
+    const columnNames = this.findColumnNames(columnArgs);
 
-function buildTypeScriptTemplateSQL(
-  template: ts.NoSubstitutionTemplateLiteral | ts.TemplateExpression,
-  checker: ts.TypeChecker,
-): string | false {
-  if (ts.isNoSubstitutionTemplateLiteral(template)) {
-    return template.text;
-  }
-
-  let sql = template.head.text;
-
-  for (const span of template.templateSpans) {
-    const expressionSQL = buildTypeScriptExpressionSQL(span.expression, checker, sql);
-
-    if (expressionSQL === false) {
+    if (columnNames === undefined) {
       return false;
     }
 
-    if (typeof expressionSQL === "string") {
-      sql += expressionSQL;
-    } else {
-      sql += "$N";
-    }
-
-    sql += span.literal.text;
-  }
-
-  return sql;
-}
-
-function buildTypeScriptUnsafeHelperSQL(
-  call: ts.CallExpression,
-  checker: ts.TypeChecker,
-): string | undefined {
-  const value = getTypeScriptStaticValue(call.arguments[0], checker);
-
-  if (typeof value !== "string") {
-    return undefined;
-  }
-
-  return value;
-}
-
-function buildTypeScriptDynamicHelperSQL(
-  call: ts.CallExpression,
-  checker: ts.TypeChecker,
-  precedingSQL: string,
-): string | undefined {
-  const helperKind = getLastPositionedHelperKeyword(precedingSQL);
-  const firstValue = getTypeScriptStaticValue(call.arguments[0], checker);
-  const columnNames = getTypeScriptColumnNames(call.arguments.slice(1), checker);
-
-  if (typeof firstValue === "string") {
-    if (columnNames.length > 0) {
+    if (typeof firstValue === "string") {
       return escapeIdentifiers([firstValue, ...columnNames]);
     }
 
-    return escapeIdentifier(firstValue);
-  }
-
-  if (firstValue === unresolvedValue) {
-    return undefined;
-  }
-
-  if (helperKind === "insert") {
-    return buildInsertHelperSQL(firstValue, columnNames);
-  }
-
-  if (helperKind === "update") {
-    return buildUpdateHelperSQL(firstValue, columnNames);
-  }
-
-  if (helperKind === "in") {
-    return buildInHelperSQL(firstValue);
-  }
-
-  if (helperKind === "values") {
-    return buildValuesHelperSQL(firstValue);
-  }
-
-  if (helperKind === "select" || helperKind === "as" || helperKind === "returning") {
-    return buildSelectHelperSQL(firstValue, columnNames);
-  }
-
-  if (isStringArray(firstValue)) {
-    return escapeIdentifiers(firstValue);
-  }
-
-  return undefined;
-}
-
-function getTypeScriptColumnNames(
-  nodes: readonly ts.Expression[],
-  checker: ts.TypeChecker,
-): string[] {
-  if (nodes.length === 0) {
-    return [];
-  }
-
-  if (nodes.length === 1) {
-    const value = getTypeScriptStaticValue(nodes[0], checker);
-
-    if (isStringArray(value)) {
-      return value;
-    }
-  }
-
-  const names: string[] = [];
-
-  for (const node of nodes) {
-    const value = getTypeScriptStaticValue(node, checker);
-
-    if (typeof value !== "string") {
-      return [];
-    }
-
-    names.push(value);
-  }
-
-  return names;
-}
-
-function getTypeScriptStaticValue(
-  node: ts.Node | undefined,
-  checker: ts.TypeChecker,
-): StaticValue | typeof unresolvedValue {
-  if (!node) {
-    return unresolvedValue;
-  }
-
-  const expression = ast.unwrap({ node: node });
-
-  if (ts.isStringLiteral(expression) || ts.isNoSubstitutionTemplateLiteral(expression)) {
-    return expression.text;
-  }
-
-  if (ts.isNumericLiteral(expression)) {
-    return Number(expression.text);
-  }
-
-  if (ts.isBigIntLiteral(expression)) {
-    return BigInt(expression.text.replace(/n$/, ""));
-  }
-
-  if (expression.kind === ts.SyntaxKind.TrueKeyword) {
-    return true;
-  }
-
-  if (expression.kind === ts.SyntaxKind.FalseKeyword) {
-    return false;
-  }
-
-  if (expression.kind === ts.SyntaxKind.NullKeyword) {
-    return null;
-  }
-
-  if (ts.isIdentifier(expression)) {
-    if (expression.text === "undefined") {
+    if (firstValue === unresolvedValue) {
       return undefined;
     }
 
-    const initializer = ast.findInitializer({ identifier: expression, checker: checker });
+    return buildPositionedHelperSQL({
+      helperKind: getLastPositionedHelperKeyword(precedingSQL),
+      value: firstValue,
+      columnNames,
+    });
+  }
+
+  private findColumnNames(nodes: readonly TSESTree.CallExpressionArgument[]): string[] | undefined {
+    if (nodes.length === 0) {
+      return [];
+    }
+
+    if (nodes.length === 1) {
+      const [onlyNode] = nodes;
+      const value = this.values.getStaticValue(onlyNode);
+
+      if (isStringArray(value)) {
+        return value;
+      }
+    }
+
+    const names: string[] = [];
+
+    for (const node of nodes) {
+      const value = this.values.getStaticValue(node);
+
+      if (typeof value !== "string") {
+        return undefined;
+      }
+
+      names.push(value);
+    }
+
+    return names;
+  }
+}
+
+class PostgresTagResolver {
+  private readonly clients = new Map<TSESTree.Identifier, boolean>();
+
+  constructor(private readonly types: PluginTypeFacts) {}
+
+  isPostgresTag(node: TSESTree.Expression): boolean {
+    const rootIdentifier = estree.getRootIdentifier({ node });
+
+    if (!rootIdentifier) {
+      return false;
+    }
+
+    return this.isPostgresSqlIdentifier(rootIdentifier);
+  }
+
+  isFragmentVariable(node: TSESTree.TaggedTemplateExpression): boolean {
+    const parent = node.parent;
+
+    if (parent?.type !== "VariableDeclarator" || parent.init !== node) {
+      return false;
+    }
+
+    return this.isInterpolatedAsFragment(node);
+  }
+
+  private isPostgresSqlIdentifier(identifier: TSESTree.Identifier): boolean {
+    const known = this.clients.get(identifier);
+
+    if (known !== undefined) {
+      return known;
+    }
+
+    this.clients.set(identifier, false);
+    const isClient = this.isPostgresClient(identifier);
+    this.clients.set(identifier, isClient);
+
+    return isClient;
+  }
+
+  private isPostgresClient(identifier: TSESTree.Identifier): boolean {
+    const initializer = this.types.resolveInitializer(identifier);
+
+    if (initializer && this.isPostgresSqlInitializer(initializer)) {
+      return true;
+    }
+
+    if (
+      this.types
+        .listTypeNamesFrom(identifier, "postgres")
+        .some((n) => POSTGRES_CLIENT_TYPE_NAMES.has(n))
+    ) {
+      return true;
+    }
+
+    return this.isTransactionSqlParameter(identifier);
+  }
+
+  private isPostgresSqlInitializer(node: TSESTree.Expression): boolean {
+    const expression = estree.unwrap(node);
+
+    switch (expression.type) {
+      case "Identifier":
+        return this.isPostgresSqlIdentifier(expression);
+      case "CallExpression":
+        return this.isPostgresSqlCall(expression);
+      default:
+        return false;
+    }
+  }
+
+  private isPostgresSqlCall(call: TSESTree.CallExpression): boolean {
+    const rootIdentifier = estree.getRootIdentifier({ node: call.callee });
+
+    if (!rootIdentifier) {
+      return false;
+    }
+
+    if (this.types.isImportedFrom({ node: rootIdentifier, moduleName: "postgres" })) {
+      return true;
+    }
+
+    return (
+      call.callee.type === "MemberExpression" &&
+      estree.getMethodName({ node: call.callee }) === "reserve" &&
+      this.isPostgresTag(call.callee.object)
+    );
+  }
+
+  private isTransactionSqlParameter(identifier: TSESTree.Identifier): boolean {
+    return this.types
+      .listDeclarations(identifier)
+      .some((declaration) => this.isTransactionCallbackParameter(declaration));
+  }
+
+  private isTransactionCallbackParameter(declaration: TSESTree.Node) {
+    const callback = declaration.parent;
+
+    if (!callback || !isFunctionNode(callback) || !callback.params.some((p) => p === declaration)) {
+      return false;
+    }
+
+    const call = callback.parent;
+
+    if (call?.type !== "CallExpression" || call.callee.type !== "MemberExpression") {
+      return false;
+    }
+
+    switch (estree.getMethodName({ node: call.callee })) {
+      case "begin":
+      case "savepoint":
+        return this.isPostgresTag(call.callee.object);
+      default:
+        return false;
+    }
+  }
+
+  private isInterpolatedAsFragment(fragment: TSESTree.TaggedTemplateExpression): boolean {
+    const isReference = (node: TSESTree.Node) => {
+      return node.type === "Identifier" && this.types.resolveInitializer(node) === fragment;
+    };
+
+    return estree.hasDescendant(estree.getRoot(fragment), (node) => {
+      return (
+        node.type === "TaggedTemplateExpression" &&
+        node.quasi.expressions.some((expression) => {
+          return estree.hasDescendant(expression, isReference);
+        }) &&
+        this.isPostgresTag(node.tag)
+      );
+    });
+  }
+}
+
+class StaticValueReader {
+  private readonly values = new Map<TSESTree.Node, StaticValue | typeof unresolvedValue>();
+
+  constructor(private readonly types: PluginTypeFacts) {}
+
+  getStaticValue(node: TSESTree.Node | null | undefined): StaticValue | typeof unresolvedValue {
+    if (!node) {
+      return unresolvedValue;
+    }
+
+    const expression = estree.unwrap(node);
+    const known = this.values.get(expression);
+
+    if (known !== undefined) {
+      return known;
+    }
+
+    this.values.set(expression, unresolvedValue);
+    const value = this.readValue(expression);
+    this.values.set(expression, value);
+
+    return value;
+  }
+
+  private readValue(expression: TSESTree.Node): StaticValue | typeof unresolvedValue {
+    switch (expression.type) {
+      case "Literal":
+        return getLiteralValue(expression);
+      case "Identifier":
+        return this.getIdentifierValue(expression);
+      case "TemplateLiteral":
+        return this.getTemplateValue(expression);
+      case "ArrayExpression":
+        return this.getArrayValue(expression);
+      case "ObjectExpression":
+        return this.getObjectValue(expression);
+      default:
+        return unresolvedValue;
+    }
+  }
+
+  private getIdentifierValue(
+    identifier: TSESTree.Identifier,
+  ): StaticValue | typeof unresolvedValue {
+    if (identifier.name === "undefined") {
+      return undefined;
+    }
+
+    const initializer = this.types.resolveInitializer(identifier);
 
     if (!initializer) {
       return unresolvedValue;
     }
 
-    return getTypeScriptStaticValue(initializer, checker);
+    return this.getStaticValue(initializer);
   }
 
-  if (ts.isTemplateExpression(expression)) {
-    let text = expression.head.text;
-
-    for (const span of expression.templateSpans) {
-      const value = getTypeScriptStaticValue(span.expression, checker);
+  private getTemplateValue(
+    template: TSESTree.TemplateLiteral,
+  ): StaticValue | typeof unresolvedValue {
+    return estree.resolveTemplateText(template, (expression) => {
+      const value = this.getStaticValue(expression);
 
       if (value === unresolvedValue || Array.isArray(value) || isStaticRecord(value)) {
         return unresolvedValue;
       }
 
-      text += String(value);
-      text += span.literal.text;
-    }
-
-    return text;
+      return String(value);
+    });
   }
 
-  if (ts.isArrayLiteralExpression(expression)) {
+  private getArrayValue(array: TSESTree.ArrayExpression): StaticValue | typeof unresolvedValue {
     const values: StaticValue[] = [];
 
-    for (const element of expression.elements) {
-      if (ts.isSpreadElement(element)) {
+    for (const element of array.elements) {
+      if (element === null || element.type === "SpreadElement") {
         return unresolvedValue;
       }
 
-      const value = getTypeScriptStaticValue(element, checker);
-
-      if (value === unresolvedValue) {
-        return unresolvedValue;
-      }
-
-      values.push(value);
+      values.push(this.getElementValue(element));
     }
 
     return values;
   }
 
-  if (!ts.isObjectLiteralExpression(expression)) {
+  private getObjectValue(object: TSESTree.ObjectExpression): StaticValue | typeof unresolvedValue {
+    const entries: Record<string, StaticValue> = {};
+
+    for (const property of object.properties) {
+      if (property.type !== "Property") {
+        return unresolvedValue;
+      }
+
+      const key = getPropertyKey(property);
+
+      if (key === undefined) {
+        return unresolvedValue;
+      }
+
+      entries[key] = this.getElementValue(property.value);
+    }
+
+    return entries;
+  }
+
+  private getElementValue(node: TSESTree.Node): StaticValue {
+    const value = this.getStaticValue(node);
+    return value === unresolvedValue ? runtimeValue : value;
+  }
+}
+
+function isNestedFragment(node: TSESTree.TaggedTemplateExpression): boolean {
+  return node.parent?.type === "TemplateLiteral";
+}
+
+function isTypedHelperCall(node: TSESTree.CallExpression): boolean {
+  return estree.getMemberNames({ node: node.callee }).includes("typed");
+}
+
+function isUnsafeHelperCall(node: TSESTree.CallExpression): boolean {
+  return estree.getMemberNames({ node: node.callee }).at(-1) === "unsafe";
+}
+
+type FunctionNode =
+  TSESTree.ArrowFunctionExpression | TSESTree.FunctionExpression | TSESTree.FunctionDeclaration;
+
+function isFunctionNode(node: TSESTree.Node): node is FunctionNode {
+  switch (node.type) {
+    case "ArrowFunctionExpression":
+    case "FunctionExpression":
+    case "FunctionDeclaration":
+      return true;
+    default:
+      return false;
+  }
+}
+
+type BuildPositionedHelperSQLOptions = {
+  helperKind: string | undefined;
+  value: StaticValue;
+  columnNames: string[];
+};
+
+function buildPositionedHelperSQL({
+  helperKind,
+  value,
+  columnNames,
+}: BuildPositionedHelperSQLOptions): string | false | undefined {
+  switch (helperKind) {
+    case "insert":
+      return buildInsertHelperSQL(value, columnNames);
+    case "update":
+      return buildUpdateHelperSQL(value, columnNames);
+    case "in":
+      return buildInHelperSQL(value);
+    case "values":
+      return buildValuesHelperSQL(value);
+    case "select":
+    case "as":
+    case "returning":
+      return buildSelectHelperSQL(value, columnNames);
+    default:
+      return isStringArray(value) ? escapeIdentifiers(value) : undefined;
+  }
+}
+
+function getLiteralValue(literal: TSESTree.Literal): StaticValue | typeof unresolvedValue {
+  if ("regex" in literal) {
     return unresolvedValue;
   }
 
-  const entries: Record<string, StaticValue> = {};
-
-  for (const property of expression.properties) {
-    if (!ts.isPropertyAssignment(property)) {
-      return unresolvedValue;
-    }
-
-    const key = ast.getPropertyName({ node: property.name });
-
-    if (!key) {
-      return unresolvedValue;
-    }
-
-    const value = getTypeScriptStaticValue(property.initializer, checker);
-
-    if (value === unresolvedValue) {
-      return unresolvedValue;
-    }
-
-    entries[key] = value;
+  if ("bigint" in literal) {
+    return BigInt(literal.bigint);
   }
 
-  return entries;
+  return literal.value;
 }
 
-function isTypeScriptNestedFragment(node: ts.TaggedTemplateExpression): boolean {
-  return ts.isTemplateSpan(node.parent);
-}
-
-function isTypeScriptPostgresTag(node: ts.Node, checker: ts.TypeChecker): boolean {
-  const rootIdentifier = ast.getRootIdentifier({ node });
-
-  if (!rootIdentifier) {
-    return false;
+function getPropertyKey(property: TSESTree.Property): string | undefined {
+  if (property.computed) {
+    return undefined;
   }
 
-  return isTypeScriptPostgresSqlIdentifier(rootIdentifier, checker);
-}
-
-function isTypeScriptPostgresHelperCall(node: ts.CallExpression, checker: ts.TypeChecker): boolean {
-  const rootIdentifier = ast.getRootIdentifier({ node: node.expression });
-
-  if (!rootIdentifier) {
-    return false;
+  if (property.key.type === "Identifier") {
+    return property.key.name;
   }
 
-  return isTypeScriptPostgresSqlIdentifier(rootIdentifier, checker);
-}
-
-function isTypeScriptTypedHelperCall(node: ts.CallExpression): boolean {
-  return ast.getMemberNames({ node: node.expression }).includes("typed");
-}
-
-function isTypeScriptUnsafeHelperCall(node: ts.CallExpression): boolean {
-  const memberNames = ast.getMemberNames({ node: node.expression });
-  return memberNames[memberNames.length - 1] === "unsafe";
-}
-
-function isTypeScriptPostgresSqlIdentifier(
-  identifier: ts.Identifier,
-  checker: ts.TypeChecker,
-): boolean {
-  const initializer = ast.findInitializer({ identifier: identifier, checker: checker });
-
-  if (initializer && isTypeScriptPostgresSqlInitializer(initializer, checker)) {
-    return true;
-  }
-
-  const type = checker.getTypeAtLocation(identifier);
-  const typeText = checker.typeToString(type);
-
-  if (["Sql<", "TransactionSql<", "ReservedSql<"].some((text) => typeText.startsWith(text))) {
-    return true;
-  }
-
-  if (hasTypeScriptPostgresSymbol(type, checker)) {
-    return true;
-  }
-
-  if (hasTypeScriptPostgresSymbol(checker.getApparentType(type), checker)) {
-    return true;
-  }
-
-  return isTypeScriptTransactionSqlParameter(identifier, checker);
-}
-
-function hasTypeScriptPostgresSymbol(type: ts.Type, checker: ts.TypeChecker): boolean {
-  const symbols = [type.symbol, type.aliasSymbol].filter(
-    (symbol): symbol is ts.Symbol => symbol !== undefined,
-  );
-
-  for (const symbol of symbols) {
-    if (!ast.isSymbolImportedFrom({ checker, symbol, moduleName: "postgres" })) {
-      continue;
-    }
-
-    if (["Sql", "TransactionSql", "ReservedSql", "ISql"].includes(symbol.getName())) {
-      return true;
-    }
-  }
-
-  return false;
-}
-
-function isTypeScriptPostgresSqlInitializer(node: ts.Node, checker: ts.TypeChecker): boolean {
-  const expression = ast.unwrap({ node: node });
-
-  if (ts.isIdentifier(expression)) {
-    return isTypeScriptPostgresSqlIdentifier(expression, checker);
-  }
-
-  if (!ts.isCallExpression(expression)) {
-    return false;
-  }
-
-  const rootIdentifier = ast.getRootIdentifier({ node: expression.expression });
-
-  if (!rootIdentifier) {
-    return false;
-  }
-
-  if (ast.isImportedFrom({ node: rootIdentifier, checker, moduleName: "postgres" })) {
-    return true;
-  }
-
-  if (
-    ts.isPropertyAccessExpression(expression.expression) &&
-    expression.expression.name.text === "reserve"
-  ) {
-    return isTypeScriptPostgresTag(expression.expression.expression, checker);
-  }
-
-  return false;
-}
-
-function isTypeScriptTransactionSqlParameter(
-  identifier: ts.Identifier,
-  checker: ts.TypeChecker,
-): boolean {
-  const symbol = checker.getSymbolAtLocation(identifier);
-  const resolved =
-    symbol && (symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol);
-
-  for (const declaration of resolved?.declarations ?? []) {
-    if (!ts.isParameter(declaration)) {
-      continue;
-    }
-
-    const functionNode = declaration.parent;
-
-    if (
-      !ts.isArrowFunction(functionNode) &&
-      !ts.isFunctionExpression(functionNode) &&
-      !ts.isFunctionDeclaration(functionNode)
-    ) {
-      continue;
-    }
-
-    if (!functionNode.parent || !ts.isCallExpression(functionNode.parent)) {
-      continue;
-    }
-
-    const callExpression = functionNode.parent;
-
-    if (
-      !ts.isPropertyAccessExpression(callExpression.expression) ||
-      !["begin", "savepoint"].includes(callExpression.expression.name.text)
-    ) {
-      continue;
-    }
-
-    if (isTypeScriptPostgresTag(callExpression.expression.expression, checker)) {
-      return true;
-    }
-  }
-
-  return false;
-}
-
-function isTypeScriptFragmentVariable(
-  node: ts.TaggedTemplateExpression,
-  checker: ts.TypeChecker,
-): boolean {
-  const parent = node.parent;
-
-  if (!ts.isVariableDeclaration(parent) || parent.initializer !== node) {
-    return false;
-  }
-
-  if (!ts.isIdentifier(parent.name)) {
-    return false;
-  }
-
-  return isTypeScriptInterpolatedAsFragment(parent.name, checker);
-}
-
-const interpolatedAsFragmentMemo = new WeakMap<ts.Symbol, boolean>();
-
-function isTypeScriptInterpolatedAsFragment(
-  identifier: ts.Identifier,
-  checker: ts.TypeChecker,
-): boolean {
-  const symbol = ast.resolveAliasedSymbol({
-    checker,
-    symbol: checker.getSymbolAtLocation(identifier),
-  });
-
-  if (!symbol) {
-    return false;
-  }
-
-  const cached = interpolatedAsFragmentMemo.get(symbol);
-
-  if (cached !== undefined) {
-    return cached;
-  }
-
-  const fragmentSymbol = symbol;
-  let found = false;
-
-  function visit(node: ts.Node) {
-    if (found) {
-      return;
-    }
-
-    if (ts.isTaggedTemplateExpression(node) && isTypeScriptPostgresTag(node.tag, checker)) {
-      if (containsTypeScriptFragmentReference(node.template, fragmentSymbol, checker)) {
-        found = true;
-        return;
-      }
-    }
-
-    ts.forEachChild(node, visit);
-  }
-
-  visit(identifier.getSourceFile());
-  interpolatedAsFragmentMemo.set(symbol, found);
-  return found;
-}
-
-function containsTypeScriptFragmentReference(
-  template: ts.NoSubstitutionTemplateLiteral | ts.TemplateExpression,
-  symbol: ts.Symbol,
-  checker: ts.TypeChecker,
-): boolean {
-  if (ts.isNoSubstitutionTemplateLiteral(template)) {
-    return false;
-  }
-
-  return template.templateSpans.some((span) =>
-    containsTypeScriptIdentifier(span.expression, symbol, checker),
-  );
-}
-
-function containsTypeScriptIdentifier(
-  node: ts.Node,
-  symbol: ts.Symbol,
-  checker: ts.TypeChecker,
-): boolean {
-  let found = false;
-
-  function visit(current: ts.Node) {
-    if (found) {
-      return;
-    }
-
-    if (ts.isIdentifier(current)) {
-      const currentSymbol = ast.resolveAliasedSymbol({
-        checker,
-        symbol: checker.getSymbolAtLocation(current),
-      });
-
-      if (currentSymbol === symbol) {
-        found = true;
-        return;
-      }
-    }
-
-    ts.forEachChild(current, visit);
-  }
-
-  visit(node);
-  return found;
+  return property.key.type === "Literal" ? String(property.key.value) : undefined;
 }
 
 function buildSelectHelperSQL(value: StaticValue, columnNames: string[]): string | undefined {
-  if (typeof value === "string") {
-    if (columnNames.length > 0) {
-      return escapeIdentifiers([value, ...columnNames]);
-    }
-
-    return escapeIdentifier(value);
-  }
-
   if (isStringArray(value)) {
     return escapeIdentifiers(value);
   }
@@ -614,7 +512,7 @@ function buildSelectHelperSQL(value: StaticValue, columnNames: string[]): string
 
   const names = columnNames.length > 0 ? columnNames : Object.keys(value);
 
-  return names.map((name) => `$N AS ${escapeIdentifier(name)}`).join(", ");
+  return names.map((name) => `$N AS ${quoteIdentifierPath(name)}`).join(", ");
 }
 
 function buildInsertHelperSQL(value: StaticValue, columnNames: string[]): string | undefined {
@@ -625,7 +523,7 @@ function buildInsertHelperSQL(value: StaticValue, columnNames: string[]): string
   }
 
   const names = columnNames.length > 0 ? columnNames : Object.keys(rows[0]);
-  const values = rows.map(() => `(${names.map(() => "$N").join(", ")})`).join(", ");
+  const values = rows.map(() => buildPlaceholders(names.length)).join(", ");
 
   return `(${escapeIdentifiers(names)}) values ${values}`;
 }
@@ -637,7 +535,7 @@ function buildUpdateHelperSQL(value: StaticValue, columnNames: string[]): string
 
   const names = columnNames.length > 0 ? columnNames : Object.keys(value);
 
-  return names.map((name) => `${escapeIdentifier(name)} = $N`).join(", ");
+  return names.map((name) => `${quoteIdentifierPath(name)} = $N`).join(", ");
 }
 
 function buildInHelperSQL(value: StaticValue): string | undefined {
@@ -649,10 +547,10 @@ function buildInHelperSQL(value: StaticValue): string | undefined {
     return "(null)";
   }
 
-  return `(${value.map(() => "$N").join(", ")})`;
+  return buildPlaceholders(value.length);
 }
 
-function buildValuesHelperSQL(value: StaticValue): string | undefined {
+function buildValuesHelperSQL(value: StaticValue): string | false | undefined {
   if (!Array.isArray(value)) {
     return undefined;
   }
@@ -661,11 +559,15 @@ function buildValuesHelperSQL(value: StaticValue): string | undefined {
     return "()";
   }
 
-  if (value.every(Array.isArray)) {
-    return value.map((row) => `(${row.map(() => "$N").join(", ")})`).join(", ");
+  if (value.includes(runtimeValue)) {
+    return false;
   }
 
-  return `(${value.map(() => "$N").join(", ")})`;
+  if (value.every(Array.isArray)) {
+    return value.map((row) => buildPlaceholders(row.length)).join(", ");
+  }
+
+  return buildPlaceholders(value.length);
 }
 
 function getObjectRows(value: StaticValue): Array<Record<string, StaticValue>> | undefined {
@@ -684,48 +586,23 @@ function getObjectRows(value: StaticValue): Array<Record<string, StaticValue>> |
   return value;
 }
 
-type HelperKeyword = "insert" | "update" | "in" | "values" | "select" | "as" | "returning";
+function getLastPositionedHelperKeyword(precedingSQL: string): string | undefined {
+  const lastMatch = [
+    ...precedingSQL.matchAll(
+      /(?:^|[\s(])(insert|update|in|values|select|as|returning)(?=$|[\s(])/gi,
+    ),
+  ].at(-1);
 
-type HelperKeywordMatch = { name: HelperKeyword; index: number };
-
-const helperKeywords: HelperKeyword[] = [
-  "insert",
-  "update",
-  "in",
-  "values",
-  "select",
-  "as",
-  "returning",
-];
-
-function getLastPositionedHelperKeyword(precedingSQL: string): HelperKeyword | undefined {
-  const matches = helperKeywords
-    .map((keyword) => findLastKeyword(precedingSQL, keyword))
-    .filter((match): match is HelperKeywordMatch => match !== undefined);
-
-  if (matches.length === 0) {
+  if (lastMatch === undefined) {
     return undefined;
   }
 
-  matches.sort((left, right) => left.index - right.index);
-  return matches[matches.length - 1].name;
+  const [, keyword] = lastMatch;
+  return keyword.toLowerCase();
 }
 
-function findLastKeyword(text: string, keyword: HelperKeyword): HelperKeywordMatch | undefined {
-  const pattern = new RegExp(`(?:^|[\\s(])${keyword}(?:$|[\\s(])`, "gi");
-  let match = pattern.exec(text);
-  let index: number | undefined;
-
-  while (match) {
-    index = match.index;
-    match = pattern.exec(text);
-  }
-
-  if (index === undefined) {
-    return undefined;
-  }
-
-  return { name: keyword, index };
+function buildPlaceholders(count: number): string {
+  return `(${Array.from({ length: count }, () => "$N").join(", ")})`;
 }
 
 function isStringArray(value: unknown): value is string[] {
@@ -737,9 +614,5 @@ function isStaticRecord(value: unknown): value is Record<string, StaticValue> {
 }
 
 function escapeIdentifiers(names: string[]): string {
-  return names.map(escapeIdentifier).join(", ");
-}
-
-function escapeIdentifier(value: string): string {
-  return `"${value.replace(/"/g, '""').replace(/\./g, '"."')}"`;
+  return names.map(quoteIdentifierPath).join(", ");
 }

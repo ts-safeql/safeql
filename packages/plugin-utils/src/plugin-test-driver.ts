@@ -53,6 +53,8 @@ export class PluginTestDriver {
       }),
     );
 
+    parser.clearCaches();
+
     return parser.parseForESLint(source, {
       filePath,
       project: tsconfigPath,
