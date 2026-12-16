@@ -52,6 +52,11 @@ from gone
 group by item_id
 --> { item_id: number; removed: string; top: string; top_old: string | null }
 
+--# then max(id) in a subquery beside count(*) is nullable
+with gone as (delete from request where status = 'cancelled' returning 1)
+select count(*) as removed, (select max(id) from request) as last_id from gone
+--> { removed: string; last_id: string | null }
+
 --# then a sum over a LEFT JOIN of chained UPDATE and DELETE is nullable
 with shipped as (
   update request set status = 'shipped' where status = 'placed' returning id, member_id
