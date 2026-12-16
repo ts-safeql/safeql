@@ -39,8 +39,6 @@
     "@ts-safeql/test-utils": "workspace:*",
     "@types/node": "catalog:",
     "@types/pg": "^8.23.1",
-    "@typescript-eslint/parser": "catalog:",
-    "@typescript-eslint/rule-tester": "catalog:",
     "@typescript-eslint/utils": "catalog:",
     "kysely": "^0.29.7",
     "pg": "^8.23.1",

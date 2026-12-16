@@ -31,11 +31,13 @@
     "dev": "unbuild --stub",
     "publint": "publint",
     "typecheck": "tsc -b",
+    "lint": "eslint src test",
     "test": "vitest",
     "clean": "rm -rf dist"
   },
   "devDependencies": {
     "@types/node": "catalog:",
+    "eslint": "catalog:",
     "publint": "catalog:",
     "typescript": "catalog:",
     "unbuild": "catalog:",
