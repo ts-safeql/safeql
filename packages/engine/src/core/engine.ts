@@ -110,8 +110,9 @@ export function createEngine(parser: Parser): Engine {
 
       const diagnostics = new StatementDiagnosticBuilder({
         catalog,
+        sql: unit.sql,
         tree: parsed.tree,
-      }).listDiagnostics();
+      }).listDiagnostics(columns);
 
       const params = reply.params.map((oid, index) => ({ index: index + 1, oid }));
       return { kind, columns, params, diagnostics, calls: builtins.listResolvedCalls(parsed.tree) };

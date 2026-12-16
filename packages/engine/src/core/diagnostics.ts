@@ -6,13 +6,15 @@ import {
 } from "./catalog";
 import { ast } from "./ast";
 import { InsertStatementAccessor } from "./writes";
+import type { Column } from "../render/render";
 
 interface StatementDiagnosticBuilderOptions {
   readonly catalog: CatalogSnapshotAccessor;
+  readonly sql: string;
   readonly tree: ParseResult;
 }
 
-export type DiagnosticCode = "postgres-error" | "internal";
+export type DiagnosticCode = "postgres-error" | "duplicate-columns" | "internal";
 
 export interface Diagnostic {
   readonly code: DiagnosticCode;
@@ -23,15 +25,20 @@ export interface Diagnostic {
 
 export class StatementDiagnosticBuilder {
   private readonly catalog: CatalogSnapshotAccessor;
+  private readonly sql: string;
   private readonly tree: ParseResult;
 
-  constructor({ catalog, tree }: StatementDiagnosticBuilderOptions) {
+  constructor({ catalog, sql, tree }: StatementDiagnosticBuilderOptions) {
     this.catalog = catalog;
+    this.sql = sql;
     this.tree = tree;
   }
 
-  listDiagnostics(): readonly Diagnostic[] {
-    return [...this.checkMissingRequiredColumns()];
+  listDiagnostics(columns: readonly Column[] | null): readonly Diagnostic[] {
+    return [
+      ...this.checkMissingRequiredColumns(),
+      ...(columns === null ? [] : this.checkDuplicateColumns(columns)),
+    ];
   }
 
   private checkMissingRequiredColumns(): Diagnostic[] {
@@ -190,6 +197,51 @@ export class StatementDiagnosticBuilder {
     const tableRequires = isConstrained(column.notNull) && !relation.beforeInsertRowTrigger;
     return tableRequires || domains.some((domain) => domain.domainNotNull);
   }
+
+  private checkDuplicateColumns(columns: readonly Column[]): Diagnostic[] {
+    const duplicates = columns.filter(
+      (column) => columns.filter((other) => other.name === column.name).length > 1,
+    );
+
+    if (duplicates.length === 0) {
+      return [];
+    }
+
+    const [first] = duplicates;
+    const names = duplicates.map((column) => this.formatSourceName(column)).join(", ");
+
+    return buildDiagnostic(
+      "duplicate-columns",
+      this.findColumnPosition(first.name),
+      `Duplicate columns: ${names}`,
+    );
+  }
+
+  private findColumnPosition(name: string): number {
+    const [, body] = ast.getFirstStatement(this.tree);
+    const [target] = ast.getTargetList(body) ?? [];
+    const start = countCharacters(this.sql, ast.unwrap(target, "ResTarget")?.location ?? 0);
+    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const written = this.sql.slice(start).search(new RegExp(`\\b${escaped}\\b`, "i"));
+
+    if (written !== -1) {
+      return start + written + 1;
+    }
+
+    const keywords = [...this.sql.slice(0, start).matchAll(/\b(?:select|returning)\b/gi)];
+    return (keywords.at(-1)?.index ?? 0) + 1;
+  }
+
+  private formatSourceName(column: Column): string {
+    const stored = this.catalog.findStoredColumn(column.origin);
+
+    if (stored === null) {
+      return column.name;
+    }
+
+    const qualified = `${stored.relation.name}.${stored.column.name}`;
+    return stored.column.name === column.name ? qualified : `${qualified} (alias: ${column.name})`;
+  }
 }
 
 export interface DatabaseError {
@@ -253,4 +305,13 @@ function formatMissingColumnsMessage(missing: readonly CatalogRelationColumn[]):
   }
 
   return `null value in columns ${names} violates not-null constraint\nHint: Columns ${names} are not nullable and have no default value.`;
+}
+
+function countCharacters(sql: string, bytes: number): number {
+  const encoded = new TextEncoder().encode(sql);
+  return new TextDecoder().decode(encoded.subarray(0, bytes)).length;
+}
+
+function buildDiagnostic(code: DiagnosticCode, position: number, ...lines: string[]): Diagnostic[] {
+  return [{ code, message: lines.join("\n"), position, hint: null }];
 }
