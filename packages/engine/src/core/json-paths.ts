@@ -66,10 +66,17 @@ function evaluateCast(snapshot: CatalogSnapshot, typeCast: TypeCast): Evaluated 
   }
 
   if (TEXT_CASTS.has(target)) {
-    return constant?.fval === undefined ? { value: String(inner.value) } : null;
+    const isBuiltin = constant?.sval !== undefined || !hasUserCast(snapshot, typeCast);
+    return isBuiltin && constant?.fval === undefined ? { value: String(inner.value) } : null;
   }
 
   return INTEGER_CASTS.has(target) && Number.isInteger(inner.value) ? inner : null;
+}
+
+function hasUserCast(snapshot: CatalogSnapshot, typeCast: TypeCast): boolean {
+  const catalog = toCatalogAccessor(snapshot);
+  const type = catalog.findCastType(typeCast.typeName);
+  return type !== null && catalog.hasUserCast(type.oid);
 }
 
 function findCastTypeName(snapshot: CatalogSnapshot, typeCast: TypeCast): string {
