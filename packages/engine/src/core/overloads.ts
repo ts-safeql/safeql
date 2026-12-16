@@ -114,7 +114,7 @@ export class OverloadResolver {
       return null;
     }
 
-    if (known.every((type) => type === first)) {
+    if (types.every((type) => type === first)) {
       return first;
     }
 

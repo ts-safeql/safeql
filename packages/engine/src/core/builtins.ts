@@ -184,6 +184,12 @@ export class CatalogBuiltinResolver {
     }
   }
 
+  findCommonType(types: readonly ArgType[]): ArgType {
+    return types.every((type) => type === "unknown-literal")
+      ? this.findBuiltinType("text")
+      : this.overloads.findCommonType(types);
+  }
+
   resolveSourceType(given: ColumnSource | null): ArgType {
     return this.sourceTypes.resolve(given, (source) => this.buildSourceType(source));
   }
@@ -438,11 +444,7 @@ export class CatalogBuiltinResolver {
   }
 
   private resolveCommonType(scope: ExpressionScope, nodes: readonly Node[]): ArgType {
-    const types = nodes.map((node) => this.resolveType(scope, node));
-
-    return types.every((type) => type === "unknown-literal")
-      ? this.findBuiltinType("text")
-      : this.overloads.findCommonType(types);
+    return this.findCommonType(nodes.map((node) => this.resolveType(scope, node)));
   }
 
   private resolveIndirectionType(scope: ExpressionScope, body: A_Indirection): ArgType {
