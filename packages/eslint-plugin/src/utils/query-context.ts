@@ -42,7 +42,7 @@ export function isLastQueryContextOneOf(queryText: string, keywords: Keyword[]):
   return keywords.some((keyword) => keyword === lastKeyword);
 }
 
-export function getLastQueryContext(queryText: string): Keyword[] {
+function getLastQueryContext(queryText: string): Keyword[] {
   const context = getQueryContext(queryText);
 
   const iterate = (ctx: Context): Keyword[] => {

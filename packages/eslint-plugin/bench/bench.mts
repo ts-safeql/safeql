@@ -5,15 +5,16 @@ import { ESLint } from "eslint";
 import tsParser from "@typescript-eslint/parser";
 import postgres from "postgres";
 import rules from "../src/rules";
-import {
-  CHECK_SQL_POSTGRES_URL,
-  runCheckSqlMigrations,
-} from "../src/rules/check-sql/check-sql.migrations";
+import { runCheckSqlMigrations } from "../src/rules/check-sql/check-sql.migrations";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const FIXTURE = path.join(here, ".fixture");
 const DB_NAME = "safeql_eslint_bench";
-const DB_URL = `postgres://postgres:postgres@localhost:5432/${DB_NAME}`;
+
+const SERVER_URL =
+  process.env.SAFEQL_TEST_DATABASE_URL || "postgres://postgres:postgres@localhost:55432/postgres";
+
+const DB_URL = Object.assign(new URL(SERVER_URL), { pathname: `/${DB_NAME}` }).toString();
 
 const FILES = 50;
 const QUERIES_PER_FILE = 15;
@@ -39,7 +40,7 @@ function median(xs: number[]): number {
 }
 
 async function setupDb() {
-  const admin = postgres(CHECK_SQL_POSTGRES_URL, { onnotice: () => {} });
+  const admin = postgres(SERVER_URL, { onnotice: () => {} });
   await admin.unsafe(`DROP DATABASE IF EXISTS ${DB_NAME} WITH (FORCE)`);
   await admin.unsafe(`CREATE DATABASE ${DB_NAME}`);
   await admin.end();
