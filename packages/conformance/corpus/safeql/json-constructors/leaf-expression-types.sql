@@ -90,3 +90,7 @@ SELECT jsonb_build_object(
 ) AS parts
 FROM member m
 --> { parts: { score: number | null; city: string | null; zip: number | null; since: number | null } }
+
+--# then a RETURNING leaf keeps its type
+UPDATE member SET nickname = 'ace' RETURNING jsonb_build_object('named', nickname IS NOT NULL, 'next', id + 1) AS saved
+--> { saved: { named: boolean; next: number } }

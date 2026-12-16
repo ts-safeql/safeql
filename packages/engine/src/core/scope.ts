@@ -33,6 +33,7 @@ import type {
   NamespaceItem,
   WithQuery,
 } from "./relations";
+import type { ColumnWrite } from "./writes";
 
 export type Origin = ColumnOrigin | "computed" | null;
 
@@ -71,6 +72,7 @@ export type ColumnSource =
       readonly relation: CatalogRelation;
       readonly column: CatalogRelationColumn;
       readonly inherited: boolean;
+      readonly write: ColumnWrite;
       readonly generation: (() => Nullability | null) | null;
     }
   | {

@@ -37,6 +37,7 @@ import { ast, type Query, type Statement } from "./ast";
 import { callRules, isArrayValued } from "./calls";
 import { SINGLE_ROW, aggregates } from "./aggregates";
 import { SET_RETURNING, type Nullability, UNPROVEN, buildNonnull } from "./rules";
+import { type Writes, buildStatementWrites } from "./writes";
 import type { CatalogBuiltinResolver } from "./builtins";
 import type { Oid, ParameterTypeFacts, StatementKind } from "./types";
 import type { ColumnOrigin } from "../render/render";
@@ -167,9 +168,17 @@ interface BuildBoundQueryOptions {
   readonly sources: readonly (ColumnSource | null)[];
 }
 
+interface BuildReturningRowsOptions {
+  readonly walk: Walk;
+  readonly kind: StatementKind;
+  readonly body: Query;
+  readonly taken: NamespaceItem[];
+}
+
 type Place = Readonly<{
   nulledBy: readonly Nulling[];
   left: readonly NamespaceItem[];
+  writes?: Writes;
 }>;
 
 interface BuildFromItemOptions {
@@ -208,6 +217,7 @@ interface BuildStoredColumnsOptions {
   readonly relation: CatalogRelation;
   readonly inherited: boolean;
   readonly output: Output | null;
+  readonly place: Place;
 }
 
 interface FindGenerationProofOptions {
@@ -475,10 +485,17 @@ class ExpressionScopeBuilder {
     const [kind, body] = statement;
     const namespace: NamespaceItem[] = [];
     const trees: JoinTree[] = [];
+    const writes = buildStatementWrites({ catalog: walk.level.catalog, kind, body });
+    const target = { ...TOP, writes };
 
     if (MODIFIES_RELATION.has(kind)) {
       namespace.push(
-        this.buildLeaf({ walk, name: null, alias: undefined, entry: UNKNOWN_LEAF, place: TOP }),
+        this.buildRangeVarItem({
+          walk,
+          rangeVar: body.relation,
+          place: target,
+          kind,
+        }),
       );
     }
 
@@ -486,6 +503,10 @@ class ExpressionScopeBuilder {
       const placed = this.buildFromItem({ walk, node, place: { ...TOP, left: [...namespace] } });
       namespace.push(placed.item, ...placed.members);
       trees.push(placed.tree);
+    }
+
+    if (MODIFIES_RELATION.has(kind)) {
+      namespace.push(...this.buildReturningRows({ walk, kind, body, taken: namespace }));
     }
 
     return { namespace, trees };
@@ -653,6 +674,34 @@ class ExpressionScopeBuilder {
       });
   }
 
+  private buildReturningRows({ walk, kind, body, taken }: BuildReturningRowsOptions) {
+    const actions = ast
+      .collectNodes(body.mergeWhenClauses, "MergeWhenClause")
+      .flatMap((clause) => clause.commandType ?? []);
+
+    const commands = actions.length > 0 ? actions : [`CMD_${kind.toUpperCase()}`];
+    const options = ast.collectNodes(body.returningClause, "ReturningOption");
+    const newWrites = buildStatementWrites({ catalog: walk.level.catalog, kind, body });
+
+    return (["OLD", "NEW"] as const).flatMap((row) => {
+      const option = options.find((found) => found.option === `RETURNING_OPTION_${row}`);
+      const name = option === undefined ? row.toLowerCase() : String(option.value);
+
+      if (option === undefined && taken.some((item) => item.name === name)) {
+        return [];
+      }
+
+      const absent = commands.includes(row === "OLD" ? "CMD_INSERT" : "CMD_DELETE");
+
+      const writes = row === "NEW" ? newWrites : undefined;
+      const place = { ...TOP, nulledBy: absent ? ABSENT_ROW : [], writes };
+
+      const item = this.buildRangeVarItem({ walk, rangeVar: body.relation, place, kind });
+
+      return [{ ...item, name, columnsVisible: false }];
+    });
+  }
+
   private buildFromItem({ walk, node, place }: BuildFromItemOptions): Placed {
     const [key, body] = ast.getEntry(node);
 
@@ -728,14 +777,16 @@ class ExpressionScopeBuilder {
     const relation = level.catalog.findRangeRelation(rangeVar);
     const inherited = rangeVar?.inh === true;
     const viewed = relation === null ? null : this.resolveViewOutput({ level, relation, kind });
+    const instead = relation?.insteadOf.includes(kind) === true;
 
     const columns =
       relation === null
         ? []
-        : this.buildStoredColumns({ level, relation, inherited, output: viewed });
+        : this.buildStoredColumns({ level, relation, inherited, output: viewed, place });
 
     const entry = { relation, columns, complete: relation !== null, body: null };
-    return this.buildLeaf({ walk, name, alias, entry, place });
+    const nulledBy = instead ? ABSENT_ROW : place.nulledBy;
+    return this.buildLeaf({ walk, name, alias, entry, place: { ...place, nulledBy } });
   }
 
   private resolveViewOutput({ level, relation, kind }: ResolveViewOutputOptions) {
@@ -818,19 +869,27 @@ class ExpressionScopeBuilder {
       return null;
     }
 
-    return { kind: "stored", ...stored, inherited: true, generation: null };
+    return { kind: "stored", ...stored, inherited: true, write: "none", generation: null };
   }
 
-  private buildStoredColumns({ level, relation, inherited, output }: BuildStoredColumnsOptions) {
+  private buildStoredColumns({
+    level,
+    relation,
+    inherited,
+    output,
+    place,
+  }: BuildStoredColumnsOptions) {
     return relation.columns.map((stored, index): RangeColumn => {
       const origin: ColumnOrigin = { table: relation.oid, column: stored.number };
       const viewed = output?.columns[index]?.source ?? null;
+      const write = place.writes?.(stored.name) ?? "none";
 
       const source = {
         kind: "stored",
         relation,
         column: stored,
         inherited,
+        write,
         generation: () => {
           return this.findGenerationProof({ level, relation, name: stored.name, inherited });
         },
@@ -1107,10 +1166,8 @@ class ExpressionScopeBuilder {
 
 export const scopeBuilder = new ExpressionScopeBuilder();
 
-const MODIFIES_RELATION = new Set<StatementKind>(["update", "delete", "insert"]);
-const UNKNOWN_LEAF: Leaf = { relation: null, columns: [], complete: false, body: null };
-
 const TOP: Place = { nulledBy: [], left: [] };
+const ABSENT_ROW: readonly Nulling[] = [{ join: "returning", type: "JOIN_LEFT", side: "right" }];
 const PARSED_VIEWS = new WeakMap<CatalogSnapshot, Map<Oid, ParseResult | null>>();
 const VIEW_OUTPUTS = new WeakMap<DerivedNullability, Map<CatalogRelation, Output | null>>();
 const PARSED_GENERATIONS = new WeakMap<CatalogSnapshot, Map<string, ParseResult | null>>();
@@ -1126,6 +1183,7 @@ const ORDINALITY = { ...NEVER_NULL, typeOid: 20 } as const;
 const JSON_ELEMENTS = new Set(["json_array_elements", "jsonb_array_elements"]);
 const KEYED = new Set(["json_each", "jsonb_each", "json_each_text", "jsonb_each_text"]);
 const ROWS = new Set(["json_object_keys", "jsonb_object_keys", "regexp_split_to_table"]);
+const MODIFIES_RELATION = new Set<StatementKind>(["update", "delete", "insert"]);
 
 function quoteIdentifier(name: string) {
   return `"${name.replaceAll('"', '""')}"`;

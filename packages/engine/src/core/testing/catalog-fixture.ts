@@ -108,6 +108,7 @@ export function buildRelation({
     kind: "table",
     inheritors: [],
     beforeInsertRowTrigger: false,
+    beforeUpdateRowTrigger: false,
     insteadOf: [],
     insertRules: [],
     columns,
