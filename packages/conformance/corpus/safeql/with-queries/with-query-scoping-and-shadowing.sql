@@ -29,6 +29,10 @@ CREATE TABLE note (
 );
 
 --# when a WITH query body resolves names
+--# then a body reads an earlier WITH query and IS NOT NULL makes nick non-null
+WITH first AS (SELECT id, nickname FROM member), second AS (SELECT nickname AS nick FROM first WHERE nickname IS NOT NULL) SELECT nick FROM second
+--> { nick: string }
+
 --# then team in an earlier body is the table, so name is a non-null string
 WITH names AS (SELECT name FROM team), team AS (SELECT 1 AS id) SELECT n.name, t.id FROM names n, team t
 --> { name: string; id: number }
@@ -58,6 +62,14 @@ FROM member a
 --# then an inner WITH query of the same name is read, so inner_v is nullable
 WITH label AS (SELECT 1 AS v) SELECT l.v, (WITH label AS (SELECT name AS v FROM team) SELECT label.v FROM label ORDER BY label.v LIMIT 1) AS inner_v FROM label l
 --> { v: number; inner_v: string | null }
+
+--# when a WITH query is read inside EXISTS
+--# then EXISTS over a WITH query comes back as a boolean
+WITH flagged AS (
+  SELECT item_id FROM note WHERE score < 0
+)
+SELECT p.title, EXISTS (SELECT 1 FROM flagged f WHERE f.item_id = p.id) AS has_flags FROM item p
+--> { title: string; has_flags: boolean }
 
 --# when a WITH query has the same name as a table
 --# then an unqualified item reads the WITH query, so title is non-null

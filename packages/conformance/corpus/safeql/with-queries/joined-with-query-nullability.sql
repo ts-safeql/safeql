@@ -53,6 +53,18 @@ FROM published a
 RIGHT JOIN published b ON b.member_id = a.member_id AND b.id > a.id
 --> { first_title: string | null; second_title: string }
 
+--# then both FULL JOIN sides are nullable and their COALESCE is a number
+WITH writers AS (
+  SELECT DISTINCT member_id AS id FROM item
+),
+commenters AS (
+  SELECT DISTINCT member_id AS id FROM note WHERE member_id IS NOT NULL
+)
+SELECT w.id AS writer, c.id AS commenter, coalesce(w.id, c.id) AS anyone
+FROM writers w
+FULL JOIN commenters c ON c.id = w.id
+--> { writer: number | null; commenter: number | null; anyone: number }
+
 --# then a star over a left joined WITH query makes every column nullable
 WITH drafts AS (
   SELECT id, title, body FROM item WHERE status = 'draft'
@@ -79,6 +91,13 @@ SELECT p.title, tn.name
 FROM item p
 JOIN tag_names tn ON tn.item_id = p.id
 --> { title: string; name: string }
+
+--# then a left joined WITH query over every item gives a non-null literal
+WITH every_item AS (SELECT p.id, 'value' AS value FROM item p)
+SELECT e.value, p.title
+FROM item p
+LEFT JOIN every_item e USING (id)
+--> { value: 'value'; title: string }
 
 --# then the merged USING key of a FULL JOIN is a number
 WITH a AS (SELECT id, title FROM item),
