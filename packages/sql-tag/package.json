@@ -31,8 +31,8 @@
     "build": "unbuild",
     "dev": "unbuild --stub",
     "test": "vitest",
-    "lint": "eslint src",
-    "lint!": "eslint src --fix",
+    "lint": "eslint src test",
+    "lint!": "eslint src test --fix",
     "publint": "publint",
     "typecheck": "tsc -b",
     "clean": "rm -rf dist"
