@@ -31,3 +31,25 @@ FROM item p
 LEFT JOIN note r ON r.item_id = p.id
 GROUP BY p.id
 --> { id: number; bodies: string[] }
+
+--# then a '{}' default comes back as a union with an empty object
+SELECT coalesce(jsonb_agg(c.email), '{}') AS emails
+FROM member c
+--> { emails: string[] | { } }
+
+--# then a '[]'::json default gives a json_agg() array of nullable codes
+SELECT coalesce(json_agg(p.code), '[]'::json) AS codes
+FROM item p
+--> { codes: (string | null)[] }
+
+--# when a window frame or ROLLUP sets whether the input can be empty
+--# then a window aggregate over its current row is a non-null array
+SELECT o.id, jsonb_agg(o.id) OVER (PARTITION BY o.member_id ORDER BY o.id) AS so_far
+FROM request o
+--> { id: number; so_far: number[] }
+
+--# then a ROLLUP total row makes the key and the array nullable
+SELECT o.state, jsonb_agg(o.id) AS ids
+FROM request o
+GROUP BY ROLLUP (o.state)
+--> { state: 'cart' | 'paid' | 'shipped' | 'cancelled' | null; ids: number[] | null }
