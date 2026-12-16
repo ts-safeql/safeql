@@ -745,8 +745,12 @@ function toElementShape(shape: JsonShape): JsonShape {
   }
 }
 
+function listMembers(shape: JsonShape): readonly JsonShape[] {
+  return shape.kind === "union" ? shape.members : [shape];
+}
+
 function buildUnion(shapes: readonly JsonShape[]): JsonShape {
-  const members = shapes.flatMap((shape) => (shape.kind === "union" ? shape.members : [shape]));
+  const members = shapes.flatMap(listMembers);
 
   if (members.length === 0 || members.some((member) => member.kind === "any")) {
     return ANY;
@@ -799,13 +803,15 @@ function isEmptyArray(source: ColumnSource, shape: JsonShape): boolean {
 }
 
 function mergeResults(results: readonly ResultShape[]): JsonShape {
-  const shapes = results.map((each) => each.shape);
-  const built = results.filter((each) => !each.constant).map((each) => each.shape);
-  const mixed = new Set(shapes.map((shape) => shape.kind)).size > 1;
+  const members = results.flatMap(({ shape, constant }) => {
+    return listMembers(shape).map((member) => ({ shape: member, constant }));
+  });
 
-  return mixed || built.length === 0 || built.length === shapes.length
-    ? buildUnion(shapes)
-    : buildUnion(built.map(setKeysOptional));
+  const built = new Set(members.filter((each) => !each.constant).map((each) => each.shape.kind));
+  const kept = members.filter((each) => !each.constant || !built.has(each.shape.kind));
+  const shapes = kept.map((each) => each.shape);
+  const canBeEmpty = members.some((each) => each.constant && each.shape.kind === "object");
+  return buildUnion(canBeEmpty ? shapes.map(setKeysOptional) : shapes);
 }
 
 function buildNestedList(list: JsonShape, depth: number): JsonShape {
@@ -867,8 +873,7 @@ function toAbsentOnNull(field: JsonField): JsonField {
 }
 
 function canBeJsonNull(shape: JsonShape): boolean {
-  const members = shape.kind === "union" ? shape.members : [shape];
-  return members.some((member) => NULLABLE_KINDS.has(member.kind));
+  return listMembers(shape).some((member) => NULLABLE_KINDS.has(member.kind));
 }
 
 function setKeysOptional(shape: JsonShape): JsonShape {

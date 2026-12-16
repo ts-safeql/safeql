@@ -25,6 +25,15 @@ SELECT coalesce('null'::jsonb, jsonb_build_object('name', m.name)) AS latest
 FROM member m
 --> { latest: null }
 
+--# then an empty object default makes the keys of every object optional
+SELECT coalesce(
+  CASE WHEN m.id = 1 THEN jsonb_build_object('a', m.id) WHEN m.id = 2 THEN jsonb_build_object('b', m.id) END,
+  '{}'
+) AS latest,
+CASE WHEN m.id = 1 THEN jsonb_build_object('a', m.id) WHEN m.id = 2 THEN '{}' ELSE 'null' END AS picked
+FROM member m
+--> { latest: { a?: number } | { b?: number }; picked: { a?: number } | null }
+
 --# then ABSENT ON NULL leaves its key out
 SELECT JSON_OBJECT('name': m.name, 'settings': m.settings ABSENT ON NULL) AS j
 FROM member m
