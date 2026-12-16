@@ -1,7 +1,21 @@
-import type { ParserServicesWithTypeInformation, TSESTree } from "@typescript-eslint/utils";
+import type {
+  ParserServices,
+  ParserServicesWithTypeInformation,
+  TSESTree,
+} from "@typescript-eslint/utils";
 import type * as ts from "typescript";
 import { TypeScriptSymbolResolver, UNRESOLVED } from "./ast";
-import type { IsImportedFromOptions, PluginTypeFacts, StaticValue, Unresolved } from "./index";
+import type {
+  ExpressionContext,
+  IsImportedFromOptions,
+  PluginTypeFacts,
+  ResolveQueryContext,
+  StaticValue,
+  TargetContext,
+  Unresolved,
+  UnstableTypeScriptAccess,
+  V5NodeContext,
+} from "./index";
 import { TS, TSEstree } from "./ts";
 
 type TypedServices = {
@@ -14,6 +28,59 @@ type NodeMaps = {
   esTreeNodeToTSNodeMap: TypedServices["esTreeNodeToTSNodeMap"];
   tsNodeToESTreeNodeMap: TypedServices["tsNodeToESTreeNodeMap"];
 };
+
+/** Builds the contexts a host passes to a plugin's `onTarget`, `onExpression` and `resolveQuery`. */
+export class PluginContextBuilder {
+  readonly types: PluginTypeFactsReader;
+  private readonly services: TypedServices;
+  private readonly checker: ts.TypeChecker;
+
+  constructor(services: TypedServices) {
+    this.services = services;
+    this.checker = services.program.getTypeChecker();
+    this.types = new PluginTypeFactsReader(services);
+  }
+
+  buildTargetContext(node: TSESTree.Node): TargetContext {
+    return {
+      types: this.types,
+      unstable_typescript: this.buildUnstableTypeScriptAccess(node),
+      ...this.buildV5Context(node),
+    };
+  }
+
+  buildExpressionContext(node: TSESTree.Expression, precedingSQL: string): ExpressionContext {
+    return {
+      precedingSQL,
+      types: this.types,
+      typeText: this.types.getTypeText(node),
+      unstable_typescript: this.buildUnstableTypeScriptAccess(node),
+      ...this.buildV5Context(node),
+    };
+  }
+
+  buildResolveQueryContext(node: TSESTree.CallExpression): ResolveQueryContext {
+    return {
+      node,
+      precedingSQL: "",
+      types: this.types,
+      unstable_typescript: this.buildUnstableTypeScriptAccess(node),
+      ...this.buildV5Context(node),
+    };
+  }
+
+  buildUnstableTypeScriptAccess(node: TSESTree.Node): UnstableTypeScriptAccess {
+    return { checker: this.checker, tsNode: this.services.esTreeNodeToTSNodeMap.get(node) };
+  }
+
+  private buildV5Context(node: TSESTree.Node): V5NodeContext {
+    const tsNode = this.services.esTreeNodeToTSNodeMap.get(node);
+    const tsType = this.checker.getTypeAtLocation(tsNode);
+    const tsTypeText = this.checker.typeToString(tsType);
+    const parser = this.services as ParserServices;
+    return { checker: this.checker, parser, tsNode, tsType, tsTypeText };
+  }
+}
 
 /** Answers a plugin's type questions with the TypeScript 5 or 6 checker. */
 export class PluginTypeFactsReader implements PluginTypeFacts {

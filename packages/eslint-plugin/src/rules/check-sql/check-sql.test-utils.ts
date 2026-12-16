@@ -36,49 +36,35 @@ export const ruleTester = new RuleTester({
 });
 
 function createConnections(databaseUrl: string) {
+  const buildConnection = <T extends object>(rest: T) => ({
+    ...rest,
+    databaseUrl,
+  });
+
   return {
-    base: {
-      databaseUrl,
-      targets: [{ wrapper: "conn.query" }],
-      keepAlive: false,
-    },
-    withSkipTypeAnnotations: {
-      databaseUrl,
+    base: buildConnection({ targets: [{ wrapper: "conn.query" }] }),
+    withSkipTypeAnnotations: buildConnection({
       targets: [{ wrapper: "conn.query", skipTypeAnnotations: true }],
-      keepAlive: false,
-    },
-    withGlobWrapper: {
-      databaseUrl,
-      targets: [{ wrapper: "conn.+(query|queryOne|queryOneOrNone)" }],
-      keepAlive: false,
-    },
-    withRegexWrapper: {
-      databaseUrl,
-      targets: [{ wrapper: { regex: "conn.(query|queryOne|queryOneOrNone)" } }],
-      keepAlive: false,
-    },
-    withMaxDepthOf: (maxDepth: number) => ({
-      databaseUrl,
-      targets: [{ wrapper: "conn.query", maxDepth }],
-      keepAlive: false,
     }),
-    withTag: {
-      databaseUrl,
-      targets: [{ tag: "sql" }],
-      keepAlive: false,
+    withGlobWrapper: buildConnection({
+      targets: [{ wrapper: "conn.+(query|queryOne|queryOneOrNone)" }],
+    }),
+    withRegexWrapper: buildConnection({
+      targets: [{ wrapper: { regex: "conn.(query|queryOne|queryOneOrNone)" } }],
+    }),
+    withMaxDepthOf: (maxDepth: number) => {
+      return buildConnection({ targets: [{ wrapper: "conn.query", maxDepth }] });
     },
-    withPluginSourcemap: {
-      databaseUrl,
+    withTag: buildConnection({ targets: [{ tag: "sql" }] }),
+    withPluginSourcemap: buildConnection({
       plugins: [
         {
           package: path.resolve(tsFixtureDir, "sourcemap-plugin.ts"),
           config: {},
         },
       ],
-      keepAlive: false,
-    },
-    withPluginTargetPriority: {
-      databaseUrl,
+    }),
+    withPluginTargetPriority: buildConnection({
       plugins: [
         {
           package: path.resolve(tsFixtureDir, "skip-target-plugin.ts"),
@@ -89,37 +75,18 @@ function createConnections(databaseUrl: string) {
           config: {},
         },
       ],
-      keepAlive: false,
-    },
-    withMemberTag: {
-      databaseUrl,
-      targets: [{ tag: "Db.sql" }],
-      keepAlive: false,
-    },
-    withGlobTag: {
-      databaseUrl,
-      targets: [{ tag: "+(conn1|conn2).sql" }],
-      keepAlive: false,
-    },
-    withRegexTag: {
-      databaseUrl,
+    }),
+    withMemberTag: buildConnection({ targets: [{ tag: "Db.sql" }] }),
+    withGlobTag: buildConnection({ targets: [{ tag: "+(conn1|conn2).sql" }] }),
+    withRegexTag: buildConnection({
       targets: [{ tag: { regex: "(conn1|conn2).sql" } }],
-      keepAlive: false,
-    },
+    }),
   } satisfies Record<string, RuleOptionConnection | ((...args: never[]) => RuleOptionConnection)>;
 }
 
-export type CheckSqlConnections = ReturnType<typeof createConnections>;
-
-export function withConnection(
-  connection: RuleOptionConnection,
-  options?: Partial<RuleOptionConnection>,
-): RuleOptions {
-  return [{ connections: [{ ...connection, ...options }] }];
-}
-
 export function setupCheckSqlRuleTester() {
-  const connections = createConnections(inject("checkSqlDatabaseUrl"));
+  const databaseUrl = inject("checkSqlDatabaseUrl");
+  const connections = createConnections(databaseUrl);
 
   function invalidQueryAt({
     line,
@@ -135,10 +102,11 @@ export function setupCheckSqlRuleTester() {
     connection?: RuleOptionConnection;
   }): InvalidTestCase<CheckSqlMessageId, RuleOptions> {
     const [column, endColumn] = columns;
+    const [message] = error.split("\n");
 
     return {
-      name: `${line}:[${column}:${endColumn}] - ${error}`,
-      options: withConnection(connection ?? connections.withTag),
+      name: `${line}:[${column}:${endColumn}] - ${message}`,
+      options: buildConnectionOptions(connection ?? connections.withTag),
       code,
       errors: [
         {
@@ -153,5 +121,12 @@ export function setupCheckSqlRuleTester() {
     };
   }
 
-  return { connections, withConnection, invalidQueryAt };
+  return { databaseUrl, connections, withConnection: buildConnectionOptions, invalidQueryAt };
+}
+
+function buildConnectionOptions(
+  connection: RuleOptionConnection,
+  options?: Partial<RuleOptionConnection>,
+): RuleOptions {
+  return [{ connections: [{ ...connection, ...options }] }];
 }

@@ -35,7 +35,7 @@ describe("check-sql", () => {
         output: normalizeIndent`
         type NonEmptyArray<T> = [T, ...T[]];
         function run(values: NonEmptyArray<string>) {
-          conn.query<{ col: string[] | null }>(sql\`SELECT \${values} AS col\`);
+          conn.query<{ col: string[] }>(sql\`SELECT \${values} AS col\`);
         }
       `,
         errors: [{ messageId: "missingTypeAnnotations" }],
@@ -52,7 +52,7 @@ describe("check-sql", () => {
         output: normalizeIndent`
         type NonEmptyArray<T> = [T, ...T[]];
         function run(values: NonEmptyArray<number>) {
-          conn.query<{ col: number[] | null }>(sql\`SELECT \${values} AS col\`);
+          conn.query<{ col: number[] }>(sql\`SELECT \${values} AS col\`);
         }
       `,
         errors: [{ messageId: "missingTypeAnnotations" }],
@@ -71,7 +71,7 @@ describe("check-sql", () => {
         type ID<T> = string & { readonly __brand: "ID"; readonly __type?: T };
         type NonEmptyArray<T> = [T, ...T[]];
         function run(ids: NonEmptyArray<ID<"User">>) {
-          conn.query<{ col: string[] | null }>(sql\`SELECT \${ids} AS col\`);
+          conn.query<{ col: string[] }>(sql\`SELECT \${ids} AS col\`);
         }
       `,
         errors: [{ messageId: "missingTypeAnnotations" }],
@@ -86,7 +86,7 @@ describe("check-sql", () => {
       `,
         output: normalizeIndent`
         function run(values: readonly [string, ...string[]]) {
-          conn.query<{ col: string[] | null }>(sql\`SELECT \${values} AS col\`);
+          conn.query<{ col: string[] }>(sql\`SELECT \${values} AS col\`);
         }
       `,
         errors: [{ messageId: "missingTypeAnnotations" }],
@@ -155,7 +155,7 @@ describe("check-sql", () => {
       `,
         output: normalizeIndent`
         function run(values: [string[], ...string[][]]) {
-          conn.query<{ col: string[] | null }>(sql\`SELECT \${values} AS col\`);
+          conn.query<{ col: string[] }>(sql\`SELECT \${values} AS col\`);
         }
       `,
         errors: [{ messageId: "missingTypeAnnotations" }],

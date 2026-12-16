@@ -120,7 +120,7 @@ const zBaseSchema = z.object({
   plugins: z.array(zPluginDescriptor).optional(),
 });
 
-export const zConnectionMigration = z.object({
+const zConnectionMigration = z.object({
   /**
    * The path where the migration files are located.
    */

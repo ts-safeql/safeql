@@ -525,7 +525,7 @@ describe("check-sql", () => {
             messageId: "incorrectTypeAnnotations",
             data: {
               expected: "{ }",
-              actual: "No type annotation",
+              actual: "No result columns",
             },
             line: 1,
             column: 12,
@@ -593,7 +593,9 @@ describe("check-sql", () => {
         errors: [
           {
             messageId: "invalidQuery",
-            data: { error: 'column "idd" does not exist' },
+            data: {
+              error: `column "idd" does not exist\nHint: Perhaps you meant to reference the column "team.id".`,
+            },
           },
         ],
       },
@@ -609,7 +611,7 @@ describe("check-sql", () => {
           {
             messageId: "invalidQuery",
             data: {
-              error: 'column "nullable_int" is of type integer but expression is of type text',
+              error: `column "nullable_int" is of type integer but expression is of type text\nHint: You will need to rewrite or cast the expression.`,
             },
           },
         ],
@@ -626,7 +628,7 @@ describe("check-sql", () => {
           {
             messageId: "invalidQuery",
             data: {
-              error: 'column "nullable_int" is of type integer but expression is of type text',
+              error: `column "nullable_int" is of type integer but expression is of type text\nHint: You will need to rewrite or cast the expression.`,
             },
           },
         ],

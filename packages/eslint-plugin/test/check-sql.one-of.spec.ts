@@ -64,7 +64,7 @@ describe("check-sql", () => {
         options: withConnection(connections.withTag),
         code: normalizeIndent`
           function returningTest(cert: "owner" | "admin") {
-            return sql<{ one_of: boolean | null }>\`
+            return sql<{ one_of: boolean }>\`
               UPDATE member
               SET id = DEFAULT
               WHERE FALSE

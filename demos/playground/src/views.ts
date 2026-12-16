@@ -25,7 +25,7 @@ async function runQueries() {
     SELECT bio FROM actor_bio;
   `;
 
-  const materializedRows = await sql<{ episode_count: number; season_id: number }[]>`
+  const materializedRows = await sql<{ episode_count: number; season_id: number | null }[]>`
     SELECT episode_count, season_id FROM season_episode_counts;
   `;
 

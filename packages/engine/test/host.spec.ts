@@ -69,9 +69,12 @@ describe("reply", () => {
     expect(countStatements(stats)).toBe(3);
   });
 
-  it("should describe a statement again after a lock timeout stopped its describe", async () => {
+  it("should fail only the statement a lock timeout stopped, until the next describe", async () => {
     // ARRANGE
-    const request = buildDescribeRequest("a", "SELECT id FROM team");
+    const requests = [
+      buildDescribeRequest("locked", "SELECT id FROM team"),
+      buildDescribeRequest("free", "SELECT 1 AS one"),
+    ];
 
     const host = connectDatabaseHost({
       databaseUrl: `${database().databaseUrl}?lock_timeout=5`,
@@ -81,15 +84,29 @@ describe("reply", () => {
     // ACT
     const timedOut = await database().sql.begin(async (transaction) => {
       await transaction.unsafe("LOCK TABLE team IN ACCESS EXCLUSIVE MODE");
-      return host.resolveRequests([request]).catch((error: unknown) => error);
+      return host.resolveRequests(requests);
     });
 
-    const replies = await host.resolveRequests([request]);
+    const replies = await host.resolveRequests(requests);
     await host.close();
 
     // ASSERT
-    expect(timedOut).toMatchObject({ code: "55P03" });
-    expect(listColumnNames(replies.get("a"))).toEqual(["id"]);
+    expect(timedOut.get("locked")).toMatchObject({ kind: "error", error: { code: "55P03" } });
+    expect(listColumnNames(timedOut.get("free"))).toEqual(["one"]);
+    expect(listColumnNames(replies.get("locked"))).toEqual(["id"]);
+  });
+
+  it("should stop a statement that outlasts the five minutes a lint waits for", async () => {
+    // ARRANGE
+    const sql = postgres(database().databaseUrl, { prepare: false });
+    const host = new PostgresDatabaseHost({ key: "bounded", sql, checkUnions: false });
+
+    // ACT
+    const settings = await sql`SHOW statement_timeout`;
+    await host.close();
+
+    // ASSERT
+    expect(settings).toMatchObject([{ statement_timeout: "5min" }]);
   });
 
   it("should describe a repeated request again once the snapshot reloads", async () => {

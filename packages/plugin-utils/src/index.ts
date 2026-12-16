@@ -1,6 +1,6 @@
 import type { ParserServices, TSESLint, TSESTree } from "@typescript-eslint/utils";
-import type ts from "typescript";
 import type { Sql } from "postgres";
+import type * as ts from "typescript";
 import type { StaticValue } from "./ast";
 
 export type { StaticValue };
@@ -45,28 +45,49 @@ export interface PluginTypeFacts {
   getStaticValue(node: TSESTree.Node): StaticValue | Unresolved;
 }
 
-export interface ExpressionContext {
-  precedingSQL: string;
+/** Holds the TypeScript checker and node, which only hosts on TypeScript 5 or 6 provide. Other hosts pass `null`. */
+export interface UnstableTypeScriptAccess {
+  readonly checker: ts.TypeChecker;
+  readonly tsNode: ts.Node;
+}
+
+export interface V5NodeContext {
   checker: ts.TypeChecker;
+  parser: ParserServices;
   tsNode: ts.Node;
   tsType: ts.Type;
   tsTypeText: string;
 }
 
+export interface ExpressionContext {
+  checker: ts.TypeChecker;
+  parser: ParserServices;
+  tsNode: ts.Node;
+  tsType: ts.Type;
+  tsTypeText: string;
+  precedingSQL: string;
+  types: PluginTypeFacts;
+  typeText: string;
+  unstable_typescript: UnstableTypeScriptAccess | null;
+}
+
 export interface TargetContext {
   checker: ts.TypeChecker;
   parser: ParserServices;
+  types: PluginTypeFacts;
+  unstable_typescript: UnstableTypeScriptAccess | null;
 }
 
 export interface ResolveQueryContext {
   checker: ts.TypeChecker;
   parser: ParserServices;
-  precedingSQL: string;
   tsNode: ts.Node;
-  /** May be computed lazily; read only when needed. */
-  readonly tsType: ts.Type;
-  /** May be computed lazily; read only when needed. */
-  readonly tsTypeText: string;
+  tsType: ts.Type;
+  tsTypeText: string;
+  node: TSESTree.CallExpression;
+  precedingSQL: string;
+  types: PluginTypeFacts;
+  unstable_typescript: UnstableTypeScriptAccess | null;
 }
 
 /**
@@ -110,10 +131,11 @@ export function matchesQueryNodeSelector(
  * the database actually produced.
  */
 export interface ResolvedQueryTypeCheckContext {
-  terminal: TSESTree.CallExpression;
-  output: PluginResolvedTarget | null;
   checker: ts.TypeChecker;
   parser: ParserServices;
+  terminal: TSESTree.CallExpression;
+  output: PluginResolvedTarget | null;
+  types: PluginTypeFacts;
   sourceCode: Readonly<TSESLint.SourceCode>;
   getComparableString(target: PluginResolvedTarget): string;
   /** Resolves a user-written `<T>` into the same shape as the database output, so the two are comparable. */
@@ -189,7 +211,7 @@ export type PluginResolvedTarget =
   | { kind: "literal"; value: string; base: PluginResolvedTarget }
   | { kind: "union"; value: PluginResolvedTarget[] }
   | { kind: "array"; value: PluginResolvedTarget }
-  | { kind: "object"; value: [string, PluginResolvedTarget][] };
+  | { kind: "object"; value: [name: string, type: PluginResolvedTarget, optional?: boolean][] };
 
 /**
  * Whether `actual` (DB-resolved) satisfies `expected` (user-declared): `any`/`unknown` accept
@@ -234,11 +256,21 @@ export function isAssignableTo(
 
   if (actual.kind === "object" && expected.kind === "object") {
     if (actual.value.length !== expected.value.length) return false;
-    for (const [name, actualType] of actual.value) {
+
+    for (const [name, actualType, isActualOptional = false] of actual.value) {
       const expectedProp = expected.value.find(([n]) => n === name);
-      if (!expectedProp) return false;
-      if (!isAssignableTo(actualType, expectedProp[1])) return false;
+
+      if (!expectedProp) {
+        return false;
+      }
+
+      const [, expectedType, isExpectedOptional = false] = expectedProp;
+
+      if (isActualOptional !== isExpectedOptional || !isAssignableTo(actualType, expectedType)) {
+        return false;
+      }
     }
+
     return true;
   }
 
@@ -254,10 +286,12 @@ function isLiteralOfType(literalValue: string, typeName: string): boolean {
 }
 
 export interface TypeCheckContext {
-  node: TSESTree.TaggedTemplateExpression;
-  output: PluginResolvedTarget;
   checker: ts.TypeChecker;
   parser: ParserServices;
+  node: TSESTree.TaggedTemplateExpression;
+  output: PluginResolvedTarget;
+  types: PluginTypeFacts;
+  unstable_typescript: UnstableTypeScriptAccess | null;
   sourceCode: Readonly<TSESLint.SourceCode>;
   getComparableString(target: PluginResolvedTarget): string;
 }
@@ -287,6 +321,7 @@ export interface DefinePluginOptions<TConfig> {
   setup: (config: TConfig) => Omit<SafeQLPlugin, "name">;
 }
 
+// eslint-disable-next-line @typescript-eslint/no-empty-object-type
 export type SafeQLPluginExport<TConfig> = ({} extends TConfig
   ? { (): PluginDescriptor; (config: TConfig): PluginDescriptor }
   : { (config: TConfig): PluginDescriptor }) & {
@@ -294,6 +329,7 @@ export type SafeQLPluginExport<TConfig> = ({} extends TConfig
 };
 
 /** The returned function is both the user-facing config helper and (via `.factory`) the worker-side constructor. */
+// eslint-disable-next-line @typescript-eslint/no-empty-object-type
 export function definePlugin<TConfig extends Record<string, unknown> = {}>(
   options: DefinePluginOptions<TConfig>,
 ): SafeQLPluginExport<TConfig> {
@@ -316,10 +352,11 @@ export { PluginManager } from "./resolve";
 
 /**
  * Loads the `typescript` module on first use.
+ * Use it only after `unstable_typescript` or the parser services provide a TypeScript program, so hosts without TypeScript never load it.
  */
 export { TS as typescript } from "./ts";
 
-export { PluginTypeFactsReader } from "./typefacts-ts";
+export { PluginContextBuilder, PluginTypeFactsReader } from "./typefacts-ts";
 
 export { quoteLiteral } from "./sql-text";
 

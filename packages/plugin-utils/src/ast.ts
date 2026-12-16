@@ -2,7 +2,7 @@ import path from "path";
 import type * as ts from "typescript";
 import { TS } from "./ts";
 
-export * as estree from "./ast-estree";
+export { estree } from "./ast-estree";
 
 export type StaticValue = string | number | boolean | bigint | null | StaticValue[];
 

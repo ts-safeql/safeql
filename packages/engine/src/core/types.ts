@@ -50,7 +50,7 @@ export type DescribedColumn = Readonly<{
 /** Brings a describe back as plain data, so the engine core runs in tests without a database. */
 export type HostReply = Readonly<
   | { kind: "described"; params: readonly Oid[]; columns: readonly DescribedColumn[] | null }
-  | { kind: "error"; error: DatabaseError }
+  | { kind: "error"; error: DatabaseError; isTransient?: boolean }
 >;
 
 /** Holds the host's replies by request id, so the analysis finds the answer to each request. */

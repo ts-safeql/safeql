@@ -78,7 +78,12 @@ export async function runBatch(params: RunBatchParams): Promise<readonly UnitOut
     try {
       const analysis = engine.resolveAnalysis({ parsedUnit, snapshot, replies, options });
       const outcome = buildOutcome(id, analysis);
-      cache.set(key, outcome);
+      const reply = replies.get(parsedUnit.describe.id);
+
+      if (reply?.kind !== "error" || !reply.isTransient) {
+        cache.set(key, outcome);
+      }
+
       outcomes[index] = outcome;
     } catch (error) {
       outcomes[index] = buildFailedOutcome(id, error);
