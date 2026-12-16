@@ -165,6 +165,13 @@ class ParseTreeAccessor {
     }, []);
   }
 
+  listJsonInputs(values: readonly Node[] | undefined): readonly (Node | undefined)[] {
+    return (values ?? []).map((value) => {
+      const pair = this.unwrap(value, "JsonKeyValue");
+      return (pair?.value ?? this.unwrap(value, "JsonValueExpr"))?.raw_expr;
+    });
+  }
+
   listCaseResults(caseExpr: CaseExpr): readonly Node[] {
     const results = (caseExpr.args ?? []).map((arm) => this.unwrap(arm, "CaseWhen")?.result);
     return [...results, caseExpr.defresult].filter((node) => node !== undefined);

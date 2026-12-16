@@ -2,7 +2,7 @@ import type {
   A_Expr,
   A_Indirection,
   FuncCall,
-  JsonFuncExpr,
+  JsonOutput,
   Node,
   ParseResult,
   TypeCast,
@@ -142,7 +142,30 @@ export class CatalogBuiltinResolver {
       case "A_Indirection":
         return this.resolveIndirectionType(scope, body);
       case "JsonFuncExpr":
-        return this.resolveJsonFunctionType(body);
+        return this.resolveReturningType(body.output, JSON_FUNCTION_TYPES[String(body.op)]);
+      case "JsonObjectConstructor":
+      case "JsonArrayConstructor":
+        return this.resolveReturningType(
+          body.output,
+          this.findConstructedType(scope, ast.listJsonInputs(body.exprs)),
+        );
+      case "JsonObjectAgg":
+        return this.resolveReturningType(
+          body.constructor?.output,
+          this.findConstructedType(scope, [body.arg?.value?.raw_expr]),
+        );
+      case "JsonArrayAgg":
+        return this.resolveReturningType(
+          body.constructor?.output,
+          this.findConstructedType(scope, [body.arg?.raw_expr]),
+        );
+      case "JsonArrayQueryConstructor":
+        return this.resolveReturningType(body.output, undefined);
+      case "JsonParseExpr":
+      case "JsonScalarExpr":
+        return this.resolveReturningType(body.output, "json");
+      case "JsonSerializeExpr":
+        return this.resolveReturningType(body.output, "text");
       case "FuncCall":
         return this.resolveCallType(scope, body);
       default:
@@ -332,7 +355,7 @@ export class CatalogBuiltinResolver {
       case "AEXPR_OP":
         return this.resolveOperatorType(scope, expression);
       case "AEXPR_NULLIF":
-        return this.resolveType(scope, expression.lexpr);
+        return this.resolveComparedType(scope, expression);
       case "AEXPR_OP_ANY":
       case "AEXPR_OP_ALL":
       case "AEXPR_DISTINCT":
@@ -352,11 +375,21 @@ export class CatalogBuiltinResolver {
   }
 
   private resolveOperatorType(scope: ExpressionScope, expression: A_Expr): ArgType {
+    const { candidates, types } = this.listOperatorCandidates(scope, expression);
+    return this.overloads.resolveResultType(candidates, types);
+  }
+
+  private resolveComparedType(scope: ExpressionScope, expression: A_Expr): ArgType {
+    const { candidates, types } = this.listOperatorCandidates(scope, expression);
+    return this.overloads.resolveFirstArgument(candidates, types);
+  }
+
+  private listOperatorCandidates(scope: ExpressionScope, expression: A_Expr) {
     const sides = [expression.lexpr, expression.rexpr].filter((side) => side !== undefined);
     const types = sides.map((side) => this.resolveType(scope, side));
     const name = ast.listNames(expression.name).at(-1) ?? "";
     const candidates = this.overloads.listOperators({ names: expression.name, name, types });
-    return this.overloads.resolveResultType(candidates, types);
+    return { candidates, types };
   }
 
   private resolveCallType(scope: ExpressionScope, call: FuncCall): ArgType {
@@ -428,14 +461,21 @@ export class CatalogBuiltinResolver {
     }
   }
 
-  private resolveJsonFunctionType(body: JsonFuncExpr): ArgType {
-    const returning = body.output?.typeName;
+  private resolveReturningType(
+    output: JsonOutput | undefined,
+    otherwise: string | undefined,
+  ): ArgType {
+    return output?.typeName === undefined
+      ? this.findBuiltinType(otherwise)
+      : this.catalog.findCastType(output.typeName);
+  }
 
-    if (returning !== undefined) {
-      return this.catalog.findCastType(returning);
-    }
-
-    return this.findBuiltinType(JSON_FUNCTION_TYPES[String(body.op)]);
+  private findConstructedType(
+    scope: ExpressionScope,
+    inputs: readonly (Node | undefined)[],
+  ): "json" | "jsonb" {
+    const jsonb = this.findBuiltinType("jsonb");
+    return inputs.some((input) => this.resolveType(scope, input) === jsonb) ? "jsonb" : "json";
   }
 
   private findBuiltinType(name: string | undefined): ArgType {
