@@ -14,9 +14,8 @@ import {
   type CatalogSnapshotAccessor,
   type CatalogKeyIndex,
 } from "./catalog";
-import { ast } from "./ast";
+import { ast, type Query } from "./ast";
 import { findConstructorName, findJsonNullCastName } from "./json-paths";
-import { listTargetExpressions } from "./expr";
 import type { Parser } from "./engine";
 import { PredicateMatcher } from "./predicates";
 import { InsertStatementAccessor } from "./writes";
@@ -93,7 +92,7 @@ export class StatementDiagnosticBuilder {
 
     const [, body] = ast.getFirstStatement(this.tree);
 
-    return listTargetExpressions(body).flatMap((expression) => {
+    return listResultExpressions(body).flatMap((expression) => {
       const name = findJsonNullCastName(snapshot, expression);
       const location = ast.unwrap(expression, "TypeCast")?.location;
 
@@ -579,6 +578,16 @@ function checkRefusedArbiters(
   const position = toOneBased(clause?.infer?.location ?? clause?.location);
   const hint = `PostgreSQL prepares this statement but refuses it once a row is inserted (${state}).`;
   return [{ code: "postgres-error", message, position, hint }];
+}
+
+function listResultExpressions(query: Query): readonly (Node | undefined)[] {
+  const arms = [query.larg, query.rarg].filter((arm) => arm !== undefined);
+  const targets = ast.getTargetList(query) ?? [];
+
+  return [
+    ...targets.map((target) => ast.unwrap(target, "ResTarget")?.val),
+    ...arms.flatMap(listResultExpressions),
+  ];
 }
 
 interface CheckInferredArbitersOptions {

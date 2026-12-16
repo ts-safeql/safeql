@@ -198,7 +198,9 @@ function evaluateDocument(snapshot: CatalogSnapshot, node: Node | undefined): Ev
   const [key, body] = ast.getEntry(node);
 
   if (key === "TypeCast") {
-    return JSON_CASTS.has(findCastTypeName(snapshot, body)) ? evaluateCast(snapshot, body) : null;
+    const isJson = JSON_CASTS.has(findCastTypeName(snapshot, body));
+    const isSqlNull = ast.unwrap(body.arg, "A_Const")?.isnull === true;
+    return isJson && !isSqlNull ? evaluateCast(snapshot, body) : null;
   }
 
   return key === "FuncCall" ? evaluateConstructor(snapshot, body) : null;
