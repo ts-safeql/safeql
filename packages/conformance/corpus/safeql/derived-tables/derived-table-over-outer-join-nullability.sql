@@ -29,6 +29,10 @@ select d.number from (select r.number from team h left join item r on r.team_id 
 select * from (select h.name, r.number, r.kind from team h left join item r on r.team_id = h.id) as d
 --> { name: string; number: string | null; kind: 'single' | 'double' | 'suite' | null }
 
+--# then an outer WHERE IS NOT NULL makes the column non-null
+select d.number from (select r.number from team h left join item r on r.team_id = h.id) as d where d.number is not null
+--> { number: string }
+
 --# then a domain column from the LEFT JOIN is nullable
 select d.stay from (select b.stay from item r left join request b on b.item_id = r.id) as d
 --> { stay: number | null }
@@ -40,3 +44,7 @@ select * from (select * from (select h.name, r.floor, r.kind from team h left jo
 --# then concatenation with a left joined column is nullable
 select d.label from (select h.name || ' #' || r.number as label from team h left join item r on r.team_id = h.id) as d
 --> { label: string | null }
+
+--# then COALESCE over the left joined column gives a non-null label
+select d.label from (select coalesce(r.number, '-') as label from team h left join item r on r.team_id = h.id) as d
+--> { label: string }
