@@ -18,7 +18,7 @@ import {
   readMember,
 } from "./builder-runtime";
 import { createBuilderTypeCheck, type TypedBuilderFragment } from "./builder-type-check";
-import { migrate } from "./migrate";
+import { runMigrations } from "./migrate";
 
 type KyselyPluginConfig = {
   builder?: boolean;
@@ -120,7 +120,7 @@ export default definePlugin({
     const plugin = {
       onTarget,
       onExpression,
-      migrate,
+      migrate: runMigrations,
     } as const;
 
     if (config.builder === true) {
