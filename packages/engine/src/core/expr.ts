@@ -18,7 +18,7 @@ import type {
   TypeName,
 } from "@pgsql/types";
 import { ast, type NodeHandlers, type Query } from "./ast";
-import { JSONB_SCALAR_CAST_NAMES } from "./json-paths";
+import { JSONB_SCALAR_CAST_NAMES, resolveConstantPathNullability } from "./json-paths";
 import {
   type BuiltinCall,
   type NullClass,
@@ -393,12 +393,10 @@ class ExpressionNullabilityResolver {
       });
     }
 
-    return this.mergeNullability({
-      nullClass: operator.result,
-      rule: operator.id,
-      inputs,
-      builtins,
-    });
+    return (
+      resolveConstantPathNullability(scope.snapshot, expression) ??
+      this.mergeNullability({ nullClass: operator.result, rule: operator.id, inputs, builtins })
+    );
   }
 
   private evaluateCase(scope: ExpressionScope, caseExpr: CaseExpr): Nullability {
