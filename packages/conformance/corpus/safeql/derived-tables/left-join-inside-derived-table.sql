@@ -23,6 +23,10 @@ create table member_log (
 select d.manager_name, d.manager_level from (select m.full_name as manager_name, m.level as manager_level from member e left join member m on m.id = e.manager_id) as d
 --> { manager_name: string | null; manager_level: 'junior' | 'mid' | 'senior' | 'principal' | null }
 
+--# then grouping by the joined level makes the key nullable
+select d.manager_level, count(*) as n from (select m.level as manager_level from member e left join member m on m.id = e.manager_id) as d group by d.manager_level
+--> { manager_level: 'junior' | 'mid' | 'senior' | 'principal' | null; n: string }
+
 --# then the joined name is nullable when the outer query inner joins it
 select d.full_name, t.hours from (select e.id, e.full_name from team dep left join member e on e.team_id = dep.id) as d join member_log t on t.member_id = d.id
 --> { full_name: string | null; hours: string }

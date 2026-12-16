@@ -23,6 +23,24 @@ insert into test_jsonb (nullable_col) values (null);
 SELECT subselect.id FROM (SELECT * FROM member) AS subselect
 --> { id: number }
 
+--# then an IS NOT NULL test on a column is a non-null boolean
+SELECT x.* FROM (SELECT member.nickname IS NOT NULL AS boolcol FROM member) x
+--> { boolcol: boolean }
+
+--# then a CASE over non-null columns, read with a qualifier, is a string
+SELECT sub.value
+      FROM (
+        SELECT CASE WHEN member.nickname IS NULL THEN member.first_name ELSE member.last_name END AS value FROM member
+      ) AS sub;
+--> { value: string }
+
+--# then that CASE column read without a qualifier is a string
+SELECT value
+      FROM (
+        SELECT CASE WHEN member.nickname IS NULL THEN member.first_name ELSE member.last_name END AS value FROM member
+      ) AS sub;
+--> { value: string }
+
 --# then a CASE column with ELSE NULL is nullable
 SELECT sub.value
       FROM (
