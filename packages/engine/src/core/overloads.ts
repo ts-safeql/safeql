@@ -7,7 +7,7 @@ import {
   type OperatorRow,
 } from "./catalog";
 import { isType, type ArgType } from "./scope";
-import type { Node } from "@pgsql/types";
+import type { FuncCall, Node } from "@pgsql/types";
 import type { Oid } from "./types";
 
 type OverloadRow = FunctionRow | OperatorRow;
@@ -48,15 +48,16 @@ export class OverloadResolver {
   }
 
   listFunctions(
-    names: readonly Node[] | undefined,
+    { funcname, func_variadic: takesArray }: FuncCall,
     types: readonly ArgType[],
   ): readonly Overload[] {
     const rows = this.catalog
-      .findFunctionRows(ast.listNames(names).at(-1) ?? "")
+      .findFunctionRows(ast.listNames(funcname).at(-1) ?? "")
       .toSorted((a, b) => Number(a.variadicType !== 0) - Number(b.variadicType !== 0));
 
-    const overloads = this.listVisibleRows(names, rows).flatMap((row) => {
-      const args = buildArgumentTypes(row, types.length);
+    const overloads = this.listVisibleRows(funcname, rows).flatMap((row) => {
+      const declared = takesArray ? { ...row, variadicType: 0 } : row;
+      const args = buildArgumentTypes(declared, types.length);
       return args.length === types.length ? [{ row, args }] : [];
     });
 
@@ -144,13 +145,42 @@ export class OverloadResolver {
     };
 
     const matched = filterHighest(filterHighest(reachable, countExact), countPreferred);
-
-    return types.reduce<readonly Overload[]>((left, type, index) => {
-      return type === "unknown-literal" ? this.filterByLiteral(left, index) : left;
-    }, matched);
+    const fitting = this.filterByLiterals(matched, types);
+    return fitting.length > 1 ? this.filterByKnownType(fitting, types) : fitting;
   }
 
-  private filterByLiteral(overloads: readonly Overload[], index: number): readonly Overload[] {
+  private filterByLiterals(
+    overloads: readonly Overload[],
+    types: readonly ArgType[],
+  ): readonly Overload[] {
+    const matches = types.flatMap((type, index) => {
+      return type === "unknown-literal" ? [this.listLiteralMatches(overloads, index)] : [];
+    });
+
+    const fitting = overloads.filter((overload) => {
+      return matches.every((match) => match.includes(overload));
+    });
+
+    return fitting.length > 0 ? fitting : overloads;
+  }
+
+  private filterByKnownType(
+    overloads: readonly Overload[],
+    types: readonly ArgType[],
+  ): readonly Overload[] {
+    const bases = types.filter(isType).map((type) => this.catalog.findBaseType(type));
+    const [known, ...others] = new Set(bases);
+
+    if (known === undefined || others.length > 0) {
+      return overloads;
+    }
+
+    const assumed = types.map(() => known);
+    const fitting = overloads.filter((overload) => this.canTake(overload, assumed));
+    return fitting.length === 1 ? fitting : overloads;
+  }
+
+  private listLiteralMatches(overloads: readonly Overload[], index: number): readonly Overload[] {
     const listed = overloads.map((overload) => {
       return { overload, arg: this.catalog.snapshot.types.get(overload.args[index]) };
     });
@@ -160,7 +190,7 @@ export class OverloadResolver {
     const category = categories.has("S") ? "S" : only;
 
     if (category !== "S" && categories.size > 1) {
-      return overloads;
+      return [];
     }
 
     const fitting = listed.filter(({ arg }) => arg?.category === category);

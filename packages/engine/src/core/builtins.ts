@@ -209,7 +209,7 @@ export class CatalogBuiltinResolver {
 
   private resolveCallBuiltins(scope: ExpressionScope, call: FuncCall) {
     const types = listArguments(call).map((arg) => this.resolveType(scope, arg));
-    const candidates = this.overloads.listFunctions(call.funcname, types);
+    const candidates = this.overloads.listFunctions(call, types);
     const id = this.canBeCast(call, types) ? null : findOnlyBuiltin(candidates);
     return [{ location: Number(call.location), id }];
   }
@@ -267,7 +267,7 @@ export class CatalogBuiltinResolver {
       return coerced;
     }
 
-    const candidates = this.overloads.listFunctions(call.funcname, types);
+    const candidates = this.overloads.listFunctions(call, types);
     return coerced && isBuiltinOnly(candidates) && !this.canBeCast(call, types);
   }
 
@@ -314,7 +314,7 @@ export class CatalogBuiltinResolver {
 
   private resolveCallType(scope: ExpressionScope, call: FuncCall): ArgType {
     const types = listArguments(call).map((arg) => this.resolveType(scope, arg));
-    const candidates = this.overloads.listFunctions(call.funcname, types);
+    const candidates = this.overloads.listFunctions(call, types);
 
     return this.canBeCast(call, types)
       ? this.resolveCastCallType({ call, types, candidates })
