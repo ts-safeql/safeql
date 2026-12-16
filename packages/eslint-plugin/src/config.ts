@@ -43,4 +43,4 @@ const config: SafeQLConfigs = {
   },
 };
 
-export default config;
+export { config as default, config as "module.exports" };

@@ -12,8 +12,5 @@ export default defineBuildConfig([
       "typescript",
       "tsx",
     ],
-    rollup: {
-      emitCJS: true,
-    },
   },
 ]);

@@ -12,43 +12,44 @@
     "package.json"
   ],
   "type": "module",
-  "types": "dist/index.d.ts",
-  "module": "dist/index.mjs",
-  "main": "dist/index.cjs",
+  "types": "dist/index.d.mts",
+  "main": "dist/index.mjs",
   "exports": {
     ".": {
-      "types": {
-        "import": "./dist/index.d.mts",
-        "require": "./dist/index.d.cts",
-        "default": "./dist/index.d.ts"
-      },
-      "import": "./dist/index.mjs",
-      "require": "./dist/index.cjs"
+      "types": "./dist/index.d.mts",
+      "default": "./dist/index.mjs"
     }
   },
   "scripts": {
     "build": "unbuild",
     "dev": "unbuild --stub",
-    "typecheck": "tsc -b",
+    "typecheck": "tsc --noEmit",
     "lint": "eslint src test",
     "test": "vitest",
-    "clean": "rm -rf dist"
+    "clean": "rm -rf dist",
+    "publint": "publint --strict"
   },
   "devDependencies": {
     "@ts-safeql/eslint-plugin": "workspace:*",
-    "@ts-safeql/plugin-utils": "workspace:*",
     "@ts-safeql/test-utils": "workspace:*",
-    "@ts-safeql/zod-annotator": "workspace:*",
     "@types/node": "catalog:",
     "@typescript-eslint/utils": "catalog:",
     "eslint": "catalog:",
+    "publint": "catalog:",
     "slonik": "^49.12.0",
     "typescript": "catalog:",
     "unbuild": "catalog:",
     "vitest": "catalog:",
-    "zod": "^4.6.7"
+    "zod": "catalog:"
   },
   "peerDependencies": {
     "slonik": "^48.13.2 || ^49.0.0"
+  },
+  "dependencies": {
+    "@ts-safeql/plugin-utils": "workspace:*",
+    "@ts-safeql/zod-annotator": "workspace:*"
+  },
+  "engines": {
+    "node": ">=22.12.0"
   }
 }
