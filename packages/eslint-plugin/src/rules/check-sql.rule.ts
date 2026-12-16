@@ -32,7 +32,7 @@ import {
 } from "../utils/get-resolved-target-by-type-node";
 import { isInEditorEnv } from "../utils/is-in-editor";
 import { memoize } from "../utils/memoize";
-import { locateNearestPackageJsonDir } from "../utils/node.utils";
+import { findNearestPackageJsonDir } from "../utils/node.utils";
 import { hasParserServicesWithTypeInformation } from "../utils/parser-services";
 import { mapTemplateLiteralToQueryText } from "../utils/ts-pg.utils";
 import { workers } from "../workers";
@@ -950,7 +950,7 @@ export default createRule({
 
     const projectDir = memoize({
       key: context.filename,
-      value: () => locateNearestPackageJsonDir(context.filename),
+      value: () => findNearestPackageJsonDir(context.filename),
     });
 
     const config = memoize({
