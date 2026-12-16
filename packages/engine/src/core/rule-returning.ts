@@ -1,7 +1,7 @@
 import type { A_Const, ColumnRef, InsertStmt, Node } from "@pgsql/types";
 import { ast, type Query } from "./ast";
 import { LITERAL, UNPROVEN } from "./rules";
-import { type CatalogRelation } from "./catalog";
+import type { CatalogRelation, CatalogRelationColumn } from "./catalog";
 import type { Output } from "./relations";
 import { type ColumnSource, type ExpressionScope, scopes } from "./scope";
 import { InsertStatementAccessor } from "./writes";
@@ -59,6 +59,10 @@ function isPlainTable(target: CatalogRelation | null): target is CatalogRelation
   );
 }
 
+function isBuiltinAssignment({ catalog }: ExpressionScope, column: CatalogRelationColumn): boolean {
+  return !catalog.hasUserCast(catalog.resolveBaseTypeOid(column.typeOid));
+}
+
 type Follow = (name: string) => ColumnSource | null;
 
 interface ResolveWrittenSourceOptions {
@@ -81,8 +85,10 @@ function resolveWrittenSource({
   const [key, body] = ast.getEntry(value);
 
   switch (key) {
-    case "TypeCast":
-      return resolveConstantSource(ast.unwrap(body.arg, "A_Const"));
+    case "TypeCast": {
+      const builtin = scope.builtins.isBuiltinCast(scope, body);
+      return builtin ? resolveConstantSource(ast.unwrap(body.arg, "A_Const")) : UNFOLLOWED;
+    }
     case "A_Const":
       return resolveConstantSource(body);
     case "ColumnRef":
@@ -146,6 +152,11 @@ export function resolveRuleReturning({
 
   const alias = action?.relation?.alias?.aliasname ?? target.name;
 
+  const findInserted: Follow = (name) => {
+    const column = relation.columns.find((found) => found.name === name);
+    return column && isBuiltinAssignment(scope, column) ? inserted(relation, name) : null;
+  };
+
   return returned.map((item) => {
     const ref = ast.unwrap(ast.unwrap(item, "ResTarget")?.val, "ColumnRef");
     const [qualifier, name, ...rest] = ast.listNames(ref?.fields);
@@ -153,14 +164,10 @@ export function resolveRuleReturning({
     const index = names.indexOf(name);
     const followed = qualifier === alias && rest.length === 0 && column?.generated === "";
 
-    if (!followed || index < 0) {
+    if (!followed || index < 0 || !isBuiltinAssignment(scope, column)) {
       return UNFOLLOWED;
     }
 
-    return resolveWrittenSource({
-      scope,
-      value: row[index],
-      inserted: (found) => inserted(relation, found),
-    });
+    return resolveWrittenSource({ scope, value: row[index], inserted: findInserted });
   });
 }

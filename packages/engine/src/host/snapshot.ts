@@ -204,11 +204,12 @@ SELECT
     WHERE tg.tgrelid = c.oid AND NOT tg.tgisinternal AND tg.tgenabled <> 'D' AND (tg.tgtype & 19) = 19
   ) AS "beforeUpdateRowTrigger",
   to_json(ARRAY(SELECT CASE r.ev_type WHEN '2' THEN 'update' WHEN '3' THEN 'insert' ELSE 'delete' END
-    FROM pg_rewrite r WHERE r.ev_class = c.oid AND r.is_instead AND r.ev_type <> '1'
+    FROM pg_rewrite r
+    WHERE r.ev_class = c.oid AND r.is_instead AND r.ev_type <> '1' AND r.ev_enabled IN ('O', 'A')
     UNION SELECT e.kind FROM pg_trigger tg, (VALUES (4, 'insert'), (8, 'delete'), (16, 'update')) e (bit, kind)
     WHERE tg.tgrelid = c.oid AND (tg.tgtype & 64) <> 0 AND (tg.tgtype & e.bit) <> 0 ORDER BY 1)) AS "insteadOf",
   to_json(ARRAY(SELECT pg_get_ruledef(r.oid) FROM pg_rewrite r
-    WHERE r.ev_class = c.oid AND r.ev_type = '3' ORDER BY r.rulename)) AS "insertRules",
+    WHERE r.ev_class = c.oid AND r.ev_type = '3' AND r.ev_enabled IN ('O', 'A') ORDER BY r.rulename)) AS "insertRules",
   COALESCE((
     SELECT json_agg(json_build_object(
       'number', a.attnum,
