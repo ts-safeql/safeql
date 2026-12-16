@@ -5,6 +5,8 @@ import { describeError } from "@ts-safeql/shared";
 export type Sql = postgres.Sql<Record<string, unknown>>;
 export type ReservedSql = postgres.ReservedSql<Record<string, unknown>>;
 
+type NoticeListener = (notice: postgres.Notice) => void;
+
 interface OpenServerOptions {
   readonly url: string;
   readonly env: NodeJS.ProcessEnv;
@@ -43,11 +45,15 @@ export class ConformanceServerHandle {
     await this.admin.unsafe(`create database "${name}"`);
     const url = new URL(this.serverUrl);
     url.pathname = `/${name}`;
+    const listeners = new Set<NoticeListener>();
 
-    const sql = postgres(url.toString(), { max: 2 });
+    const sql = postgres(url.toString(), {
+      max: 2,
+      onnotice: (notice) => listeners.forEach((listen) => listen(notice)),
+    });
 
     try {
-      return await use(new ThrowawayDatabaseHandle({ url, sql }));
+      return await use(new ThrowawayDatabaseHandle({ url, sql, listeners }));
     } finally {
       await sql.end();
       await this.admin.unsafe(`drop database if exists "${name}" with (force)`);
@@ -100,15 +106,28 @@ type SetupOutcome =
 interface ThrowawayDatabaseFields {
   readonly url: URL;
   readonly sql: Sql;
+  readonly listeners: Set<NoticeListener>;
 }
 
 export class ThrowawayDatabaseHandle {
   readonly url: URL;
   readonly sql: Sql;
+  private readonly listeners: Set<NoticeListener>;
 
-  constructor({ url, sql }: ThrowawayDatabaseFields) {
+  constructor({ url, sql, listeners }: ThrowawayDatabaseFields) {
     this.url = url;
     this.sql = sql;
+    this.listeners = listeners;
+  }
+
+  async runWithNoticeListener<T>(listener: NoticeListener, work: () => Promise<T>): Promise<T> {
+    this.listeners.add(listener);
+
+    try {
+      return await work();
+    } finally {
+      this.listeners.delete(listener);
+    }
   }
 
   async runSetup(setup: string): Promise<SetupOutcome> {
