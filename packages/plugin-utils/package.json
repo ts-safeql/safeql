@@ -47,6 +47,7 @@
     "@types/node": "catalog:",
     "@typescript-eslint/parser": "catalog:",
     "@typescript-eslint/utils": "catalog:",
+    "dedent": "catalog:",
     "publint": "catalog:",
     "typescript": "catalog:",
     "unbuild": "catalog:",
