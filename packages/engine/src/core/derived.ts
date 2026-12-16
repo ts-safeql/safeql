@@ -5,8 +5,10 @@ import {
   type Constant,
   type TypedExpression,
   listTargetExpressions,
+  canHoldJsonb,
   constantLiterals,
   expressionNullability,
+  isJsonbScalarCast,
 } from "./expr";
 import { callRules, isArrayArgument, isArrayValued } from "./calls";
 import { findConstructorName } from "./json-paths";
@@ -470,6 +472,10 @@ export class DerivedNullabilityResolver implements DerivedNullability {
         const array = ast.unwrap(arg, "A_ArrayExpr");
 
         if (array === undefined) {
+          if (canCastJsonNulls(scope, cast)) {
+            return buildNullable("jsonb-scalar-cast-can-be-null");
+          }
+
           const built = scope.builtins.isBuiltinCast(scope, cast);
           const nested = this.depths.resolveDepth(scope, arg) !== 0;
           return built && nested ? this.resolveElements(scope, arg) : this.declared;
@@ -970,6 +976,17 @@ function mergeDepths(depths: readonly Depth[]): Depth {
 
 function findDeepest(depths: readonly Depth[]): Depth {
   return depths.includes(null) ? null : Math.max(...depths.filter((depth) => depth !== null));
+}
+
+function canCastJsonNulls(scope: ExpressionScope, cast: TypeCast): boolean {
+  if (!isJsonbScalarCast(scope, buildElementTypeName(scope, cast.typeName))) {
+    return false;
+  }
+
+  const source = scope.builtins.resolveType(scope, cast.arg);
+  const base = isType(source) ? scope.catalog.findBaseType(source) : null;
+  const element = base === null ? null : scope.catalog.findElementType(base);
+  return element !== null && canHoldJsonb(scope, element);
 }
 
 function buildElementTypeName(scope: ExpressionScope, typeName: TypeName | undefined): TypeName {
