@@ -4,9 +4,10 @@ import {
   type StatementPlan,
   type StatementSoundness,
   checkStatements,
+  runEmpty,
 } from "./run.ts";
 import type { Nullability, SqlType, TsType } from "@ts-safeql/engine";
-import { openPool } from "../db.ts";
+import { openPool, type ThrowawayDatabaseHandle } from "../db.ts";
 import { SERVER_URL, runWithSetupDatabase } from "../test-database.ts";
 import type { InferredColumn } from "./inferred.ts";
 
@@ -67,6 +68,8 @@ const PROVEN: Nullability = {
 
 const NUMBER: TsType = { kind: "type", value: "number", type: "int4" };
 const TEXT: SqlType = { kind: "scalar", oid: 25, name: "text", domain: null };
+const STRING: TsType = { kind: "type", value: "string", type: "text" };
+const NULL: TsType = { kind: "type", value: "null", type: "null" };
 
 const describeOnServer = describe.skipIf(SERVER_URL === undefined);
 
@@ -229,6 +232,76 @@ describeOnServer("checkStatements against a server", { concurrent: true }, () =>
     });
   });
 
+  it("should list a column typed nullable that no seeded run returned NULL in", async () => {
+    // ARRANGE
+    const statement = buildPlan(
+      "select t.name, coalesce(t.name, '') as named from member m left join team t on t.id = m.team_id",
+      [buildNullableColumn("name"), buildNullableColumn("named")],
+    );
+
+    // ACT
+    const report = await check(statement);
+
+    // ASSERT
+    expect(report.neverNull).toEqual(["named"]);
+  });
+
+  it("should list drop-null as uncaught when no seeded run returned NULL", async () => {
+    // ARRANGE
+    const statement = buildPlan("select coalesce(t.name, '') as named from team t", [
+      buildNullableColumn("named"),
+    ]);
+
+    // ACT
+    const report = await check(statement);
+
+    // ASSERT
+    expect(report.uncaughtMutations).toEqual(["drop-null"]);
+  });
+
+  it("should list no uncaught mutation once a seeded run returns NULL", async () => {
+    // ARRANGE
+    const statement = buildPlan(
+      "select t.name from member m left join team t on t.id = m.team_id",
+      [buildNullableColumn("name")],
+    );
+
+    // ACT
+    const report = await check(statement);
+
+    // ASSERT
+    expect(report.ran).toBeGreaterThan(0);
+    expect(report.uncaughtMutations).toEqual([]);
+  });
+
+  it("should count a JSON null as the NULL of a json column", async () => {
+    // ARRANGE
+    const json: SqlType = { kind: "json", oid: 114, shape: null, domain: null };
+    const column = { ...buildNullableColumn("doc"), type: json };
+    const statement = buildPlan("select ' null '::json as doc", [column]);
+
+    // ACT
+    const report = await check(statement);
+
+    // ASSERT
+    expect(report.ran).toBeGreaterThan(0);
+    expect(report.neverNull).toEqual([]);
+  });
+
+  it("should give an aggregate per group a NULL from a group of only NULL inputs", async () => {
+    // ARRANGE
+    const statement = buildPlan("select max(m.tags) as top from member m group by m.team_id", [
+      buildNullableColumn("top"),
+    ]);
+
+    // ACT
+    const report = await check(statement);
+
+    // ASSERT
+    expect(report.ran).toBeGreaterThan(0);
+    expect(report.neverNull).toEqual([]);
+  });
+
   async function check(
     statement: StatementPlan,
     parsers?: Readonly<Record<number, () => never>>,
@@ -261,6 +334,59 @@ describeOnServer("checkStatements against a server", { concurrent: true }, () =>
   }
 });
 
+describeOnServer("runEmpty against a server", () => {
+  it("should report the statement's own error after a slow event loop in the describe", async () => {
+    // ARRANGE
+    const runStalled = async (db: ThrowawayDatabaseHandle) => {
+      const stall = startEventLoopStalls(25);
+
+      try {
+        return [
+          await runEmpty({ db, statement: "select 1 / 0 as a", timeoutMs: 5 }),
+          await runEmpty({ db, statement: "select 2 as b", timeoutMs: 5 }),
+        ];
+      } finally {
+        stall.stop();
+      }
+    };
+
+    // ACT
+    const outcomes = await runWithSetupDatabase({
+      name: "empty-run-test",
+      setup: "",
+      use: runStalled,
+    });
+
+    // ASSERT
+    expect(outcomes).toEqual([
+      { ran: false, reason: "runtime error: division by zero (22012)" },
+      { ran: true },
+    ]);
+  });
+});
+
+function startEventLoopStalls(ms: number) {
+  let running = true;
+
+  const blockEventLoop = () => {
+    if (!running) {
+      return;
+    }
+
+    const until = Date.now() + ms;
+    while (Date.now() < until);
+    setImmediate(blockEventLoop);
+  };
+
+  setImmediate(blockEventLoop);
+
+  return {
+    stop: () => {
+      running = false;
+    },
+  };
+}
+
 type BuildProvenColumnOptions = { name: string; type?: SqlType; rendered?: TsType | null };
 
 function buildProvenColumn({
@@ -269,6 +395,15 @@ function buildProvenColumn({
   rendered = null,
 }: BuildProvenColumnOptions): InferredColumn {
   return { name, nullability: PROVEN, type, rendered };
+}
+
+function buildNullableColumn(name: string): InferredColumn {
+  return {
+    name,
+    nullability: { kind: "nullable", reason: { kind: "no-rule" } },
+    type: TEXT,
+    rendered: { kind: "union", value: [STRING, NULL] },
+  };
 }
 
 function buildPlan(sql: string, columns: InferredColumn[]): StatementPlan {
