@@ -431,9 +431,8 @@ export class DerivedNullabilityResolver implements DerivedNullability {
       },
       CollateClause: (scope, body) => this.resolveElements(scope, body.arg),
       A_Indirection: (scope, body) => {
-        const subscripts = (body.indirection ?? []).map((step) => ast.unwrap(step, "A_Indices"));
-        const only = subscripts.every((subscript) => subscript !== undefined);
-        const sliced = only && subscripts.some((subscript) => subscript.is_slice === true);
+        const [first, ...others] = ast.listSelections(body.indirection);
+        const sliced = first?.kind === "slice" && others.length === 0;
         return sliced ? this.resolveElements(scope, body.arg) : this.declared;
       },
       TypeCast: (scope, cast) => {
@@ -729,16 +728,14 @@ class ArrayDepthResolver {
           : resolveTypedDepth(scope, node);
       },
       ParamRef: resolveDepthByType,
-      A_Indirection: ({ scope }, body) => {
-        const subscripts = (body.indirection ?? []).map((step) => ast.unwrap(step, "A_Indices"));
+      A_Indirection: ({ scope, node }, body) => {
+        const [first, ...others] = ast.listSelections(body.indirection);
 
-        if (subscripts.includes(undefined)) {
-          return null;
+        if (first?.kind === "field" || others.length > 0) {
+          return resolveTypedDepth(scope, node);
         }
 
-        return subscripts.some((subscript) => subscript?.is_slice === true)
-          ? this.resolveDepth(scope, body.arg)
-          : 0;
+        return first?.kind === "slice" ? this.resolveDepth(scope, body.arg) : 0;
       },
     };
   }

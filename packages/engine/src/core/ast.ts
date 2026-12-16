@@ -70,6 +70,9 @@ export type Statement = readonly [StatementKind, Query];
 
 type OutsideSubqueryNode = readonly ["ColumnRef", ColumnRef] | readonly ["SubLink", SubLink];
 
+export type Selection =
+  Readonly<{ kind: "element" | "slice" }> | Readonly<{ kind: "field"; name: string | undefined }>;
+
 class ParseTreeAccessor {
   getEntry(node: Node | undefined): NodeEntry | readonly [undefined, undefined] {
     const [first] = node === undefined ? [] : Object.entries(node);
@@ -144,6 +147,22 @@ class ParseTreeAccessor {
 
   getBuiltinCastTarget(typeName: TypeName | undefined): string | null {
     return this.getCastTarget(typeName) === null ? null : this.getBuiltinName(typeName?.names);
+  }
+
+  listSelections(steps: readonly Node[] | undefined): readonly Selection[] {
+    return (steps ?? []).reduce<readonly Selection[]>((found, step) => {
+      const subscript = this.unwrap(step, "A_Indices");
+
+      if (subscript === undefined) {
+        return [...found, { kind: "field", name: this.getSval(step) }];
+      }
+
+      const last = found.at(-1);
+      const isNew = last === undefined || last.kind === "field";
+      const others = isNew ? found : found.slice(0, -1);
+      const kind = subscript.is_slice === true ? "slice" : "element";
+      return [...others, !isNew && last.kind === "slice" ? last : { kind }];
+    }, []);
   }
 
   listCaseResults(caseExpr: CaseExpr): readonly Node[] {

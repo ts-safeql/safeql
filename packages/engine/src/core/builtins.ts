@@ -15,7 +15,7 @@ import {
   isType,
   scopes,
 } from "./scope";
-import { ast } from "./ast";
+import { ast, type Selection } from "./ast";
 import { expressionNullability } from "./expr";
 import { type Overload, OverloadResolver } from "./overloads";
 import { scopeBuilder } from "./relations";
@@ -402,20 +402,30 @@ export class CatalogBuiltinResolver {
   }
 
   private resolveIndirectionType(scope: ExpressionScope, body: A_Indirection): ArgType {
-    const steps = body.indirection ?? [];
-    const type = this.resolveType(scope, body.arg);
-    const subscripts = steps.flatMap((step) => ast.unwrap(step, "A_Indices") ?? []);
+    return ast.listSelections(body.indirection).reduce<ArgType>(
+      (type, selection) => {
+        return isType(type)
+          ? this.findSelectedType(this.catalog.findBaseType(type), selection)
+          : null;
+      },
+      this.resolveType(scope, body.arg),
+    );
+  }
 
-    if (subscripts.length === steps.length) {
-      const sliced = subscripts.some((subscript) => subscript.is_slice === true);
-      return sliced ? type : isType(type) ? this.catalog.findElementType(type) : null;
+  private findSelectedType(type: CatalogType, selection: Selection): CatalogType | null {
+    switch (selection.kind) {
+      case "slice":
+        return type;
+      case "element":
+        return this.catalog.toTypeName(type) === "jsonb"
+          ? type
+          : this.catalog.findElementType(type);
+      case "field": {
+        const relation = this.catalog.snapshot.relations.get(type.relation);
+        const column = relation?.columns.find(({ name }) => name === selection.name);
+        return this.catalog.snapshot.types.get(column?.typeOid ?? 0) ?? null;
+      }
     }
-
-    const [field, ...others] = ast.listNames(steps);
-    const relation = isType(type) ? this.catalog.snapshot.relations.get(type.relation) : undefined;
-    const column = relation?.columns.find((candidate) => candidate.name === field);
-    const only = others.length === 0 && steps.length === 1;
-    return only ? (this.catalog.snapshot.types.get(column?.typeOid ?? 0) ?? null) : null;
   }
 
   private resolveJsonFunctionType(body: JsonFuncExpr): ArgType {
