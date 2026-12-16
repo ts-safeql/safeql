@@ -255,6 +255,11 @@ sql\`SELECT \${sql.typed.rect({ x: 13, y: 37, width: 42, height: 80 })}\``,
     output: { sql: "SELECT * FROM (VALUES /* skipped */) AS data(a, b)" },
   },
   {
+    name: "matrix values helper with rows only known at runtime",
+    source: `import postgres from "postgres"; const sql = postgres(); function list(a: [string, string], b: [string, string]) { return sql\`SELECT * FROM (VALUES \${sql([a, b])}) AS data(a, b)\`; }`,
+    output: { sql: "SELECT * FROM (VALUES /* skipped */) AS data(a, b)" },
+  },
+  {
     name: "insert helper with a property that refers to itself",
     source: `import postgres from "postgres"; const sql = postgres(); function insert(name: string) { var ignored: unknown = ignored; return sql\`INSERT INTO users \${sql({ name, ignored }, "name")}\`; }`,
     output: { sql: 'INSERT INTO users ("name") values ($N)' },

@@ -559,12 +559,12 @@ function buildValuesHelperSQL(value: StaticValue): string | false | undefined {
     return "()";
   }
 
-  if (value.every(Array.isArray)) {
-    return value.map((row) => buildPlaceholders(row.length)).join(", ");
+  if (value.includes(runtimeValue)) {
+    return false;
   }
 
-  if (value.some(Array.isArray)) {
-    return false;
+  if (value.every(Array.isArray)) {
+    return value.map((row) => buildPlaceholders(row.length)).join(", ");
   }
 
   return buildPlaceholders(value.length);
