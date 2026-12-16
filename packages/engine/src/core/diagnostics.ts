@@ -1,4 +1,4 @@
-import type { InsertStmt, Node, ParseResult, SelectStmt } from "@pgsql/types";
+import type { InsertStmt, Node, ParseResult, ResTarget, SelectStmt } from "@pgsql/types";
 import {
   type CatalogRelation,
   type CatalogRelationColumn,
@@ -207,29 +207,61 @@ export class StatementDiagnosticBuilder {
       return [];
     }
 
-    const [first] = duplicates;
     const names = duplicates.map((column) => this.formatSourceName(column)).join(", ");
 
     return buildDiagnostic(
       "duplicate-columns",
-      this.findColumnPosition(first.name),
+      this.findFirstPosition(columns, duplicates),
       `Duplicate columns: ${names}`,
     );
   }
 
-  private findColumnPosition(name: string): number {
-    const [, body] = ast.getFirstStatement(this.tree);
-    const [target] = ast.getTargetList(body) ?? [];
-    const start = countCharacters(this.sql, ast.unwrap(target, "ResTarget")?.location ?? 0);
-    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const written = this.sql.slice(start).search(new RegExp(`\\b${escaped}\\b`, "i"));
+  private findFirstPosition(columns: readonly Column[], duplicates: readonly Column[]): number {
+    const targets = this.listResultTargets();
+    const isPlain = targets.map(({ val }) => this.resolveExpandedWidth(val) === 1);
+    const firstStar = isPlain.indexOf(false);
+    const lastStar = isPlain.lastIndexOf(false);
 
-    if (written !== -1) {
-      return start + written + 1;
+    for (const [index, column] of columns.entries()) {
+      const fromEnd = targets.length - columns.length + index;
+      const written = index < firstStar ? index : fromEnd;
+
+      if (duplicates.includes(column) && (index < firstStar || fromEnd > lastStar)) {
+        return this.findNamePosition(targets.slice(written), column.name);
+      }
     }
 
+    const start = this.getCharacterOffset(targets.at(0));
     const keywords = [...this.sql.slice(0, start).matchAll(/\b(?:select|returning)\b/gi)];
     return (keywords.at(-1)?.index ?? 0) + 1;
+  }
+
+  private listResultTargets(): ResTarget[] {
+    let [, body] = ast.getFirstStatement(this.tree);
+
+    while (ast.isSetOperation(body) && body.larg !== undefined) {
+      body = body.larg;
+    }
+
+    return (ast.getTargetList(body) ?? []).map((node) => ast.unwrap(node, "ResTarget") ?? {});
+  }
+
+  private findNamePosition([target, next]: readonly ResTarget[], name: string): number {
+    const start = this.getCharacterOffset(target);
+
+    if (next === undefined) {
+      return start + 1;
+    }
+
+    const written = this.sql.slice(start, this.getCharacterOffset(next));
+    const expression = written.slice(0, written.lastIndexOf(","));
+    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const matches = [...expression.matchAll(new RegExp(`\\b${escaped}\\b`, "gi"))];
+    return start + (matches.at(-1)?.index ?? 0) + 1;
+  }
+
+  private getCharacterOffset(target: ResTarget | undefined): number {
+    return countCharacters(this.sql, target?.location ?? 0);
   }
 
   private formatSourceName(column: Column): string {
