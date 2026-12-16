@@ -6,6 +6,13 @@ CREATE TABLE item (
 );
 
 --# when a WITH query has a column alias list
+--# then the aliases rename every column
+WITH totals (writer, item_count) AS (
+  SELECT member_id, count(*) FROM item GROUP BY member_id
+)
+SELECT writer, item_count FROM totals
+--> { writer: number; item_count: string }
+
 --# then a short alias list renames only the leading columns
 WITH named (writer) AS (
   SELECT member_id, title FROM item
