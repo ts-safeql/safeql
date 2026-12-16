@@ -514,6 +514,11 @@ describe("slonik integration", () => {
           "sql.unsafe`SELECT ${sql.json({ a: 1 })} AS a, ${sql.json({ b: 2 })} AS b`",
         ),
       },
+      {
+        name: "sql.json held in a variable → json parameter",
+        options: withConnection(),
+        code: toSlonikSource("const payload = sql.json({ a: 1 }); sql.unsafe`SELECT ${payload}`"),
+      },
     ],
     invalid: [],
   });
@@ -548,6 +553,13 @@ describe("slonik integration", () => {
           "function query() { const where = sql.fragment`WHERE id = 1`; if (true) return sql.unsafe`SELECT * FROM person ${where}`; throw new Error('unreachable'); }",
         ),
       },
+      {
+        name: "fragment imported from another file → inline SQL",
+        options: withConnection(),
+        code: toSlonikSource(
+          'import { where } from "./fragments"; sql.unsafe`SELECT * FROM person ${where}`',
+        ),
+      },
     ],
     invalid: [
       {
@@ -555,6 +567,14 @@ describe("slonik integration", () => {
         options: withConnection(),
         code: toSlonikSource(
           "const where = sql.fragment`WHERE nonexistent = 1`; sql.unsafe`SELECT * FROM person ${where}`",
+        ),
+        errors: [{ messageId: "invalidQuery" }],
+      },
+      {
+        name: "fragment imported from another file with invalid SQL is caught",
+        options: withConnection(),
+        code: toSlonikSource(
+          'import { invalidWhere } from "./fragments"; sql.unsafe`SELECT * FROM person ${invalidWhere}`',
         ),
         errors: [{ messageId: "invalidQuery" }],
       },

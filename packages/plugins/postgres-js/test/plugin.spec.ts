@@ -129,6 +129,26 @@ const cases: Case[] = [
     output: { sql: "SELECT 1" },
   },
   {
+    name: "a user's own ISql type is not a postgres client",
+    source: `type ISql = (strings: TemplateStringsArray) => void; function run(sql: ISql) { return sql\`SELECT 1\`; }`,
+    output: { skipped: true },
+  },
+  {
+    name: "a user's own namespaced Sql type is not a postgres client",
+    source: `namespace db { export type Sql = (strings: TemplateStringsArray) => void; } function run(sql: db.Sql) { return sql\`SELECT 1\`; }`,
+    output: { skipped: true },
+  },
+  {
+    name: "an untyped transaction callback parameter is a postgres client",
+    source: `import postgres from "postgres"; const sql = postgres(); sql.begin((tx: any) => tx\`SELECT 1\`)`,
+    output: { sql: "SELECT 1" },
+  },
+  {
+    name: "a local value that shadows a transaction parameter is not a postgres client",
+    source: `import postgres from "postgres"; const sql = postgres(); sql.begin((tx) => { const run = () => { const tx = (s: TemplateStringsArray) => s; return tx\`SELECT 1\`; }; return run; })`,
+    output: { skipped: true },
+  },
+  {
     name: "identifier helper on ISql-typed client",
     source: `import type { ISql } from "postgres"; async function run(sql: ISql) { return sql\`SELECT \${sql("id")} FROM users\`; }`,
     output: { sql: 'SELECT "id" FROM users' },
@@ -513,8 +533,23 @@ async function withISql(sql: ISql) {
           "void sql<{ id: number; name: string; age: number; created_at: Date; updated_at: Date }[]>`SELECT * FROM users ${sql`WHERE id = ${1}`}`",
         ),
       },
+      {
+        name: "fragment imported from another file is inlined",
+        options: withConnection(),
+        code: toPostgresSource(
+          'import { where } from "./fragments"; sql<{ id: number; name: string; age: number; created_at: Date; updated_at: Date }[]>`SELECT * FROM users ${where}`',
+        ),
+      },
     ],
     invalid: [
+      {
+        name: "invalid SQL inside a fragment imported from another file is reported",
+        options: withConnection(),
+        code: toPostgresSource(
+          'import { invalidWhere } from "./fragments"; sql`SELECT * FROM users ${invalidWhere}`',
+        ),
+        errors: [{ messageId: "invalidQuery" }],
+      },
       {
         name: "nested sql fragment variable is linted",
         options: withConnection(),
