@@ -1,10 +1,14 @@
-import { afterAll, afterEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, afterEach, describe, expect, it } from "vitest";
 import { PluginTestDriver, type ToSQLResult } from "@ts-safeql/plugin-utils/testing";
-import plugin from "./plugin";
+import plugin from "../src/index";
 
-const driver = new PluginTestDriver({
-  plugin: plugin.factory({ builder: true }),
-  projectDir: process.cwd(),
+let driver: PluginTestDriver;
+
+beforeAll(() => {
+  driver = new PluginTestDriver({
+    plugin: plugin.factory({ builder: true }),
+    projectDir: process.cwd(),
+  });
 });
 
 afterAll(() => driver.teardown());
@@ -161,7 +165,14 @@ describe("kysely plugin — builder never executes code from the linted file", (
 
   for (const c of codeExecutionCases) {
     it(c.name, () => {
-      expect(driver.toBuilderSQL(preamble + c.code)).toEqual(c.output);
+      // ARRANGE
+      const source = preamble + c.code;
+
+      // ACT
+      const result = driver.toBuilderSQL(source);
+
+      // ASSERT
+      expect(result).toEqual(c.output);
       expect(Reflect.get(globalThis, ESCAPE_MARKER)).toBeUndefined();
     });
   }
@@ -169,13 +180,31 @@ describe("kysely plugin — builder never executes code from the linted file", (
 
 describe("kysely plugin — builder embedded-sql (valid)", () => {
   for (const c of validCases) {
-    it(c.name, () => expect(driver.toBuilderSQL(preamble + c.code)).toEqual(c.output));
+    it(c.name, () => {
+      // ARRANGE
+      const source = preamble + c.code;
+
+      // ACT
+      const result = driver.toBuilderSQL(source);
+
+      // ASSERT
+      expect(result).toEqual(c.output);
+    });
   }
 });
 
 describe("kysely plugin — builder embedded-sql (skip)", () => {
   for (const c of skipCases) {
-    it(c.name, () => expect(driver.toBuilderSQL(preamble + c.code)).toEqual(c.output));
+    it(c.name, () => {
+      // ARRANGE
+      const source = preamble + c.code;
+
+      // ACT
+      const result = driver.toBuilderSQL(source);
+
+      // ASSERT
+      expect(result).toEqual(c.output);
+    });
   }
 });
 
@@ -231,6 +260,12 @@ db.selectFrom("person").select(sql<string>\`upper(first_name)\`.as("x")).execute
 
 describe("kysely plugin — builder root detection by type", () => {
   for (const c of rootCases) {
-    it(c.name, () => expect(driver.toBuilderSQL(c.source)).toEqual(c.output));
+    it(c.name, () => {
+      // ACT
+      const result = driver.toBuilderSQL(c.source);
+
+      // ASSERT
+      expect(result).toEqual(c.output);
+    });
   }
 });

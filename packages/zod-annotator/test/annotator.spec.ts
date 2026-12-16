@@ -1,13 +1,17 @@
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { AnnotatorTestDriver } from "./test-driver";
 
-const driver = new AnnotatorTestDriver();
+let driver: AnnotatorTestDriver;
+
+beforeAll(() => {
+  driver = new AnnotatorTestDriver();
+});
 
 afterAll(() => driver.teardown());
 
 describe("createZodAnnotator", () => {
-  it("ignores tagged templates whose tag is not a call expression", () => {
-    // ARRANGE
+  it("should ignore tagged templates whose tag is not a call expression", () => {
+    // ACT
     const result = driver.run({
       input: "query`SELECT 1`;",
       output: { kind: "type", value: "number" },
@@ -17,8 +21,8 @@ describe("createZodAnnotator", () => {
     expect(result).toBeUndefined();
   });
 
-  it("ignores missing schema arguments at the configured index", () => {
-    // ARRANGE
+  it("should ignore missing schema arguments at the configured index", () => {
+    // ACT
     const result = driver.run({
       input: "query(z.number())`SELECT 1`;",
       output: { kind: "type", value: "number" },
@@ -29,8 +33,8 @@ describe("createZodAnnotator", () => {
     expect(result).toBeUndefined();
   });
 
-  it("ignores spread schema arguments", () => {
-    // ARRANGE
+  it("should ignore spread schema arguments", () => {
+    // ACT
     const result = driver.run({
       input: `
         const args = [z.number()] as const;
@@ -43,8 +47,8 @@ describe("createZodAnnotator", () => {
     expect(result).toBeUndefined();
   });
 
-  it("ignores values that do not expose _output or _type", () => {
-    // ARRANGE
+  it("should ignore values that do not expose _output or _type", () => {
+    // ACT
     const result = driver.run({
       input: "query(schema)`SELECT 1`;",
       declarations: ["type NotSchema = { value: string };", "declare const schema: NotSchema;"],
@@ -55,8 +59,8 @@ describe("createZodAnnotator", () => {
     expect(result).toBeUndefined();
   });
 
-  it("accepts matching schemas that expose _output", () => {
-    // ARRANGE
+  it("should accept matching schemas that expose _output", () => {
+    // ACT
     const result = driver.run({
       input: "query(z.object({ id: z.number(), name: z.string() }))`SELECT 1`;",
       output: {
@@ -72,8 +76,8 @@ describe("createZodAnnotator", () => {
     expect(result).toBeUndefined();
   });
 
-  it("accepts matching schemas that expose _type", () => {
-    // ARRANGE
+  it("should accept matching schemas that expose _type", () => {
+    // ACT
     const result = driver.run({
       input: "query(schema)`SELECT 1`;",
       declarations: [
@@ -105,8 +109,8 @@ describe("createZodAnnotator", () => {
     expect(result).toBeUndefined();
   });
 
-  it("supports custom schemaArgIndex", () => {
-    // ARRANGE
+  it("should support a custom schemaArgIndex", () => {
+    // ACT
     const result = driver.run({
       input: 'query("meta", z.number())`SELECT 1`;',
       output: { kind: "type", value: "number" },
@@ -117,8 +121,8 @@ describe("createZodAnnotator", () => {
     expect(result).toBeUndefined();
   });
 
-  it("preserves other arguments when fixing schema at custom index", () => {
-    // ARRANGE
+  it("should preserve other arguments when fixing the schema at a custom index", () => {
+    // ACT
     const result = driver.run({
       input: 'query("meta", z.string())`SELECT 1`;',
       output: { kind: "type", value: "number" },
@@ -130,8 +134,8 @@ describe("createZodAnnotator", () => {
     expect(result?.fix?.text).toBe('query("meta", z.number())');
   });
 
-  it("reports mismatches and preserves the original callee text in fixes", () => {
-    // ARRANGE
+  it("should report mismatches and preserve the original callee text in fixes", () => {
+    // ACT
     const result = driver.run({
       input: "db.query(z.object({ id: z.string() }))`SELECT 1`;",
       declarations: [
@@ -156,8 +160,8 @@ describe("createZodAnnotator", () => {
     expect(result?.fix?.text).toBe("db.query(z.object({ id: z.number() }))");
   });
 
-  it("renders object, array, quoted keys, nullable dates, and literals in fixes", () => {
-    // ARRANGE
+  it("should render objects, arrays, quoted keys, nullable dates and literals in fixes", () => {
+    // ACT
     const result = driver.run({
       input: "query(z.object({ ok: z.boolean() }))`SELECT 1`;",
       output: {
@@ -194,8 +198,8 @@ describe("createZodAnnotator", () => {
     );
   });
 
-  it("renders general unions and unsupported types with a z.any fallback", () => {
-    // ARRANGE
+  it("should render general unions and unsupported types with a z.any fallback", () => {
+    // ACT
     const result = driver.run({
       input: "query(z.number())`SELECT 1`;",
       output: {
@@ -213,8 +217,8 @@ describe("createZodAnnotator", () => {
     expect(result?.fix?.text).toBe("query(z.union([z.string(), z.any(), z.null()]))");
   });
 
-  it("accepts literal schema matching literal output", () => {
-    // ARRANGE
+  it("should accept a literal schema matching literal output", () => {
+    // ACT
     const result = driver.run({
       input: 'query(z.literal("draft"))`SELECT 1`;',
       output: {

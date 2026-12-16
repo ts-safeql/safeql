@@ -30,6 +30,7 @@
     "build": "unbuild",
     "dev": "unbuild --stub",
     "typecheck": "tsc -b",
+    "lint": "eslint src test",
     "test": "vitest",
     "clean": "rm -rf dist"
   },
@@ -38,9 +39,8 @@
     "@ts-safeql/plugin-utils": "workspace:*",
     "@ts-safeql/test-utils": "workspace:*",
     "@types/node": "catalog:",
-    "@typescript-eslint/parser": "catalog:",
-    "@typescript-eslint/rule-tester": "catalog:",
     "@typescript-eslint/utils": "catalog:",
+    "eslint": "catalog:",
     "postgres": "^3.4.9",
     "typescript": "catalog:",
     "unbuild": "catalog:",

@@ -3,8 +3,12 @@ import path from "path";
 import { fileURLToPath } from "url";
 import parser, { createProgram } from "@typescript-eslint/parser";
 import { TSESLint, type TSESTree } from "@typescript-eslint/utils";
-import { PluginContextBuilder, type PluginResolvedTarget } from "@ts-safeql/plugin-utils";
-import { createZodAnnotator } from "./annotator";
+import {
+  ast as pluginAst,
+  PluginContextBuilder,
+  type PluginResolvedTarget,
+} from "@ts-safeql/plugin-utils";
+import { createZodAnnotator } from "../src/index";
 
 const PACKAGE_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const PACKAGE_TSCONFIG = path.join(PACKAGE_ROOT, "tsconfig.json");
@@ -87,15 +91,13 @@ export class AnnotatorTestDriver {
       throw new Error("Expected TypeScript checker to be available");
     }
 
-    const node = findFirstTaggedTemplate(ast);
+    const node = pluginAst.estree.listDescendants(ast).find(isTaggedTemplate);
+
     if (!node) {
       throw new Error("Expected a tagged template expression in the test source");
     }
 
-    const annotator =
-      params.schemaArgIndex === undefined
-        ? createZodAnnotator()
-        : createZodAnnotator({ schemaArgIndex: params.schemaArgIndex });
+    const annotator = createZodAnnotator({ schemaArgIndex: params.schemaArgIndex });
 
     return annotator({
       ...new PluginContextBuilder(services).buildTargetContext(node),
@@ -121,35 +123,6 @@ export class AnnotatorTestDriver {
   }
 }
 
-function findFirstTaggedTemplate(
-  node: TSESTree.Node,
-): TSESTree.TaggedTemplateExpression | undefined {
-  if (node.type === "TaggedTemplateExpression") {
-    return node;
-  }
-
-  for (const key of Object.keys(node)) {
-    const value = (node as unknown as Record<string, unknown>)[key];
-
-    if (Array.isArray(value)) {
-      for (const child of value) {
-        if (isNode(child)) {
-          const found = findFirstTaggedTemplate(child);
-          if (found) return found;
-        }
-      }
-      continue;
-    }
-
-    if (isNode(value)) {
-      const found = findFirstTaggedTemplate(value);
-      if (found) return found;
-    }
-  }
-
-  return undefined;
-}
-
-function isNode(value: unknown): value is TSESTree.Node {
-  return Boolean(value && typeof value === "object" && "type" in value);
+function isTaggedTemplate(node: TSESTree.Node): node is TSESTree.TaggedTemplateExpression {
+  return node.type === "TaggedTemplateExpression";
 }
