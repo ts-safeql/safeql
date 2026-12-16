@@ -15,7 +15,7 @@ const rows = [
     limit: 150,
     measured: host.peakRssMB,
     unit: " MB",
-    how: "host, `process.resourceUsage().maxRSS`",
+    how: `host, ${queries} describes and one catalog load, \`process.resourceUsage().maxRSS\``,
   }),
   buildBudgetRow({
     budget: "Describe statements",

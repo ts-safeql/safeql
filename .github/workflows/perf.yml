@@ -56,7 +56,9 @@ jobs:
           pnpm --filter @ts-safeql/generate bench "$GITHUB_WORKSPACE/pr-generate.json"
           pnpm --filter @ts-safeql/eslint-plugin bench "$GITHUB_WORKSPACE/pr-eslint.json"
 
+      # When this fails, the budgets report fails the job, after the comparisons that do not need it.
       - name: Engine budgets bench
+        continue-on-error: true
         run: pnpm --filter @ts-safeql/engine bench:budgets "$GITHUB_WORKSPACE/pr-budgets.json"
 
       # No base ref on manual runs, so the comparison is PR-only.

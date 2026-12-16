@@ -50,6 +50,7 @@ async function benchHostStatements(database, queries) {
 
   await host.resolveRequests(buildDescribeRequests(queries, "file"));
   const describeStatements = countStatements(await proxy.getStats());
+  await host.getSnapshot();
   await host.close();
   await proxy.close();
 
