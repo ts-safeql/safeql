@@ -11,6 +11,20 @@ describe("check-sql", () => {
   ruleTester.run("parameter types", checkSqlRule, {
     valid: [
       {
+        name: "an interpolated boolean literal selects a non-null column",
+        options: withConnection(connections.withTag),
+        code: "sql<{ has_private_url: boolean }>`SELECT ${true} AS has_private_url FROM member`",
+      },
+      {
+        name: "an interpolated non-null variable selects a non-null column",
+        options: withConnection(connections.withTag),
+        code: `
+        function select(flag: boolean) {
+          sql<{ flag: boolean }>\`SELECT \${flag} AS flag\`
+        }
+      `,
+      },
+      {
         name: "a Date | null value binds to a nullable timestamptz column",
         options: withConnection(connections.withTag),
         code: `
