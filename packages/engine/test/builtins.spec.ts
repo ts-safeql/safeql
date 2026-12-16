@@ -151,6 +151,35 @@ describe("built-in resolution", () => {
     ]);
   });
 
+  it("should cite only the strict calls that narrow each column", () => {
+    // ARRANGE
+    const sql = "select nickname, id from member where lower(nickname::text) = 'a' and id > 0";
+
+    const main = buildDescribedReply(
+      buildComputedColumn("nickname", OID.text),
+      buildComputedColumn("id", OID.int4),
+    );
+
+    const buildCall = (token: string) => ({ location: sql.indexOf(token), id: null });
+
+    // ACT
+    const columns = resolveAnalysis({ sql, main }).columns;
+
+    // ASSERT
+    expect(columns).toMatchObject([
+      {
+        nullability: {
+          proof: {
+            kind: "narrowed",
+            by: "where",
+            builtins: [buildCall("="), buildCall("lower"), buildCall("::")],
+          },
+        },
+      },
+      { nullability: { proof: { kind: "narrowed", by: "where", builtins: [buildCall(">")] } } },
+    ]);
+  });
+
   it("should treat a one-argument call with no exact candidate as a possible cast", () => {
     // ARRANGE
     const named = [
