@@ -6,6 +6,7 @@ import {
   buildColumn,
   buildComputedColumn,
   buildDescribedReply,
+  buildFunctionRow,
   buildRelation,
   buildCatalog,
 } from "../src/core/testing/catalog-fixture";
@@ -32,6 +33,16 @@ interface Analysis {
 }
 
 const OUTER = "from member m left join team t on t.id = m.id";
+
+const COUNT_STAR = [
+  buildFunctionRow({
+    name: "count",
+    schema: "pg_catalog",
+    oid: 2803,
+    args: [],
+    result: OID.int8,
+  }),
+];
 
 const TIME = 1083;
 const INET = 869;
@@ -80,6 +91,21 @@ describe("expression nullability", () => {
       { type: { kind: "scalar", name: "text" }, nullability: { kind: "nullable" } },
       { type: { kind: "scalar", name: "text" }, nullability: { kind: "nonnull" } },
     ]);
+  });
+
+  it("should keep missing JSON keys nullable after a non-null input is proven", () => {
+    // ARRANGE
+    const queries = [
+      "select greatest(body, '{}'::jsonb) ->> 'key' from booking",
+      "select coalesce(body, '{}'::jsonb) #>> '{key}' from booking",
+      "select body ->> 'key' from booking where body is not null",
+    ];
+
+    // ACT
+    const result = queries.map((sql) => resolveKind(sql, {}));
+
+    // ASSERT
+    expect(result).toEqual(["nullable", "nullable", "nullable"]);
   });
 
   it("should type LIKE, BETWEEN and IN as NULL when any operand is", () => {
@@ -133,6 +159,28 @@ describe("expression nullability", () => {
     });
   });
 
+  it("should treat a whole-row call as a function only if every server has it", () => {
+    // ARRANGE
+    const queries = [
+      "select first_value(m) over () as v from member m",
+      "select pg_column_size(m) as v from member m",
+      "select pg_column_toast_chunk_id(m) as v from member m",
+    ];
+
+    // ACT
+    const result = queries.map((sql) => resolveNullability(sql, {}));
+
+    // ASSERT
+    expect(result).toEqual([
+      {
+        kind: "nonnull",
+        proof: { kind: "rule", rule: "window-value-nonnull-with-nonnull-args", builtins: [] },
+      },
+      { kind: "nullable", reason: { kind: "rule", rule: "unlisted-function-can-be-null" } },
+      { kind: "nullable", reason: { kind: "rule", rule: "column-projection-can-be-null" } },
+    ]);
+  });
+
   it("should type a parameter as non-null only when its TypeScript type is non-null", () => {
     // ARRANGE
     const sql = "select id = $1 as v from member";
@@ -144,6 +192,39 @@ describe("expression nullability", () => {
       resolveKind(sql, { params: [nonNullParam] }),
       resolveKind(sql, { params: [unknownParam] }),
     ];
+
+    // ASSERT
+    expect(result).toEqual(["nonnull", "nullable"]);
+  });
+
+  it("should type a cast as non-null on PG 18 only when the catalog rules out jsonb", () => {
+    // ARRANGE
+    const counted = "select count(*)::int4 as v from booking";
+    const coalescedCount = "select coalesce(count(*), 0)::int4 as v from booking";
+    const coalescedBody = "select coalesce(body, '1')::int4 as v from booking";
+    const known: Analysis = { serverVersion: 180000, functions: COUNT_STAR };
+
+    // ACT
+    const result = [
+      resolveKind(counted, known),
+      resolveKind(coalescedCount, known),
+      resolveKind(counted, { serverVersion: 180000 }),
+      resolveKind(coalescedBody, { serverVersion: 180000 }),
+    ];
+
+    // ASSERT
+    expect(result).toEqual(["nonnull", "nonnull", "nullable", "nullable"]);
+  });
+
+  it("should type an ordered-set aggregate as jsonb on PG 18 only if its input is", () => {
+    // ARRANGE
+    const queries = [
+      "select percentile_cont(0.5) within group (order by m.id)::int4 as v from member m group by m.first_name",
+      "select mode() within group (order by b.body)::int4 as v from booking b group by b.seats",
+    ];
+
+    // ACT
+    const result = queries.map((sql) => resolveKind(sql, { serverVersion: 180000 }));
 
     // ASSERT
     expect(result).toEqual(["nonnull", "nullable"]);
