@@ -5,6 +5,7 @@ import type {
   FuncCall,
   IntoClause,
   LimitOption,
+  MergeStmt,
   Node,
   OnConflictClause,
   OverridingKind,
@@ -229,6 +230,8 @@ class ParseTreeAccessor {
         return ["update", body];
       case "DeleteStmt":
         return ["delete", body];
+      case "MergeStmt":
+        return ["update", toUpdateFromMerge(body)];
       default:
         return ["command", {}];
     }
@@ -291,6 +294,8 @@ const AGGREGATE_SYNTAX = [
 const ESCAPE_FUNCTIONS = new Set(["like_escape", "similar_to_escape"]);
 const INTEGER_TYPES = new Set(["int2", "int4", "int8"]);
 
+const NO_ROW_SOURCE: Node = { RangeSubselect: { subquery: { SelectStmt: {} } } };
+
 function findEntryHandler<Context, Result, Tag extends NodeTag>(
   handlers: NodeHandlers<Context, Result>,
   [tag, body]: readonly [Tag, NodeOf<Tag>],
@@ -350,4 +355,32 @@ function walkObjects(value: unknown): readonly object[] {
   }
 
   return found;
+}
+
+function hasUnmatchedTargetAction(merge: MergeStmt): boolean {
+  return (merge.mergeWhenClauses ?? []).some((node) => {
+    const clause = ast.unwrap(node, "MergeWhenClause");
+
+    return (
+      clause?.matchKind === "MERGE_WHEN_NOT_MATCHED_BY_SOURCE" &&
+      clause.commandType !== "CMD_NOTHING"
+    );
+  });
+}
+
+function buildOptionalSource(source: Node): Node {
+  return { JoinExpr: { jointype: "JOIN_LEFT", larg: NO_ROW_SOURCE, rarg: source } };
+}
+
+function toUpdateFromMerge(merge: MergeStmt): Query {
+  const source = merge.sourceRelation;
+  const placed = source !== undefined && hasUnmatchedTargetAction(merge);
+
+  return {
+    relation: merge.relation,
+    withClause: merge.withClause,
+    returningClause: merge.returningClause,
+    mergeWhenClauses: merge.mergeWhenClauses,
+    fromClause: source === undefined ? [] : [placed ? buildOptionalSource(source) : source],
+  };
 }
