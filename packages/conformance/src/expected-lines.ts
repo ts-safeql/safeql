@@ -16,6 +16,15 @@ export class ExpectedLineResolver {
 
     return overrides.length === 0 ? entry.expected : overrides.map((override) => override.line);
   }
+
+  resolveUnchecked(entry: Case): string | null {
+    const override =
+      this.serverMajor === EXPECTED_SERVER_MAJOR
+        ? undefined
+        : entry.versionUnchecked.find((version) => version.major === this.serverMajor);
+
+    return override === undefined ? entry.unchecked : override.reason;
+  }
 }
 
 export const EXPECTED_SERVER_MAJOR = 17;
