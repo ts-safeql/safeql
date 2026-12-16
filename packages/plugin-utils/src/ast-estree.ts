@@ -20,11 +20,11 @@ class EstreeNodeAccessor {
     const node = this.unwrap(params.node);
 
     if (node.type === "MemberExpression") {
-      return this.getIdentifierName(node.property);
+      return this.getPropertyName(node);
     }
 
     if (node.type === "CallExpression" && node.callee.type === "MemberExpression") {
-      return this.getIdentifierName(node.callee.property);
+      return this.getPropertyName(node.callee);
     }
 
     return undefined;
@@ -95,26 +95,10 @@ class EstreeNodeAccessor {
   }
 
   hasDescendant(node: TSESTree.Node, predicate: (node: TSESTree.Node) => boolean): boolean {
-    return this.findDescendant(node, predicate) !== undefined;
-  }
-
-  findDescendant(
-    node: TSESTree.Node,
-    predicate: (node: TSESTree.Node) => boolean,
-  ): TSESTree.Node | undefined {
-    if (predicate(node)) {
-      return node;
-    }
-
-    for (const child of this.listChildren(node)) {
-      const found = this.findDescendant(child, predicate);
-
-      if (found !== undefined) {
-        return found;
-      }
-    }
-
-    return undefined;
+    return (
+      predicate(node) ||
+      this.listChildren(node).some((child) => this.hasDescendant(child, predicate))
+    );
   }
 
   resolveTemplateText<Stop>(
@@ -152,10 +136,12 @@ class EstreeNodeAccessor {
       .filter((value): value is TSESTree.Node => this.isNode(value));
   }
 
-  private getIdentifierName(
-    node: TSESTree.Expression | TSESTree.PrivateIdentifier,
-  ): string | undefined {
-    return node.type === "Identifier" ? node.name : undefined;
+  private getPropertyName({ computed, property }: TSESTree.MemberExpression): string | undefined {
+    if (computed) {
+      return this.getStringValue(property);
+    }
+
+    return property.type === "Identifier" ? property.name : undefined;
   }
 
   private readCookedText(element: TSESTree.TemplateElement | undefined): string {

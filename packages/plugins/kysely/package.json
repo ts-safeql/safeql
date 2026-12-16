@@ -30,6 +30,7 @@
     "build": "unbuild",
     "dev": "unbuild --stub",
     "typecheck": "tsc -b",
+    "lint": "eslint src test",
     "test": "vitest",
     "clean": "rm -rf dist"
   },
@@ -41,6 +42,7 @@
     "@types/pg": "^8.23.1",
     "@typescript-eslint/utils": "catalog:",
     "dedent": "catalog:",
+    "eslint": "catalog:",
     "kysely": "^0.29.7",
     "pg": "^8.23.1",
     "postgres": "catalog:",
@@ -52,13 +54,17 @@
   "peerDependencies": {
     "kysely": ">=0.27.0",
     "pg": ">=8.0.0",
-    "tsx": ">=4.0.0"
+    "tsx": ">=4.0.0",
+    "typescript": "^5.0.0 || ^6.0.0"
   },
   "peerDependenciesMeta": {
     "pg": {
       "optional": true
     },
     "tsx": {
+      "optional": true
+    },
+    "typescript": {
       "optional": true
     }
   }

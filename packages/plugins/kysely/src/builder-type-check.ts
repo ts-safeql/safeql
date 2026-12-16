@@ -1,107 +1,150 @@
 import type { TSESTree } from "@typescript-eslint/utils";
-import type {
-  IncorrectTypeAnnotationReport,
-  PluginResolvedTarget,
-  ResolvedQueryTypeCheckContext,
+import {
+  ast,
+  type IncorrectTypeAnnotationReport,
+  type PluginResolvedTarget,
+  type ResolvedQueryTypeCheckContext,
+  typescript,
 } from "@ts-safeql/plugin-utils";
-import ts from "typescript";
+import type * as ts from "typescript";
 
 export type TypedBuilderFragment =
   | { kind: "column"; alias: string; tag: ts.TaggedTemplateExpression }
   | { kind: "condition"; tag: ts.TaggedTemplateExpression };
 
-const BOOLEAN: PluginResolvedTarget = { kind: "type", value: "boolean" };
+interface ExpectedTypeParams {
+  fragment: TypedBuilderFragment;
+  annotation: TSESTree.TypeNode;
+  ctx: ResolvedQueryTypeCheckContext;
+}
 
-export function createBuilderTypeCheck(
-  fragments: TypedBuilderFragment[],
-): (ctx: ResolvedQueryTypeCheckContext) => IncorrectTypeAnnotationReport[] | undefined {
-  return (ctx) => {
-    const reports = fragments
-      .map((fragment) => checkFragment(fragment, ctx))
+export class BuilderFragmentTypeChecker {
+  private readonly fragments: readonly TypedBuilderFragment[];
+  private readonly checker: ts.TypeChecker;
+
+  constructor(fragments: readonly TypedBuilderFragment[], checker: ts.TypeChecker) {
+    this.fragments = fragments;
+    this.checker = checker;
+  }
+
+  check(ctx: ResolvedQueryTypeCheckContext): IncorrectTypeAnnotationReport[] | undefined {
+    const reports = this.fragments
+      .map((fragment) => this.checkFragment(fragment, ctx))
       .filter((report): report is IncorrectTypeAnnotationReport => report !== undefined);
 
     return reports.length > 0 ? reports : undefined;
-  };
-}
+  }
 
-function checkFragment(
-  fragment: TypedBuilderFragment,
-  ctx: ResolvedQueryTypeCheckContext,
-): IncorrectTypeAnnotationReport | undefined {
-  const tag: TSESTree.Node | undefined = ctx.parser.tsNodeToESTreeNodeMap.get(fragment.tag);
-  if (tag === undefined || tag.type !== "TaggedTemplateExpression") {
+  private checkFragment(
+    fragment: TypedBuilderFragment,
+    ctx: ResolvedQueryTypeCheckContext,
+  ): IncorrectTypeAnnotationReport | undefined {
+    const tag = this.findTaggedTemplate(ctx.terminal, fragment.tag);
+
+    if (tag === undefined) {
+      return undefined;
+    }
+
+    const typeParameter = tag.typeArguments;
+
+    if (typeParameter === undefined) {
+      return undefined;
+    }
+
+    const [annotation] = typeParameter.params;
+
+    if (annotation === undefined) {
+      return undefined;
+    }
+
+    const actual = this.getActualType(fragment, ctx.output);
+    const expected = this.getExpectedType({ fragment, annotation, ctx });
+
+    if (actual === null || expected === null) {
+      return undefined;
+    }
+
+    const expectedText = ctx.getComparableString(expected);
+    const actualText = ctx.getComparableString(actual);
+
+    if (expectedText === actualText) {
+      return undefined;
+    }
+
+    return {
+      kind: "incorrect-type-annotation",
+      typeParameter,
+      expected: expectedText,
+      actual: actualText,
+    };
+  }
+
+  private findTaggedTemplate(
+    anchor: TSESTree.Node,
+    tag: ts.TaggedTemplateExpression,
+  ): TSESTree.TaggedTemplateExpression | undefined {
+    const start = tag.getStart();
+    const end = tag.getEnd();
+    let node: TSESTree.Node | undefined = ast.estree.getRoot(anchor);
+
+    while (node !== undefined) {
+      const [nodeStart, nodeEnd]: TSESTree.Range = node.range;
+
+      if (node.type === "TaggedTemplateExpression" && nodeStart === start && nodeEnd === end) {
+        return node;
+      }
+
+      node = ast.estree
+        .listChildren(node)
+        .find(({ range: [childStart, childEnd] }) => childStart <= start && childEnd >= end);
+    }
+
     return undefined;
   }
 
-  const typeParameter = tag.typeArguments;
-  const annotation = typeParameter?.params[0];
-  if (typeParameter === undefined || annotation === undefined) {
-    return undefined;
+  private getActualType(
+    fragment: TypedBuilderFragment,
+    output: PluginResolvedTarget | null,
+  ): PluginResolvedTarget | null {
+    if (fragment.kind === "condition") {
+      return BOOLEAN;
+    }
+
+    if (output?.kind !== "object") {
+      return null;
+    }
+
+    const [, type] = output.value.find(([key]) => key === fragment.alias) ?? [];
+    return type ?? null;
   }
 
-  const actual = actualTypeOf(fragment, ctx.output);
-  const expected = expectedTypeOf(fragment, annotation, ctx);
-  if (actual === null || expected === null || isEqualIgnoringQuoteStyle(expected, actual, ctx)) {
-    return undefined;
+  private getExpectedType({
+    fragment,
+    annotation,
+    ctx,
+  }: ExpectedTypeParams): PluginResolvedTarget | null {
+    if (fragment.kind === "condition" && this.isBooleanAnnotation(fragment.tag)) {
+      return BOOLEAN;
+    }
+
+    return ctx.resolveExpectedType(annotation);
   }
 
-  return {
-    kind: "incorrect-type-annotation",
-    typeParameter,
-    expected: ctx.getComparableString(expected),
-    actual: ctx.getComparableString(actual),
-  };
-}
+  private isBooleanAnnotation(tag: ts.TaggedTemplateExpression): boolean {
+    const [annotation] = tag.typeArguments ?? [];
 
-function actualTypeOf(
-  fragment: TypedBuilderFragment,
-  output: PluginResolvedTarget | null,
-): PluginResolvedTarget | null {
-  if (fragment.kind === "condition") {
-    return BOOLEAN;
+    return (
+      annotation !== undefined && this.isBooleanType(this.checker.getTypeAtLocation(annotation))
+    );
   }
 
-  if (output?.kind !== "object") {
-    return null;
+  private isBooleanType(type: ts.Type): boolean {
+    if ((type.flags & (typescript.TypeFlags.Boolean | typescript.TypeFlags.BooleanLiteral)) !== 0) {
+      return true;
+    }
+
+    return type.isUnionOrIntersection() && type.types.some((member) => this.isBooleanType(member));
   }
-
-  return output.value.find(([key]) => key === fragment.alias)?.[1] ?? null;
 }
 
-function expectedTypeOf(
-  fragment: TypedBuilderFragment,
-  annotation: TSESTree.TypeNode,
-  ctx: ResolvedQueryTypeCheckContext,
-): PluginResolvedTarget | null {
-  if (fragment.kind === "condition" && isBooleanAnnotation(annotation, ctx)) {
-    return BOOLEAN;
-  }
-
-  return ctx.resolveExpectedType(annotation);
-}
-
-function isBooleanAnnotation(
-  annotation: TSESTree.TypeNode,
-  ctx: ResolvedQueryTypeCheckContext,
-): boolean {
-  const tsNode = ctx.parser.esTreeNodeToTSNodeMap.get(annotation);
-  return isBooleanType(ctx.checker.getTypeAtLocation(tsNode));
-}
-
-function isBooleanType(type: ts.Type): boolean {
-  if ((type.flags & (ts.TypeFlags.Boolean | ts.TypeFlags.BooleanLiteral)) !== 0) {
-    return true;
-  }
-
-  return type.isUnionOrIntersection() && type.types.some(isBooleanType);
-}
-
-function isEqualIgnoringQuoteStyle(
-  expected: PluginResolvedTarget,
-  actual: PluginResolvedTarget,
-  ctx: ResolvedQueryTypeCheckContext,
-): boolean {
-  const canonical = (target: PluginResolvedTarget) =>
-    ctx.getComparableString(target).replace(/'/g, '"');
-  return canonical(expected) === canonical(actual);
-}
+const BOOLEAN: PluginResolvedTarget = { kind: "type", value: "boolean" };
