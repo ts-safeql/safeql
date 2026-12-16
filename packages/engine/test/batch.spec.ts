@@ -10,6 +10,7 @@ import {
   type QueryUnit,
   type UnitOutcome,
 } from "../src/index";
+import { parser } from "../src/core/testing/engine";
 import {
   OPTIONS,
   RENDER_OPTIONS,
@@ -74,6 +75,34 @@ describe("runBatch", () => {
     expect(parsed).toEqual(["select 0", "select 1"]);
   });
 
+  it("should fail only the query that is too deep to analyze", async () => {
+    // ARRANGE
+    const { host } = createRecordingHost();
+    const engine = createEngine(parser);
+    const batch = buildUnits(["SELECT 1", `SELECT ${buildNestedCase(600)}`]);
+
+    // ACT
+    const [normal, deep] = await run({ engine, host, batch });
+
+    // ASSERT
+    expect(normal.kind).toBe("ok");
+    expect(deep).toEqual(buildFailedOutcome("q1", TOO_DEEP));
+  });
+
+  it("should fail only the query that is too deep to read after parsing", async () => {
+    // ARRANGE
+    const { host } = createRecordingHost();
+    const engine = createEngine(parser);
+    const batch = buildUnits([`SELECT ${buildNestedObject(1200)}`, "SELECT 1"]);
+
+    // ACT
+    const [deep, normal] = await run({ engine, host, batch });
+
+    // ASSERT
+    expect(deep).toEqual(buildFailedOutcome("q0", TOO_DEEP));
+    expect(normal.kind).toBe("ok");
+  });
+
   it("should say what was thrown when a query cannot be analyzed", async () => {
     // ARRANGE
     const { host } = createRecordingHost();
@@ -126,9 +155,25 @@ describe("runBatch", () => {
   });
 });
 
+const TOO_DEEP = "This query is nested too deeply for SafeQL to analyze";
+
 function buildFailedOutcome(id: string, message: string): UnitOutcome {
   const diagnostics = [{ code: "internal", message, position: null, hint: null }] as const;
   return { id, kind: "diagnostics", diagnostics };
+}
+
+function buildNestedCase(depth: number): string {
+  return Array.from({ length: depth }).reduce<string>(
+    (inner) => `CASE WHEN true THEN ${inner} ELSE 0 END`,
+    "1",
+  );
+}
+
+function buildNestedObject(depth: number): string {
+  return Array.from({ length: depth }).reduce<string>(
+    (inner) => `json_build_object('next', ${inner})`,
+    "1",
+  );
 }
 
 function buildUnits(texts: readonly string[]): QueryUnit[] {
