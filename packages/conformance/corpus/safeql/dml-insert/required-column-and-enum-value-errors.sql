@@ -12,6 +12,9 @@ create table item_change (
   new_price numeric(10, 2) not null
 );
 
+create type price_change as (item_id int, old_price numeric, new_price numeric);
+create type logged_change as (change price_change);
+
 create table team (
   id serial primary key,
   name text not null,
@@ -35,6 +38,22 @@ insert into item_change (item_id, old_price) values (1, 2)
 --# then short positional VALUES fail on the not-null column named required
 INSERT INTO team VALUES (1, 'test')
 --> !! postgres-error: null value in column "required" violates not-null constraint\nHint: Column "required" is not nullable and has no default value.
+
+--# then VALUES rows joined by UNION ALL fill the columns they cover
+INSERT INTO item_change VALUES (1, 2, 3) UNION ALL VALUES (2, 3, 4) RETURNING item_id, new_price
+--> { item_id: number; new_price: string }
+
+--# then short VALUES rows joined by UNION ALL fail on the column they leave out
+INSERT INTO team VALUES (1, 'test') UNION ALL VALUES (2, 'other')
+--> !! postgres-error: null value in column "required" violates not-null constraint\nHint: Column "required" is not nullable and has no default value.
+
+--# then a row star inside another row fills every column it expands to
+INSERT INTO item_change VALUES ((ROW((ROW(1, 2, 3)).*)).*) RETURNING item_id, new_price
+--> { item_id: number; new_price: string }
+
+--# then a star over a field of a composite value fills every column it expands to
+INSERT INTO item_change VALUES ((ROW(ROW(1, 2, 3)::price_change)::logged_change).change.*) RETURNING item_id
+--> { item_id: number }
 
 --# then a child table fails on its own not-null column child_name
 INSERT INTO item_child (parent_name) VALUES ('test')

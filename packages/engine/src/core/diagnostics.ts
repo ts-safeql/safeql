@@ -82,7 +82,7 @@ export class StatementDiagnosticBuilder {
     const fields = ast.unwrap(row, "RowExpr")?.args;
 
     if (fields !== undefined) {
-      return fields.length;
+      return this.resolveRowWidth(fields);
     }
 
     const cast = ast.unwrap(row, "TypeCast");
@@ -104,13 +104,23 @@ export class StatementDiagnosticBuilder {
   }
 
   private resolveExpandedWidth(item: Node | undefined): number | null {
-    const indirection = ast.unwrap(item, "A_Indirection");
+    const { arg, indirection: steps = [] } = ast.unwrap(item, "A_Indirection") ?? {};
 
-    if (indirection !== undefined && ast.isStar(indirection.indirection?.at(-1))) {
-      return this.resolveCompositeWidth(indirection.arg);
+    if (ast.isStar(steps.at(-1))) {
+      return steps.length === 1 ? this.resolveCompositeWidth(arg) : null;
     }
 
     return ast.hasStar(ast.unwrap(item, "ColumnRef")) ? null : 1;
+  }
+
+  private resolveRowWidth(items: readonly (Node | undefined)[]): number | null {
+    const widths = items.map((item) => this.resolveExpandedWidth(item));
+
+    if (!widths.every((width) => width !== null)) {
+      return null;
+    }
+
+    return widths.reduce((sum, width) => sum + width, 0);
   }
 
   private resolveSelectWidth(body: SelectStmt | undefined): number | null {
@@ -118,15 +128,13 @@ export class StatementDiagnosticBuilder {
       return this.resolveSelectWidth(body?.larg);
     }
 
-    const widths = (body?.targetList ?? []).map((target) => {
-      return this.resolveExpandedWidth(ast.unwrap(target, "ResTarget")?.val);
-    });
+    const [firstRow] = body?.valuesLists ?? [];
+    const targets = body?.targetList ?? [];
 
-    if (!widths.every((width) => width !== null)) {
-      return null;
-    }
-
-    return widths.reduce((sum, width) => sum + width, 0);
+    return this.resolveRowWidth(
+      ast.unwrap(firstRow, "List")?.items ??
+        targets.map((target) => ast.unwrap(target, "ResTarget")?.val),
+    );
   }
 
   private listRowDefaults(targets: readonly string[], items: readonly Node[]): string[] {
