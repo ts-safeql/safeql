@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { AnnotationComparer, type ComparableType, type CompareOptions } from "../src/index";
+import {
+  AnnotationComparer,
+  type ComparableType,
+  type CompareOptions,
+  type RowTypeOptions,
+} from "../src/index";
 
 const OPTIONS: CompareOptions = {
   nullAsOptional: false,
@@ -318,8 +323,226 @@ describe("AnnotationComparer", () => {
       fixText: "{ 'it\\'s': string; 'a\\\\b': number }",
     });
   });
+
+  const callback = { kind: "type", value: "() => number", opaque: true } as const;
+  const callbackRow = buildRow(["fn", callback], ["id", NUMBER]);
+  const xy = buildRow(["x", NUMBER], ["y", NUMBER]);
+  const yes = buildType("true");
+  const no = buildType("false");
+  const boolean = buildType("boolean");
+  const record = buildType("Record<string, number>");
+  const opaqueRecord = { ...record, opaque: true } as const;
+
+  const cases: {
+    name: string;
+    actual: ComparableType;
+    expected: ComparableType;
+    options?: Partial<RowTypeOptions>;
+    result: "equal" | "different";
+  }[] = [
+    {
+      name: "reject a transform that ends in an operator against a wildcard",
+      actual: buildRow(["id", NUMBER]),
+      expected: ANY,
+      options: { transform: "{type} &" },
+      result: "different",
+    },
+    {
+      name: "tell an escaped single quote from a double quote after a transform",
+      actual: { kind: "literal", value: "'it\\'s'", base: STRING },
+      expected: { kind: "literal", value: `'it"s'`, base: STRING },
+      options: { transform: [], inferLiterals: true },
+      result: "different",
+    },
+    {
+      name: "keep a column name containing field separators intact",
+      actual: buildRow(["x: string; y", NUMBER]),
+      expected: buildRow(["x", STRING], ["y", NUMBER]),
+      result: "different",
+    },
+    {
+      name: "match any inside a row after the array template",
+      actual: buildRow(["a", NUMBER]),
+      expected: buildArray(buildRow(["a", ANY])),
+      options: { transform: "{type}[]" },
+      result: "equal",
+    },
+    {
+      name: "compare reordered union members with nested wildcards",
+      actual: buildUnion(buildRow(["a", NUMBER]), buildRow(["b", STRING])),
+      expected: buildUnion(buildRow(["b", STRING]), buildRow(["a", ANY])),
+      result: "equal",
+    },
+    {
+      name: "accept its own optional fix for a nullable any",
+      actual: buildRow(["x", buildUnion(ANY, NULL)]),
+      expected: buildRow(["x", buildUnion(ANY, NULL), true]),
+      options: { nullAsOptional: true },
+      result: "equal",
+    },
+    {
+      name: "run a replacement against display spacing",
+      actual: xy,
+      expected: buildRow(["x", NUMBER], ["z", NUMBER]),
+      options: { transform: [["; y", "; z"]] },
+      result: "equal",
+    },
+    {
+      name: "normalize both boolean literals",
+      actual: boolean,
+      expected: buildUnion(no, yes),
+      result: "equal",
+    },
+    {
+      name: "compare an opaque field by text",
+      actual: buildRow(["id", NUMBER], ["fn", callback]),
+      expected: callbackRow,
+      result: "equal",
+    },
+    {
+      name: "read a nullable generic override in any field order",
+      actual: buildRow(["data", buildUnion(record, NULL)], ["id", NUMBER]),
+      expected: buildRow(["id", NUMBER], ["data", buildUnion(opaqueRecord, NULL)]),
+      result: "equal",
+    },
+  ];
+
+  it.each(cases)("should $name", checkComparison);
+
+  it("should never switch spellings between replacements", checkReplacements);
+
+  it("should compare deeply nested reordered unions in linear time", checkDeepUnion);
+
+  it("should compare deeply nested nullable arrays in linear time", checkDeepArray);
+
+  it("should compare deeply nested nullable rows in linear time", checkDeepRow);
+
+  it("should isolate opaque spellings from other fields in a wide row", checkWideRow);
+
+  function checkDeepUnion() {
+    const buildNested = (...others: ComparableType[]) => {
+      return Array.from({ length: 60 }).reduce<ComparableType>((inner) => {
+        return buildUnion(buildRow(["next", inner]), ...others);
+      }, NUMBER);
+    };
+
+    const result = new AnnotationComparer(OPTIONS).compare({
+      actual: buildNested(NUMBER, STRING),
+      expected: buildNested(STRING, NUMBER),
+      hasAnnotation: true,
+    });
+
+    expect(result.kind).toBe("equal");
+  }
+
+  function checkDeepArray() {
+    const buildNested = (leaf: ComparableType) => {
+      return Array.from({ length: 60 }).reduce<ComparableType>((inner) => {
+        return buildUnion(buildArray(inner), NULL);
+      }, leaf);
+    };
+
+    const result = new AnnotationComparer(OPTIONS).compare({
+      actual: buildNested(NUMBER),
+      expected: buildNested(STRING),
+      hasAnnotation: true,
+    });
+
+    expect(result.kind).toBe("different");
+  }
+
+  function checkDeepRow() {
+    const buildNested = (leaf: ComparableType) => {
+      return Array.from({ length: 60 }).reduce<ComparableType>((inner) => {
+        return buildUnion(buildRow(["next", inner]), NULL);
+      }, leaf);
+    };
+
+    const result = new AnnotationComparer(OPTIONS).compare({
+      actual: buildNested(NUMBER),
+      expected: buildNested(STRING),
+      hasAnnotation: true,
+    });
+
+    expect(result.kind).toBe("different");
+  }
+
+  function checkWideRow() {
+    const fields = Array.from({ length: 200 }, (_, index) => {
+      const name = `field${index}`;
+      const type = { kind: "type", value: `(x${index}: number) => void`, opaque: true } as const;
+      return [name, type] as const;
+    });
+
+    const expected: ComparableType = {
+      kind: "object",
+      value: [
+        ...fields,
+        ["custom", { kind: "type", value: "Array", opaque: true }],
+        ["ids", buildArray(NUMBER)],
+      ],
+    };
+
+    const actual: ComparableType = {
+      kind: "object",
+      value: [
+        ...fields.map(([name]) => [name, ANY] as const),
+        ["custom", ANY],
+        ["ids", buildType("Array<number>")],
+      ],
+    };
+
+    const result = new AnnotationComparer(OPTIONS).compare({
+      actual,
+      expected,
+      hasAnnotation: true,
+    });
+
+    expect(result.kind).toBe("equal");
+  }
+
+  function checkComparison({ actual, expected, options, result }: (typeof cases)[number]) {
+    const comparison = new AnnotationComparer({ ...OPTIONS, ...options }).compare({
+      actual,
+      expected,
+      hasAnnotation: true,
+    });
+
+    expect(comparison.kind).toBe(result);
+  }
+
+  function checkReplacements() {
+    const transform = [
+      ["; y", "; z"],
+      [";z", ";w"],
+    ] as const;
+
+    const result = new AnnotationComparer({ ...OPTIONS, transform }).compare({
+      actual: buildRow(["x", NUMBER], ["y", STRING]),
+      expected: buildRow(["x", NUMBER], ["w", STRING]),
+      hasAnnotation: true,
+    });
+
+    expect(result).toMatchObject({
+      kind: "different",
+      actualText: "{ x: number; z: string }",
+      fixText: "{ x: number; z: string }",
+    });
+  }
 });
 
 function buildRow(...entries: [string, ComparableType, boolean?][]): ComparableType {
   return { kind: "object", value: entries };
+}
+
+function buildType(value: string): ComparableType {
+  return { kind: "type", value };
+}
+
+function buildArray(value: ComparableType): ComparableType {
+  return { kind: "array", value };
+}
+
+function buildUnion(...value: ComparableType[]): ComparableType {
+  return { kind: "union", value };
 }

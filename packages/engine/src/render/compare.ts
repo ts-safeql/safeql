@@ -1,3 +1,13 @@
+import {
+  buildUnion,
+  countOperands,
+  type Fields,
+  matchTypes,
+  parse,
+  toDoubleQuoted,
+  type Type,
+} from "./type-parser";
+
 export interface CompareOptions {
   readonly nullAsOptional: boolean;
   readonly nullAsUndefined: boolean;
@@ -11,7 +21,7 @@ export type Comparison = Readonly<
 >;
 
 export type ComparableType = Readonly<
-  | { kind: "type"; value: string }
+  | { kind: "type"; value: string; opaque?: true }
   | { kind: "literal"; value: string; base: ComparableType }
   | { kind: "union"; value: readonly ComparableType[] }
   | { kind: "array"; value: ComparableType; syntax?: "array-type" | "type-reference" }
@@ -40,245 +50,170 @@ export interface RowTypeOptions {
   readonly transform?: TypeTransform;
 }
 
-interface SetValuesOptions<Target extends { value: unknown }> {
-  readonly expected: Target;
-  readonly generated: Target;
-  readonly values: readonly [Target["value"], Target["value"]];
-}
-
 export class AnnotationComparer {
   private readonly display: TypeTextFormatter;
-  private readonly writtenDisplay: TypeTextFormatter;
-  private readonly comparable: TypeTextFormatter;
-  private readonly writtenComparable: TypeTextFormatter;
 
   constructor(private readonly options: RowTypeOptions) {
-    const written = { ...options, ...AS_WRITTEN };
-    this.display = new TypeTextFormatter(options, false);
-    this.writtenDisplay = new TypeTextFormatter(written, false);
-    this.comparable = new TypeTextFormatter(options, true);
-    this.writtenComparable = new TypeTextFormatter(written, true);
+    this.display = new TypeTextFormatter(options, "display");
   }
 
   compare({ actual, expected, hasAnnotation }: CompareParams): Comparison {
     if (!hasAnnotation) {
-      return actual === null ? EQUAL : { kind: "missing", fixText: this.formatFixText(actual) };
+      return actual === null
+        ? EQUAL
+        : { kind: "missing", fixText: this.transform(this.display.format(actual)) };
     }
 
     if (expected === null) {
       return { kind: "unsupported-annotation" };
     }
 
-    if (actual !== null && this.isMatch(actual, expected)) {
+    const { inferLiterals, transform } = this.options;
+    const written = new TypeTextFormatter({ ...AS_WRITTEN, inferLiterals }, "annotation");
+
+    const annotation =
+      expected.kind === "type" && expected.opaque ? null : written.parseType(expected);
+
+    const transformed = transform !== undefined;
+    const inferred = actual && !transformed ? this.display.parseType(actual) : null;
+
+    if (matchTypes(annotation, inferred)) {
       return EQUAL;
     }
 
-    const fixText = actual === null ? "" : this.formatFixText(actual);
+    const fixText = actual === null ? "" : this.transform(this.display.format(actual));
+
+    if (actual && inferred === null && matchTypes(annotation, parse(fixText))) {
+      return EQUAL;
+    }
+
+    if (actual && transformed) {
+      const compact = this.transform(this.toComparableText(actual));
+
+      if (compact !== fixText && matchTypes(annotation, parse(compact))) {
+        return EQUAL;
+      }
+    }
+
+    const expectedText = written.format(expected);
+
+    if (actual !== null && expectedText === fixText) {
+      return EQUAL;
+    }
 
     return {
       kind: "different",
-      expectedText: this.writtenDisplay.format(expected),
+      expectedText,
       actualText: actual === null ? "No result columns" : fixText,
       fixText,
     };
   }
 
   toComparableText(target: ComparableType): string {
-    return this.comparable.format(target);
+    return new TypeTextFormatter(this.options, "compact").format(target);
   }
 
-  private isMatch(actual: ComparableType, expected: ComparableType) {
-    const [left, right] = this.compareAny(this.mergeAny(expected), this.mergeAny(actual));
-    const expectedText = this.writtenComparable.format(left).replace(/'/g, '"');
-    const actualText = this.comparable.format(right).replace(/'/g, '"');
-    return expectedText === this.toTypeText(actualText);
-  }
-
-  private formatFixText(target: ComparableType): string {
-    return this.toTypeText(this.display.format(target));
-  }
-
-  private toTypeText(text: string): string {
+  private transform(text: string): string {
     const { transform } = this.options;
 
-    if (transform === undefined) {
-      return text;
-    }
-
-    if (typeof transform === "string") {
-      return this.applyReplacer(text, transform);
-    }
-
-    return transform.reduce<string>(
-      (result, replacer) => this.applyReplacer(result, replacer),
-      text,
-    );
-  }
-
-  private applyReplacer(text: string, replacer: Replacer): string {
-    if (typeof replacer === "string") {
-      return replacer.replace("{type}", () => text);
-    }
-
-    const [pattern, replacement] = replacer;
-    return text.replace(new RegExp(pattern, "g"), replacement);
-  }
-
-  private mergeAny(target: ComparableType): ComparableType {
-    switch (target.kind) {
-      case "type":
-        return target;
-      case "literal":
-        return { ...target, base: this.mergeAny(target.base) };
-      case "array":
-        return { ...target, value: this.mergeAny(target.value) };
-      case "object":
-        return {
-          kind: "object",
-          value: target.value.map(([key, value, optional]) => {
-            return [key, this.mergeAny(value), optional];
-          }),
-        };
-      case "union": {
-        const members = target.value.map((member) => this.mergeAny(member));
-        return members.some(isAny) ? ANY : { kind: "union", value: members };
+    for (const step of typeof transform === "string" ? [transform] : (transform ?? [])) {
+      if (typeof step === "string") {
+        text = step.replaceAll("{type}", () => text);
+      } else {
+        const [pattern, replacement] = step;
+        text = text.replace(new RegExp(pattern, "g"), replacement);
       }
     }
-  }
 
-  private compareAny(
-    expected: ComparableType,
-    generated: ComparableType,
-  ): readonly [ComparableType, ComparableType] {
-    if (isAny(expected) || isAny(generated)) {
-      return [ANY, ANY];
-    }
-
-    if (expected.kind === "array" && generated.kind === "array") {
-      const values = this.compareAny(expected.value, generated.value);
-      return this.setValues({ expected, generated, values });
-    }
-
-    if (expected.kind === "object" && generated.kind === "object") {
-      const values = this.compareEntries(expected.value, generated.value);
-      return this.setValues({ expected, generated, values });
-    }
-
-    if (expected.kind === "union" && generated.kind === "union") {
-      const values = this.compareMembers(expected.value, generated.value);
-      return this.setValues({ expected, generated, values });
-    }
-
-    if (expected.kind === "literal" && generated.kind === "literal") {
-      const [left, right] = this.compareAny(expected.base, generated.base);
-
-      return [
-        { ...expected, base: left },
-        { ...generated, base: right },
-      ];
-    }
-
-    return [expected, generated];
-  }
-
-  private setValues<Target extends { value: unknown }>({
-    expected,
-    generated,
-    values,
-  }: SetValuesOptions<Target>): readonly [Target, Target] {
-    const [left, right] = values;
-
-    return [
-      { ...expected, value: left },
-      { ...generated, value: right },
-    ];
-  }
-
-  private compareEntries(expected: readonly Entry[], generated: readonly Entry[]) {
-    const counterparts = new Map(
-      generated.map((entry) => {
-        const [key] = entry;
-        return [key, entry];
-      }),
-    );
-
-    const aligned = new Map(counterparts);
-
-    const expectedEntries = expected.map(([key, value, optional]): Entry => {
-      const counterpart = counterparts.get(key);
-
-      if (counterpart === undefined) {
-        return [key, value, optional];
-      }
-
-      const [, counterpartValue, counterpartOptional] = counterpart;
-      const [left, right] = this.compareAny(value, counterpartValue);
-      aligned.set(key, [key, right, counterpartOptional]);
-      return [key, left, optional];
-    });
-
-    return [expectedEntries, [...aligned.values()]] as const;
-  }
-
-  private compareMembers(
-    expected: readonly ComparableType[],
-    generated: readonly ComparableType[],
-  ) {
-    const generatedMembers = [...generated];
-    const paired = new Set<number>();
-
-    const expectedMembers = expected.map((member) => {
-      const match = generatedMembers.findIndex((candidate, index) => {
-        return !paired.has(index) && candidate.kind === member.kind;
-      });
-
-      if (match === -1) {
-        return member;
-      }
-
-      paired.add(match);
-      const [left, right] = this.compareAny(member, generatedMembers[match]);
-      generatedMembers[match] = right;
-      return left;
-    });
-
-    return [expectedMembers, generatedMembers] as const;
+    return text;
   }
 }
 
-const ANY: ComparableType = { kind: "type", value: "any" };
+const GROUPED_KINDS = new Set<ComparableType["kind"]>(["type", "union"]);
 const EQUAL: Comparison = { kind: "equal" };
 const AS_WRITTEN = { nullAsOptional: false, nullAsUndefined: false } as const;
 
 class TypeTextFormatter {
+  private readonly objects = new WeakMap<ComparableType, Type>();
+  private readonly texts = new WeakMap<ComparableType, string>();
+
   constructor(
     private readonly options: CompareOptions,
-    private readonly comparable: boolean,
+    private readonly form: "annotation" | "display" | "compact",
   ) {}
 
-  format(target: ComparableType): string {
-    const { comparable } = this;
-
+  parseType(target: ComparableType): Type | null {
     switch (target.kind) {
-      case "literal": {
-        const value = this.shouldInferLiteral(target.base)
-          ? target.value
-          : this.format(target.base);
+      case "object": {
+        const cached = this.objects.get(target);
 
-        return value === "null" ? this.getNullText() : value;
-      }
-      case "type":
-        if (isNull(target)) {
-          return this.getNullText();
+        if (cached) {
+          return cached;
         }
 
-        return comparable ? target.value.replace(/"/g, "'") : target.value;
+        const fields: Fields = new Map();
+
+        for (const entry of target.value) {
+          const [key, child] = entry;
+          const type = this.parseType(child);
+
+          if (type === null || fields.has(key)) {
+            return null;
+          }
+
+          fields.set(key, { type, optional: this.isOptional(entry) });
+        }
+
+        const result = { kind: "object", fields } as const;
+        this.objects.set(target, result);
+        return result;
+      }
+
+      case "array": {
+        const element = this.parseType(target.value);
+        return element === null ? null : { kind: "array", element };
+      }
+
       case "union": {
-        const members = target.value.map((member) => this.format(member));
+        const members = target.value.map((member) => this.parseType(member));
+        return members.every((member) => member !== null) ? buildUnion(members) : null;
+      }
+      case "type":
+        return target.opaque ? target.value : parse(this.format(target));
+      case "literal":
+        return parse(this.format(target));
+    }
+  }
+
+  format(target: ComparableType): string {
+    const comparable = this.form === "compact";
+
+    switch (target.kind) {
+      case "literal":
+      case "type": {
+        if (target.kind === "literal" && !this.shouldInferLiteral(target.base)) {
+          return this.format(target.base);
+        }
+
+        if (target.value === "null") {
+          return this.options.nullAsUndefined ? "undefined" : "null";
+        }
+
+        return comparable ? toDoubleQuoted(target.value) : target.value;
+      }
+      case "union": {
+        const members = target.value.map((member) => {
+          const text = this.format(member);
+          const split = member.kind === "type" && countOperands(text) === null;
+          return split ? `(${text})` : text;
+        });
+
         return [...new Set(comparable ? members.sort() : members)].join(" | ");
       }
       case "array": {
-        const element = wrapElement(target.value, this.format(target.value));
+        const text = this.format(target.value);
+        const grouped = GROUPED_KINDS.has(target.value.kind) && countOperands(text) !== 1;
+        const element = grouped ? `(${text})` : text;
 
         if (comparable && target.syntax === "type-reference") {
           return `Array<${element}>`;
@@ -286,8 +221,17 @@ class TypeTextFormatter {
 
         return `${element}[]`;
       }
-      case "object":
-        return this.formatObject(target.value);
+      case "object": {
+        const cached = this.texts.get(target);
+
+        if (cached !== undefined) {
+          return cached;
+        }
+
+        const text = this.formatObject(target.value);
+        this.texts.set(target, text);
+        return text;
+      }
     }
   }
 
@@ -296,15 +240,20 @@ class TypeTextFormatter {
       return "{ }";
     }
 
-    const { comparable } = this;
+    const comparable = this.form === "compact";
 
     const fields = entries.map((entry) => {
       const [key, type] = entry;
-      const name = comparable ? key : quoteKey(key);
-      return `${name}${this.getOptionalMark(entry)}: ${this.format(type)}`;
+      const name = this.getPropertyName(key);
+      const text = this.format(type);
+      return `${name}${this.isOptional(entry) ? "?" : ""}: ${text}`;
     });
 
     return comparable ? `{ ${fields.sort().join(";")} }` : `{ ${fields.join("; ")} }`;
+  }
+
+  private getPropertyName(key: string) {
+    return this.form === "annotation" && /[\r\n]/.test(key) ? JSON.stringify(key) : quoteKey(key);
   }
 
   private shouldInferLiteral(base: ComparableType) {
@@ -317,18 +266,10 @@ class TypeTextFormatter {
     return Array.isArray(inferLiterals) && inferLiterals.some((kind) => kind === base.value);
   }
 
-  private getNullText() {
-    return this.options.nullAsUndefined ? "undefined" : "null";
-  }
-
-  private getOptionalMark(entry: Entry): string {
+  private isOptional(entry: Entry) {
     const [, type, optional] = entry;
-    return optional === true || (this.options.nullAsOptional && isNullable(type)) ? "?" : "";
+    return optional === true || (this.options.nullAsOptional && isNullable(type));
   }
-}
-
-function isAny(target: ComparableType) {
-  return target.kind === "type" && target.value === "any";
 }
 
 function isNull(target: ComparableType) {
@@ -337,10 +278,6 @@ function isNull(target: ComparableType) {
 
 function isNullable(target: ComparableType): boolean {
   return target.kind === "union" ? target.value.some(isNull) : isNull(target);
-}
-
-function wrapElement(element: ComparableType, text: string): string {
-  return element.kind === "union" && text.includes("|") ? `(${text})` : text;
 }
 
 export function quoteKey(key: string): string {
