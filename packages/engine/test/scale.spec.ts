@@ -3,14 +3,35 @@ import {
   OPTIONS,
   SNAPSHOT,
   OID,
+  buildCatalog,
+  buildColumn,
   buildComputedColumn,
   buildDescribedReply,
+  buildRelation,
 } from "../src/core/testing/catalog-fixture";
 import { createEngine, type DescribedColumn } from "../src";
 import { ast } from "../src/core/ast";
-import { parseTree } from "../src/core/testing/engine";
+import { parseTree, resolveAnalysis } from "../src/core/testing/engine";
 
 describe("analysis work", () => {
+  it("should scale linearly with the depth of nested JSON constructors", () => {
+    // ACT
+    const small = countNestedReads(100);
+    const large = countNestedReads(200);
+
+    // ASSERT
+    expect(large).toBeLessThanOrEqual(2.1 * small);
+  });
+
+  it("should scale linearly with the number of report steps", () => {
+    // ACT
+    const small = countReportReads(30);
+    const large = countReportReads(60);
+
+    // ASSERT
+    expect(large).toBeLessThanOrEqual(2 * small);
+  });
+
   it("should scale linearly with WITH queries that each read the last one twice", () => {
     // ACT
     const small = countChainReads(6);
@@ -28,7 +49,29 @@ describe("analysis work", () => {
     // ASSERT
     expect(large).toBeLessThanOrEqual(2.1 * small);
   });
+
+  it("should scale linearly with the depth of views that each read the one below twice", () => {
+    // ACT
+    const small = countTableReads(4);
+    const large = countTableReads(8);
+
+    // ASSERT
+    expect(large).toBeLessThanOrEqual(2 * small);
+  });
 });
+
+function countNestedReads(depth: number) {
+  const sql = `SELECT ${buildNestedObject(depth)} AS c0 FROM member m`;
+  return countArgumentReads(sql, [buildComputedColumn("c0", OID.json)]);
+}
+
+function countReportReads(width: number) {
+  const columns = Array.from({ length: width }, (_, index) => {
+    return buildComputedColumn(`c${index}`, OID.text);
+  });
+
+  return countArgumentReads(buildLongReport(width), columns);
+}
 
 function countChainReads(length: number) {
   return countArgumentReads(buildChain(length), [buildComputedColumn("list", OID.textArray)]);
@@ -80,6 +123,51 @@ function countOperatorReads(length: number) {
   return countReads({ sql, columns: [buildComputedColumn("c0", OID.json)], read: "lexpr" });
 }
 
+function countTableReads(depth: number) {
+  const id = buildColumn({ number: 1, name: "id", typeOid: OID.int4 });
+  let reads = 0;
+
+  const table = Object.defineProperty(
+    buildRelation({ oid: 71_000, name: "layer_0", columns: [id] }),
+    "columns",
+    {
+      get() {
+        reads++;
+        return [id];
+      },
+    },
+  );
+
+  const views = Array.from({ length: depth }, (_, index) => {
+    return buildRelation({
+      oid: 71_001 + index,
+      name: `layer_${index + 1}`,
+      columns: [id],
+      overrides: {
+        kind: "view",
+        viewDefinition: `SELECT a.id FROM layer_${index} a JOIN layer_${index} b ON b.id = a.id`,
+      },
+    });
+  });
+
+  const analysis = resolveAnalysis({
+    sql: `SELECT id FROM layer_${depth}`,
+    main: buildDescribedReply(buildComputedColumn("id", OID.int4)),
+    settings: { snapshot: buildCatalog({ relations: [table, ...views] }) },
+  });
+
+  expect(analysis.columns).toHaveLength(1);
+  expect(reads).toBeGreaterThan(0);
+  return reads;
+}
+
+function buildNestedObject(depth: number): string {
+  return Array.from({ length: depth }).reduce<string>(
+    (inner, _, level) => `json_build_object('level', ${level}, 'next', ${inner})`,
+    "m.nickname",
+  );
+}
+
 function buildChain(length: number): string {
   const steps = Array.from({ length }, (_, index) => {
     const last = `step_${index - 1}`;
@@ -91,4 +179,21 @@ function buildChain(length: number): string {
   });
 
   return `WITH RECURSIVE ${steps.join(",\n")}\nSELECT list FROM step_${length - 1}`;
+}
+
+function buildLongReport(width: number): string {
+  const steps = Array.from({ length: width }, (_, index) => {
+    const source = index === 0 ? "member" : `step_${index - 1}`;
+    return `step_${index} AS (SELECT s.id, s.first_name, s.nickname FROM ${source} s WHERE s.id > ${index})`;
+  });
+
+  const columns = Array.from({ length: width }, (_, index) => {
+    return `coalesce(r${index}.nickname, upper(r${index}.first_name)) || '-' || lower(m.first_name) AS c${index}`;
+  });
+
+  const joins = Array.from({ length: width }, (_, index) => {
+    return `LEFT JOIN step_${index} r${index} ON r${index}.id = m.id`;
+  });
+
+  return `WITH ${steps.join(",\n")}\nSELECT ${columns.join(",\n")}\nFROM member m\n${joins.join("\n")}`;
 }

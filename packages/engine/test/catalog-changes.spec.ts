@@ -1,0 +1,142 @@
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import {
+  ResultCache,
+  connectDatabaseHost,
+  createEngine,
+  runBatch,
+  type PostgresDatabaseHost,
+  type TsType,
+  type UnitOutcome,
+} from "../src/index";
+import { OPTIONS, RENDER_OPTIONS } from "../src/core/testing/catalog-fixture";
+import { parser } from "../src/core/testing/engine";
+import { useBenchDatabase } from "../src/host/testing/harness";
+
+const database = useBenchDatabase();
+
+describe("a batch after the catalog changes", () => {
+  let host: PostgresDatabaseHost | undefined;
+
+  beforeAll(() => {
+    host = connectDatabaseHost({ databaseUrl: database().databaseUrl, checkUnions: false });
+  });
+
+  afterAll(async () => {
+    await host?.close();
+  });
+
+  it("should see a column added as NOT NULL as not null", async () => {
+    // ARRANGE
+    await database().sql.unsafe("CREATE TABLE added_profile (id int NOT NULL)");
+    await check(host, "SELECT id FROM added_profile");
+
+    // ACT
+    await database().sql.unsafe("ALTER TABLE added_profile ADD COLUMN bio text NOT NULL");
+    const outcome = await check(host, "SELECT bio FROM added_profile");
+
+    // ASSERT
+    expect(renderColumns(outcome)).toEqual([["bio", "string"]]);
+  });
+
+  it("should see a column turned NOT NULL as not null", async () => {
+    // ARRANGE
+    await database().sql.unsafe("CREATE TABLE tightened_profile (bio text)");
+    const before = await check(host, "SELECT bio FROM tightened_profile");
+
+    // ACT
+    await database().sql.unsafe("ALTER TABLE tightened_profile ALTER COLUMN bio SET NOT NULL");
+    const after = await check(host, "SELECT bio FROM tightened_profile");
+
+    // ASSERT
+    expect(renderColumns(before)).toEqual([["bio", "string | null"]]);
+    expect(renderColumns(after)).toEqual([["bio", "string"]]);
+  });
+
+  it("should read a replaced view's new query", async () => {
+    // ARRANGE
+    await database().sql.unsafe(`
+      CREATE TABLE viewed_profile (bio text, name text NOT NULL);
+      CREATE VIEW profile_view AS SELECT bio AS label FROM viewed_profile;
+    `);
+
+    const before = await check(host, "SELECT label FROM profile_view");
+
+    // ACT
+    await database().sql.unsafe(
+      "CREATE OR REPLACE VIEW profile_view AS SELECT name AS label FROM viewed_profile",
+    );
+
+    const after = await check(host, "SELECT label FROM profile_view");
+
+    // ASSERT
+    expect(renderColumns(before)).toEqual([["label", "string | null"]]);
+    expect(renderColumns(after)).toEqual([["label", "string"]]);
+  });
+
+  it("should list an enum's added value", async () => {
+    // ARRANGE
+    await database().sql.unsafe(`
+      CREATE TYPE profile_mood AS ENUM ('sad');
+      CREATE TABLE moody_profile (mood profile_mood NOT NULL);
+    `);
+
+    const before = await check(host, "SELECT mood FROM moody_profile");
+
+    // ACT
+    await database().sql.unsafe("ALTER TYPE profile_mood ADD VALUE 'calm'");
+    const after = await check(host, "SELECT mood FROM moody_profile");
+
+    // ASSERT
+    expect(renderColumns(before)).toEqual([["mood", "'sad'"]]);
+    expect(renderColumns(after)).toEqual([["mood", "'sad' | 'calm'"]]);
+  });
+
+  it("should know a type created after the snapshot loaded", async () => {
+    // ARRANGE
+    await check(host, "SELECT 1 AS one");
+
+    // ACT
+    await database().sql.unsafe("CREATE TYPE profile_status AS ENUM ('active')");
+    const outcome = await check(host, "SELECT 'active'::profile_status AS status");
+
+    // ASSERT
+    expect(renderColumns(outcome)).toEqual([["status", "'active'"]]);
+  });
+});
+
+const cache = new ResultCache();
+const engine = createEngine(parser);
+
+async function check(host: PostgresDatabaseHost | undefined, sql: string): Promise<UnitOutcome> {
+  if (host === undefined) {
+    throw new Error("The host is opened in beforeAll");
+  }
+
+  const units = [{ id: "unit", sql, params: [], sourcemaps: [] }];
+  const options = OPTIONS;
+  const renderOptions = RENDER_OPTIONS;
+  const [outcome] = await runBatch({ engine, host, cache, units, options, renderOptions });
+  return outcome;
+}
+
+function renderColumns(outcome: UnitOutcome) {
+  if (outcome.kind !== "ok") {
+    return outcome.diagnostics;
+  }
+
+  return outcome.rendered.output?.value.map(([name, type]) => [name, formatType(type)]);
+}
+
+function formatType(type: TsType): string {
+  switch (type.kind) {
+    case "type":
+    case "literal":
+      return type.value;
+    case "union":
+      return type.value.map(formatType).join(" | ");
+    case "array":
+      return `${formatType(type.value)}[]`;
+    case "object":
+      return `{ ${type.value.map(([key, value]) => `${key}: ${formatType(value)}`).join("; ")} }`;
+  }
+}
