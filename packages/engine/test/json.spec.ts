@@ -103,6 +103,37 @@ describe("JSON shapes", () => {
     expect(result).toEqual(["nonnull", "nonnull", "nullable", "nullable"]);
   });
 
+  it("should build a CASE arm's object from the columns its WHEN proved non-null", () => {
+    // ARRANGE
+    const queries = [
+      "select case when m.nickname is null then to_jsonb(m.first_name) else jsonb_build_object('nick', m.nickname) end from member m",
+      "select case when m.nickname is not null then jsonb_build_object('nick', m.nickname) end from member m",
+      "select case m.nickname when m.first_name then jsonb_build_object('nick', m.nickname) end from member m",
+    ];
+
+    // ACT
+    const result = queries.map((sql) => resolveShape({ sql }));
+
+    // ASSERT
+    expect(result).toEqual([
+      "string | { nick: string }",
+      "{ nick: string }",
+      "{ nick: string | null }",
+    ]);
+  });
+
+  it("should prove an outer-joined row non-null when a CASE arm proves one column", () => {
+    // ARRANGE
+    const sql =
+      "select case when o.id is not null then jsonb_build_object('name', o.first_name, 'nick', o.nickname) end from member m left join member o on o.id > m.id";
+
+    // ACT
+    const result = resolveShape({ sql });
+
+    // ASSERT
+    expect(result).toBe("{ name: string; nick: string | null }");
+  });
+
   it("should keep a whole row read through a derived table, WITH or view non-null", () => {
     // ARRANGE
     const row =

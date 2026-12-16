@@ -48,3 +48,12 @@ CREATE VIEW published_item AS
 SELECT jsonb_build_object('id', a.id, 'name', a.name, 'bio', a.bio) AS card
 FROM member a
 --> { card: { id: number; name: string; bio: string | null } }
+
+--# when expressions are leaves of a built object
+--# then a CASE leaf is typed as the union of the branches
+SELECT jsonb_build_object(
+  'label', CASE WHEN p.rating IS NULL THEN 'unrated' WHEN p.rating >= 4 THEN 'good' ELSE 'rated' END,
+  'score', CASE WHEN p.rating IS NULL THEN NULL ELSE p.rating END
+) AS j
+FROM item p
+--> { j: { label: 'unrated' | 'good' | 'rated'; score: number | null } }
