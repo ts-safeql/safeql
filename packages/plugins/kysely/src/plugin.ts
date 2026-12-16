@@ -1,36 +1,27 @@
 import type { TSESTree } from "@typescript-eslint/utils";
 import {
   ast,
-  type QuerySourceMapEntry,
-  type ResolveQueryContext,
   definePlugin,
-  type TargetContext,
-  type TargetMatch,
+  quoteIdentifier,
+  quoteIdentifierPath,
+  quoteLiteral,
+  type PluginTypeFacts,
+  type QuerySourceMapEntry,
+  type ResolvedQuery,
+  type ResolveQueryContext,
+  type SafeQLPlugin,
+  type StaticValue,
+  type Unresolved,
+  typescript,
 } from "@ts-safeql/plugin-utils";
-import ts from "typescript";
-import {
-  callMethod,
-  callSqlHelper,
-  callSqlTag,
-  constructPlugin,
-  createCompilerDatabase,
-  getCompiledSql,
-  readMember,
-} from "./builder-runtime";
-import { createBuilderTypeCheck, type TypedBuilderFragment } from "./builder-type-check";
+import type * as ts from "typescript";
+import { kyselyRuntime } from "./builder-runtime";
+import { BuilderFragmentTypeChecker, type TypedBuilderFragment } from "./builder-type-check";
 import { runMigrations } from "./migrate";
 
 type KyselyPluginConfig = {
   builder?: boolean;
 };
-
-const terminalBuilderMethods = new Set([
-  "execute",
-  "executeTakeFirst",
-  "executeTakeFirstOrThrow",
-  "compile",
-  "stream",
-]);
 
 const kyselyBuilderTypeNames = new Set([
   "QueryCreator",
@@ -38,51 +29,6 @@ const kyselyBuilderTypeNames = new Set([
   "Transaction",
   "ControlledTransaction",
 ]);
-
-function isKyselyBuilderRoot(node: ts.Node, checker: ts.TypeChecker): boolean {
-  if (
-    !ts.isIdentifier(node) &&
-    !ts.isPropertyAccessExpression(node) &&
-    !ts.isElementAccessExpression(node) &&
-    node.kind !== ts.SyntaxKind.ThisKeyword
-  ) {
-    return false;
-  }
-
-  return typeDerivesFromKyselyBuilder(
-    checker.getApparentType(checker.getTypeAtLocation(node)),
-    checker,
-  );
-}
-
-function typeDerivesFromKyselyBuilder(type: ts.Type, checker: ts.TypeChecker): boolean {
-  const seen = new Set<ts.Type>();
-  const visit = (current: ts.Type): boolean => {
-    if (seen.has(current)) return false;
-    seen.add(current);
-
-    if (current.isUnionOrIntersection()) {
-      return current.types.some(visit);
-    }
-
-    if (symbolIsKyselyBuilder(current.getSymbol() ?? current.aliasSymbol, checker)) {
-      return true;
-    }
-
-    const bases = current.isClassOrInterface() ? checker.getBaseTypes(current) : [];
-    return bases.some(visit);
-  };
-
-  return visit(type);
-}
-
-function symbolIsKyselyBuilder(symbol: ts.Symbol | undefined, checker: ts.TypeChecker): boolean {
-  if (symbol === undefined || !kyselyBuilderTypeNames.has(symbol.getName())) {
-    return false;
-  }
-
-  return ast.isSymbolImportedFrom({ checker, symbol, moduleName: "kysely" });
-}
 
 const whereLikeMethods = new Set(["where", "having", "andWhere", "orWhere", "and", "or", "on"]);
 
@@ -111,755 +57,792 @@ const BOUND_PARAM_STUB = 1;
 
 const fragmentMarkerMethods = new Set(["as", "toOperationNode"]);
 
-const DEBUG_BUILDER_ENV_VAR = "SAFEQL_DEBUG_KYSELY_BUILDER";
-
 export default definePlugin({
   name: "kysely",
   package: "@ts-safeql/plugin-kysely",
   setup(config: KyselyPluginConfig = {}) {
-    const plugin = {
-      onTarget,
-      onExpression,
-      migrate: runMigrations,
-    } as const;
+    const hooks = { onTarget, onExpression, migrate: runMigrations };
 
-    if (config.builder === true) {
-      return {
-        ...plugin,
-        queryNodeKinds: [
-          { kind: "CallExpression", callee: { property: { nameIn: [...terminalBuilderMethods] } } },
-        ],
-        resolveQuery: (context) => resolveBuilderQuery(context),
-      };
+    if (config.builder !== true) {
+      return hooks;
     }
 
-    return plugin;
+    return {
+      ...hooks,
+      queryNodeKinds: [
+        { kind: "CallExpression", callee: { property: { nameIn: terminalBuilderMethods } } },
+      ],
+      resolveQuery: resolveBuilderQuery,
+    };
   },
 });
 
-function resolveBuilderQuery(
-  context: ResolveQueryContext,
-): { kind: "sql"; text: string; sourcemaps: QuerySourceMapEntry[] } | "skip" {
-  const tsNode = context.tsNode;
-  if (!ts.isCallExpression(tsNode) || !isTerminalBuilderCall(tsNode)) {
+const terminalBuilderMethods = [
+  "execute",
+  "executeTakeFirst",
+  "executeTakeFirstOrThrow",
+  "compile",
+  "stream",
+];
+
+function resolveBuilderQuery(context: ResolveQueryContext): ResolvedQuery | "skip" {
+  const program = context.unstable_typescript;
+
+  if (program === null) {
     return "skip";
   }
 
-  const sourceFile = tsNode.getSourceFile();
-  const state: EvaluationState = { hasEmbeddedSql: false, fragments: [], typedFragments: [] };
-  const builder = evaluateBuilderChain(
-    tsNode.expression.expression,
-    context.checker,
-    sourceFile,
-    state,
-  );
-  if (builder === ast.UNRESOLVED) {
-    return skipBuilderQuery(
-      tsNode,
-      sourceFile,
-      "dynamic builder shape (a value drives the SQL text)",
-    );
-  }
-
-  if (!state.hasEmbeddedSql) {
-    return skipBuilderQuery(tsNode, sourceFile, "no embedded raw sql to validate");
-  }
-
-  const resultSql = getCompiledSql(callMethod(builder, "compile", []));
-  if (!resultSql) {
-    return skipBuilderQuery(tsNode, sourceFile, "kysely could not compile the chain");
-  }
-
-  builderStats.validated += 1;
-  logBuilderDebug(`validated (${builderStats.validated} total): ${truncate(resultSql)}`);
-
-  return {
-    kind: "sql",
-    text: resultSql,
-    sourcemaps: buildBuilderSourcemaps({ state, resultSql, tsNode, sourceFile }),
-    ...(state.typedFragments.length > 0
-      ? { typeCheck: createBuilderTypeCheck(state.typedFragments) }
-      : {}),
-  };
+  const { checker, tsNode } = program;
+  return new KyselyBuilderResolver(checker, tsNode.getSourceFile()).resolve(tsNode);
 }
 
-function buildBuilderSourcemaps(params: {
-  state: EvaluationState;
-  resultSql: string;
-  tsNode: ts.Node;
-  sourceFile: ts.SourceFile;
-}): QuerySourceMapEntry[] {
-  const { state, resultSql, tsNode, sourceFile } = params;
-  const nodeStart = tsNode.getStart(sourceFile);
-  const sourceText = sourceFile.text;
-
-  const wholeChain = { start: nodeStart, end: tsNode.getEnd() };
-  const target = state.fragments.length === 1 ? state.fragments[0] : wholeChain;
-
-  const text = sourceText.slice(target.start, target.end);
-
-  return [
-    {
-      generated: { start: 0, end: resultSql.length, text: resultSql },
-      original: { start: target.start - nodeStart, end: target.end - nodeStart, text },
-      offset: 0,
-    },
-  ];
-}
-
-const builderStats = { validated: 0, skipped: 0 };
-
-function skipBuilderQuery(node: ts.Node, sourceFile: ts.SourceFile, reason: string): "skip" {
-  builderStats.skipped += 1;
-  logBuilderDebug(
-    `skipped (${builderStats.skipped} total): ${reason} — ${truncate(node.getText(sourceFile))}`,
-  );
-  return "skip";
-}
-
-function logBuilderDebug(message: string): void {
-  if (process.env[DEBUG_BUILDER_ENV_VAR]) {
-    // eslint-disable-next-line no-console
-    console.error(`[safeql:kysely:builder] ${message}`);
-  }
-}
-
-function truncate(text: string, max = 120): string {
-  const flat = text.replace(/\s+/g, " ").trim();
-  return flat.length > max ? `${flat.slice(0, max)}…` : flat;
-}
-
-function onTarget({
-  node,
-  context,
-}: {
-  node: TSESTree.TaggedTemplateExpression;
-  context: TargetContext;
-}): TargetMatch | false | undefined {
-  const tsNode = context.parser.esTreeNodeToTSNodeMap.get(node);
-
-  if (!tsNode || !ts.isTaggedTemplateExpression(tsNode)) {
+const onTarget: NonNullable<SafeQLPlugin["onTarget"]> = ({ node, context }) => {
+  if (!isKyselyTag(node.tag, context.types)) {
     return undefined;
   }
 
-  if (!isKyselyTag(tsNode.tag, context.checker)) {
-    return undefined;
-  }
-
-  if (isFragmentUsage(tsNode)) {
+  if (isFragmentUsage(node)) {
     return false;
   }
 
   return {};
+};
+
+const onExpression: NonNullable<SafeQLPlugin["onExpression"]> = ({ node, context }) => {
+  return new KyselyExpressionSqlBuilder(context.types).buildExpressionSQL(node);
+};
+
+interface KyselyHelperCall {
+  readonly helper: string;
+  readonly arguments: ts.NodeArray<ts.Expression>;
 }
-
-function onExpression({
-  context,
-}: {
-  node: TSESTree.Expression;
-  context: { checker: ts.TypeChecker; precedingSQL: string; tsNode: ts.Node };
-}): string | false | undefined {
-  return buildExpressionSQL(context.tsNode, context.checker);
-}
-
-function isTerminalBuilderCall(
-  node: ts.CallExpression,
-): node is ts.CallExpression & { expression: ts.PropertyAccessExpression } {
-  if (!ts.isPropertyAccessExpression(node.expression)) {
-    return false;
-  }
-
-  return terminalBuilderMethods.has(node.expression.name.text);
-}
-
-interface EvaluationState {
-  hasEmbeddedSql: boolean;
-  fragments: Array<{ start: number; end: number }>;
-  typedFragments: TypedBuilderFragment[];
-}
-
-type KyselyHelperCall = ts.CallExpression & { expression: ts.PropertyAccessExpression };
 
 type MethodCall = { receiver: ts.Expression; name: string; call: ts.CallExpression };
 
-function asMethodCall(node: ts.Node): MethodCall | undefined {
-  if (!ts.isCallExpression(node)) {
-    return undefined;
+type SourceSpan = { start: number; end: number };
+
+class KyselyBuilderResolver {
+  private readonly checker: ts.TypeChecker;
+  private readonly sourceFile: ts.SourceFile;
+  private readonly symbols: ast.TypeScriptSymbolResolver;
+  private readonly runtime = kyselyRuntime;
+  private readonly fragments: SourceSpan[] = [];
+  private readonly typedFragments: TypedBuilderFragment[] = [];
+  private readonly typeChecker: BuilderFragmentTypeChecker;
+
+  constructor(checker: ts.TypeChecker, sourceFile: ts.SourceFile) {
+    this.checker = checker;
+    this.sourceFile = sourceFile;
+    this.symbols = new ast.TypeScriptSymbolResolver(checker);
+    this.typeChecker = new BuilderFragmentTypeChecker(this.typedFragments, checker);
   }
 
-  const callee = ast.unwrap({ node: node.expression });
-  if (!ts.isPropertyAccessExpression(callee)) {
-    return undefined;
-  }
-
-  return { receiver: callee.expression, name: callee.name.text, call: node };
-}
-
-function evaluateBuilderChain(
-  node: ts.Expression,
-  checker: ts.TypeChecker,
-  sourceFile: ts.SourceFile,
-  state: EvaluationState,
-): unknown {
-  const unwrapped = ast.unwrap({ node: node });
-
-  if (!ts.isCallExpression(unwrapped) && isKyselyBuilderRoot(unwrapped, checker)) {
-    return createCompilerDatabase();
-  }
-
-  if (ts.isNewExpression(unwrapped)) {
-    return evaluatePluginConstruction(unwrapped, checker);
-  }
-
-  if (ts.isPropertyAccessExpression(unwrapped)) {
-    const receiver = evaluateBuilderChain(unwrapped.expression, checker, sourceFile, state);
-    return receiver === ast.UNRESOLVED ? receiver : readMember(receiver, unwrapped.name.text);
-  }
-
-  const methodCall = asMethodCall(unwrapped);
-  if (methodCall === undefined) {
-    return ast.UNRESOLVED;
-  }
-
-  const receiver = evaluateBuilderChain(methodCall.receiver, checker, sourceFile, state);
-  if (receiver === ast.UNRESOLVED) {
-    return receiver;
-  }
-
-  const args = evaluateCallArguments(methodCall.call, checker, sourceFile, state);
-  return args === ast.UNRESOLVED ? args : callMethod(receiver, methodCall.name, args);
-}
-
-function evaluatePluginConstruction(node: ts.NewExpression, checker: ts.TypeChecker): unknown {
-  if (!ts.isIdentifier(node.expression)) {
-    return ast.UNRESOLVED;
-  }
-
-  const args = evaluateEach(node.arguments ?? [], (arg) =>
-    ast.getStaticValue({ node: arg, checker: checker }),
-  );
-  return args === ast.UNRESOLVED ? args : constructPlugin(node.expression.text, args);
-}
-
-function evaluateCallArguments(
-  call: ts.CallExpression,
-  checker: ts.TypeChecker,
-  sourceFile: ts.SourceFile,
-  state: EvaluationState,
-): unknown[] | typeof ast.UNRESOLVED {
-  if (isWhereLikeComparison(call, checker)) {
-    return evaluateWhereLikeComparisonArguments(call.arguments, checker);
-  }
-
-  return evaluateEach(call.arguments, (arg) =>
-    evaluateArgumentValue(arg, checker, sourceFile, state),
-  );
-}
-
-function evaluateEach(
-  nodes: readonly ts.Expression[],
-  evaluate: (node: ts.Expression) => unknown,
-): unknown[] | typeof ast.UNRESOLVED {
-  const values: unknown[] = [];
-  for (const node of nodes) {
-    const value = ts.isSpreadElement(node) ? ast.UNRESOLVED : evaluate(node);
-    if (value === ast.UNRESOLVED) {
-      return ast.UNRESOLVED;
+  resolve(tsNode: ts.Node): ResolvedQuery | "skip" {
+    if (
+      !typescript.isCallExpression(tsNode) ||
+      !typescript.isPropertyAccessExpression(tsNode.expression)
+    ) {
+      return "skip";
     }
-    values.push(value);
-  }
-  return values;
-}
 
-function isWhereLikeComparison(call: ts.CallExpression, checker: ts.TypeChecker): boolean {
-  const methodName = getMethodName(call);
-  return (
-    methodName !== undefined &&
-    whereLikeMethods.has(methodName) &&
-    call.arguments.length === 3 &&
-    !isKyselySqlExpression(call.arguments[0], checker)
-  );
-}
+    const builder = this.evaluateBuilderChain(tsNode.expression.expression);
 
-function evaluateWhereLikeComparisonArguments(
-  args: ts.NodeArray<ts.Expression>,
-  checker: ts.TypeChecker,
-): unknown[] | typeof ast.UNRESOLVED {
-  const [columnArg, operatorArg, valueArg] = args;
-  const column = ast.getStaticValue({ node: columnArg, checker: checker });
-  const operator = ast.getStaticValue({ node: operatorArg, checker: checker });
-  if (typeof column !== "string" || typeof operator !== "string") {
-    return ast.UNRESOLVED;
+    if (builder === ast.UNRESOLVED || this.fragments.length === 0) {
+      return "skip";
+    }
+
+    const resultSql = this.runtime.getCompiledSql(
+      this.runtime.applyMethod({ receiver: builder, name: "compile", args: [] }),
+    );
+
+    if (!resultSql) {
+      return "skip";
+    }
+
+    return {
+      kind: "sql",
+      text: resultSql,
+      sourcemaps: this.buildBuilderSourcemaps(resultSql, tsNode),
+      typeCheck: (ctx) => this.typeChecker.check(ctx),
+    };
   }
 
-  const value = evaluateComparisonValue(valueArg, operator, checker);
-  return value === ast.UNRESOLVED ? value : [column, operator, value];
-}
+  private buildBuilderSourcemaps(resultSql: string, tsNode: ts.Node): QuerySourceMapEntry[] {
+    const nodeStart = tsNode.getStart(this.sourceFile);
+    const sourceText = this.sourceFile.text;
 
-function evaluateComparisonValue(
-  valueArg: ts.Expression,
-  operator: string,
-  checker: ts.TypeChecker,
-): unknown {
-  const value = ast.getStaticValue({ node: valueArg, checker: checker });
-  if (value !== ast.UNRESOLVED) {
-    return value;
+    const wholeChain = { start: nodeStart, end: tsNode.getEnd() };
+    const [onlyFragment] = this.fragments;
+    const target = this.fragments.length === 1 ? onlyFragment : wholeChain;
+
+    const text = sourceText.slice(target.start, target.end);
+
+    return [
+      {
+        generated: { start: 0, end: resultSql.length, text: resultSql },
+        original: { start: target.start - nodeStart, end: target.end - nodeStart, text },
+        offset: 0,
+      },
+    ];
   }
 
-  return singleBoundParamOperators.has(operator) ? BOUND_PARAM_STUB : ast.UNRESOLVED;
-}
+  private isKyselyBuilderRoot(node: ts.Node): boolean {
+    if (
+      !typescript.isIdentifier(node) &&
+      !typescript.isPropertyAccessExpression(node) &&
+      !typescript.isElementAccessExpression(node) &&
+      node.kind !== typescript.SyntaxKind.ThisKeyword
+    ) {
+      return false;
+    }
 
-function evaluateArgumentValue(
-  arg: ts.Expression,
-  checker: ts.TypeChecker,
-  sourceFile: ts.SourceFile,
-  state: EvaluationState,
-): unknown {
-  const unwrapped = ast.unwrap({ node: arg });
-
-  if (ts.isFunctionLike(unwrapped) || ts.isSpreadElement(unwrapped)) {
-    return ast.UNRESOLVED;
-  }
-
-  if (containsKyselySqlFragment(unwrapped, checker)) {
-    return evaluateSqlExpressionChain(unwrapped, checker, sourceFile, state);
-  }
-
-  if (ts.isArrayLiteralExpression(unwrapped)) {
-    return evaluateEach(unwrapped.elements, (element) =>
-      evaluateArgumentValue(element, checker, sourceFile, state),
+    return this.isDerivedFromKyselyBuilder(
+      this.checker.getApparentType(this.checker.getTypeAtLocation(node)),
     );
   }
 
-  if (ts.isNewExpression(unwrapped)) {
-    return evaluatePluginConstruction(unwrapped, checker);
+  private isDerivedFromKyselyBuilder(type: ts.Type): boolean {
+    const seen = new Set<ts.Type>();
+
+    const walk = (current: ts.Type): boolean => {
+      if (seen.has(current)) {
+        return false;
+      }
+
+      seen.add(current);
+
+      if (current.isUnionOrIntersection()) {
+        return current.types.some(walk);
+      }
+
+      if (this.isKyselyBuilderSymbol(current.getSymbol() ?? current.aliasSymbol)) {
+        return true;
+      }
+
+      const bases = current.isClassOrInterface() ? this.checker.getBaseTypes(current) : [];
+      return bases.some(walk);
+    };
+
+    return walk(type);
   }
 
-  return ast.getStaticValue({ node: unwrapped, checker: checker });
-}
-
-function isKyselySqlExpression(node: ts.Node, checker: ts.TypeChecker): boolean {
-  return containsKyselySqlFragment(ast.unwrap({ node: node }), checker);
-}
-
-function containsKyselySqlFragment(node: ts.Node, checker: ts.TypeChecker): boolean {
-  const u = ast.unwrap({ node: node });
-  if (isKyselySqlTaggedTemplate(u, checker)) return true;
-  if (ts.isCallExpression(u)) return containsKyselySqlFragment(u.expression, checker);
-  if (ts.isPropertyAccessExpression(u)) return containsKyselySqlFragment(u.expression, checker);
-  return false;
-}
-
-function isKyselySqlTaggedTemplate(
-  node: ts.Node,
-  checker: ts.TypeChecker,
-): node is ts.TaggedTemplateExpression {
-  return ts.isTaggedTemplateExpression(node) && isKyselyTag(node.tag, checker);
-}
-
-function evaluateSqlExpressionChain(
-  node: ts.Node,
-  checker: ts.TypeChecker,
-  sourceFile: ts.SourceFile,
-  state: EvaluationState,
-): unknown {
-  const u = ast.unwrap({ node: node });
-
-  if (isKyselySqlTaggedTemplate(u, checker)) {
-    state.hasEmbeddedSql = true;
-    state.fragments.push({ start: u.getStart(sourceFile), end: u.getEnd() });
-
-    const typedFragment = classifyTypedFragment(u, checker);
-    if (typedFragment !== undefined) {
-      state.typedFragments.push(typedFragment);
+  private isKyselyBuilderSymbol(symbol: ts.Symbol | undefined): boolean {
+    if (symbol === undefined || !kyselyBuilderTypeNames.has(symbol.getName())) {
+      return false;
     }
 
-    return evaluateEmbeddedSqlFragment(u.template, checker);
+    return this.symbols.isSymbolImportedFrom(symbol, "kysely");
   }
 
-  if (ts.isPropertyAccessExpression(u)) {
-    const receiver = evaluateSqlExpressionChain(u.expression, checker, sourceFile, state);
-    return receiver === ast.UNRESOLVED ? receiver : readMember(receiver, u.name.text);
+  private toMethodCall(node: ts.Node): MethodCall | undefined {
+    if (!typescript.isCallExpression(node)) {
+      return undefined;
+    }
+
+    const callee = this.symbols.unwrap(node.expression);
+
+    if (!typescript.isPropertyAccessExpression(callee)) {
+      return undefined;
+    }
+
+    return { receiver: callee.expression, name: callee.name.text, call: node };
   }
 
-  const methodCall = asMethodCall(u);
-  if (methodCall === undefined) {
-    return ast.UNRESOLVED;
+  private evaluateBuilderChain(node: ts.Expression): unknown {
+    const unwrapped = this.symbols.unwrap(node);
+
+    if (!typescript.isCallExpression(unwrapped) && this.isKyselyBuilderRoot(unwrapped)) {
+      return this.runtime.createCompilerDatabase();
+    }
+
+    if (typescript.isNewExpression(unwrapped)) {
+      return this.evaluatePluginConstruction(unwrapped);
+    }
+
+    if (typescript.isPropertyAccessExpression(unwrapped)) {
+      const receiver = this.evaluateBuilderChain(unwrapped.expression);
+
+      if (receiver === ast.UNRESOLVED) {
+        return receiver;
+      }
+
+      return this.runtime.getMember(receiver, unwrapped.name.text);
+    }
+
+    const methodCall = this.toMethodCall(unwrapped);
+
+    if (methodCall === undefined) {
+      return ast.UNRESOLVED;
+    }
+
+    const receiver = this.evaluateBuilderChain(methodCall.receiver);
+
+    if (receiver === ast.UNRESOLVED) {
+      return receiver;
+    }
+
+    const args = this.evaluateCallArguments(methodCall.call);
+
+    if (args === ast.UNRESOLVED) {
+      return args;
+    }
+
+    return this.runtime.applyMethod({ receiver, name: methodCall.name, args });
   }
 
-  const receiver = evaluateSqlExpressionChain(methodCall.receiver, checker, sourceFile, state);
-  if (receiver === ast.UNRESOLVED) {
-    return receiver;
+  private evaluatePluginConstruction(node: ts.NewExpression): unknown {
+    if (!typescript.isIdentifier(node.expression)) {
+      return ast.UNRESOLVED;
+    }
+
+    const args = this.evaluateEach(node.arguments ?? [], (arg) => {
+      return this.symbols.getStaticValue(arg);
+    });
+
+    return args === ast.UNRESOLVED ? args : this.runtime.createPlugin(node.expression.text, args);
   }
 
-  const args = evaluateEach(methodCall.call.arguments, (arg) =>
-    evaluateArgumentValue(arg, checker, sourceFile, state),
-  );
-  return args === ast.UNRESOLVED ? args : callMethod(receiver, methodCall.name, args);
-}
+  private evaluateCallArguments(call: ts.CallExpression): unknown[] | typeof ast.UNRESOLVED {
+    if (this.isWhereLikeComparison(call)) {
+      return this.evaluateWhereLikeComparisonArguments(call.arguments);
+    }
 
-function evaluateEmbeddedSqlFragment(
-  template: ts.TemplateLiteral,
-  checker: ts.TypeChecker,
-  identifiersBeingResolved: ReadonlySet<ts.Symbol> = new Set(),
-): unknown {
-  if (ts.isNoSubstitutionTemplateLiteral(template)) {
-    return callSqlTag([template.text], []);
+    return this.evaluateEach(call.arguments, (arg) => this.evaluateArgumentValue(arg));
   }
 
-  const spans = template.templateSpans;
-  const values = evaluateEach(
-    spans.map((span) => span.expression),
-    (expression) => evaluateInterpolation(expression, checker, identifiersBeingResolved),
-  );
-  if (values === ast.UNRESOLVED) {
+  private evaluateEach(
+    nodes: readonly ts.Expression[],
+    evaluate: (node: ts.Expression) => unknown,
+  ): unknown[] | typeof ast.UNRESOLVED {
+    const values: unknown[] = [];
+
+    for (const node of nodes) {
+      const value = typescript.isSpreadElement(node) ? ast.UNRESOLVED : evaluate(node);
+
+      if (value === ast.UNRESOLVED) {
+        return ast.UNRESOLVED;
+      }
+
+      values.push(value);
+    }
+
     return values;
   }
 
-  return callSqlTag([template.head.text, ...spans.map((span) => span.literal.text)], values);
-}
+  private isWhereLikeComparison(call: ts.CallExpression): boolean {
+    const methodName = getMethodName(call);
+    const [columnArg] = call.arguments;
 
-function evaluateInterpolation(
-  expression: ts.Expression,
-  checker: ts.TypeChecker,
-  identifiersBeingResolved: ReadonlySet<ts.Symbol>,
-): unknown {
-  const u = ast.unwrap({ node: expression });
-
-  if (isKyselySqlTaggedTemplate(u, checker)) {
-    return evaluateEmbeddedSqlFragment(u.template, checker, identifiersBeingResolved);
+    return (
+      methodName !== undefined &&
+      whereLikeMethods.has(methodName) &&
+      call.arguments.length === 3 &&
+      !this.hasKyselySqlFragment(columnArg)
+    );
   }
 
-  if (isKyselyHelperCall(u, checker)) {
-    return evaluateSqlHelperCall(u, checker);
+  private evaluateWhereLikeComparisonArguments(
+    args: ts.NodeArray<ts.Expression>,
+  ): unknown[] | typeof ast.UNRESOLVED {
+    const [columnArg, operatorArg, valueArg] = args;
+    const column = this.symbols.getStaticValue(columnArg);
+    const operator = this.symbols.getStaticValue(operatorArg);
+
+    if (typeof column !== "string" || typeof operator !== "string") {
+      return ast.UNRESOLVED;
+    }
+
+    const value = this.evaluateComparisonValue(valueArg, operator);
+    return value === ast.UNRESOLVED ? value : [column, operator, value];
   }
 
-  if (ts.isIdentifier(u)) {
-    return evaluateIdentifierInterpolation(u, checker, identifiersBeingResolved);
+  private evaluateComparisonValue(valueArg: ts.Expression, operator: string): unknown {
+    const value = this.symbols.getStaticValue(valueArg);
+
+    if (value !== ast.UNRESOLVED) {
+      return value;
+    }
+
+    return singleBoundParamOperators.has(operator) ? BOUND_PARAM_STUB : ast.UNRESOLVED;
   }
 
-  return BOUND_PARAM_STUB;
-}
+  private evaluateArgumentValue(arg: ts.Expression): unknown {
+    const unwrapped = this.symbols.unwrap(arg);
 
-function evaluateIdentifierInterpolation(
-  identifier: ts.Identifier,
-  checker: ts.TypeChecker,
-  identifiersBeingResolved: ReadonlySet<ts.Symbol>,
-): unknown {
-  const symbol = checker.getSymbolAtLocation(identifier);
-  const initializer = ast.findInitializer({ identifier, checker });
-  if (symbol === undefined || initializer === undefined || identifiersBeingResolved.has(symbol)) {
+    if (typescript.isFunctionLike(unwrapped) || typescript.isSpreadElement(unwrapped)) {
+      return ast.UNRESOLVED;
+    }
+
+    if (this.hasKyselySqlFragment(unwrapped)) {
+      return this.evaluateSqlExpressionChain(unwrapped);
+    }
+
+    if (typescript.isArrayLiteralExpression(unwrapped)) {
+      return this.evaluateEach(unwrapped.elements, (element) => {
+        return this.evaluateArgumentValue(element);
+      });
+    }
+
+    if (typescript.isNewExpression(unwrapped)) {
+      return this.evaluatePluginConstruction(unwrapped);
+    }
+
+    return this.symbols.getStaticValue(unwrapped);
+  }
+
+  private hasKyselySqlFragment(node: ts.Node): boolean {
+    const u = this.symbols.unwrap(node);
+
+    if (this.isKyselySqlTaggedTemplate(u)) {
+      return true;
+    }
+
+    if (typescript.isCallExpression(u) || typescript.isPropertyAccessExpression(u)) {
+      return this.hasKyselySqlFragment(u.expression);
+    }
+
+    return false;
+  }
+
+  private isKyselySqlTaggedTemplate(node: ts.Node): node is ts.TaggedTemplateExpression {
+    return typescript.isTaggedTemplateExpression(node) && this.isImportedFromKysely(node.tag);
+  }
+
+  private evaluateSqlExpressionChain(node: ts.Node): unknown {
+    const u = this.symbols.unwrap(node);
+
+    if (this.isKyselySqlTaggedTemplate(u)) {
+      this.fragments.push({ start: u.getStart(this.sourceFile), end: u.getEnd() });
+
+      const typedFragment = this.toTypedFragment(u);
+
+      if (typedFragment !== undefined) {
+        this.typedFragments.push(typedFragment);
+      }
+
+      return this.evaluateEmbeddedSqlFragment(u.template, new Set());
+    }
+
+    if (typescript.isPropertyAccessExpression(u)) {
+      const receiver = this.evaluateSqlExpressionChain(u.expression);
+      return receiver === ast.UNRESOLVED ? receiver : this.runtime.getMember(receiver, u.name.text);
+    }
+
+    const methodCall = this.toMethodCall(u);
+
+    if (methodCall === undefined) {
+      return ast.UNRESOLVED;
+    }
+
+    const receiver = this.evaluateSqlExpressionChain(methodCall.receiver);
+
+    if (receiver === ast.UNRESOLVED) {
+      return receiver;
+    }
+
+    const args = this.evaluateEach(methodCall.call.arguments, (arg) => {
+      return this.evaluateArgumentValue(arg);
+    });
+
+    if (args === ast.UNRESOLVED) {
+      return args;
+    }
+
+    return this.runtime.applyMethod({ receiver, name: methodCall.name, args });
+  }
+
+  private evaluateEmbeddedSqlFragment(
+    template: ts.TemplateLiteral,
+    identifiersBeingResolved: ReadonlySet<ts.Symbol>,
+  ): unknown {
+    if (typescript.isNoSubstitutionTemplateLiteral(template)) {
+      return this.runtime.applySqlTag([template.text], []);
+    }
+
+    const spans = template.templateSpans;
+
+    const values = this.evaluateEach(
+      spans.map((span) => span.expression),
+      (expression) => this.evaluateInterpolation(expression, identifiersBeingResolved),
+    );
+
+    if (values === ast.UNRESOLVED) {
+      return values;
+    }
+
+    return this.runtime.applySqlTag(
+      [template.head.text, ...spans.map((span) => span.literal.text)],
+      values,
+    );
+  }
+
+  private evaluateInterpolation(
+    expression: ts.Expression,
+    identifiersBeingResolved: ReadonlySet<ts.Symbol>,
+  ): unknown {
+    const u = this.symbols.unwrap(expression);
+
+    if (this.isKyselySqlTaggedTemplate(u)) {
+      return this.evaluateEmbeddedSqlFragment(u.template, identifiersBeingResolved);
+    }
+
+    const helperCall = this.findKyselyHelperCall(u);
+
+    if (helperCall !== undefined) {
+      return this.evaluateSqlHelperCall(helperCall);
+    }
+
+    if (typescript.isIdentifier(u)) {
+      return this.evaluateIdentifierInterpolation(u, identifiersBeingResolved);
+    }
+
     return BOUND_PARAM_STUB;
   }
 
-  return evaluateInterpolation(initializer, checker, new Set(identifiersBeingResolved).add(symbol));
-}
+  private evaluateIdentifierInterpolation(
+    identifier: ts.Identifier,
+    identifiersBeingResolved: ReadonlySet<ts.Symbol>,
+  ): unknown {
+    const symbol = this.checker.getSymbolAtLocation(identifier);
+    const initializer = this.symbols.findInitializer(identifier);
 
-function evaluateSqlHelperCall(call: KyselyHelperCall, checker: ts.TypeChecker): unknown {
-  const args = evaluateEach(call.arguments, (arg) => evaluateSqlHelperArgument(arg, checker));
-  return args === ast.UNRESOLVED ? args : callSqlHelper(call.expression.name.text, args);
-}
-
-function evaluateSqlHelperArgument(arg: ts.Expression, checker: ts.TypeChecker): unknown {
-  const u = ast.unwrap({ node: arg });
-
-  if (isKyselySqlTaggedTemplate(u, checker)) {
-    return evaluateEmbeddedSqlFragment(u.template, checker);
-  }
-
-  if (isKyselyHelperCall(u, checker)) {
-    return evaluateSqlHelperCall(u, checker);
-  }
-
-  if (ts.isArrayLiteralExpression(u)) {
-    return evaluateEach(u.elements, (element) => evaluateSqlHelperArgument(element, checker));
-  }
-
-  return ast.getStaticValue({ node: u, checker: checker });
-}
-
-function buildExpressionSQL(node: ts.Node, checker: ts.TypeChecker): string | false | undefined {
-  const expression = ast.unwrap({ node: node });
-
-  if (ts.isTaggedTemplateExpression(expression) && isKyselyTag(expression.tag, checker)) {
-    return buildTemplateSQL(expression.template, checker);
-  }
-
-  if (ts.isIdentifier(expression)) {
-    const initializer = ast.findInitializer({ identifier: expression, checker: checker });
-    return initializer ? buildExpressionSQL(initializer, checker) : undefined;
-  }
-
-  if (!ts.isCallExpression(expression) || !isKyselyHelperCall(expression, checker)) {
-    return undefined;
-  }
-
-  return buildHelperSQL(expression, checker);
-}
-
-function buildHelperSQL(
-  call: ts.CallExpression,
-  checker: ts.TypeChecker,
-): string | false | undefined {
-  const method = getMethodName(call);
-  const args = call.arguments;
-
-  switch (method) {
-    case "val":
-    case "value":
-      return "$N";
-
-    case "ref":
-    case "table": {
-      const value = ast.getStaticValue({ node: args[0], checker: checker });
-      return typeof value === "string" ? quoteIdentifierPath(value) : false;
+    if (symbol === undefined || initializer === undefined || identifiersBeingResolved.has(symbol)) {
+      return BOUND_PARAM_STUB;
     }
 
-    case "id": {
-      const parts: string[] = [];
-      for (const arg of args) {
-        const value = ast.getStaticValue({ node: arg, checker: checker });
-        if (typeof value !== "string") return false;
-        parts.push(value);
-      }
-      return parts.length > 0 ? parts.map(quoteIdentifier).join(".") : false;
+    return this.evaluateInterpolation(initializer, new Set(identifiersBeingResolved).add(symbol));
+  }
+
+  private evaluateSqlHelperCall(call: KyselyHelperCall): unknown {
+    const args = this.evaluateEach(call.arguments, (arg) => this.evaluateSqlHelperArgument(arg));
+
+    if (args === ast.UNRESOLVED) {
+      return args;
     }
 
-    case "lit":
-    case "literal": {
-      const value = ast.getStaticValue({ node: args[0], checker: checker });
-      return formatLiteral(value);
+    return this.runtime.applySqlHelper(call.helper, args);
+  }
+
+  private evaluateSqlHelperArgument(arg: ts.Expression): unknown {
+    const u = this.symbols.unwrap(arg);
+
+    if (this.isKyselySqlTaggedTemplate(u)) {
+      return this.evaluateEmbeddedSqlFragment(u.template, new Set());
     }
 
-    case "raw": {
-      const value = ast.getStaticValue({ node: args[0], checker: checker });
-      return typeof value === "string" ? value : false;
+    const helperCall = this.findKyselyHelperCall(u);
+
+    if (helperCall !== undefined) {
+      return this.evaluateSqlHelperCall(helperCall);
     }
 
-    case "join":
-      return buildJoinSQL(call, checker);
+    if (typescript.isArrayLiteralExpression(u)) {
+      return this.evaluateEach(u.elements, (element) => this.evaluateSqlHelperArgument(element));
+    }
 
-    default:
+    return this.symbols.getStaticValue(u);
+  }
+
+  private toTypedFragment(node: ts.TaggedTemplateExpression): TypedBuilderFragment | undefined {
+    if (node.typeArguments === undefined || node.typeArguments.length === 0) {
       return undefined;
-  }
-}
+    }
 
-function buildJoinSQL(call: ts.CallExpression, checker: ts.TypeChecker): string | false {
-  const values = ast.getStaticValue({ node: call.arguments[0], checker: checker });
-  if (!Array.isArray(values)) return false;
+    const alias = this.getSelectionAlias(node);
 
-  const separator = getJoinSeparator(call.arguments[1], checker);
-  if (separator === false) return false;
+    if (alias !== undefined) {
+      return { kind: "column", alias, tag: node };
+    }
 
-  return values.map(() => "$N").join(separator);
-}
+    if (this.isConditionFragment(node)) {
+      return { kind: "condition", tag: node };
+    }
 
-function getJoinSeparator(arg: ts.Expression | undefined, checker: ts.TypeChecker): string | false {
-  if (arg === undefined) return ", ";
-
-  const expression = ast.unwrap({ node: arg });
-  if (ts.isTaggedTemplateExpression(expression) && isKyselyTag(expression.tag, checker)) {
-    const text = buildTemplateSQL(expression.template, checker);
-    return typeof text === "string" ? text : false;
-  }
-
-  return false;
-}
-
-function buildTemplateSQL(
-  template: ts.NoSubstitutionTemplateLiteral | ts.TemplateExpression,
-  checker: ts.TypeChecker,
-): string | false {
-  if (ts.isNoSubstitutionTemplateLiteral(template)) {
-    return template.text;
-  }
-
-  let sql = template.head.text;
-
-  for (const span of template.templateSpans) {
-    const resolved = buildExpressionSQL(span.expression, checker);
-    if (resolved === false) return false;
-    sql += typeof resolved === "string" ? resolved : "$N";
-    sql += span.literal.text;
-  }
-
-  return sql;
-}
-
-function classifyTypedFragment(
-  node: ts.TaggedTemplateExpression,
-  checker: ts.TypeChecker,
-): TypedBuilderFragment | undefined {
-  if (node.typeArguments === undefined || node.typeArguments.length === 0) {
     return undefined;
   }
 
-  const alias = getSelectionAlias(node, checker);
-  if (alias !== undefined) {
-    return { kind: "column", alias, tag: node };
+  private isConditionFragment(node: ts.TaggedTemplateExpression): boolean {
+    let current = getOutermostWrapper(node);
+    let parent = current.parent;
+
+    while (
+      parent &&
+      typescript.isPropertyAccessExpression(parent) &&
+      parent.expression === current
+    ) {
+      current = parent;
+      parent = parent.parent;
+    }
+
+    if (!parent || !typescript.isCallExpression(parent)) {
+      return false;
+    }
+
+    const [argument] = parent.arguments;
+
+    const isSoleArgument =
+      parent.arguments.length === 1 &&
+      (argument === current || this.symbols.unwrap(argument) === node);
+
+    if (!isSoleArgument) {
+      return false;
+    }
+
+    const callee = parent.expression;
+
+    if (!typescript.isPropertyAccessExpression(callee)) {
+      return false;
+    }
+
+    return whereLikeMethods.has(callee.name.text);
   }
 
-  if (isConditionFragment(node)) {
-    return { kind: "condition", tag: node };
+  private getSelectionAlias(node: ts.TaggedTemplateExpression): string | undefined {
+    const fragment = getOutermostWrapper(node);
+    const asAccess = fragment.parent;
+
+    if (
+      !asAccess ||
+      !typescript.isPropertyAccessExpression(asAccess) ||
+      asAccess.expression !== fragment ||
+      asAccess.name.text !== "as"
+    ) {
+      return undefined;
+    }
+
+    const asCall = asAccess.parent;
+
+    if (!asCall || !typescript.isCallExpression(asCall) || asCall.expression !== asAccess) {
+      return undefined;
+    }
+
+    const [aliasArg] = asCall.arguments;
+
+    if (aliasArg === undefined) {
+      return undefined;
+    }
+
+    const alias = this.symbols.getStaticValue(aliasArg);
+    return typeof alias === "string" ? alias : undefined;
   }
 
-  return undefined;
+  private isImportedFromKysely(node: ts.Node): boolean {
+    return this.symbols.isImportedFrom(node, "kysely");
+  }
+
+  private findKyselyHelperCall(node: ts.Node): KyselyHelperCall | undefined {
+    if (
+      !typescript.isCallExpression(node) ||
+      !typescript.isPropertyAccessExpression(node.expression) ||
+      !this.isImportedFromKysely(node.expression)
+    ) {
+      return undefined;
+    }
+
+    return { helper: node.expression.name.text, arguments: node.arguments };
+  }
 }
 
-function climbTransparentWrappers(node: ts.Node): ts.Node {
+class KyselyExpressionSqlBuilder {
+  private readonly types: PluginTypeFacts;
+
+  constructor(types: PluginTypeFacts) {
+    this.types = types;
+  }
+
+  buildExpressionSQL(node: TSESTree.Expression): string | false | undefined {
+    const expression = ast.estree.unwrap(node);
+
+    if (expression.type === "TaggedTemplateExpression" && isKyselyTag(expression.tag, this.types)) {
+      return this.buildTemplateSQL(expression.quasi);
+    }
+
+    if (expression.type === "Identifier") {
+      const initializer = this.types.resolveInitializer(expression);
+      return initializer ? this.buildExpressionSQL(initializer) : undefined;
+    }
+
+    if (expression.type !== "CallExpression" || !isKyselyTag(expression.callee, this.types)) {
+      return undefined;
+    }
+
+    return this.buildHelperSQL(expression);
+  }
+
+  private buildHelperSQL(call: TSESTree.CallExpression): string | false | undefined {
+    const args = call.arguments;
+    const [firstArg] = args;
+
+    switch (ast.estree.getMethodName({ node: call })) {
+      case "val":
+      case "value":
+        return "$N";
+
+      case "ref":
+      case "table": {
+        const value = this.readStaticValue(firstArg);
+        return typeof value === "string" ? quoteIdentifierPath(value) : false;
+      }
+
+      case "id": {
+        const parts = args.map((arg) => this.readStaticValue(arg));
+
+        if (parts.length === 0 || !parts.every((part) => typeof part === "string")) {
+          return false;
+        }
+
+        return parts.map(quoteIdentifier).join(".");
+      }
+
+      case "lit":
+      case "literal":
+        return formatLiteral(this.readStaticValue(firstArg));
+
+      case "raw": {
+        const value = this.readStaticValue(firstArg);
+        return typeof value === "string" ? value : false;
+      }
+
+      case "join":
+        return this.buildJoinSQL(call);
+
+      default:
+        return undefined;
+    }
+  }
+
+  private buildJoinSQL(call: TSESTree.CallExpression): string | false {
+    const [valuesArg, separatorArg] = call.arguments;
+    const values = this.readStaticValue(valuesArg);
+
+    if (!Array.isArray(values)) {
+      return false;
+    }
+
+    const separator = this.buildJoinSeparator(separatorArg);
+
+    if (separator === false) {
+      return false;
+    }
+
+    return values.map(() => "$N").join(separator);
+  }
+
+  private buildJoinSeparator(arg: TSESTree.CallExpressionArgument | undefined): string | false {
+    if (arg === undefined) {
+      return ", ";
+    }
+
+    const expression = ast.estree.unwrap(arg);
+
+    if (expression.type === "TaggedTemplateExpression" && isKyselyTag(expression.tag, this.types)) {
+      return this.buildTemplateSQL(expression.quasi);
+    }
+
+    return false;
+  }
+
+  private buildTemplateSQL(template: TSESTree.TemplateLiteral): string | false {
+    return ast.estree.resolveTemplateText(template, (expression) => {
+      return this.buildExpressionSQL(expression) ?? "$N";
+    });
+  }
+
+  private readStaticValue(
+    node: TSESTree.CallExpressionArgument | undefined,
+  ): StaticValue | Unresolved {
+    if (node === undefined || node.type === "SpreadElement") {
+      return { unresolved: true };
+    }
+
+    return this.types.getStaticValue(node);
+  }
+}
+
+function getOutermostWrapper(node: ts.Node): ts.Node {
   let current = node;
+
   while (
     current.parent &&
-    (ts.isParenthesizedExpression(current.parent) ||
-      ts.isAsExpression(current.parent) ||
-      ts.isNonNullExpression(current.parent)) &&
+    (typescript.isParenthesizedExpression(current.parent) ||
+      typescript.isAsExpression(current.parent) ||
+      typescript.isNonNullExpression(current.parent)) &&
     current.parent.expression === current
   ) {
     current = current.parent;
   }
+
   return current;
 }
 
-function isConditionFragment(node: ts.TaggedTemplateExpression): boolean {
-  let current = climbTransparentWrappers(node);
-  let parent = current.parent;
-
-  while (parent && ts.isPropertyAccessExpression(parent) && parent.expression === current) {
-    current = parent;
-    parent = parent.parent;
-  }
-
-  if (!parent || !ts.isCallExpression(parent)) {
-    return false;
-  }
-
-  const isSoleArgument =
-    parent.arguments.length === 1 &&
-    (parent.arguments[0] === current || ast.unwrap({ node: parent.arguments[0] }) === node);
-  if (!isSoleArgument) {
-    return false;
-  }
-
-  const callee = parent.expression;
-  if (!ts.isPropertyAccessExpression(callee)) {
-    return false;
-  }
-
-  return whereLikeMethods.has(callee.name.text);
-}
-
-function getSelectionAlias(
-  node: ts.TaggedTemplateExpression,
-  checker: ts.TypeChecker,
-): string | undefined {
-  const fragment = climbTransparentWrappers(node);
-  const asAccess = fragment.parent;
-  if (
-    !asAccess ||
-    !ts.isPropertyAccessExpression(asAccess) ||
-    asAccess.expression !== fragment ||
-    asAccess.name.text !== "as"
-  ) {
-    return undefined;
-  }
-
-  const asCall = asAccess.parent;
-  if (!asCall || !ts.isCallExpression(asCall) || asCall.expression !== asAccess) {
-    return undefined;
-  }
-
-  const aliasArg = asCall.arguments[0];
-  if (aliasArg === undefined) {
-    return undefined;
-  }
-
-  const alias = ast.getStaticValue({ node: aliasArg, checker: checker });
-  return typeof alias === "string" ? alias : undefined;
-}
-
-function isFragmentUsage(tsNode: ts.TaggedTemplateExpression): boolean {
-  if (tsNode.parent && ts.isTemplateSpan(tsNode.parent)) {
+function isFragmentUsage(node: TSESTree.TaggedTemplateExpression): boolean {
+  if (node.parent.type === "TemplateLiteral") {
     return true;
   }
 
-  let current: ts.Node = tsNode;
-  let parent = current.parent;
+  let current: TSESTree.Node = node;
 
-  while (parent) {
-    if (ts.isPropertyAccessExpression(parent) && parent.expression === current) {
-      if (fragmentMarkerMethods.has(parent.name.text)) return true;
-      current = parent;
-      parent = current.parent;
-      continue;
+  while (current.parent !== undefined && isChainParent(current.parent, current)) {
+    if (current.parent.type === "MemberExpression" && isFragmentMarker(current.parent)) {
+      return true;
     }
 
-    if (
-      (ts.isCallExpression(parent) ||
-        ts.isAwaitExpression(parent) ||
-        ts.isParenthesizedExpression(parent) ||
-        ts.isAsExpression(parent) ||
-        ts.isNonNullExpression(parent)) &&
-      getInnerExpression(parent) === current
-    ) {
-      current = parent;
-      parent = current.parent;
-      continue;
-    }
-
-    break;
+    current = current.parent;
   }
 
+  const { parent } = current;
+  return parent?.type === "CallExpression" && parent.arguments.some((arg) => arg === current);
+}
+
+function isFragmentMarker(member: TSESTree.MemberExpression): boolean {
   return (
-    parent !== undefined &&
-    ts.isCallExpression(parent) &&
-    parent.arguments.some((arg) => arg === current)
+    !member.computed &&
+    member.property.type === "Identifier" &&
+    fragmentMarkerMethods.has(member.property.name)
   );
 }
 
-function getInnerExpression(node: ts.Node): ts.Node | undefined {
-  if (ts.isCallExpression(node)) return node.expression;
-  if (
-    ts.isAwaitExpression(node) ||
-    ts.isParenthesizedExpression(node) ||
-    ts.isAsExpression(node) ||
-    ts.isNonNullExpression(node)
-  ) {
-    return node.expression;
+function isChainParent(parent: TSESTree.Node, child: TSESTree.Node): boolean {
+  switch (parent.type) {
+    case "MemberExpression":
+      return parent.object === child;
+    case "CallExpression":
+      return parent.callee === child;
+    case "AwaitExpression":
+      return parent.argument === child;
+    case "TSAsExpression":
+    case "TSNonNullExpression":
+      return parent.expression === child;
+    default:
+      return false;
   }
-  return undefined;
 }
 
-function isKyselyTag(node: ts.Node, checker: ts.TypeChecker): boolean {
-  return ast.isImportedFrom({ node: node, checker: checker, moduleName: "kysely" });
-}
-
-function isKyselyHelperCall(node: ts.Node, checker: ts.TypeChecker): node is KyselyHelperCall {
-  return (
-    ts.isCallExpression(node) &&
-    ts.isPropertyAccessExpression(node.expression) &&
-    isKyselyTag(node.expression, checker)
-  );
+function isKyselyTag(node: TSESTree.Expression, types: PluginTypeFacts): boolean {
+  const root = ast.estree.getRootIdentifier({ node });
+  return root !== undefined && types.isImportedFrom({ node: root, moduleName: "kysely" });
 }
 
 function getMethodName(call: ts.CallExpression): string | undefined {
-  return ts.isPropertyAccessExpression(call.expression) ? call.expression.name.text : undefined;
+  if (!typescript.isPropertyAccessExpression(call.expression)) {
+    return undefined;
+  }
+
+  return call.expression.name.text;
 }
 
-function quoteIdentifier(value: string): string {
-  return `"${value.replace(/"/g, '""')}"`;
-}
+function formatLiteral(value: StaticValue | Unresolved): string | false {
+  if (typeof value === "string") {
+    return quoteLiteral(value);
+  }
 
-function quoteIdentifierPath(value: string): string {
-  return value.split(".").map(quoteIdentifier).join(".");
-}
-
-function formatLiteral(value: ast.StaticValue | typeof ast.UNRESOLVED): string | false {
-  if (value === ast.UNRESOLVED) return false;
-  if (typeof value === "string") return `'${value.replace(/'/g, "''")}'`;
   if (typeof value === "number" || typeof value === "boolean" || typeof value === "bigint") {
     return String(value);
   }
 
-  if (value === null) return "null";
+  if (value === null) {
+    return "null";
+  }
+
   return false;
 }

@@ -1059,6 +1059,9 @@ importers:
       dedent:
         specifier: 'catalog:'
         version: 1.7.2
+      eslint:
+        specifier: 'catalog:'
+        version: 10.13.0(jiti@2.7.0)
       kysely:
         specifier: ^0.29.7
         version: 0.29.7

@@ -405,6 +405,13 @@ db.selectFrom("person").select(sql\`\${sql.ref(col)}\`.as("x")).execute();`,
         ),
       },
       {
+        name: "a literal union annotation matches the inferred literals",
+        options: withBuilderConnection(),
+        code: toKyselyBuilderSource(
+          `db.selectFrom("person").select(sql<'none' | 'some'>\`CASE WHEN bio IS NULL THEN 'none' ELSE 'some' END\`.as("bio_state")).execute();`,
+        ),
+      },
+      {
         name: "dynamic select callback is skipped",
         options: withBuilderConnection(),
         code: toKyselyBuilderSource(
