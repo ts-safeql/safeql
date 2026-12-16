@@ -18,6 +18,7 @@ export default defineConfig({
       // The Kysely plugin runs the TypeScript migrations in `migrations/`
       // against a shadow database, then validates queries against it.
       migrationsDir: "migrations",
+      connectionUrl: "postgres://postgres:postgres@localhost:55432/postgres",
       // `builder: true` also lints the raw `sql` fragments embedded inside
       // fluent builder chains (`.select(sql`...`.as())`, `.where(sql`...`)`).
       plugins: [kysely({ builder: true })],

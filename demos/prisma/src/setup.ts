@@ -1,16 +1,25 @@
+import type { createPrismaClient } from "./client";
 import { $ } from "zx";
 
-const DATABASE_NAME = "safeql_prisma_demo";
-
 async function main() {
-  await $`psql -c "DROP DATABASE IF EXISTS ${DATABASE_NAME} WITH (FORCE);"`;
-  await $`psql -U postgres -c "CREATE DATABASE ${DATABASE_NAME};"`;
   await $`pnpm prisma generate`;
   await $`pnpm prisma migrate deploy`;
 
   const { createPrismaClient } = await import("./client");
   const prisma = createPrismaClient();
 
+  try {
+    const users = await prisma.user.count();
+
+    if (users === 0) {
+      await seed(prisma);
+    }
+  } finally {
+    await prisma.$disconnect();
+  }
+}
+
+async function seed(prisma: ReturnType<typeof createPrismaClient>) {
   await prisma.user.createMany({
     data: [
       { name: "Alice", email: "alice@safeql.dev", createdAt: new Date("2021-01-01") },
@@ -26,8 +35,6 @@ async function main() {
       { title: "Lorem Ipsum", content: "Lorem Ipsum", published: false, authorId: 2 },
     ],
   });
-
-  await prisma.$disconnect();
 
   console.log("✅ Seeded database");
 }
