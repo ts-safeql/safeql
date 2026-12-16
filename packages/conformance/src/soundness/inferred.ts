@@ -73,7 +73,7 @@ function toRendered(target: TsType): TsType {
     case "object":
       return {
         kind: "object",
-        value: target.value.map(([key, value]) => [key, toRendered(value)]),
+        value: target.value.map(([key, value, optional]) => [key, toRendered(value), optional]),
       };
   }
 }

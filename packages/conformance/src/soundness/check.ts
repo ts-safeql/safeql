@@ -3,7 +3,7 @@ import { formatTsType } from "../expected-lines.ts";
 import { parseObject } from "../guards.ts";
 import type { InferredColumn } from "./inferred.ts";
 import { NON_FINITE_NUMBERS } from "./json-leaf.ts";
-import { hasNullElement } from "./text-array.ts";
+import { hasNullElement, parseTextArray } from "./text-array.ts";
 import { isAdmitted } from "./ts-value.ts";
 
 export type CheckId =
@@ -67,7 +67,7 @@ type CheckValueOptions = { column: InferredColumn; text: string; delimiter: stri
 function checkValue({ column, text, delimiter }: CheckValueOptions): Verdict[] {
   const { type } = column;
 
-  if (type.kind === "array" && hasNullElement(text, delimiter)) {
+  if (type.kind === "array" && hasNullElement(parseTextArray(text, delimiter))) {
     return checkNull({
       nullability: getInnermostElements(type),
       failing: "array-element",

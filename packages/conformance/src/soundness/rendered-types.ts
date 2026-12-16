@@ -161,7 +161,7 @@ function findLiteral(target: TsType): LiteralValue | undefined {
 
 export function parseLiteralValue(text: string): LiteralValue | undefined {
   if (text.length >= 2 && text.startsWith("'") && text.endsWith("'")) {
-    return text.slice(1, -1).replaceAll("''", "'");
+    return parseLabel(text.slice(1, -1));
   }
 
   switch (text) {
@@ -172,6 +172,11 @@ export function parseLiteralValue(text: string): LiteralValue | undefined {
     default:
       return /^-?\d+(\.\d+)?$/.test(text) ? Number(text) : undefined;
   }
+}
+
+function parseLabel(quoted: string): string {
+  const json = quoted.replaceAll("\\'", "'").replaceAll('"', '\\"');
+  return String(JSON.parse(`"${json}"`));
 }
 
 function buildLiteralSqlType(value: LiteralValue, oid: Oid | null): SqlType {

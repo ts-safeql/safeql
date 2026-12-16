@@ -1,53 +1,40 @@
-export function hasNullElement(text: string, delimiter: string): boolean {
-  let inQuotes = false;
-  let escaped = false;
-  let token = "";
+export type TextArray = readonly (string | null | TextArray)[];
 
-  for (const char of text) {
-    if (escaped) {
-      escaped = false;
-      continue;
+type Items = (string | null | Items)[];
+
+export function parseTextArray(text: string, delimiter: string): TextArray {
+  const root: Items = [];
+  const open = [root];
+
+  for (const [token, quoted] of text.matchAll(TOKENS)) {
+    const items = open.at(-1) ?? root;
+
+    if (token === "{") {
+      const inner: Items = [];
+      items.push(inner);
+      open.push(inner);
+    } else if (token === "}") {
+      open.pop();
+    } else if (quoted !== undefined) {
+      items.push(quoted.replaceAll(/\\(.)/gs, "$1"));
+    } else if (open.length > 1) {
+      items.push(...listBareItems(token, delimiter));
     }
-
-    if (char === "\\") {
-      escaped = true;
-      continue;
-    }
-
-    if (char === '"') {
-      inQuotes = !inQuotes;
-      continue;
-    }
-
-    if (inQuotes) {
-      continue;
-    }
-
-    if (!isElementBoundary(char, delimiter)) {
-      token += char;
-      continue;
-    }
-
-    if (isNullToken(token)) {
-      return true;
-    }
-
-    token = "";
   }
 
-  return isNullToken(token);
+  const [parsed] = root;
+  return Array.isArray(parsed) ? parsed : [];
 }
 
-function isElementBoundary(char: string, delimiter: string): boolean {
-  switch (char) {
-    case "{":
-    case "}":
-      return true;
-    default:
-      return char === delimiter;
-  }
+export function hasNullElement(items: TextArray): boolean {
+  return items.some((item) => item === null || (Array.isArray(item) && hasNullElement(item)));
 }
 
-function isNullToken(token: string): boolean {
-  return token.trim().toLowerCase() === "null";
+const TOKENS = /"((?:[^"\\]|\\.)*)"|[{}]|[^{}"]+/gs;
+
+function listBareItems(token: string, delimiter: string): (string | null)[] {
+  return token
+    .split(delimiter)
+    .filter((item) => item !== "")
+    .map((item) => (item === "NULL" ? null : item));
 }

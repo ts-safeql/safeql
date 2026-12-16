@@ -3,10 +3,20 @@ import { parseObject } from "../guards.ts";
 import { NON_FINITE_NUMBERS } from "./json-leaf.ts";
 import { parseLiteralValue } from "./rendered-types.ts";
 
-type IsAdmittedOptions = { target: TsType; value: unknown; assumed?: boolean };
+interface IsAdmittedOptions {
+  readonly target: TsType;
+  readonly value: unknown;
+  readonly assumed?: boolean;
+  readonly isField?: boolean;
+}
 
-export function isAdmitted({ target, value, assumed = false }: IsAdmittedOptions): boolean {
-  if (value === null || value === undefined) {
+export function isAdmitted({
+  target,
+  value,
+  assumed = false,
+  isField = false,
+}: IsAdmittedOptions): boolean {
+  if (value === undefined || (value === null && (assumed || !isField))) {
     return true;
   }
 
@@ -15,14 +25,16 @@ export function isAdmitted({ target, value, assumed = false }: IsAdmittedOptions
     case "literal":
       return isAdmittedByName({ name: target.value, value, assumed });
     case "union":
-      return target.value.some((member) => isAdmitted({ target: member, value, assumed }));
+      return target.value.some((member) => isAdmitted({ target: member, value, assumed, isField }));
     case "array":
       return (
         Array.isArray(value) &&
         value.every((item: unknown) => {
           return (
-            isAdmitted({ target: target.value, value: item, assumed }) ||
-            (assumed && Array.isArray(item) && isAdmitted({ target, value: item, assumed }))
+            isAdmitted({ target: target.value, value: item, assumed, isField }) ||
+            (assumed &&
+              Array.isArray(item) &&
+              isAdmitted({ target, value: item, assumed, isField }))
           );
         })
       );
@@ -31,8 +43,10 @@ export function isAdmitted({ target, value, assumed = false }: IsAdmittedOptions
 
       return (
         fields !== undefined &&
-        target.value.every(([key, field]) => {
-          return isAdmitted({ target: field, value: fields[key], assumed });
+        target.value.every(([key, field, optional = false]) => {
+          return key in fields
+            ? isAdmitted({ target: field, value: fields[key], assumed, isField: true })
+            : optional;
         })
       );
     }
@@ -45,7 +59,7 @@ function isAdmittedByName({ name, value, assumed }: IsAdmittedByNameOptions): bo
   const literal = parseLiteralValue(name);
 
   if (literal !== undefined) {
-    return typeof value === typeof literal;
+    return value === literal;
   }
 
   if (assumed && name === "number" && NON_FINITE_NUMBERS.some((text) => text === value)) {
