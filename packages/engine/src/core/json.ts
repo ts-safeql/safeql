@@ -652,7 +652,9 @@ export class JsonShapeBuilder {
     const type = scope.builtins.resolveSourceType(source);
 
     if (type === null) {
-      return source.kind === "expression" && !isPgArray(source.node);
+      const members = listMembers(this.fromSource(scope, source));
+      const nested = members.some((member) => NESTED_KINDS.has(member.kind));
+      return nested && source.kind === "expression" && !isPgArray(source.node);
     }
 
     return isType(type) && JSON_TYPES.has(scope.catalog.toTypeName(type));
@@ -683,6 +685,7 @@ const NULL_SHAPE: JsonShape = { kind: "null" };
 const BUILT = buildNonnull("json-built-value-never-null");
 const NUMBER_TYPES = new Set(["int2", "int4", "int8", "float4", "float8", "numeric"]);
 const JSON_TYPES = new Set(["json", "jsonb"]);
+const NESTED_KINDS = new Set<JsonShape["kind"]>(["array", "object"]);
 const NULLABLE_KINDS = new Set<JsonShape["kind"]>(["any", "null"]);
 const TO_JSON = new Set(["to_json", "to_jsonb", "row_to_json", "array_to_json"]);
 

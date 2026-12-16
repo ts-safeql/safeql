@@ -34,7 +34,7 @@ CASE WHEN m.id = 1 THEN jsonb_build_object('a', m.id) WHEN m.id = 2 THEN '{}' EL
 FROM member m
 --> { latest: { a?: number } | { b?: number }; picked: { a?: number } | null }
 
---# then ABSENT ON NULL leaves its key out
+--# then ABSENT ON NULL leaves the key out, as it does for SQL NULL
 SELECT JSON_OBJECT('name': m.name, 'settings': m.settings ABSENT ON NULL) AS j
 FROM member m
 --> { j: { name: string; settings?: any } }
@@ -47,6 +47,13 @@ SELECT jsonb_build_object(
 ) AS j
 FROM member m
 --> { j: { tags: string[]; nickname: string | null } }
+
+--# then 'null' is text next to text
+SELECT jsonb_build_object(
+  'size', CASE WHEN m.id > 2 THEN CASE WHEN m.id > 1 THEN 'x' ELSE 'y' END ELSE 'null' END
+) AS j
+FROM member m
+--> { j: { size: any } }
 
 --# then an empty array adds nothing to the type of the other array
 SELECT jsonb_build_object('names', coalesce(ARRAY(SELECT m.nickname FROM member m), '{}')) AS j
