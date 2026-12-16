@@ -102,9 +102,17 @@ SELECT (jsonb_build_object('k', m.first_name) ->> 'k') AS v FROM member m LEFT J
 --> { v: string | null }
 --~ v is never null: the object always holds k, and first_name is not null
 
+--# then jsonb_build_object() has a non-null value
+SELECT jsonb_build_object('k', m.first_name) AS v FROM member m LEFT JOIN team t ON t.id = m.id
+--> { v: { k: string } }
+
 --# then ARRAY[] has non-null elements
 SELECT ARRAY[m.first_name] AS v FROM member m LEFT JOIN team t ON t.id = m.id
 --> { v: string[] }
+
+--# then a scalar subquery is non-null
+SELECT (SELECT m.first_name) AS v FROM member m LEFT JOIN team t ON t.id = m.id
+--> { v: string }
 
 --# then greatest() with a constant is non-null
 SELECT greatest(m.first_name, 'a') AS v FROM member m LEFT JOIN team t ON t.id = m.id
@@ -133,6 +141,34 @@ SELECT initcap(m.first_name) AS v FROM member m LEFT JOIN team t ON t.id = m.id
 --# then chr(length()) is non-null
 SELECT chr(length(m.first_name)) AS v FROM member m LEFT JOIN team t ON t.id = m.id
 --> { v: string }
+
+--# then count() is non-null
+SELECT count(m.first_name) AS v FROM member m LEFT JOIN team t ON t.id = m.id GROUP BY m.id
+--> { v: string }
+
+--# then sum(length()) is non-null
+SELECT sum(length(m.first_name)) AS v FROM member m LEFT JOIN team t ON t.id = m.id GROUP BY m.id
+--> { v: string }
+
+--# then array_agg() has non-null elements
+SELECT array_agg(m.first_name) AS v FROM member m LEFT JOIN team t ON t.id = m.id GROUP BY m.id
+--> { v: string[] }
+
+--# then jsonb_agg() has non-null elements
+SELECT jsonb_agg(m.first_name) AS v FROM member m LEFT JOIN team t ON t.id = m.id GROUP BY m.id
+--> { v: string[] }
+
+--# then string_agg() is non-null
+SELECT string_agg(m.first_name, ',') AS v FROM member m LEFT JOIN team t ON t.id = m.id GROUP BY m.id
+--> { v: string }
+
+--# then max() is non-null
+SELECT max(m.first_name) AS v FROM member m LEFT JOIN team t ON t.id = m.id GROUP BY m.id
+--> { v: string }
+
+--# then bool_and() is non-null
+SELECT bool_and(m.first_name = 'a') AS v FROM member m LEFT JOIN team t ON t.id = m.id GROUP BY m.id
+--> { v: boolean }
 
 --# when the expression reads a column from the outer side of a left join
 --# then lower() is nullable
@@ -235,6 +271,14 @@ SELECT ('{}'::jsonb ->> t.name) AS v FROM member m LEFT JOIN team t ON t.id = m.
 SELECT (jsonb_build_object('k', t.name) ->> 'k') AS v FROM member m LEFT JOIN team t ON t.id = m.id
 --> { v: string | null }
 
+--# then jsonb_build_object() has a nullable value
+SELECT jsonb_build_object('k', t.name) AS v FROM member m LEFT JOIN team t ON t.id = m.id
+--> { v: { k: string | null } }
+
+--# then ARRAY[] has nullable elements
+SELECT ARRAY[t.name] AS v FROM member m LEFT JOIN team t ON t.id = m.id
+--> { v: (string | null)[] }
+
 --# then a scalar subquery is nullable
 SELECT (SELECT t.name) AS v FROM member m LEFT JOIN team t ON t.id = m.id
 --> { v: string | null }
@@ -267,9 +311,21 @@ SELECT initcap(t.name) AS v FROM member m LEFT JOIN team t ON t.id = m.id
 SELECT chr(length(t.name)) AS v FROM member m LEFT JOIN team t ON t.id = m.id
 --> { v: string | null }
 
+--# then count() is non-null
+SELECT count(t.name) AS v FROM member m LEFT JOIN team t ON t.id = m.id GROUP BY m.id
+--> { v: string }
+
 --# then sum(length()) is nullable
 SELECT sum(length(t.name)) AS v FROM member m LEFT JOIN team t ON t.id = m.id GROUP BY m.id
 --> { v: string | null }
+
+--# then array_agg() has nullable elements
+SELECT array_agg(t.name) AS v FROM member m LEFT JOIN team t ON t.id = m.id GROUP BY m.id
+--> { v: (string | null)[] }
+
+--# then jsonb_agg() has nullable elements
+SELECT jsonb_agg(t.name) AS v FROM member m LEFT JOIN team t ON t.id = m.id GROUP BY m.id
+--> { v: (string | null)[] }
 
 --# then string_agg() is nullable
 SELECT string_agg(t.name, ',') AS v FROM member m LEFT JOIN team t ON t.id = m.id GROUP BY m.id
