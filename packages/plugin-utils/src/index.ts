@@ -321,4 +321,6 @@ export { TS as typescript } from "./ts";
 
 export { PluginTypeFactsReader } from "./typefacts-ts";
 
+export { quoteLiteral } from "./sql-text";
+
 export * as ast from "./ast";

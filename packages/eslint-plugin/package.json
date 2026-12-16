@@ -66,6 +66,7 @@
     "@typescript-eslint/parser": "catalog:",
     "@typescript-eslint/rule-tester": "catalog:",
     "@typescript-eslint/typescript-estree": "catalog:",
+    "dedent": "catalog:",
     "eslint": "catalog:",
     "libpg-query": "catalog:",
     "publint": "catalog:",
