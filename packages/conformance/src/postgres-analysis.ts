@@ -7,15 +7,9 @@ import type {
   JsonShape,
   SqlType,
 } from "@ts-safeql/engine";
-import type postgres from "postgres";
-import type { ReservedSql, Sql, ThrowawayDatabaseHandle } from "./db.ts";
-import {
-  type TreeNode,
-  type TreeValue,
-  isTreeNode,
-  listTreeNodes,
-  parseNodeText,
-} from "./node-text.ts";
+import type { Sql, ThrowawayDatabaseHandle } from "./db.ts";
+import { type TreeNode, type TreeValue, isTreeNode, listTreeNodes } from "./node-text.ts";
+import { QueryTreeReader, listOutputTargets, readNumber, toList } from "./query-tree.ts";
 
 export interface PostgresAnalysisReport {
   readonly statements: number;
@@ -37,12 +31,6 @@ interface StatementTree {
   readonly query: TreeNode;
 }
 
-const SHOW_PARSE_TREES =
-  "set debug_print_parse = on; set debug_pretty_print = off; set client_min_messages = log";
-
-const RESET_PARSE_TREES =
-  "reset debug_print_parse; reset debug_pretty_print; reset client_min_messages";
-
 export class PostgresAnalysisReader {
   private readonly db: ThrowawayDatabaseHandle;
 
@@ -51,7 +39,13 @@ export class PostgresAnalysisReader {
   }
 
   async checkStatements(statements: readonly AnalyzedStatement[]): Promise<PostgresAnalysisReport> {
-    const trees = await this.describeTrees(statements);
+    const queries = await new QueryTreeReader(this.db).loadQueryTrees(statements);
+
+    const trees = statements.flatMap((statement, index): StatementTree[] => {
+      const query = queries[index];
+      return query === null ? [] : [{ statement, query }];
+    });
+
     const storedTables = await loadStoredTables(this.db.sql, trees);
     const checks = trees.map(checkBuiltins);
     const compared = checks.flatMap((check) => check.compared);
@@ -65,63 +59,9 @@ export class PostgresAnalysisReader {
       outerJoin: trees.flatMap(listOuterJoinMismatches),
     };
   }
-
-  private describeTrees(statements: readonly AnalyzedStatement[]): Promise<StatementTree[]> {
-    const notices: postgres.Notice[] = [];
-
-    return this.db.runWithNoticeListener(
-      (notice) => notices.push(notice),
-      async () => {
-        const connection = await this.db.sql.reserve();
-
-        try {
-          await connection.unsafe(SHOW_PARSE_TREES).simple();
-          return await describeEach({ connection, statements, notices });
-        } finally {
-          await connection
-            .unsafe(RESET_PARSE_TREES)
-            .simple()
-            .finally(() => connection.release());
-        }
-      },
-    );
-  }
-}
-
-interface DescribeEachOptions {
-  readonly connection: ReservedSql;
-  readonly statements: readonly AnalyzedStatement[];
-  readonly notices: postgres.Notice[];
-}
-
-async function describeEach({ connection, statements, notices }: DescribeEachOptions) {
-  const trees: StatementTree[] = [];
-
-  for (const statement of statements) {
-    notices.length = 0;
-
-    const described = await connection
-      .unsafe(statement.sql)
-      .describe()
-      .then(
-        () => true,
-        () => false,
-      );
-
-    const query = described ? findParseTree(notices) : null;
-
-    if (query !== null && readNumber(query, "commandType") !== UTILITY_COMMAND) {
-      trees.push({ statement, query });
-    }
-  }
-
-  return trees;
 }
 
 const FIRST_USER_OID = 16384;
-const SELECT_COMMAND = 1;
-const UTILITY_COMMAND = 6;
-
 async function loadStoredTables(
   sql: Sql,
   trees: readonly StatementTree[],
@@ -140,13 +80,6 @@ async function loadStoredTables(
   `;
 
   return new Set(rows.map((row) => Number(row.oid)));
-}
-
-function findParseTree(notices: readonly postgres.Notice[]): TreeNode | null {
-  const notice = notices.find((candidate) => candidate.message === "parse tree:");
-  const detail = notice?.detail;
-  const tree = typeof detail === "string" ? parseNodeText(detail) : null;
-  return isTreeNode(tree) ? tree : null;
 }
 
 interface CitedBuiltin {
@@ -356,12 +289,9 @@ function listOutputPairs(statement: AnalyzedStatement, query: TreeNode): OutputP
   const { outcome } = statement;
   const columns = outcome.kind === "ok" ? (outcome.analysis.columns ?? []) : [];
 
-  const field =
-    readNumber(query, "commandType") === SELECT_COMMAND ? "targetList" : "returningList";
-
-  const targets = toList(query.fields.get(field))
-    .filter(isTreeNode)
-    .filter((target) => target.fields.get("resjunk") !== true);
+  const targets = listOutputTargets(query).filter(
+    (target) => target.fields.get("resjunk") !== true,
+  );
 
   if (targets.length !== columns.length) {
     return [];
@@ -392,15 +322,6 @@ function describeNear(sql: string, location: number): string {
   return `${location} "${text.slice(0, 24)}"`;
 }
 
-function readNumber(node: TreeNode, field: string): number {
-  const value = node.fields.get(field);
-  return typeof value === "number" ? value : -1;
-}
-
 function readNumberList(node: TreeNode, field: string): number[] {
   return toList(node.fields.get(field)).filter((value) => typeof value === "number");
-}
-
-function toList(value: TreeValue | undefined): readonly TreeValue[] {
-  return Array.isArray(value) ? value : [];
 }

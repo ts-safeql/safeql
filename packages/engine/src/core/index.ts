@@ -30,3 +30,4 @@ export {
 } from "./rules";
 
 export * from "./engine";
+export { listColumnResolutions, type ColumnResolution } from "./resolutions";

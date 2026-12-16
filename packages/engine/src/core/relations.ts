@@ -877,12 +877,18 @@ class ExpressionScopeBuilder {
   }
 
   private parseViewTree(level: ExpressionScope, relation: CatalogRelation) {
+    const { parser } = level;
+
+    if (parser === null) {
+      return null;
+    }
+
     const parsed = PARSED_VIEWS.get(level.snapshot) ?? new Map<Oid, ParseResult | null>();
     PARSED_VIEWS.set(level.snapshot, parsed);
 
     if (!parsed.has(relation.oid)) {
       const definition = relation.viewDefinition;
-      const outcome = definition === null ? null : level.parser?.parse(definition);
+      const outcome = definition === null ? null : parser.parse(definition);
       parsed.set(relation.oid, outcome?.ok === true ? outcome.tree : null);
     }
 
