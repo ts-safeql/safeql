@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { RefusedServerError, generateThrowawayDatabaseName, checkServer, openPool } from "./db.ts";
+import {
+  RefusedServerError,
+  generateThrowawayDatabaseName,
+  checkServer,
+  openPool,
+  isPostgresError,
+} from "./db.ts";
 import { SERVER_URL, runWithSetupDatabase } from "./test-database.ts";
 
 describe("checkServer", () => {
@@ -100,5 +106,25 @@ describe.skipIf(SERVER_URL === undefined)("runSetup against a server", () => {
 
     // ASSERT
     expect(searchPath).toBe("extra, pg_catalog");
+  });
+});
+
+describe.skipIf(SERVER_URL === undefined)("runInSavepoint", () => {
+  it("should return a syntax error and leave the transaction usable", async () => {
+    // ACT
+    const { error, rows } = await runWithSetupDatabase({
+      name: "savepoint-test",
+      setup: "",
+      use: (db) => {
+        return db.runInRolledBackTransaction(async (session) => {
+          const failure = await session.runInSavepoint("select 1 +");
+          return { error: failure, rows: await session.connection.unsafe("select 1 as id") };
+        });
+      },
+    });
+
+    // ASSERT
+    expect(isPostgresError(error) && error.code).toBe("42601");
+    expect([...rows]).toEqual([{ id: 1 }]);
   });
 });
