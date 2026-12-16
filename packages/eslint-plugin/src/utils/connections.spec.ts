@@ -102,6 +102,38 @@ describe("ConnectionOpener", () => {
     await Promise.all(requests.map((request) => opener.close(request)));
   });
 
+  it("should keep a database open for its request when a migration is saved", async () => {
+    // ARRANGE
+    const migrationsDir = writeMigrations({});
+    const file = path.join(projectDir(), migrationsDir, "saved.sql");
+
+    const plugin = writePlugin({
+      name: "saving",
+      hooks: `
+        async migrate() {
+          await new Promise((resolve) => setTimeout(resolve, 300));
+          require("node:fs").writeFileSync(${JSON.stringify(file)}, "SELECT 1");
+          await new Promise((resolve) => setTimeout(resolve, 1000));
+        }
+      `,
+    });
+
+    const connection = { ...buildMigrationsConnection(migrationsDir), watchMode: true };
+    const request = buildWorkerRequest(projectDir(), { ...connection, plugins: [plugin] });
+    const opener = new ConnectionOpener();
+
+    // ACT
+    const opened = await opener.open(request);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    const { serverVersion } = await opened.host.getSnapshot();
+    const reopened = await opener.open(request);
+
+    // ASSERT
+    expect(serverVersion).toBeGreaterThan(0);
+    expect(reopened.host).not.toBe(opened.host);
+    await opener.close(request);
+  });
+
   it("should reuse a plugin connection whose cacheKey is already open", async () => {
     // ARRANGE
     const connecting = writePlugin({

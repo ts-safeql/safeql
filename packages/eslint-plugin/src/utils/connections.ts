@@ -42,6 +42,7 @@ export class ConnectionOpener {
   private readonly plugins = new PluginManager();
   private readonly watcher = new DirectoryWatcher();
   private readonly connections = new Map<string, Promise<Connection>>();
+  private readonly outdated = new Set<string>();
 
   async open(request: WorkerRequest): Promise<Connection> {
     const { connection, projectDir } = request;
@@ -49,7 +50,11 @@ export class ConnectionOpener {
 
     if (connection.kind === "migrations" && connection.watchMode) {
       const directory = path.join(projectDir, connection.migrationsDir);
-      this.watcher.watch({ key, directory, onChange: () => void this.closeConnection(key) });
+      this.watcher.watch({ key, directory, onChange: () => void this.outdated.add(key) });
+    }
+
+    if (this.outdated.delete(key)) {
+      this.connections.set(key, this.closeConnection(key).then(connect));
     }
 
     const pending = this.connections.get(key) ?? connect();
@@ -74,8 +79,9 @@ export class ConnectionOpener {
   }
 
   private async closeConnection(key: string): Promise<void> {
-    const connected = await this.connections.get(key)?.catch(() => undefined);
+    const pending = this.connections.get(key);
     this.connections.delete(key);
+    const connected = await pending?.catch(() => undefined);
     await connected?.host.close();
   }
 
