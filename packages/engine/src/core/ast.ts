@@ -1,4 +1,5 @@
 import type {
+  A_Const,
   A_Expr,
   CaseExpr,
   ColumnRef,
@@ -91,6 +92,18 @@ class ParseTreeAccessor {
   unwrap<Tag extends NodeTag>(node: Node | undefined, tag: Tag): NodeOf<Tag> | undefined {
     const [key, body] = this.getEntry(node);
     return key === tag ? (body as NodeOf<Tag>) : undefined;
+  }
+
+  toLooseShape(node: object | undefined): string | undefined {
+    return JSON.stringify(node, (field, value: unknown) => this.removeSpelling(field, value));
+  }
+
+  removeSpelling(field: string, value: unknown): unknown {
+    return POSITION.test(field) ? undefined : removeCastsAndConstants(value);
+  }
+
+  listConstants(value: object | undefined): readonly string[] {
+    return this.collectNodes(value, "A_Const").map(getConstantText);
   }
 
   listEntries(value: object | undefined): readonly NodeEntry[] {
@@ -287,6 +300,8 @@ export const ast = new ParseTreeAccessor();
 
 const NO_ENTRY = [undefined, undefined] as const;
 
+export const POSITION = /^(location|(rexpr_)?list_(start|end))$/;
+
 const AGGREGATE_SYNTAX = [
   "over",
   "agg_star",
@@ -307,6 +322,27 @@ function findEntryHandler<Context, Result, Tag extends NodeTag>(
 ) {
   const handler: NodeHandlers<Context, Result>[Tag] = handlers[tag];
   return handler === undefined ? undefined : (context: Context) => handler(context, body);
+}
+
+function removeCastsAndConstants(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.every((item: Node) => ast.getSval(item) !== undefined) ? value.at(-1) : value;
+  }
+
+  const [node] = listOwnObjects(value) as readonly Node[];
+  const cast = ast.unwrap(node, "TypeCast");
+
+  if (cast !== undefined) {
+    return removeCastsAndConstants(cast.arg);
+  }
+
+  return ast.unwrap(node, "A_Const") === undefined ? value : "constant";
+}
+
+function getConstantText({ ival, fval, sval, boolval, bsval }: A_Const): string {
+  const number = ival === undefined ? undefined : (ival.ival ?? 0);
+  const text = String(number ?? sval?.sval ?? fval?.fval ?? bsval?.bsval ?? boolval?.boolval);
+  return /\d/.test(text) && !Number.isNaN(Number(text)) ? String(Number(text)) : text;
 }
 
 function findOwnValue(node: object, key: string): unknown {

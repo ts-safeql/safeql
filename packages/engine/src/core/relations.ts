@@ -1270,7 +1270,7 @@ const SUBLINK_NAMES: Readonly<Record<string, FiguredName>> = {
   ARRAY_SUBLINK: ["array", 2],
 };
 
-function resolveTargetName(target: ResTarget | undefined): FiguredName {
+export function resolveTargetName(target: ResTarget | undefined): FiguredName {
   const name = target?.name;
   return typeof name === "string" ? [name, 2] : resolveExpressionName(target?.val);
 }

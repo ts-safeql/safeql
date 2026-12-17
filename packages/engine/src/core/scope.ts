@@ -1,5 +1,5 @@
 import type { A_Expr, ColumnRef, FuncCall, Node } from "@pgsql/types";
-import { ast, type Query } from "./ast";
+import { POSITION, ast, type Query } from "./ast";
 import {
   type CatalogRelation,
   type CatalogRelationColumn,
@@ -9,6 +9,7 @@ import {
   isArrayType,
 } from "./catalog";
 import { type JoinTypes, joins } from "./joins";
+import { resolveTargetName } from "./relations";
 import type { CatalogBuiltinResolver } from "./builtins";
 import type { Oid, ParameterTypeFacts, StatementKind } from "./types";
 import type { ColumnOrigin } from "../render/render";
@@ -218,6 +219,21 @@ class ScopeReferenceResolver {
     });
   }
 
+  private toLooseShape(scope: ExpressionScope, node: Node | undefined): string | undefined {
+    return JSON.stringify(node, (field, value: object | undefined) => {
+      switch (field) {
+        case "ColumnRef": {
+          const reference = this.resolveReference(scope, value);
+          return reference.kind === "column" ? reference.key : ast.toLooseShape(value);
+        }
+        case "subselect":
+          return ast.toLooseShape(value);
+        default:
+          return ast.removeSpelling(field, value);
+      }
+    });
+  }
+
   findGroupingNull(scope: ExpressionScope, node: Node | undefined): Nullability | null {
     if (
       ast.unwrap(node, "ColumnRef") !== undefined ||
@@ -228,19 +244,47 @@ class ScopeReferenceResolver {
     }
 
     const shape = this.toShape(scope, node);
+    const looseShape = ast.hasNode(node, "ColumnRef") ? this.toLooseShape(scope, node) : null;
 
-    const isNamed: IsNamed = (member) => {
+    const isSame: IsNamed = (member) => {
+      return this.toShape(scope, this.findGroupedExpression(scope, member)) === shape;
+    };
+
+    const constants = ast.listConstants(node).join();
+    const needsMatch = this.hasUngroupedColumn(scope, node);
+
+    const isAlike: IsNamed = (member) => {
       const grouped = this.findGroupedExpression(scope, member);
-      return grouped === undefined || this.toShape(scope, grouped) === shape;
+      const isColumn = ast.unwrap(grouped, "ColumnRef") !== undefined;
+      const isSameShape = !isColumn && this.toLooseShape(scope, grouped) === looseShape;
+
+      return (
+        grouped === undefined ||
+        this.toShape(scope, grouped) === shape ||
+        (isSameShape && (needsMatch || ast.listConstants(grouped).join() === constants))
+      );
     };
 
     const items = scope.query.groupClause ?? [];
 
     const isNulled =
-      items.some((item) => this.isEverGrouped(item, isNamed)) &&
-      !items.some((item) => this.isAlwaysGrouped(item, isNamed));
+      items.some((item) => this.isEverGrouped(item, isAlike)) &&
+      !items.some((item) => this.isAlwaysGrouped(item, isSame));
 
     return isNulled ? GROUPING_SET_NULLED : null;
+  }
+
+  private hasUngroupedColumn(scope: ExpressionScope, node: Node | undefined): boolean {
+    return ast.collectNodes(node, "ColumnRef").some((columnRef) => {
+      const key = this.toColumnShape(scope, columnRef);
+
+      const isNamed: IsNamed = (member) => {
+        const grouped = ast.unwrap(this.findGroupedExpression(scope, member), "ColumnRef");
+        return this.toColumnShape(scope, grouped) === key;
+      };
+
+      return !(scope.query.groupClause ?? []).some((item) => this.isEverGrouped(item, isNamed));
+    });
   }
 
   hasEmptyGroupingSet(query: Query): boolean {
@@ -619,7 +663,12 @@ class ScopeReferenceResolver {
       return member;
     }
 
-    return targets.find((target) => target?.name === name)?.val ?? member;
+    const named = targets.find((target) => {
+      const [targetName] = resolveTargetName(target) ?? [];
+      return targetName === name;
+    });
+
+    return named?.val ?? member;
   }
 
   private findOuterJoinNullability({
@@ -788,8 +837,6 @@ function listRowMembers(item: Node): readonly Node[] {
 }
 
 const SETS = "GROUPING_SET_SETS";
-
-const POSITION = /^(location|(rexpr_)?list_(start|end))$/;
 
 const WHOLE_ROW = buildNonnull("whole-row-reference-never-null");
 
