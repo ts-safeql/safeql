@@ -69,6 +69,17 @@ describe("analysis work", () => {
     // ASSERT
     expect(large).toBeLessThanOrEqual(2 * small);
   });
+
+  it("should keep one copy of a literal that each WITH query reads twice", () => {
+    // ARRANGE
+    const main = buildDescribedReply(buildComputedColumn("value", OID.text));
+
+    // ACT
+    const analysis = resolveAnalysis({ sql: buildLiteralChain(12), main });
+
+    // ASSERT
+    expect(analysis.columns).toMatchObject([{ type: { kind: "literal", value: "x" } }]);
+  });
 });
 
 function countNestedReads(depth: number) {
@@ -190,6 +201,15 @@ function buildChain(length: number): string {
   });
 
   return `WITH RECURSIVE ${steps.join(",\n")}\nSELECT list FROM step_${length - 1}`;
+}
+
+function buildLiteralChain(length: number): string {
+  const steps = Array.from({ length }, (_, index) => {
+    const read = `SELECT value FROM step_${index}`;
+    return `step_${index + 1} AS (SELECT (${read} UNION ALL ${read} LIMIT 1) AS value)`;
+  });
+
+  return `WITH step_0 AS (SELECT 'x' AS value), ${steps.join(",\n")}\nSELECT value FROM step_${length}`;
 }
 
 function buildLongReport(width: number): string {

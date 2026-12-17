@@ -1,5 +1,5 @@
 import { aggregates } from "./aggregates";
-import type { FuncCall, Node, SubLink, TypeCast, TypeName } from "@pgsql/types";
+import type { ColumnRef, FuncCall, Node, SubLink, TypeCast, TypeName } from "@pgsql/types";
 import { ast, type NodeHandlers } from "./ast";
 import {
   type Constant,
@@ -127,15 +127,16 @@ export class DerivedNullabilityResolver implements DerivedNullability {
   }
 
   resolveOutputType({ scope, source, node, described, depth }: ResolveOutputTypeOptions): SqlType {
-    const type = this.findCarriedLiteral(source, described) ?? described;
+    const traced = source ?? { kind: "expression", scope, node };
 
-    if (type.kind !== "array") {
-      return type;
+    if (described.kind !== "array") {
+      return findCarriedLiteral(this.collectSourceConstants(traced), described) ?? described;
     }
 
-    const traced = source ?? { kind: "expression", scope, node };
-    const leaf = { ...type, elements: this.resolveSourceElements(traced) };
-    return buildNestedArray(leaf, depth);
+    const constants = this.collectElementConstants(traced);
+    const element = findCarriedLiteral(constants, described.element) ?? described.element;
+    const elements = this.resolveSourceElements(traced);
+    return buildNestedArray({ ...described, element, elements }, depth);
   }
 
   resolveSourceDepth(scope: ExpressionScope, source: ColumnSource | null): Depth {
@@ -246,34 +247,51 @@ export class DerivedNullabilityResolver implements DerivedNullability {
     return solution;
   }
 
-  private findCarriedLiteral(source: ColumnSource | null, described: SqlType): SqlType | null {
-    const constants =
-      source?.kind === "expression"
-        ? this.collectReferencedConstants(source.scope, source.node)
-        : this.collectSourceConstants(source);
+  private collectNodeConstants(scope: ExpressionScope, node: Node | undefined): Constants {
+    const [kind, body] = ast.getEntry(node);
 
-    const type =
-      constants === null ? null : constantLiterals.buildTypedConstants(constants, described).type;
-
-    return type?.kind === "literal" || type?.kind === "union" ? type : null;
+    switch (kind) {
+      case "ColumnRef":
+        return this.collectSourceConstants(findReferencedSource(scope, body));
+      case "SubLink":
+        return body.subLinkType === "EXPR_SUBLINK"
+          ? this.collectSourceConstants(findSubqueryColumn(scope, body).source)
+          : null;
+      case "FuncCall": {
+        const source = scopeBuilder.resolveFunctionSource(scope, body);
+        return source?.kind === "elements" ? this.collectSourceConstants(source) : null;
+      }
+      default:
+        return constantLiterals.collectConstants(scope.catalog, node);
+    }
   }
 
-  private collectReferencedConstants(scope: ExpressionScope, node: Node | undefined): Constants {
-    const slot = scopes.findLocated(scope, ast.unwrap(node, "ColumnRef"))?.slot;
-
-    if (typeof slot !== "object") {
+  private collectElementConstants(source: ColumnSource | null): Constants {
+    if (source?.kind !== "expression") {
       return null;
     }
 
-    return this.collectSourceConstants(slot?.target?.column.source ?? null);
-  }
+    const { scope, node } = source;
+    const [kind, body] = ast.getEntry(node);
 
-  private collectNodeConstants(scope: ExpressionScope, node: Node | undefined): Constants {
-    if (ast.unwrap(node, "ColumnRef") === undefined) {
-      return constantLiterals.collectConstants(scope.catalog, node);
+    switch (kind) {
+      case "ColumnRef":
+        return this.collectElementConstants(findReferencedSource(scope, body));
+      case "SubLink":
+        return body.subLinkType === "EXPR_SUBLINK"
+          ? this.collectElementConstants(findSubqueryColumn(scope, body).source)
+          : null;
+      case "A_ArrayExpr":
+        return mergeConstants(
+          (body.elements ?? []).map((item) => {
+            return ast.unwrap(item, "A_ArrayExpr") === undefined
+              ? this.collectNodeConstants(scope, item)
+              : this.collectElementConstants({ kind: "expression", scope, node: item });
+          }),
+        );
+      default:
+        return null;
     }
-
-    return this.collectReferencedConstants(scope, node);
   }
 
   private collectArmConstants(scope: ExpressionScope, index: number): Constants {
@@ -304,6 +322,12 @@ export class DerivedNullabilityResolver implements DerivedNullability {
         );
       case "setop":
         return this.collectArmConstants(source.scope, source.index);
+      case "elements":
+        return this.collectElementConstants({
+          kind: "expression",
+          scope: source.scope,
+          node: source.array,
+        });
       default:
         return null;
     }
@@ -876,6 +900,18 @@ function findSubqueryColumn(scope: ExpressionScope, sublink: SubLink) {
   return { inner, source: column?.source ?? null };
 }
 
+function findReferencedSource(scope: ExpressionScope, reference: ColumnRef): ColumnSource | null {
+  const slot = scopes.findLocated(scope, reference)?.slot;
+  return typeof slot === "object" ? (slot?.target?.column.source ?? null) : null;
+}
+
+function findCarriedLiteral(constants: Constants, described: SqlType): SqlType | null {
+  const type =
+    constants === null ? null : constantLiterals.buildTypedConstants(constants, described).type;
+
+  return type?.kind === "literal" || type?.kind === "union" ? type : null;
+}
+
 function resolveNodeNullability(scope: ExpressionScope, node: Node | undefined): Nullability {
   const options = { scope, expression: node, describedAsColumn: false };
   return expressionNullability.resolveExpressionNullability(options) ?? UNPROVEN;
@@ -890,7 +926,13 @@ function mergeItems(inputs: readonly Nullability[]): Nullability {
 }
 
 function mergeConstants(lists: readonly Constants[]): Constants {
-  return lists.every((list) => list !== null) ? lists.flat() : null;
+  if (!lists.every((list) => list !== null)) {
+    return null;
+  }
+
+  const constants = lists.flat();
+  const distinct = new Map(constants.map((constant) => [JSON.stringify(constant), constant]));
+  return [...distinct.values()];
 }
 
 function collectLiterals(

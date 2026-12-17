@@ -39,7 +39,16 @@ FROM member c
 
 --# then a NULL literal makes the elements nullable
 SELECT ARRAY['a', NULL] AS letters, ARRAY[1, NULL, 3] AS numbers
---> { letters: (string | null)[]; numbers: (number | null)[] }
+--> { letters: ('a' | null)[]; numbers: (number | null)[] }
+
+--# then text literals keep their values, unless the array is cast
+SELECT ARRAY['a', 'b', 'a'] AS letters, ARRAY['a', 'b']::text[] AS cast_letters
+--> { letters: ('a' | 'b')[]; cast_letters: string[] }
+
+--# then a text literal beside a column is a string
+SELECT ARRAY['a', c.name] AS letters
+FROM member c
+--> { letters: (string | null)[] }
 
 --# then an empty array cast to text[] or int[] is non-null
 SELECT ARRAY[]::text[] AS none, '{}'::int[] AS also_none
