@@ -535,7 +535,7 @@ class AggregateNullabilityResolver {
     );
   }
 
-  private hasExactlyOneRow(scope: ExpressionScope): boolean {
+  hasExactlyOneRow(scope: ExpressionScope): boolean {
     if (!this.isOneRowKept(scope)) {
       return false;
     }
