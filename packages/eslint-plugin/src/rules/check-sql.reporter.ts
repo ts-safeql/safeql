@@ -321,7 +321,7 @@ class QueryErrorLocator {
 
     const [sourceStart, sourceEnd]: [number, number] = matchingSourceMap
       ? [
-          matchingSourceMap.original.start + matchingSourceMap.offset,
+          matchingSourceMap.original.start,
           matchingSourceMap.original.start + matchingSourceMap.original.text.length,
         ]
       : this.getSourceRange(position, sourcemaps);

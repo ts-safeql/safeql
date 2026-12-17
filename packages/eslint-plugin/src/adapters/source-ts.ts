@@ -1,7 +1,6 @@
 import type { ParameterTypeFacts, QuerySourceMapEntry, QueryUnit } from "@ts-safeql/engine";
 import { quoteLiteral, type SafeQLPlugin } from "@ts-safeql/plugin-utils";
 import type { TSESLint, TSESTree } from "@typescript-eslint/utils";
-import { isLastQueryContextOneOf } from "../utils/query-context";
 import type { Parameter, TsTypeFactsResolver } from "./typefacts-ts";
 
 interface SourceContext {
@@ -34,13 +33,6 @@ type StoppedQuery = Exclude<SourceQuery, { kind: "query" }>;
 interface AddParameterOptions {
   readonly original: Original;
   readonly parameter: Parameter;
-  readonly following: string;
-}
-
-interface AddInListOptions {
-  readonly original: Original;
-  readonly comparison: string;
-  readonly list: string;
 }
 
 export class TemplateQueryBuilder {
@@ -59,8 +51,7 @@ export class TemplateQueryBuilder {
         break;
       }
 
-      const following = this.quasi.quasis[position + 1].value.raw;
-      const stopped = this.addExpression(this.quasi.expressions[position], following);
+      const stopped = this.addExpression(this.quasi.expressions[position]);
 
       if (stopped !== null) {
         return stopped;
@@ -71,7 +62,7 @@ export class TemplateQueryBuilder {
     return { kind: "query", sql, params, sourcemaps };
   }
 
-  private addExpression(expression: TSESTree.Expression, following: string): StoppedQuery | null {
+  private addExpression(expression: TSESTree.Expression): StoppedQuery | null {
     const original = this.getOriginal(expression);
     const fragment = this.resolvePluginFragment(expression);
 
@@ -93,7 +84,7 @@ export class TemplateQueryBuilder {
       return { kind: "invalid", message: parameter.error, node: expression };
     }
 
-    this.addParameter({ original, parameter, following });
+    this.addParameter({ original, parameter });
     return null;
   }
 
@@ -128,78 +119,36 @@ export class TemplateQueryBuilder {
     return undefined;
   }
 
-  private addParameter({ original, parameter, following }: AddParameterOptions) {
+  private addParameter({ original, parameter }: AddParameterOptions) {
     const { strategy, nullable } = parameter;
 
     if (strategy?.kind === "literal") {
-      return this.addText(original, strategy.value);
-    }
-
-    const comparison = strategy?.kind === "one-of" ? this.findListComparison(following) : null;
-
-    if (strategy?.kind === "one-of" && comparison !== null) {
-      const values = strategy.values.map(quoteLiteral);
-      const list = [...values, ...(nullable === "yes" ? ["NULL"] : [])].join(", ");
-      return this.addInList({ original, comparison, list });
+      const { value, cast } = strategy;
+      return this.addText(original, cast === "text" ? quoteLiteral(value) : value);
     }
 
     this.draft.index += 1;
     const { index } = this.draft;
+
+    if (strategy?.kind === "one-of") {
+      const { values, isList } = strategy;
+      this.draft.params.push({ index, nullable, values: { oneOf: values, isList } });
+      return this.addText(original, `$${index}`);
+    }
+
     this.draft.params.push({ index, nullable });
-    const text = strategy === null ? `$${index}` : `$${index}::${strategy.cast}`;
-    this.addText(original, text);
+    this.addText(original, strategy === null ? `$${index}` : `$${index}::${strategy.cast}`);
   }
 
   private addText(original: Original, text: string) {
     const { draft } = this;
     const generated = { start: draft.sql.length, end: draft.sql.length + text.length, text };
-    draft.sourcemaps.push({ original, generated, offset: 0 });
+    draft.sourcemaps.push({ original, generated });
     draft.sql += text;
-  }
-
-  private addInList({ original, comparison, list }: AddInListOptions) {
-    const { draft } = this;
-    const kept = draft.sql.slice(0, -comparison.length);
-    const operator = comparison.trimEnd() === "=" ? "IN" : "NOT IN";
-    const text = `${/\s$/.test(kept) ? "" : " "}${operator} (${list})`;
-    const shift = comparison.length;
-    const start = kept.length + 1;
-
-    draft.sourcemaps.push({
-      original: {
-        start: original.start - shift,
-        end: original.end + 1 - shift,
-        text: `${comparison}${original.text}`,
-      },
-      generated: { start, end: start + text.length - 1, text },
-      offset: shift,
-    });
-
-    draft.sql = `${kept}${text}`;
-  }
-
-  private findListComparison(following: string): string | null {
-    const { sql } = this.draft;
-    const [, comparison = null] = sql.match(LIST_COMPARISON) ?? [];
-    const isWholeOperand = !CONTINUES_OPERAND.test(following);
-    return isWholeOperand && isLastQueryContextOneOf(sql, IN_LIST_CONTEXTS) ? comparison : null;
   }
 }
 
-const LIST_COMPARISON = /(?<![-+*/<>=~!@#%^&|`?:])((?:=|!=|<>)\s*)$/;
-
-const CONTINUES_OPERAND = /^\s*(::|\[|(?!--|\/\*)[-+*/%^|&#~!@?<>=]|(collate|at|operator)\b)/i;
-
 const UNTYPED_PARAMETER = { strategy: null, nullable: "unknown" } as const;
-
-const IN_LIST_CONTEXTS: Parameters<typeof isLastQueryContextOneOf>[1] = [
-  "SELECT",
-  "ON",
-  "WHERE",
-  "WHEN",
-  "HAVING",
-  "RETURNING",
-];
 
 type PlaceholderReplacement = { text: string; nextIndex: number };
 

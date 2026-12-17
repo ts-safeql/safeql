@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
 import type {
   EngineOptions,
+  HostReplies,
+  HostReply,
   HostRequest,
   QueryAnalysis,
   QueryUnit,
@@ -60,7 +62,15 @@ export async function runBatch(params: RunBatchParams): Promise<readonly UnitOut
   }
 
   const describes = pending.map(({ parsedUnit }) => parsedUnit.describe);
-  const replies = await host.resolveRequests(pickUniqueById(describes));
+  const described = await host.resolveRequests(pickUniqueById(describes));
+
+  const listValueChecks = (parsedUnit: ParsedUnit) => {
+    return engine.listValueChecks({ parsedUnit, snapshot, replies: described });
+  };
+
+  const checks = pending.flatMap(({ parsedUnit }) => listValueChecks(parsedUnit));
+  const checked = checks.length > 0 ? await host.resolveRequests(pickUniqueById(checks)) : [];
+  const replies: HostReplies = new Map([...described, ...checked]);
 
   const buildOutcome = (id: string, analysis: QueryAnalysis): UnitOutcome => {
     if (analysis.diagnostics.length > 0) {
@@ -78,9 +88,9 @@ export async function runBatch(params: RunBatchParams): Promise<readonly UnitOut
     try {
       const analysis = engine.resolveAnalysis({ parsedUnit, snapshot, replies, options });
       const outcome = buildOutcome(id, analysis);
-      const reply = replies.get(parsedUnit.describe.id);
+      const requests = [parsedUnit.describe, ...listValueChecks(parsedUnit)];
 
-      if (reply?.kind !== "error" || !reply.isTransient) {
+      if (!requests.some((request) => isTransientError(replies.get(request.id)))) {
         cache.set(key, outcome);
       }
 
@@ -105,6 +115,10 @@ function formatFailure(error: unknown): string {
 
   const message = error instanceof Error ? error.message : String(error);
   return `SafeQL could not analyze this query: ${message}`;
+}
+
+function isTransientError(reply: HostReply | undefined): boolean {
+  return reply?.kind === "error" && reply.isTransient === true;
 }
 
 function hash(value: unknown): string {

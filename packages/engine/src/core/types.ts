@@ -4,8 +4,15 @@ import type { Column, Rendered } from "../render/render";
 /** Keeps "unknown" apart from "no": an unresolved TypeScript type proves nothing about null. */
 export type TypeScriptNullable = "yes" | "no" | "unknown";
 
-/** Says whether a parameter's TypeScript type allows null, which Postgres cannot know. */
-export type ParameterTypeFacts = Readonly<{ index: number; nullable: TypeScriptNullable }>;
+/** Lists the strings a parameter can hold, so Postgres can check each one against the type it expects. */
+export type ParameterValues = Readonly<{ oneOf: readonly string[]; isList: boolean }>;
+
+/** Says what a parameter's TypeScript type allows, which Postgres cannot know. */
+export type ParameterTypeFacts = Readonly<{
+  index: number;
+  nullable: TypeScriptNullable;
+  values?: ParameterValues;
+}>;
 
 type SourceSpan = Readonly<{ start: number; end: number; text: string }>;
 
@@ -13,7 +20,6 @@ type SourceSpan = Readonly<{ start: number; end: number; text: string }>;
 export type QuerySourceMapEntry = Readonly<{
   original: SourceSpan;
   generated: SourceSpan;
-  offset: number;
 }>;
 
 /** Carries one query and its source-side facts, so the engine never reads source code. */

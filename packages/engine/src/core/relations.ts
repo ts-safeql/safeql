@@ -40,6 +40,7 @@ import { SET_RETURNING, type Nullability, UNPROVEN, buildNonnull } from "./rules
 import { type InsertedLookup, createInsertedLookup, resolveRuleReturning } from "./rule-returning";
 import { type Writes, buildStatementWrites } from "./writes";
 import type { CatalogBuiltinResolver } from "./builtins";
+import { quoteIdentifier } from "./sql-text";
 import type { Oid, ParameterTypeFacts, StatementKind } from "./types";
 import type { ColumnOrigin } from "../render/render";
 import type { Parser } from "./engine";
@@ -1246,10 +1247,6 @@ const JSON_ELEMENTS = new Set(["json_array_elements", "jsonb_array_elements"]);
 const KEYED = new Set(["json_each", "jsonb_each", "json_each_text", "jsonb_each_text"]);
 const ROWS = new Set(["json_object_keys", "jsonb_object_keys", "regexp_split_to_table"]);
 const MODIFIES_RELATION = new Set<StatementKind>(["update", "delete", "insert"]);
-
-function quoteIdentifier(name: string) {
-  return `"${name.replaceAll('"', '""')}"`;
-}
 
 type FiguredName = readonly [string, number] | null;
 

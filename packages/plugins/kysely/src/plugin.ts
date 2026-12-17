@@ -181,7 +181,6 @@ class KyselyBuilderResolver {
       {
         generated: { start: 0, end: resultSql.length, text: resultSql },
         original: { start: target.start - nodeStart, end: target.end - nodeStart, text },
-        offset: 0,
       },
     ];
   }

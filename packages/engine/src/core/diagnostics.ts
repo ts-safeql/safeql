@@ -649,7 +649,7 @@ function checkInferredArbiters({
   ];
 }
 
-function countCharacters(sql: string, bytes: number): number {
+export function countCharacters(sql: string, bytes: number): number {
   const encoded = new TextEncoder().encode(sql);
   return new TextDecoder().decode(encoded.subarray(0, bytes)).length;
 }
