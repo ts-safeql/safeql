@@ -15,11 +15,14 @@ SafeQL needs Node.js 22.12 or later and ESLint with [typescript-eslint](https://
 ```js
 // eslint.config.js
 import safeql from "@ts-safeql/eslint-plugin/config";
+import { defineConfig } from "eslint/config";
 import tseslint from "typescript-eslint";
 
-export default tseslint.config(
+export default defineConfig(
   {
+    files: ["**/*.ts"],
     languageOptions: {
+      parser: tseslint.parser,
       parserOptions: {
         projectService: true,
       },
@@ -27,7 +30,7 @@ export default tseslint.config(
   },
   safeql.configs.connections({
     databaseUrl: "postgres://postgres:postgres@localhost:5432/my_database",
-    targets: [{ tag: "sql" }],
+    targets: [{ tag: "sql", transform: "{type}[]" }],
   }),
 );
 ```
@@ -36,6 +39,6 @@ export default tseslint.config(
 const users = await sql<{ id: number; name: string }[]>`SELECT id, name FROM users`;
 ```
 
-A query with no type, or the wrong one, is reported, and `eslint --fix` writes the right type. In v6 the rule infers types on its own and replaces `@ts-safeql/generate`.
+`transform` says that the tag returns an array of rows. A query with no type, or the wrong one, is reported, and `eslint --fix` writes the right type. In v6 the rule infers types on its own and replaces `@ts-safeql/generate`.
 
 Read the docs at https://safeql.dev/guide/getting-started.html, and https://safeql.dev/guide/migrating-to-v6.html when upgrading from v5.

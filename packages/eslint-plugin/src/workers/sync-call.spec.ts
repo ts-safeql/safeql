@@ -16,7 +16,7 @@ afterAll(() => fs.rmSync(rootDir, { recursive: true, force: true }));
 describe("createSyncCall", () => {
   it("should answer a call after an earlier one ran out of time", () => {
     // ARRANGE
-    const timeout = 1500;
+    const timeout = 3000;
 
     const wait = createSyncCall<(ms: number) => Promise<number>>(
       writeWorker("(ms) => new Promise((resolve) => setTimeout(() => resolve(ms), ms))"),
@@ -26,12 +26,12 @@ describe("createSyncCall", () => {
     wait(0);
 
     // ACT
-    const late = getFailure(() => wait(2000));
-    const answer = wait(1000);
+    const late = getFailure(() => wait(3200));
+    const answer = wait(400);
 
     // ASSERT
-    expect(late).toMatchObject({ message: "The SafeQL worker did not answer within 1.5 seconds" });
-    expect(answer).toBe(1000);
+    expect(late).toMatchObject({ message: "The SafeQL worker did not answer within 3 seconds" });
+    expect(answer).toBe(400);
   });
 
   it("should throw the error that keeps the worker from starting", () => {

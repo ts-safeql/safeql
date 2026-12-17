@@ -19,11 +19,25 @@ export default definePlugin({
   package: "safeql-plugin-my-library",
   setup() {
     return {
-      onTarget({ node }) {
-        if (node.tag.type === "CallExpression") {
-          return { typeCheck: createZodAnnotator() };
+      onTarget({ node, context }) {
+        const { tag } = node;
+
+        if (tag.type !== "CallExpression" || tag.callee.type !== "MemberExpression") {
+          return undefined;
         }
-        return undefined;
+
+        const { object } = tag.callee;
+
+        if (object.type !== "Identifier") {
+          return undefined;
+        }
+
+        const isLibraryTag = context.types.isImportedFrom({
+          node: object,
+          moduleName: "my-library",
+        });
+
+        return isLibraryTag ? { typeCheck: createZodAnnotator() } : undefined;
       },
     };
   },

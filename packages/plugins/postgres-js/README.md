@@ -14,9 +14,10 @@ npm install --save-dev @ts-safeql/plugin-postgres-js
 // eslint.config.js
 import safeql from "@ts-safeql/eslint-plugin/config";
 import postgresjs from "@ts-safeql/plugin-postgres-js";
-import tseslint from "typescript-eslint";
+import { defineConfig } from "eslint/config";
 
-export default tseslint.config(
+export default defineConfig(
+  // ...your typescript-eslint config, with `projectService: true`
   safeql.configs.connections({
     databaseUrl: "postgres://user:pass@localhost:5432/db",
     plugins: [postgresjs()],
