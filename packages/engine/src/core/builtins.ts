@@ -327,11 +327,11 @@ export class CatalogBuiltinResolver {
     const resolveFromCatalog: TypeOf = (node) => this.resolveType(scope, node);
     const comparisons = listComparisons({ scope, expression, typeOf: resolveInScope });
 
-    const shadowed = comparisons.some(([name]) => {
-      return name === null || this.catalog.hasUserOperator(name);
+    const certain = comparisons.every(([name, types]) => {
+      return name !== null && !this.catalog.hasUserOperator(name) && this.canCoerceSafely(types);
     });
 
-    const typeOf = shadowed ? resolveFromCatalog : resolveInScope;
+    const typeOf = certain ? resolveInScope : resolveFromCatalog;
 
     return listComparisons({ scope, expression, typeOf }).every((check) => {
       return this.isBuiltinOperator(check, expression);
@@ -346,19 +346,15 @@ export class CatalogBuiltinResolver {
     }
 
     const shadowed = this.catalog.hasUserFunction(name);
+    const written = listArguments(call).map((arg) => scopes.resolveArgType(scope, arg));
 
-    const types = listArguments(call).map((arg) => {
-      return shadowed ? this.resolveType(scope, arg) : scopes.resolveArgType(scope, arg);
-    });
-
-    const coerced = types.every((type) => this.canCoerceSafely(type));
-
-    if (!shadowed) {
-      return coerced;
+    if (!shadowed && this.canCoerceSafely(written)) {
+      return true;
     }
 
+    const types = listArguments(call).map((arg) => this.resolveType(scope, arg));
     const candidates = this.overloads.listFunctions(call, types);
-    return coerced && isBuiltinOnly(candidates) && !this.canBeCast(call, types);
+    return this.canCallSafely(candidates, types) && !this.canBeCast(call, types);
   }
 
   isBuiltinCast(scope: ExpressionScope, cast: TypeCast): boolean {
@@ -540,31 +536,72 @@ export class CatalogBuiltinResolver {
   }
 
   private isBuiltinOperator([name, types]: OperatorCheck, expression: A_Expr): boolean {
-    const coerced = types.every((type) => this.canCoerceSafely(type));
-
     if (name === null) {
       return false;
     }
 
-    if (!this.catalog.hasUserOperator(name)) {
-      return coerced;
+    if (!this.catalog.hasUserOperator(name) && this.canCoerceSafely(types)) {
+      return true;
     }
 
     const candidates = this.overloads.listOperators({ names: expression.name, name, types });
-    return coerced && isBuiltinOnly(candidates);
+    return this.canCallSafely(candidates, types);
+  }
+
+  private canCallSafely(candidates: readonly Overload[], types: readonly ArgType[]): boolean {
+    const passed =
+      candidates.length > 0 && candidates.every((each) => this.canPassSafely(each, types));
+
+    return isBuiltinOnly(candidates) && (passed || this.canCoerceSafely(types));
+  }
+
+  private canPassSafely({ args }: Overload, types: readonly ArgType[]): boolean {
+    const targets = args.map((arg) => this.catalog.snapshot.types.get(arg) ?? null);
+
+    const polymorphic = types.filter((_, index) => {
+      const target = targets[index];
+      return target?.kind === "pseudo" && target.name !== "any";
+    });
+
+    const elements = polymorphic.filter(isType).map((type) => {
+      const base = this.catalog.findBaseType(type);
+      return this.catalog.findElementType(base) ?? base;
+    });
+
+    return (
+      this.isSharedType(elements) &&
+      types.every((type, index) => this.canReachSafely(type, targets[index]))
+    );
+  }
+
+  private canReachSafely(type: ArgType, target: CatalogType | null): boolean {
+    if (!isType(type)) {
+      return true;
+    }
+
+    const casts = this.listCastRows(type);
+    const options = { casts, source: type, implicitOnly: true };
+    return this.hasNoUserCasts(target === null ? options : { ...options, target });
   }
 
   replaceUserCastArms({ types, arms, replacement }: ReplaceUserCastArmsOptions) {
     const shared = this.isSharedType(types);
+    const common = this.findCombinedType(types);
 
     return arms.map((arm, index) => {
-      const kept = arm.kind === "nullable" || this.canCoerceSafely(types[index] ?? null);
+      const kept = arm.kind === "nullable" || this.canReachSafely(types[index] ?? null, common);
       return shared || kept ? arm : replacement;
     });
   }
 
   canCombineSafely(types: readonly ArgType[]): boolean {
-    return this.isSharedType(types) || types.every((type) => this.canCoerceSafely(type));
+    const common = this.findCombinedType(types);
+    return this.isSharedType(types) || types.every((type) => this.canReachSafely(type, common));
+  }
+
+  private findCombinedType(types: readonly ArgType[]): CatalogType | null {
+    const common = this.overloads.findCommonType(types);
+    return isType(common) ? common : null;
   }
 
   private isSharedType(types: readonly ArgType[]): boolean {
@@ -573,11 +610,8 @@ export class CatalogBuiltinResolver {
     return new Set(bases).size <= 1;
   }
 
-  private canCoerceSafely(type: ArgType): boolean {
-    return (
-      !isType(type) ||
-      this.hasNoUserCasts({ casts: this.listCastRows(type), source: type, implicitOnly: true })
-    );
+  private canCoerceSafely(types: readonly ArgType[]): boolean {
+    return types.every((type) => this.canReachSafely(type, null));
   }
 
   private canCastSafely(sourceOf: () => ArgType, target: CatalogType | null): boolean {
