@@ -8,7 +8,6 @@ export default defineBuildConfig([
     rollup: {
       inlineDependencies: true,
     },
-    externals: ["libpg-query"],
     hooks: {
       "rollup:dts:options": (_, options) => {
         options.plugins.push({

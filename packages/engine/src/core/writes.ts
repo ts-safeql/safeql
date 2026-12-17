@@ -38,6 +38,7 @@ interface BuildStatementWritesOptions {
 
 export function buildStatementWrites({ catalog, kind, body }: BuildStatementWritesOptions): Writes {
   const conflict = body.onConflictClause;
+  const action: string | undefined = conflict?.action;
   const merges = body.mergeWhenClauses !== undefined;
 
   if (kind === "update" && !merges) {
@@ -45,13 +46,13 @@ export function buildStatementWrites({ catalog, kind, body }: BuildStatementWrit
     return buildUpdateWrites(updated, body.targetList);
   }
 
-  if (kind !== "insert") {
+  if (kind !== "insert" || action === "ONCONFLICT_SELECT") {
     return () => "none";
   }
 
   const inserted = buildInsertWrites(catalog, body);
 
-  if (conflict?.action !== "ONCONFLICT_UPDATE") {
+  if (conflict === undefined || action !== "ONCONFLICT_UPDATE") {
     return inserted;
   }
 

@@ -570,9 +570,16 @@ function formatNoArbiterMessage({
   return `ON CONFLICT ${target} cannot use the partial unique index on ${target} of ${table} without its predicate: write ON CONFLICT ${target} WHERE ${candidate.predicate}.`;
 }
 
-function findArbiterRefusal(updates: boolean, arbiters: readonly CatalogKeyIndex[]) {
-  if (updates && arbiters.some((index) => index.kind !== "unique")) {
-    return ["ON CONFLICT DO UPDATE not supported with exclusion constraints", "42809"];
+const ROW_ACTIONS: ReadonlyMap<string | undefined, string> = new Map([
+  ["ONCONFLICT_UPDATE", "UPDATE"],
+  ["ONCONFLICT_SELECT", "SELECT"],
+]);
+
+function findArbiterRefusal(action: string | undefined, arbiters: readonly CatalogKeyIndex[]) {
+  const verb = ROW_ACTIONS.get(action);
+
+  if (verb !== undefined && arbiters.some((index) => index.kind !== "unique")) {
+    return [`ON CONFLICT DO ${verb} not supported with exclusion constraints`, "42809"];
   }
 
   if (!arbiters.some((index) => index.deferrable)) {
@@ -589,7 +596,7 @@ function checkRefusedArbiters(
   clause: OnConflictClause | undefined,
   arbiters: readonly CatalogKeyIndex[],
 ): Diagnostic[] {
-  const refusal = findArbiterRefusal(clause?.action === "ONCONFLICT_UPDATE", arbiters);
+  const refusal = findArbiterRefusal(clause?.action, arbiters);
 
   if (refusal === null) {
     return [];

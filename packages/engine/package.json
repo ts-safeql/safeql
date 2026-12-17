@@ -33,10 +33,10 @@
     "clean": "rm -rf dist"
   },
   "devDependencies": {
+    "@ts-safeql/parser": "workspace:*",
     "@ts-safeql/test-utils": "workspace:*",
     "@types/node": "catalog:",
     "eslint": "catalog:",
-    "libpg-query": "catalog:",
     "tsx": "catalog:",
     "typescript": "catalog:",
     "unbuild": "catalog:",
