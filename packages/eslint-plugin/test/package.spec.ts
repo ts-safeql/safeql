@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { describeEsmPackage, SUPPORTED_NODE_RANGE } from "@ts-safeql/test-utils/package-entries";
@@ -58,6 +59,17 @@ describe("the published package", () => {
 
     // ASSERT
     expect(required).toEqual(["@typescript-eslint/utils", "eslint"]);
+  });
+
+  it("should ship PostgreSQL's license with the parser derived from it", () => {
+    // ARRANGE
+    const packageDir = path.join(import.meta.dirname, "..");
+
+    // ACT
+    const packed = execFileSync("pnpm", ["pack", "--dry-run", "--json"], { cwd: packageDir });
+
+    // ASSERT
+    expect(packed.toString()).toContain("LICENSE-POSTGRESQL");
   });
 
   it("should publish config types that TypeScript 5.0 can parse", () => {

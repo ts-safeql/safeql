@@ -6,4 +6,4 @@ The rule infers types with a new engine. Many columns are more precise: interpol
 
 Errors name their cause: a refused database connection, the migration file that failed, and the plugin whose connection failed. An annotation on a query with no result columns reports `Actual: No result columns`.
 
-`libpg-query` now comes with the plugin, so you no longer install it yourself. PostgreSQL 18 is supported. The rule no longer uses `@ts-safeql/generate`, which gets no more releases. Run `eslint --fix` to update annotations, and see the [migration guide](https://safeql.dev/guide/migrating-to-v6).
+The plugin reads SQL with its own parser, built from PostgreSQL's grammar, so you no longer install `libpg-query`. PostgreSQL 18 and 19 are supported. The rule no longer uses `@ts-safeql/generate`, which gets no more releases. Run `eslint --fix` to update annotations, and see the [migration guide](https://safeql.dev/guide/migrating-to-v6).

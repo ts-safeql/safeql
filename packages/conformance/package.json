@@ -15,12 +15,13 @@
     "function-rules": "node scripts/function-rules.ts"
   },
   "devDependencies": {
+    "@pgsql/types": "catalog:",
     "@ts-safeql/engine": "workspace:*",
+    "@ts-safeql/parser": "workspace:*",
     "@ts-safeql/shared": "workspace:*",
     "@types/node": "catalog:",
     "dedent": "catalog:",
     "eslint": "catalog:",
-    "libpg-query": "catalog:",
     "postgres": "catalog:",
     "typescript": "catalog:",
     "vitest": "catalog:",

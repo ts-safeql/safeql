@@ -1,4 +1,3 @@
-import { hasSqlDetails, loadModule, parseSync } from "libpg-query";
 import {
   runBatch,
   connectDatabaseHost,
@@ -13,6 +12,7 @@ import {
   type RenderOptions,
   type UnitOutcome,
 } from "@ts-safeql/engine";
+import { ParseError, parse } from "@ts-safeql/parser";
 import { describeError } from "@ts-safeql/shared";
 
 interface RunUnitsOptions {
@@ -30,12 +30,11 @@ export class EngineAdapter {
   private readonly cache: ResultCache;
 
   constructor() {
-    this.engine = createEngine(libpgQueryParser);
+    this.engine = createEngine(parser);
     this.cache = new ResultCache();
   }
 
   async runUnits(units: readonly QueryUnit[], options: RunUnitsOptions): Promise<RunUnitsResult> {
-    await loadModule();
     const host = openHost(options);
 
     try {
@@ -55,10 +54,10 @@ export class EngineAdapter {
   }
 }
 
-const libpgQueryParser: Parser = {
+const parser: Parser = {
   parse(sql) {
     try {
-      return { ok: true, tree: parseSync(sql) };
+      return { ok: true, tree: parse(sql) };
     } catch (error) {
       return parseFailure(error);
     }
@@ -66,8 +65,7 @@ const libpgQueryParser: Parser = {
 };
 
 function parseFailure(error: unknown): ParseOutcome {
-  const cursor = hasSqlDetails(error) ? error.sqlDetails?.cursorPosition : undefined;
-  const position = cursor === undefined ? null : cursor + 1;
+  const position = error instanceof ParseError ? error.position : null;
   return { ok: false, error: { message: describeError(error), code: null, position, hint: null } };
 }
 

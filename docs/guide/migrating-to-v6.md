@@ -9,11 +9,11 @@ SafeQL 6 infers types with a new engine. Most annotations stay valid. Run ESLint
 ## Upgrade steps
 
 1. Use Node.js 22.12 or later (`>=22.12.0`). Every `@ts-safeql` package now ships as ES modules only. An `eslint.config.cjs` keeps working, since these Node.js versions load ES modules with `require()`.
-2. Remove `libpg-query` from your own dependencies. It now comes with the plugin.
+2. Remove `libpg-query` from your own dependencies. The plugin now reads SQL with its own parser, built from PostgreSQL's grammar.
 3. Upgrade `@ts-safeql/eslint-plugin` and every other `@ts-safeql` package you use to the same version. From 6.0.0 all of them share one version number. A plugin that reads the TypeScript checker, as SafeQL's own plugins did before 6.0.0, needs the changes under [Plugin authors](#plugin-authors).
 4. Run `eslint --fix` and review the changed annotations against the sections below.
 
-The rule's options are unchanged. A plugin's `createConnection` keeps working: SafeQL turns off prepared statements on the connection it returns, so checking queries leaves no statements behind on the server. PostgreSQL 18 is supported.
+The rule's options are unchanged. A plugin's `createConnection` keeps working: SafeQL turns off prepared statements on the connection it returns, so checking queries leaves no statements behind on the server. PostgreSQL 18 and 19 are supported. SafeQL reads SQL the way PostgreSQL 19 does, so the column alias `ignore` or `respect` needs `AS` on every version: write `SELECT 1 AS ignore`, not `SELECT 1 ignore`.
 
 ## Columns that are no longer nullable
 

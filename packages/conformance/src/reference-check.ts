@@ -1,5 +1,6 @@
 import { type CatalogSnapshot, type ColumnOrigin, listColumnResolutions } from "@ts-safeql/engine";
-import { type ColumnRef, type ParseResult, loadModule, parseSync } from "libpg-query";
+import type { ColumnRef, ParseResult } from "@pgsql/types";
+import { parse } from "@ts-safeql/parser";
 import type { ThrowawayDatabaseHandle } from "./db.ts";
 import type { TreeNode } from "./node-text.ts";
 import { QueryTreeReader, listVariableOrigins } from "./query-tree.ts";
@@ -35,7 +36,6 @@ export class ReferenceOriginReader {
   }
 
   async checkReferences(statements: readonly ReferenceStatement[]): Promise<ReferenceReport> {
-    await loadModule();
     const queries = await new QueryTreeReader(this.db).loadQueryTrees(statements);
 
     const checks = statements.flatMap((statement, index) => {
@@ -106,7 +106,7 @@ export class ReferenceOriginReader {
 
 function parseStatement(sql: string): ParseResult | null {
   try {
-    return parseSync(sql);
+    return parse(sql);
   } catch {
     return null;
   }

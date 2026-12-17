@@ -8,23 +8,17 @@ import {
   type UnitOutcome,
 } from "@ts-safeql/engine";
 import { buildInternalFatalError, buildPluginFatalError } from "@ts-safeql/shared";
-import { hasSqlDetails, loadModule, parseSync } from "libpg-query";
-import v8 from "node:v8";
+import { ParseError, parse } from "@ts-safeql/parser";
 import { ConnectionOpener, FatalWorkerError } from "../utils/connections";
 import { handleSyncCalls } from "./sync-call";
 import type { FatalError, QueryOutcome, WorkerRequest, WorkerResponse } from "./check-sql.messages";
 
-for (const flag of ["--no-wasm-dynamic-tiering", "--no-wasm-tier-up"]) {
-  v8.setFlagsFromString(flag);
-}
-
 const parser: Parser = {
   parse(sql) {
     try {
-      return { ok: true, tree: parseSync(sql) };
+      return { ok: true, tree: parse(sql) };
     } catch (error) {
-      const cursor = hasSqlDetails(error) ? error.sqlDetails?.cursorPosition : undefined;
-      const position = cursor === undefined ? null : cursor + 1;
+      const position = error instanceof ParseError ? error.position : null;
       const message = error instanceof Error ? error.message : String(error);
       return { ok: false, error: { message, code: null, position, hint: null } };
     }
@@ -34,7 +28,6 @@ const parser: Parser = {
 export async function handleRequests(
   requests: readonly WorkerRequest[],
 ): Promise<WorkerResponse[]> {
-  await loadModule();
   const responses: WorkerResponse[] = [];
   for (const request of requests) responses.push(await handleRequest(request));
   return responses;

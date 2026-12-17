@@ -1,4 +1,5 @@
-import { parse, scan } from "libpg-query";
+import type { RawStmt } from "@pgsql/types";
+import { findParameters, parse } from "@ts-safeql/parser";
 import type postgres from "postgres";
 import {
   type ReservedSessionHandle,
@@ -95,7 +96,7 @@ export async function runEmpty({
   statement,
   timeoutMs = STATEMENT_TIMEOUT_MS,
 }: RunEmptyOptions): Promise<EmptyRunOutcome> {
-  const controlsTransaction = await isTransactionControl(statement);
+  const controlsTransaction = isTransactionControl(statement);
 
   if (controlsTransaction) {
     return { ran: false, reason: "not run: it controls the transaction" };
@@ -106,7 +107,7 @@ export async function runEmpty({
       const described = await session.connection.unsafe(statement).describe();
       const params = await buildBoundParams({ session, oids: described.types });
       const literals = params === undefined ? [] : buildFirstAssignment(params);
-      const text = await toLiteralStatement(statement, literals);
+      const text = toLiteralStatement(statement, literals);
 
       await session.connection.unsafe(`set local statement_timeout = ${timeoutMs}`);
       await session.connection.unsafe(text);
@@ -121,7 +122,7 @@ async function buildPlanParams(
   session: ReservedSessionHandle,
   plan: StatementPlan,
 ): Promise<BoundParam[] | undefined> {
-  const controlsTransaction = await isTransactionControl(plan.sql);
+  const controlsTransaction = isTransactionControl(plan.sql);
 
   if (controlsTransaction) {
     return undefined;
@@ -214,7 +215,7 @@ class SoundnessStateRunner {
   }
 
   private async runAssignment(prepared: Prepared, values: readonly string[]): Promise<void> {
-    const text = await toLiteralStatement(prepared.plan.sql, values);
+    const text = toLiteralStatement(prepared.plan.sql, values);
     const rows = await this.readRows(text);
 
     if (rows !== undefined) {
@@ -306,30 +307,31 @@ async function loadArrayTypes(session: ReservedSessionHandle): Promise<Map<numbe
   return new Map(rows.map((row) => [row.oid, row]));
 }
 
-export async function toLiteralStatement(
-  statement: string,
-  literals: readonly string[],
-): Promise<string> {
-  const bytes = Buffer.from(statement);
-  const { tokens } = await scan(statement);
+export function toLiteralStatement(statement: string, literals: readonly string[]): string {
   const parts: string[] = [];
   let at = 0;
 
-  for (const token of tokens.filter((candidate) => candidate.tokenName === "PARAM")) {
-    const literal = literals[Number(token.text.slice(1)) - 1] ?? "null";
-    parts.push(bytes.subarray(at, token.start).toString(), literal);
-    at = token.end;
+  for (const parameter of findParameters(statement)) {
+    const literal = literals[parameter.number - 1] ?? "null";
+    parts.push(statement.slice(at, parameter.start), literal);
+    at = parameter.end;
   }
 
-  return [...parts, bytes.subarray(at).toString()].join("");
+  return [...parts, statement.slice(at)].join("");
 }
 
-async function isTransactionControl(statement: string): Promise<boolean> {
-  const tree = await parse(statement).catch(() => undefined);
-
-  return (tree?.stmts ?? []).some((entry) => {
+function isTransactionControl(statement: string): boolean {
+  return readStatements(statement).some((entry) => {
     return entry.stmt !== undefined && "TransactionStmt" in entry.stmt;
   });
+}
+
+function readStatements(statement: string): RawStmt[] {
+  try {
+    return parse(statement).stmts ?? [];
+  } catch {
+    return [];
+  }
 }
 
 type RecordOptions = { check: CheckId; column: string; example: string };

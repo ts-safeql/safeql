@@ -1,6 +1,5 @@
 import type { ParseResult } from "@pgsql/types";
-import { loadModule, parseSync } from "libpg-query";
-import { beforeAll } from "vitest";
+import { parse } from "@ts-safeql/parser";
 import {
   createEngine,
   type CatalogSnapshot,
@@ -19,14 +18,10 @@ import {
   buildDescribedReply,
 } from "./catalog-fixture";
 
-beforeAll(async () => {
-  await loadModule();
-});
-
 export const parser: Parser = {
   parse(sql) {
     try {
-      return { ok: true, tree: parseSync(sql) };
+      return { ok: true, tree: parse(sql) };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       return { ok: false, error: { message, code: null, position: null, hint: null } };
@@ -35,7 +30,7 @@ export const parser: Parser = {
 };
 
 export function parseTree(sql: string): ParseResult {
-  return parseSync(sql);
+  return parse(sql);
 }
 
 interface Settings {

@@ -8,6 +8,7 @@
     "directory": "packages/eslint-plugin"
   },
   "files": [
+    "LICENSE-POSTGRESQL",
     "dist",
     "package.json"
   ],
@@ -45,6 +46,7 @@
   },
   "devDependencies": {
     "@ts-safeql/engine": "workspace:*",
+    "@ts-safeql/parser": "workspace:*",
     "@ts-safeql/shared": "workspace:*",
     "@ts-safeql/test-utils": "workspace:*",
     "@types/node": "catalog:",
@@ -60,7 +62,6 @@
   "dependencies": {
     "@ts-safeql/plugin-utils": "workspace:*",
     "chokidar": "^5.0.0",
-    "libpg-query": "catalog:",
     "postgres": "catalog:",
     "ts-pattern": "^5.9.2",
     "tsx": "catalog:",
