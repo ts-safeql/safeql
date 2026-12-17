@@ -2,7 +2,7 @@ import postgres, { type Sql } from "postgres";
 import type { HostReply, HostRequest, HostReplies } from "../core/types";
 import type { DatabaseError } from "../core/diagnostics";
 import type { CatalogSnapshot } from "../core/catalog";
-import { readCatalogChecksum, readCatalogWithChecksum, type LoadedCatalog } from "./snapshot";
+import { readCatalogVersion, readCatalogWithVersion, type LoadedCatalog } from "./snapshot";
 
 export const DEFAULT_POOL_SIZE = 10;
 
@@ -75,8 +75,15 @@ export class PostgresDatabaseHost {
       return catalog;
     }
 
-    const changed = await this.hasCatalogChanged(catalog);
-    return changed ? this.loadCatalog() : catalog;
+    const loaded = await catalog;
+    const version = await readCatalogVersion(this.sql, loaded.version);
+
+    if (version.checksum !== loaded.version.checksum) {
+      return this.loadCatalog();
+    }
+
+    loaded.version = version;
+    return loaded;
   }
 
   private loadCatalog(): Promise<LoadedCatalog> {
@@ -85,16 +92,11 @@ export class PostgresDatabaseHost {
     return this.catalog;
   }
 
-  private async hasCatalogChanged(catalog: Promise<LoadedCatalog>): Promise<boolean> {
-    const [checksum, loaded] = await Promise.all([readCatalogChecksum(this.sql), catalog]);
-    return checksum !== loaded.checksum;
-  }
-
   private async readCatalog(): Promise<LoadedCatalog> {
     const options = { checkUnions: this.checkUnions };
 
     try {
-      return await readCatalogWithChecksum(this.sql, options);
+      return await readCatalogWithVersion(this.sql, options);
     } catch (error) {
       this.catalog = null;
       throw error;

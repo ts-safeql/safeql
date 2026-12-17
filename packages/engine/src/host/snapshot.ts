@@ -13,6 +13,7 @@ import {
   type FunctionRow,
   type OperatorRow,
 } from "../core/catalog";
+import { quoteLiteral } from "../core/sql-text";
 import type { Oid, StatementKind } from "../core/types";
 
 interface TypeRow {
@@ -53,11 +54,17 @@ interface ServerRow {
   user: string;
 }
 
-export type LoadedCatalog = Readonly<{ checksum: string; snapshot: CatalogSnapshot }>;
+type CatalogVersion = Readonly<{ transactions: string | null; checksum: string }>;
+type CatalogVersionRow = Readonly<{ transactions: string | null; checksum: string | null }>;
+
+export interface LoadedCatalog {
+  readonly snapshot: CatalogSnapshot;
+  version: CatalogVersion;
+}
 
 type CatalogRows = [
   setTransaction: never[],
-  checksum: [{ checksum: string }],
+  version: [CatalogVersion],
   types: TypeRow[],
   relations: RelationRow[],
   server: [ServerRow],
@@ -67,13 +74,13 @@ type CatalogRows = [
   checks?: CatalogCheck[],
 ];
 
-export async function readCatalogWithChecksum(
+export async function readCatalogWithVersion(
   sql: Sql,
   options: { readonly checkUnions: boolean },
 ): Promise<LoadedCatalog> {
   const statements = [
     ONE_SNAPSHOT_STATEMENT,
-    CHECKSUM_STATEMENT,
+    buildVersionStatement(null),
     TYPES_STATEMENT,
     RELATIONS_STATEMENT,
     SERVER_STATEMENT,
@@ -83,8 +90,9 @@ export async function readCatalogWithChecksum(
     ...(options.checkUnions ? [CHECKS_STATEMENT] : []),
   ];
 
-  const [, [{ checksum }], types, rows, [server], functions, operators, casts, checks = []] =
-    await sql.unsafe<CatalogRows>(statements.join(";\n")).simple();
+  const [, [version], types, rows, [server], functions, operators, casts, checks = []] = await sql
+    .unsafe<CatalogRows>(statements.join(";\n"))
+    .simple();
 
   const relations = rows.map((row) => ({ ...row, kind: RELATION_KINDS[row.kind] ?? "table" }));
 
@@ -103,20 +111,31 @@ export async function readCatalogWithChecksum(
     casts: [...casts],
   };
 
-  return { checksum, snapshot };
+  return { snapshot, version };
 }
 
 export async function loadSnapshot(
   sql: Sql,
   options: { readonly checkUnions: boolean },
 ): Promise<CatalogSnapshot> {
-  const { snapshot } = await readCatalogWithChecksum(sql, options);
+  const { snapshot } = await readCatalogWithVersion(sql, options);
   return snapshot;
 }
 
-export async function readCatalogChecksum(sql: Sql): Promise<string> {
-  const [{ checksum }] = await sql.unsafe<{ checksum: string }[]>(CHECKSUM_STATEMENT);
-  return checksum;
+export async function readCatalogVersion(sql: Sql, known: CatalogVersion): Promise<CatalogVersion> {
+  const statement = buildVersionStatement(known.transactions);
+  const [{ transactions, checksum }] = await sql.unsafe<CatalogVersionRow[]>(statement);
+  return { transactions, checksum: checksum ?? known.checksum };
+}
+
+function buildVersionStatement(knownTransactions: string | null): string {
+  const known = knownTransactions === null ? "NULL" : quoteLiteral(knownTransactions);
+
+  return `
+SELECT
+  transactions,
+  CASE WHEN transactions = ${known} THEN NULL ELSE (${CHECKSUM_STATEMENT}) END AS checksum
+FROM (${TRANSACTIONS_STATEMENT}) server`;
 }
 
 function hashRows(rows: unknown): string {
@@ -296,6 +315,11 @@ SELECT
   current_user AS "user"`;
 
 const ONE_SNAPSHOT_STATEMENT = "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY";
+
+const TRANSACTIONS_STATEMENT = `
+SELECT CASE WHEN NOT pg_catalog.pg_is_in_recovery() THEN pg_catalog.concat(
+  pg_catalog.pg_postmaster_start_time(), ' ', pg_catalog.txid_current_snapshot()
+) END AS transactions`;
 
 const CHECKSUM_STATEMENT = `
 SELECT count(*) || ':' || sum(xmin::text::int8) AS checksum
