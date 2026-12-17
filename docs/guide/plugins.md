@@ -26,11 +26,7 @@ import myPlugin from "safeql-plugin-example";
 
 export default [
   safeql.configs.connections({
-    plugins: [
-      myPlugin({
-        /* options */
-      }),
-    ],
+    plugins: [myPlugin({/* options */})],
     targets: [{ tag: "sql" }],
   }),
 ];
@@ -177,12 +173,31 @@ Called for each interpolated expression inside a matched template.
 ```ts
 interface ExpressionContext {
   precedingSQL: string;
-  checker: ts.TypeChecker;
-  tsNode: ts.Node;
-  tsType: ts.Type;
-  tsTypeText: string;
+  types: PluginTypeFacts;
+  typeText: string;
+  unstable_typescript: { checker: ts.TypeChecker; tsNode: ts.Node } | null;
+}
+
+interface PluginTypeFacts {
+  getTypeText(node: TSESTree.Node): string;
+  getApparentTypeText(node: TSESTree.Node): string;
+  listPropertyNames(node: TSESTree.Node): readonly string[];
+  listBaseTypeNames(node: TSESTree.Node): readonly string[];
+  getArrayElementTypeText(node: TSESTree.Node): string | null;
+  listTupleElementTypeTexts(node: TSESTree.Node): readonly string[] | null;
+  isImportedFrom(options: {
+    node: TSESTree.Identifier;
+    moduleName: string;
+    exportName?: string;
+  }): boolean;
+  resolveInitializer(node: TSESTree.Identifier): TSESTree.Expression | null;
+  listDeclarations(node: TSESTree.Identifier): readonly TSESTree.Node[];
+  listTypeNamesFrom(node: TSESTree.Node, moduleName: string): readonly string[];
+  getStaticValue(node: TSESTree.Node): StaticValue | { unresolved: true };
 }
 ```
+
+Every hook that receives a node also receives `context.types`. Prefer it over `unstable_typescript`, which holds the checker only on TypeScript 5 and 6 and is `null` on other hosts. When it is `null`, return `undefined` from `onTarget` and `onExpression`, and `"skip"` from `resolveQuery`.
 
 **Example:** Handle library-specific helpers:
 

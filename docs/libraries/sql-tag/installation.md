@@ -7,17 +7,17 @@ layout: doc
 With NPM:
 
 ```bash
-npm install --save-dev @ts-safeql/sql-tag
+npm install @ts-safeql/sql-tag
 ```
 
 With PNPM:
 
 ```bash
-pnpm add --save-dev @ts-safeql/sql-tag
+pnpm add @ts-safeql/sql-tag
 ```
 
 With Yarn:
 
 ```bash
-yarn add --dev @ts-safeql/sql-tag
+yarn add @ts-safeql/sql-tag
 ```

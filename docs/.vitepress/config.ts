@@ -46,6 +46,7 @@ export default defineConfig({
           { text: "Getting Started", link: "/guide/getting-started" },
           { text: "Configuration", link: "/guide/configuration" },
           { text: "Running in CI", link: "/guide/ci" },
+          { text: "Migrating to v6", link: "/guide/migrating-to-v6" },
         ],
       },
       {
