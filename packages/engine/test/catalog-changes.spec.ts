@@ -1,10 +1,11 @@
+import postgres, { type Sql } from "postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
+  PostgresDatabaseHost,
   ResultCache,
   connectDatabaseHost,
   createEngine,
   runBatch,
-  type PostgresDatabaseHost,
   type TsType,
   type UnitOutcome,
 } from "../src/index";
@@ -102,7 +103,64 @@ describe("a batch after the catalog changes", () => {
     // ASSERT
     expect(renderColumns(outcome)).toEqual([["status", "'active'"]]);
   });
+
+  it("should see a change made after an unrelated write", async () => {
+    // ARRANGE
+    await database().sql.unsafe("CREATE TABLE written_profile (bio text)");
+    await check(host, "SELECT bio FROM written_profile");
+    await database().sql.unsafe("INSERT INTO written_profile VALUES ('hello')");
+    await check(host, "SELECT bio FROM written_profile");
+
+    // ACT
+    await database().sql.unsafe("ALTER TABLE written_profile ALTER COLUMN bio SET NOT NULL");
+    const outcome = await check(host, "SELECT bio FROM written_profile");
+
+    // ASSERT
+    expect(renderColumns(outcome)).toEqual([["bio", "string"]]);
+  });
+
+  it("should see a change once its open transaction commits", async () => {
+    // ARRANGE
+    await check(host, "SELECT 1 AS one");
+
+    // ACT
+    const before = await database().sql.begin(async (transaction) => {
+      await transaction.unsafe("CREATE TYPE pending_mood AS ENUM ('calm')");
+      return check(host, "SELECT 1 AS one");
+    });
+
+    const after = await check(host, "SELECT 'calm'::pending_mood AS mood");
+
+    // ASSERT
+    expect(before.kind).toBe("ok");
+    expect(renderColumns(after)).toEqual([["mood", "'calm'"]]);
+  });
+
+  it("should not scan the catalog again while no transaction ran", async () => {
+    // ARRANGE
+    const sql = postgres(database().databaseUrl, { prepare: false, max: 1 });
+    const idleHost = new PostgresDatabaseHost({ key: "idle", sql, checkUnions: false });
+    await sql.unsafe("BEGIN");
+    await idleHost.getSnapshot();
+    const before = await countCastScans(sql);
+
+    // ACT
+    await idleHost.getSnapshot();
+    const after = await countCastScans(sql);
+    await idleHost.close();
+
+    // ASSERT
+    expect(after).toBe(before);
+  });
 });
+
+async function countCastScans(sql: Sql): Promise<number> {
+  const [{ scans }] = await sql.unsafe<[{ scans: number }]>(
+    "SELECT seq_scan::int AS scans FROM pg_stat_xact_sys_tables WHERE relname = 'pg_cast'",
+  );
+
+  return scans;
+}
 
 const cache = new ResultCache();
 const engine = createEngine(parser);

@@ -12,7 +12,7 @@ import { countStatements, runThroughProxy, useBenchDatabase } from "../src/host/
 const database = useBenchDatabase();
 
 describe("snapshot", () => {
-  it("should read the checksum and the catalog in one message on one connection", async () => {
+  it("should read the catalog and its version in one message on one connection", async () => {
     // ARRANGE
     const checkUnions = true;
 
@@ -28,7 +28,7 @@ describe("snapshot", () => {
     expect(stats.connections).toBe(1);
   });
 
-  it("should send only the catalog checksum while the catalog does not change", async () => {
+  it("should send one statement per check while the catalog does not change", async () => {
     // ARRANGE
     const checkUnions = true;
 
