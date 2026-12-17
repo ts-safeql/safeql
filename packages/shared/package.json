@@ -30,15 +30,12 @@
   },
   "devDependencies": {
     "@types/node": "catalog:",
-    "@typescript-eslint/eslint-plugin": "catalog:",
-    "@typescript-eslint/parser": "catalog:",
     "eslint": "catalog:",
     "typescript": "catalog:",
     "unbuild": "catalog:",
     "vitest": "catalog:"
   },
   "dependencies": {
-    "minimatch": "11.0.1",
-    "postgres": "catalog:"
+    "minimatch": "11.0.1"
   }
 }

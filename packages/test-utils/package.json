@@ -34,18 +34,14 @@
   },
   "devDependencies": {
     "@types/node": "catalog:",
-    "@typescript-eslint/eslint-plugin": "catalog:",
-    "@typescript-eslint/utils": "catalog:",
     "eslint": "catalog:",
     "typescript": "catalog:",
     "unbuild": "catalog:"
   },
   "dependencies": {
-    "@ts-safeql/shared": "workspace:*",
     "@typescript-eslint/parser": "catalog:",
     "@typescript-eslint/rule-tester": "catalog:",
     "nanoid": "^6.0.2",
-    "pg-connection-string": "^2.14.1",
     "postgres": "catalog:",
     "vitest": "catalog:"
   }
