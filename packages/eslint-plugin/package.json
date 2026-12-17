@@ -62,7 +62,6 @@
   },
   "dependencies": {
     "@ts-safeql/plugin-utils": "workspace:*",
-    "chokidar": "^5.0.0",
     "postgres": "catalog:",
     "ts-pattern": "^5.9.2",
     "tsx": "catalog:",

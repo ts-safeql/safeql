@@ -10,7 +10,6 @@ import {
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import chokidar from "chokidar";
 import postgres, { type Sql } from "postgres";
 
 export type Connection = Readonly<{
@@ -253,27 +252,22 @@ export class ConnectionOpener {
 type Watch = Readonly<{ key: string; directory: string; onChange: () => void }>;
 
 class DirectoryWatcher {
-  private readonly watches = new Map<string, Watch>();
+  private readonly watchers = new Map<string, fs.FSWatcher>();
 
-  private readonly watcher = chokidar
-    .watch([], { ignoreInitial: true })
-    .on("all", (_, filePath) => this.handleChange(filePath));
-
-  watch(watch: Watch) {
-    if (this.watches.has(watch.key)) {
+  watch({ key, directory, onChange }: Watch) {
+    if (this.watchers.has(key) || !fs.existsSync(directory)) {
       return;
     }
 
-    this.watches.set(watch.key, watch);
-    this.watcher.add(watch.directory);
-  }
+    const watcher = fs.watch(directory, { recursive: true, persistent: false }, onChange);
 
-  private handleChange(filePath: string) {
-    for (const { directory, onChange } of this.watches.values()) {
-      if (filePath.startsWith(directory)) {
-        onChange();
-      }
-    }
+    watcher.on("error", () => {
+      watcher.close();
+      this.watchers.delete(key);
+      onChange();
+    });
+
+    this.watchers.set(key, watcher);
   }
 }
 
