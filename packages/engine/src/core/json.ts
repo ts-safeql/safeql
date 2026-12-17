@@ -463,12 +463,13 @@ export class JsonShapeBuilder {
 
       const { source } = target.column;
       const joined: ColumnSource = { kind: "slot", scope, slot };
+      const own = item.entry === null ? undefined : target.column.stored?.name;
 
       const nullability =
         scope.narrowed.get(scopes.toTargetKey(target)) ??
         scopes.resolveSourceNullability(scope, present ? source : joined);
 
-      return { key: name ?? "", shape: this.fromSource(scope, source), nullability };
+      return { key: own ?? name ?? "", shape: this.fromSource(scope, source), nullability };
     });
   }
 
