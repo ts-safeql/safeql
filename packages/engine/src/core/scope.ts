@@ -682,7 +682,7 @@ class ScopeReferenceResolver {
       switch (field) {
         case "ColumnRef":
           return this.toColumnShape(scope, value);
-        case "SubLink":
+        case "subselect":
           return this.toLiteralKey(value);
         default:
           return POSITION.test(field) ? undefined : value;
