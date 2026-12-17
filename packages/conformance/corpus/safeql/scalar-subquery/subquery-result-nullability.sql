@@ -30,6 +30,10 @@ SELECT (SELECT 'a' UNION SELECT 'b' ORDER BY 1 LIMIT 1) AS letter
 --> { letter: 'a' | 'b' | null }
 --~ letter is never null: the UNION always has two rows
 
+--# then an array of text literals keeps its values, also inside unnest()
+SELECT (SELECT ARRAY['a', 'b']) AS letters, unnest((SELECT ARRAY['a', 'b'])) AS letter
+--> { letters: ('a' | 'b')[]; letter: 'a' | 'b' }
+
 --# then a primary key column read with LIMIT 1 is nullable
 SELECT (SELECT id FROM member LIMIT 1) AS id
 --> { id: number | null }

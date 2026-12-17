@@ -277,6 +277,10 @@ export class DerivedNullabilityResolver implements DerivedNullability {
     switch (kind) {
       case "ColumnRef":
         return this.collectElementConstants(findReferencedSource(scope, body));
+      case "SubLink":
+        return body.subLinkType === "EXPR_SUBLINK"
+          ? this.collectElementConstants(findSubqueryColumn(scope, body).source)
+          : null;
       case "A_ArrayExpr":
         return mergeConstants(
           (body.elements ?? []).map((item) => {
@@ -922,7 +926,13 @@ function mergeItems(inputs: readonly Nullability[]): Nullability {
 }
 
 function mergeConstants(lists: readonly Constants[]): Constants {
-  return lists.every((list) => list !== null) ? lists.flat() : null;
+  if (!lists.every((list) => list !== null)) {
+    return null;
+  }
+
+  const constants = lists.flat();
+  const distinct = new Map(constants.map((constant) => [JSON.stringify(constant), constant]));
+  return [...distinct.values()];
 }
 
 function collectLiterals(
