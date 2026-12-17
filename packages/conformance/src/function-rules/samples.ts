@@ -49,7 +49,7 @@ const TYPE_SAMPLES: Readonly<Record<string, readonly string[]>> = {
   time: ["'00:00'::time", "'24:00'::time"],
   timetz: ["'00:00+02'::timetz"],
   timestamp: ["'2020-01-01'::timestamp", "'infinity'::timestamp", "'-infinity'::timestamp"],
-  timestamptz: ["'2020-01-01'::timestamptz", "'infinity'::timestamptz"],
+  timestamptz: ["'2020-01-01'::timestamptz", "'infinity'::timestamptz", "'-infinity'::timestamptz"],
   interval: ["'0'::interval", "'1 day'::interval", "'-1 mon'::interval"],
   bytea: ["'\\x'::bytea", "'\\x01'::bytea", "'\\x00ff'::bytea"],
   bit: ["B'1'::bit", "B'101'::bit(3)"],

@@ -40,13 +40,15 @@ export async function checkFunctionRules({
   operatorRules,
 }: CheckFunctionRulesOptions): Promise<FunctionRulesReport> {
   await sql.unsafe("set statement_timeout = '2s'");
-  const names = [...new Set(functionRules.map((rule) => rule.name))];
+  const [server] = await sql.unsafe<{ major: number }[]>(MAJOR_VERSION_STATEMENT);
+  const present = functionRules.filter(({ since = 0 }) => since <= server.major);
+  const names = [...new Set(present.map((rule) => rule.name))];
   const overloads = await sql.unsafe<Overload[]>(OVERLOADS_STATEMENT, [names]);
   const violations: Violation[] = [];
   let checked = 0;
   let sampled = 0;
 
-  for (const rule of functionRules) {
+  for (const rule of present) {
     const covered = listCoveredOverloads(rule, overloads);
 
     violations.push(
@@ -212,9 +214,9 @@ async function runOverload({ sql, rule, overload }: RunOverloadOptions): Promise
 
   for (const shape of listCallShapes(overload)) {
     const samples = shape.map((type, position) => {
-      return resolveArgumentSamples({ fn: overload.name, position, type }).map((value) => {
-        return formatTypedValue(value, type);
-      });
+      const fields = position === 0 ? rule.fields?.map((field) => `'${field}'`) : undefined;
+      const values = fields ?? resolveArgumentSamples({ fn: overload.name, position, type });
+      return values.map((value) => formatTypedValue(value, type));
     });
 
     untyped.push(...shape.filter((_, position) => samples[position].length === 0));
@@ -268,6 +270,9 @@ function listOverloadViolations({
 
   return found;
 }
+
+const MAJOR_VERSION_STATEMENT =
+  "select current_setting('server_version_num')::int / 10000 as major";
 
 const OVERLOADS_STATEMENT = `
 select

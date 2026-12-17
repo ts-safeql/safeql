@@ -160,6 +160,7 @@ class AggregateNullabilityResolver {
         case "FuncCall": {
           const singleRow =
             this.isAggregateOrWindowCall(scope, value) ||
+            callRules.isNonnullExtensionCall(scope, value) ||
             (SINGLE_ROW.has(this.getFunctionName(value)) &&
               scope.builtins.isBuiltinCall(scope, value));
 

@@ -1104,7 +1104,7 @@ class ExpressionScopeBuilder {
 
   private isKeyedRows({ scope, call, name }: IsKeyedRowsOptions) {
     if (name === "each") {
-      return scope.builtins.findOnlyExtension(name) === "hstore";
+      return scope.builtins.findOnlyExtension(ast.listNames(call.funcname)) === "hstore";
     }
 
     return KEYED.has(name ?? "") && scope.builtins.isBuiltinCall(scope, call);

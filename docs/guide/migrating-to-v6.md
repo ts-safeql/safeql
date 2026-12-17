@@ -37,7 +37,7 @@ These columns can hold `null` at runtime, and SafeQL now types them as nullable:
 - A scalar subquery around a set-returning function, such as `(SELECT generate_series(1, 2))`, and `unnest` of an array that holds `NULL`.
 - The elements of `jsonb_agg(m)` over a `LEFT JOIN`: `({ id: number; ... } | null)[]`.
 - Source columns in `MERGE ... RETURNING` under `WHEN NOT MATCHED BY SOURCE`.
-- Operators and functions that an extension, a domain or your own schema defines, since their handling of `null` is unknown.
+- Operators and functions that an extension, a domain or your own schema defines, since their handling of `null` is unknown. `uuid_generate_v1()` and `uuid_generate_v4()` of `uuid-ossp` stay non-null.
 - `NOT NULL` columns of foreign tables, since the foreign server doesn't enforce them, and a parent table's `NOT NULL` column when a child table dropped the constraint.
 
 ## Types that changed

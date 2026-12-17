@@ -42,6 +42,10 @@ export interface FunctionRule {
   readonly argTypes: readonly (readonly string[])[] | "every-overload";
   readonly result: NullClass;
   readonly strict: boolean;
+  /** The constants its first argument must be one of. */
+  readonly fields?: readonly string[];
+  /** The first PostgreSQL major version that has the function. */
+  readonly since?: number;
 }
 
 export interface OperatorRule {
@@ -137,28 +141,36 @@ interface BuildFunctionRuleOptions {
   readonly result: NullClass;
   readonly strict: boolean;
   readonly signatures?: string;
+  readonly fields?: string;
+  readonly since?: number;
 }
 
-function buildFunctionRule({ name, result, strict, signatures }: BuildFunctionRuleOptions) {
+function buildFunctionRule(options: BuildFunctionRuleOptions): FunctionRule {
+  const { name, result, strict, signatures, fields, since } = options;
   const argTypes = signatures?.split(" ").map((signature) => signature.split(",").filter(Boolean));
 
   return {
-    id: `${name}-${CONCLUSIONS[result]}`,
+    id: `${name}${fields === undefined ? "" : "-of-listed-field"}-${CONCLUSIONS[result]}`,
     name,
     argTypes: argTypes ?? "every-overload",
     result,
     strict,
-  } satisfies FunctionRule;
+    fields: fields?.split(" "),
+    since,
+  };
 }
 
 interface BuildRuleSeriesOptions {
+  readonly names: string;
   readonly result: NullClass;
   readonly strict: boolean;
-  readonly names: string;
+  readonly signatures?: string;
+  readonly fields?: string;
+  readonly since?: number;
 }
 
-function buildRuleSeries({ result, strict, names }: BuildRuleSeriesOptions): FunctionRule[] {
-  return names.split(" ").map((name) => buildFunctionRule({ name, result, strict }));
+function buildRuleSeries({ names, ...shared }: BuildRuleSeriesOptions): FunctionRule[] {
+  return names.split(" ").map((name) => buildFunctionRule({ ...shared, name }));
 }
 
 function toWindowRule(rule: FunctionRule): FunctionRule {
@@ -268,17 +280,18 @@ export const functionRules: readonly FunctionRule[] = [
     strict: false,
     names: "now clock_timestamp statement_timestamp transaction_timestamp",
   }),
-  buildFunctionRule({
-    name: "random",
+  ...buildRuleSeries({
     result: "never-null",
     strict: false,
     signatures: "",
+    names: `random gen_random_uuid pi timeofday version current_database pg_client_encoding pg_backend_pid pg_is_in_recovery pg_postmaster_start_time pg_conf_load_time pg_trigger_depth pg_current_xact_id pg_current_snapshot txid_current txid_current_snapshot`,
   }),
-  buildFunctionRule({
-    name: "gen_random_uuid",
+  ...buildRuleSeries({
     result: "never-null",
     strict: false,
     signatures: "",
+    names: "uuidv4 uuidv7",
+    since: 18,
   }),
   ...buildRuleSeries({
     result: "never-null",
@@ -338,7 +351,7 @@ export const functionRules: readonly FunctionRule[] = [
   ...buildRuleSeries({
     result: "all-args",
     strict: true,
-    names: "floor ceil ceiling sign sqrt power mod",
+    names: `floor ceil ceiling sign sqrt cbrt exp ln log log10 power mod sin cos tan asin acos atan degrees radians isfinite current_schemas`,
   }),
   buildFunctionRule({
     name: "to_char",
@@ -368,6 +381,13 @@ export const functionRules: readonly FunctionRule[] = [
     result: "all-args",
     strict: true,
     signatures: "text,time text,timetz",
+  }),
+  ...buildRuleSeries({
+    result: "all-args",
+    strict: true,
+    names: "date_part extract",
+    signatures: "text,date text,timestamp text,timestamptz text,interval",
+    fields: "epoch year decade century millennium",
   }),
   buildFunctionRule({ name: "date_trunc", result: "all-args", strict: true }),
   buildFunctionRule({
@@ -452,6 +472,12 @@ export const functionRules: readonly FunctionRule[] = [
     names: `hashtext hashtextextended pg_try_advisory_lock pg_try_advisory_lock_shared pg_try_advisory_xact_lock pg_try_advisory_xact_lock_shared pg_advisory_unlock pg_advisory_unlock_shared`,
   }),
 ];
+
+export const NONNULL_EXTENSION_FUNCTIONS: ReadonlyMap<string, string> = new Map([
+  ["uuid_generate_v1", "uuid-ossp"],
+  ["uuid_generate_v1mc", "uuid-ossp"],
+  ["uuid_generate_v4", "uuid-ossp"],
+]);
 
 export const aggregateRules: readonly FunctionRule[] = [
   buildFunctionRule({ name: "count", result: "never-null", strict: false }),
