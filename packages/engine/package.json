@@ -36,7 +36,7 @@
     "@ts-safeql/test-utils": "workspace:*",
     "@types/node": "catalog:",
     "eslint": "catalog:",
-    "libpg-query": "^18.2.1",
+    "libpg-query": "catalog:",
     "tsx": "catalog:",
     "typescript": "catalog:",
     "unbuild": "catalog:",

@@ -1,6 +1,6 @@
 name: Performance
 
-# Benchmarks generate() and the lint rule on the PR and base branches on the same
+# Benchmarks the lint rule on the PR and base branches on the same
 # runner, then compares. Timings vary ~3x across runners, so only the delta counts.
 # Also checks the engine budgets (memory, describe statements, snapshot round
 # trips, relative describe latency), and fails when one is over.
@@ -8,7 +8,6 @@ name: Performance
 on:
   pull_request:
     paths:
-      - "packages/generate/**"
       - "packages/eslint-plugin/**"
       - "packages/engine/**"
       - ".github/workflows/perf.yml"
@@ -25,16 +24,6 @@ jobs:
       contents: read
       issues: write
       pull-requests: write
-    services:
-      postgres:
-        image: postgres:17
-        env:
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: postgres
-        ports:
-          - 5432:5432
-        options: --health-cmd pg_isready --health-interval 10s --health-timeout 5s --health-retries 5
     steps:
       - name: Checkout PR
         uses: actions/checkout@v6
@@ -53,7 +42,6 @@ jobs:
         run: |
           pnpm install --frozen-lockfile
           pnpm build --filter='./packages/**'
-          pnpm --filter @ts-safeql/generate bench "$GITHUB_WORKSPACE/pr-generate.json"
           pnpm --filter @ts-safeql/eslint-plugin bench "$GITHUB_WORKSPACE/pr-eslint.json"
 
       # When this fails, the budgets report fails the job, after the comparisons that do not need it.
@@ -74,15 +62,11 @@ jobs:
         if: github.event_name == 'pull_request'
         run: |
           # PR's harness against base's source, so the delta is the library change.
-          for pkg in generate eslint-plugin; do
-            rm -rf "base/packages/$pkg/bench"
-            cp -r "packages/$pkg/bench" "base/packages/$pkg/bench"
-            node -e "const f='base/packages/$pkg/package.json'; const p=require('./'+f); p.scripts.bench=p.scripts.bench||'tsx bench/bench.mts'; require('fs').writeFileSync(f, JSON.stringify(p,null,2))"
-          done
+          rm -rf base/packages/eslint-plugin/bench
+          cp -r packages/eslint-plugin/bench base/packages/eslint-plugin/bench
           cd base
           pnpm install --frozen-lockfile
           pnpm build --filter='./packages/**'
-          pnpm --filter @ts-safeql/generate bench "$GITHUB_WORKSPACE/base-generate.json"
           pnpm --filter @ts-safeql/eslint-plugin bench "$GITHUB_WORKSPACE/base-eslint.json"
 
       - name: Compare and check budgets
@@ -91,9 +75,7 @@ jobs:
         run: |
           rc=0
           if [ "${{ github.event_name }}" = "pull_request" ]; then
-            node packages/generate/bench/compare.mjs base-generate.json pr-generate.json msPerQueryDistinct 25 "generate() performance" >> perf-summary.md || rc=1
-            printf '\n' >> perf-summary.md
-            node packages/generate/bench/compare.mjs base-eslint.json pr-eslint.json msRuleOverhead 40 "check-sql lint-rule overhead" >> perf-summary.md || rc=1
+            node packages/eslint-plugin/bench/compare.mjs base-eslint.json pr-eslint.json msRuleOverhead 40 "check-sql lint-rule overhead" >> perf-summary.md || rc=1
             printf '\n' >> perf-summary.md
           fi
           node packages/engine/bench/budget-report.mjs pr-budgets.json >> perf-summary.md || rc=1

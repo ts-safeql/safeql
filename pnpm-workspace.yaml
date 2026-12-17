@@ -27,7 +27,7 @@ catalog:
   "@typescript-eslint/utils": "^8.72.0"
   "dedent": "^1.7.2"
   "eslint": "^10.13.0"
-  "libpg-query": "^17.8.1"
+  "libpg-query": "^18.2.1"
   "postgres": "^3.4.9"
   "prettier": "^3.9.10"
   "publint": "^0.3.25"

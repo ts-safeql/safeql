@@ -71,7 +71,7 @@
   "dependencies": {
     "@ts-safeql/plugin-utils": "workspace:*",
     "chokidar": "^6.0.0",
-    "libpg-query": "^18.2.1",
+    "libpg-query": "catalog:",
     "postgres": "catalog:",
     "ts-pattern": "^5.9.2",
     "tsx": "catalog:",
