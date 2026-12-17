@@ -35,6 +35,7 @@ Called for each TaggedTemplateExpression. Return:
 Called for each interpolated expression. Return:
 
 - `string` - SQL fragment (use `$N` for placeholder)
+- `{ sql, values }` - the same, with the expression sent for each `$N`, so SafeQL knows which can be null
 - `false` - skip the entire query
 - `undefined` - use default `$N::type` behavior
 

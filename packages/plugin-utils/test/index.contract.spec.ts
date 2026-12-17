@@ -20,6 +20,7 @@ const _types: PluginTypeFacts = {
   isImportedFrom: () => false,
   resolveInitializer: () => null,
   listDeclarations: () => [],
+  isReassignable: () => false,
   listTypeNamesFrom: () => [],
   getStaticValue: () => ({ unresolved: true }),
 };

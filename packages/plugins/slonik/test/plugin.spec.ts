@@ -466,6 +466,13 @@ describe("slonik integration", () => {
           "sql.type(z.object({ ids: z.array(z.bigint()), days: z.array(z.string()) }))`SELECT ARRAY[1::int8] AS ids, ARRAY[date '2020-01-01'] AS days`",
         ),
       },
+      {
+        name: "helpers whose value cannot be null",
+        options: withConnection(),
+        code: toSlonikZodSource(
+          "sql.type(z.object({ d: z.string(), ids: z.array(z.number()) }))`SELECT ${sql.date(new Date())} AS d, ${sql.array([1], 'int4')} AS ids`",
+        ),
+      },
     ],
     invalid: [
       {

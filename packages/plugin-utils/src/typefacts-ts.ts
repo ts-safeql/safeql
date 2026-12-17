@@ -27,11 +27,9 @@ type NodeMaps = {
 /** Builds the contexts a host passes to a plugin's `onTarget`, `onExpression` and `resolveQuery`. */
 export class PluginContextBuilder {
   readonly types: PluginTypeFactsReader;
-  private readonly services: TypedServices;
   private readonly checker: ts.TypeChecker;
 
   constructor(services: TypedServices) {
-    this.services = services;
     this.checker = services.program.getTypeChecker();
     this.types = new PluginTypeFactsReader(services);
   }
@@ -59,7 +57,7 @@ export class PluginContextBuilder {
   }
 
   buildUnstableTypeScriptAccess(node: TSESTree.Node): UnstableTypeScriptAccess {
-    return { checker: this.checker, tsNode: this.services.esTreeNodeToTSNodeMap.get(node) };
+    return { checker: this.checker, tsNode: this.types.getTsNode(node) };
   }
 }
 
@@ -73,6 +71,11 @@ export class PluginTypeFactsReader implements PluginTypeFacts {
     this.checker = services.program.getTypeChecker();
     this.nodes = new ProgramNodeLocator(services);
     this.symbols = new TypeScriptSymbolResolver(this.checker);
+  }
+
+  /** Returns the TypeScript node of an ESTree node, also when a plugin found it in another file. */
+  getTsNode(node: TSESTree.Node): ts.Node {
+    return this.nodes.getTsNode(node);
   }
 
   getTypeText(node: TSESTree.Node): string {
@@ -99,7 +102,7 @@ export class PluginTypeFactsReader implements PluginTypeFacts {
     }
 
     const [element] = this.checker.getTypeArguments(type);
-    return element === undefined ? null : this.checker.typeToString(element);
+    return element === undefined ? null : this.getBoundTypeText(element);
   }
 
   listTupleElementTypeTexts(node: TSESTree.Node): readonly string[] | null {
@@ -109,7 +112,7 @@ export class PluginTypeFactsReader implements PluginTypeFacts {
       return null;
     }
 
-    return this.checker.getTypeArguments(type).map((element) => this.checker.typeToString(element));
+    return this.checker.getTypeArguments(type).map((element) => this.getBoundTypeText(element));
   }
 
   isImportedFrom({ node, moduleName, exportName }: IsImportedFromOptions): boolean {
@@ -141,6 +144,13 @@ export class PluginTypeFactsReader implements PluginTypeFacts {
       .filter((declaration) => declaration !== null);
   }
 
+  isReassignable(node: TSESTree.Identifier): boolean {
+    return this.listDeclarations(node).some((declaration) => {
+      const owner = findVariableDeclaration(declaration);
+      return owner !== undefined && owner.kind !== "const";
+    });
+  }
+
   listTypeNamesFrom(node: TSESTree.Node, moduleName: string): readonly string[] {
     const type = this.getType(node);
 
@@ -155,6 +165,15 @@ export class PluginTypeFactsReader implements PluginTypeFacts {
   getStaticValue(node: TSESTree.Node): StaticValue | Unresolved {
     const value = this.symbols.getStaticValue(this.nodes.getTsNode(node));
     return value === UNRESOLVED ? { unresolved: true } : value;
+  }
+
+  private getBoundTypeText(type: ts.Type): string {
+    if (!(type.flags & TS.TypeFlags.TypeParameter)) {
+      return this.checker.typeToString(type);
+    }
+
+    const constraint = this.checker.getBaseConstraintOfType(type);
+    return constraint === undefined ? "unknown" : this.checker.typeToString(constraint);
   }
 
   private getType(node: TSESTree.Node): ts.Type {
@@ -190,6 +209,14 @@ export class PluginTypeFactsReader implements PluginTypeFacts {
       ];
     });
   }
+}
+
+function findVariableDeclaration(
+  node: TSESTree.Node | undefined,
+): TSESTree.VariableDeclaration | undefined {
+  return node === undefined || node.type === "VariableDeclaration"
+    ? node
+    : findVariableDeclaration(node.parent);
 }
 
 function isTypeReference(type: ts.Type): type is ts.TypeReference {

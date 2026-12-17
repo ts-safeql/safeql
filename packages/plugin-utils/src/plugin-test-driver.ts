@@ -152,6 +152,8 @@ export class PluginTestDriver {
 
       if (typeof result === "string") {
         sql += result;
+      } else if (typeof result === "object") {
+        sql += result.sql;
       } else if (result === false) {
         sql += "/* skipped */";
       } else {

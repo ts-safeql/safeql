@@ -67,8 +67,12 @@ export default definePlugin({
         const builder = new SlonikExpressionSqlBuilder(context.types);
         const inlined = builder.buildExpressionSql(node, new Set());
 
-        if (inlined !== undefined) {
-          return inlined;
+        if (typeof inlined === "string") {
+          return { sql: inlined, values: builder.listValues(node, new Set()) };
+        }
+
+        if (inlined === false) {
+          return false;
         }
 
         return builder.isFragmentTokenType(node, context.typeText) ? false : undefined;
@@ -97,7 +101,9 @@ class SlonikExpressionSqlBuilder {
         const sql = this.buildExpressionSql(initializer, new Set(visited).add(initializer));
         const isToken = ast.estree.unwrap(initializer).type === "CallExpression";
 
-        return typeof sql === "string" && isToken && this.isReassignable(expression) ? false : sql;
+        return typeof sql === "string" && isToken && this.types.isReassignable(expression)
+          ? false
+          : sql;
       }
       case "TaggedTemplateExpression":
         if (!this.isSlonikFragmentExpression(expression)) {
@@ -109,6 +115,31 @@ class SlonikExpressionSqlBuilder {
         return this.buildCallSql(expression);
       default:
         return undefined;
+    }
+  }
+
+  listValues(
+    node: TSESTree.Expression,
+    visited: ReadonlySet<TSESTree.Expression>,
+  ): readonly TSESTree.Expression[] {
+    const expression = ast.estree.unwrap(node);
+
+    switch (expression.type) {
+      case "Identifier": {
+        const initializer = this.types.resolveInitializer(expression);
+
+        return initializer === null || visited.has(initializer)
+          ? []
+          : this.listValues(initializer, new Set(visited).add(initializer));
+      }
+      case "CallExpression": {
+        const method = ast.estree.getMethodName({ node: expression }) ?? "";
+        const [value] = expression.arguments;
+        const isValueToken = method in TYPE_CAST_MAP || method === "array";
+        return isValueToken && value && value.type !== "SpreadElement" ? [value] : [];
+      }
+      default:
+        return [];
     }
   }
 
@@ -128,13 +159,6 @@ class SlonikExpressionSqlBuilder {
   isSlonikMethod(node: TSESTree.Expression): boolean {
     const root = ast.estree.getRootIdentifier({ node });
     return root !== undefined && this.types.isImportedFrom({ node: root, moduleName: "slonik" });
-  }
-
-  private isReassignable(identifier: TSESTree.Identifier): boolean {
-    return this.types.listDeclarations(identifier).some((declaration) => {
-      const owner = findVariableDeclaration(declaration);
-      return owner !== undefined && owner.kind !== "const";
-    });
   }
 
   private buildFragmentSql(
@@ -200,14 +224,6 @@ class SlonikExpressionSqlBuilder {
       this.isSlonikMethod(current.tag)
     );
   }
-}
-
-function findVariableDeclaration(
-  node: TSESTree.Node | undefined,
-): TSESTree.VariableDeclaration | undefined {
-  return node === undefined || node.type === "VariableDeclaration"
-    ? node
-    : findVariableDeclaration(node.parent);
 }
 
 function buildIdentifierSql(arg: TSESTree.CallExpressionArgument | undefined): string | false {

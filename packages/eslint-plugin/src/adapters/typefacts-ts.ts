@@ -78,7 +78,7 @@ export class TsTypeFactsResolver {
     const [start, end] = node.range;
 
     const ref = {
-      file: this.services.esTreeNodeToTSNodeMap.get(node).getSourceFile().fileName,
+      file: this.contexts.types.getTsNode(node).getSourceFile().fileName,
       start,
       end,
     };
@@ -104,6 +104,10 @@ export class TsTypeFactsResolver {
 
       throw error;
     }
+  }
+
+  resolveNullable(ref: SourceNodeRef): TypeScriptNullable {
+    return this.resolveNullability(this.checker.getTypeAtLocation(this.resolveTsNode(ref)));
   }
 
   resolveAnnotation(ref: SourceNodeRef, reserved: ReadonlySet<string>): TsType | null {
@@ -141,7 +145,7 @@ export class TsTypeFactsResolver {
       throw new Error(`${ref.file}:${ref.start} was not referenced here`);
     }
 
-    return this.services.esTreeNodeToTSNodeMap.get(node);
+    return this.contexts.types.getTsNode(node);
   }
 
   private isReference(type: ts.Type): type is ts.TypeReference {
@@ -330,12 +334,20 @@ export class TsTypeFactsResolver {
   private resolveNullability(type: ts.Type): TypeScriptNullable {
     const F = this.flags;
 
-    if (!this.isStrict || type.flags & (F.Any | F.Unknown)) {
-      return "unknown";
-    }
+    const found = (type.isUnion() ? type.types : [type]).map((member) => {
+      if (member.flags & F.InstantiableNonPrimitive) {
+        const constraint = this.checker.getBaseConstraintOfType(member);
+        return constraint === undefined ? "unknown" : this.resolveNullability(constraint);
+      }
 
-    const members = type.isUnion() ? type.types : [type];
-    return members.some((member) => member.flags & (F.Null | F.Undefined)) ? "yes" : "no";
+      if (!this.isStrict || member.flags & (F.Any | F.Unknown)) {
+        return "unknown";
+      }
+
+      return member.flags & (F.Null | F.Undefined) ? "yes" : "no";
+    });
+
+    return (["unknown", "yes"] as const).find((each) => found.includes(each)) ?? "no";
   }
 
   private readAnnotation(type: ts.Type, context: AnnotationContext): TsType {

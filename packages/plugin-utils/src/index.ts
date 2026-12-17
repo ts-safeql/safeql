@@ -39,6 +39,8 @@ export interface PluginTypeFacts {
   resolveInitializer(node: TSESTree.Identifier): TSESTree.Expression | null;
   /** Returns the declarations of the identifier's symbol, with aliases resolved, from any file of the program. */
   listDeclarations(node: TSESTree.Identifier): readonly TSESTree.Node[];
+  /** Returns whether the identifier names a variable that can get another value, so its initializer proves nothing. */
+  isReassignable(node: TSESTree.Identifier): boolean;
   /** Returns the names of the node's type and apparent type that are declared in `moduleName`. */
   listTypeNamesFrom(node: TSESTree.Node, moduleName: string): readonly string[];
   getStaticValue(node: TSESTree.Node): StaticValue | Unresolved;
@@ -55,6 +57,12 @@ export interface ExpressionContext {
   types: PluginTypeFacts;
   typeText: string;
   unstable_typescript: UnstableTypeScriptAccess | null;
+}
+
+/** SQL for one interpolated expression, with the expression sent for each `$N`, so the check covers the ones that can be null. */
+export interface ExpressionSql {
+  sql: string;
+  values: readonly TSESTree.Expression[];
 }
 
 export interface TargetContext {
@@ -176,11 +184,11 @@ export interface SafeQLPlugin {
   queryNodeKinds?: QueryNodeSelector[];
   resolveQuery?(params: ResolveQueryContext): ResolvedQuery | "skip";
 
-  /** Per interpolated expression: a SQL fragment (`$N` placeholder), `false` to skip, or `undefined` for the default `$N::type`. */
+  /** Per interpolated expression: SQL with `$N` placeholders, `false` to skip, or `undefined` for the default `$N::type`. */
   onExpression?(params: {
     node: TSESTree.Expression;
     context: ExpressionContext;
-  }): string | false | undefined;
+  }): string | ExpressionSql | false | undefined;
 }
 
 export type PluginResolvedTarget =

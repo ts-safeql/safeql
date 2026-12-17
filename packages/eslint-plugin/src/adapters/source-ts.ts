@@ -1,5 +1,5 @@
 import type { ParameterTypeFacts, QuerySourceMapEntry, QueryUnit } from "@ts-safeql/engine";
-import { quoteLiteral, type SafeQLPlugin } from "@ts-safeql/plugin-utils";
+import { quoteLiteral, type ExpressionSql, type SafeQLPlugin } from "@ts-safeql/plugin-utils";
 import type { TSESLint, TSESTree } from "@typescript-eslint/utils";
 import type { Parameter, TsTypeFactsResolver } from "./typefacts-ts";
 
@@ -70,10 +70,8 @@ export class TemplateQueryBuilder {
       return { kind: "skip" };
     }
 
-    if (typeof fragment === "string") {
-      const placeholders = new PluginPlaceholderScanner(fragment).replace(this.draft.index);
-      this.draft.index = placeholders.nextIndex;
-      this.addText(original, placeholders.text);
+    if (fragment !== undefined) {
+      this.addFragment(original, fragment);
       return null;
     }
 
@@ -99,7 +97,9 @@ export class TemplateQueryBuilder {
     };
   }
 
-  private resolvePluginFragment(expression: TSESTree.Expression): string | false | undefined {
+  private resolvePluginFragment(
+    expression: TSESTree.Expression,
+  ): ExpressionSql | false | undefined {
     const { facts, plugins } = this.context;
 
     if (facts === null || plugins.length === 0) {
@@ -112,11 +112,26 @@ export class TemplateQueryBuilder {
       const fragment = plugin.onExpression?.({ node: expression, context: expressionContext });
 
       if (fragment !== undefined) {
-        return fragment;
+        return typeof fragment === "string" ? { sql: fragment, values: [] } : fragment;
       }
     }
 
     return undefined;
+  }
+
+  private addFragment(original: Original, { sql, values }: ExpressionSql) {
+    const { facts } = this.context;
+    const first = this.draft.index + 1;
+    const { text, nextIndex } = new PluginPlaceholderScanner(sql).replace(this.draft.index);
+
+    const params = values.flatMap((value, offset) => {
+      const nullable = facts?.resolveNullable(facts.createRef(value)) ?? "unknown";
+      return [{ index: first + offset, nullable }];
+    });
+
+    this.draft.params.push(...params);
+    this.draft.index = nextIndex;
+    this.addText(original, text);
   }
 
   private addParameter({ original, parameter }: AddParameterOptions) {
