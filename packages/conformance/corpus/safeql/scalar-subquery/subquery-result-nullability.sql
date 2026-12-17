@@ -10,9 +10,25 @@ CREATE TABLE team (
 );
 
 --# when a scalar subquery returns a single value
---# then constant subqueries give a number, a string and a nullable number
+--# then constant subqueries give a number, a text literal and a nullable number
 select (select 1) as one, (select 'x') as x, (select null::int) as nothing
---> { one: number; x: string; nothing: number | null }
+--> { one: number; x: 'x'; nothing: number | null }
+
+--# then a text literal read from a table keeps its value and is nullable
+SELECT (SELECT 'found' FROM member WHERE id = 1) AS status
+--> { status: 'found' | null }
+
+--# then a CASE of text literals keeps every value through a WITH query
+WITH labelled AS (
+  SELECT (SELECT CASE WHEN nickname IS NULL THEN 'plain' ELSE 'named' END FROM member WHERE id = 1) AS kind
+)
+SELECT kind FROM labelled
+--> { kind: 'plain' | 'named' | null }
+
+--# then a UNION of text literals keeps both values
+SELECT (SELECT 'a' UNION SELECT 'b' ORDER BY 1 LIMIT 1) AS letter
+--> { letter: 'a' | 'b' | null }
+--~ letter is never null: the UNION always has two rows
 
 --# then a primary key column read with LIMIT 1 is nullable
 SELECT (SELECT id FROM member LIMIT 1) AS id

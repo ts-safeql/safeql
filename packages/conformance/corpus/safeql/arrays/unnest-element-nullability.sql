@@ -31,7 +31,12 @@ FROM member e
 --# when unnest() takes an ARRAY[] constructor
 --# then a NULL literal element makes the unnested value nullable
 SELECT unnest(ARRAY['a', NULL, 'c']) AS letter
---> { letter: string | null }
+--> { letter: 'a' | 'c' | null }
+
+--# then text literals keep their values in a select list and in FROM
+SELECT unnest(ARRAY['a', 'b']) AS listed, t.letter
+FROM unnest(ARRAY['c', 'd']) AS t(letter)
+--> { listed: 'a' | 'b'; letter: 'c' | 'd' }
 
 --# then a nullable column in ARRAY[] makes the unnested value nullable
 SELECT unnest(ARRAY[e.title, e.full_name]) AS label
