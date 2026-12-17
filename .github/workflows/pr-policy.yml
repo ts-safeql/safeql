@@ -30,4 +30,4 @@ jobs:
             fi
           done
 
-          gh pr close "$PR" --comment "Thanks for the PR. We only take PRs for issues labelled \`help wanted\`, and this one doesn't mention any, so it was closed automatically. Please open an issue instead, or add the issue number to the description and ask us to reopen. [CONTRIBUTING.md](https://github.com/$GH_REPO/blob/main/CONTRIBUTING.md) explains why."
+          gh pr close "$PR" --comment "Thanks for the PR. SafeQL only takes PRs for issues labelled \`help wanted\`, and this one doesn't mention any, so it was closed automatically. Please open an issue instead, or add the issue number to the description and ask to have it reopened. [CONTRIBUTING.md](https://github.com/$GH_REPO/blob/main/CONTRIBUTING.md) explains why."
