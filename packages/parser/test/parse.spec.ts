@@ -1,5 +1,175 @@
+import dedent from "dedent";
 import { describe, expect, it } from "vitest";
-import { ParseError, findParameters } from "../src/index";
+import { ParseError, findParameters, parse } from "../src/index";
+
+describe("parse", () => {
+  it("should give node locations as byte offsets", () => {
+    // ARRANGE
+    const sql = "select 'é', id from member";
+
+    // ACT
+    const tree = parse(sql);
+
+    // ASSERT
+    expect(tree).toMatchObject({
+      stmts: [
+        {
+          stmt: {
+            SelectStmt: {
+              targetList: [{ ResTarget: { location: 7 } }, { ResTarget: { location: 13 } }],
+            },
+          },
+        },
+      ],
+    });
+  });
+
+  it("should report a syntax error at its 1-based character position", () => {
+    // ARRANGE
+    const sql = "select 'é' frm member";
+
+    // ACT
+    const error = readError(() => parse(sql));
+
+    // ASSERT
+    expect(error).toEqual({ message: 'syntax error at or near "member"', position: 16 });
+  });
+
+  it("should report a statement that stops early at the end of input", () => {
+    // ARRANGE
+    const sql = dedent`
+      select id
+      from member
+      where
+    `;
+
+    // ACT
+    const error = readError(() => parse(sql));
+
+    // ASSERT
+    expect(error).toEqual({ message: "syntax error at end of input", position: 28 });
+  });
+
+  it("should reject an empty query without a position", () => {
+    // ACT
+    const error = readError(() => parse(""));
+
+    // ASSERT
+    expect(error).toEqual({ message: "Query cannot be empty", position: null });
+  });
+
+  it("should read ON CONFLICT DO SELECT", () => {
+    // ARRANGE
+    const sql =
+      "insert into member (id) values (1) on conflict (id) do select for update returning id";
+
+    // ACT
+    const tree = parse(sql);
+
+    // ASSERT
+    expect(tree).toMatchObject({
+      stmts: [
+        {
+          stmt: {
+            InsertStmt: {
+              onConflictClause: { action: "ONCONFLICT_SELECT", lockStrength: "LCS_FORUPDATE" },
+            },
+          },
+        },
+      ],
+    });
+  });
+
+  it("should read IGNORE NULLS on a window function", () => {
+    // ARRANGE
+    const sql = "select lag(id) ignore nulls over () from member";
+
+    // ACT
+    const tree = parse(sql);
+
+    // ASSERT
+    expect(tree).toMatchObject({
+      stmts: [
+        {
+          stmt: {
+            SelectStmt: { targetList: [{ ResTarget: { val: { FuncCall: { ignore_nulls: 1 } } } }] },
+          },
+        },
+      ],
+    });
+  });
+
+  it("should report a NULL path in JSON_TABLE at the path", () => {
+    // ARRANGE
+    const sql = "select * from json_table('{}', null columns (id int path '$'))";
+
+    // ACT
+    const error = readError(() => parse(sql));
+
+    // ASSERT
+    expect(error).toEqual({
+      message: "only string constants are supported in JSON_TABLE path specification",
+      position: 32,
+    });
+  });
+
+  it("should keep every character of an escape string", () => {
+    // ARRANGE
+    const sql = String.raw`select E'\uFEFFa\😀\v'`;
+
+    // ACT
+    const tree = parse(sql);
+
+    // ASSERT
+    expect(tree).toMatchObject({
+      stmts: [
+        {
+          stmt: {
+            SelectStmt: {
+              targetList: [{ ResTarget: { val: { A_Const: { sval: { sval: "\uFEFFa😀\v" } } } } }],
+            },
+          },
+        },
+      ],
+    });
+  });
+
+  it("should read a list longer than a JavaScript call can take", () => {
+    // ARRANGE
+    const types = Array.from({ length: 150_000 }, () => "int");
+    const sql = `drop aggregate total (int order by ${types.join()})`;
+
+    // ACT
+    const tree = parse(sql);
+
+    // ASSERT
+    expect(tree).toMatchObject({
+      stmts: [{ stmt: { DropStmt: { removeType: "OBJECT_AGGREGATE" } } }],
+    });
+  });
+
+  it("should stop at PostgreSQL's nesting limit", () => {
+    // ARRANGE
+    const sql = `select ${"(".repeat(20_000)}1${")".repeat(20_000)}`;
+
+    // ACT
+    const error = readError(() => parse(sql));
+
+    // ASSERT
+    expect(error).toEqual({ message: 'memory exhausted at or near "("', position: 10_004 });
+  });
+
+  it("should report a tree too deep to build instead of crashing", () => {
+    // ARRANGE
+    const sql = `select 1${" + 1".repeat(200_000)}`;
+
+    // ACT
+    const error = readError(() => parse(sql));
+
+    // ASSERT
+    expect(error).toEqual({ message: "stack depth limit exceeded", position: null });
+  });
+});
 
 describe("findParameters", () => {
   it("should find placeholders outside strings, quoted names and comments", () => {

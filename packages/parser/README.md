@@ -1,21 +1,23 @@
 # @ts-safeql/parser
 
-PostgreSQL's SQL parser in TypeScript. So far it reads SQL into tokens the way PostgreSQL 19 does, and finds
-the `$1` placeholders in a query. It is private and will be bundled into the ESLint plugin.
+PostgreSQL's SQL parser in TypeScript. It reads SQL the way PostgreSQL 19 does and returns the same syntax
+trees as libpg_query's JSON output, so the engine can read them without native code or WebAssembly. It is
+private and bundled into the ESLint plugin.
 
 ```ts
-import { findParameters } from "@ts-safeql/parser";
+import { parse, ParseError } from "@ts-safeql/parser";
 
-findParameters("select id from member where id = $1");
+parse("select id from member").stmts;
 ```
 
-A query PostgreSQL's scanner rejects throws a `ParseError` with PostgreSQL's message and 1-based position, or
+A query PostgreSQL rejects throws a `ParseError` with PostgreSQL's message and 1-based position, or
 `null` for an error PostgreSQL gives no position.
 
 ## How it is built
 
 `src/generated/` is generated from PostgreSQL's own files: the grammar (`gram.y`), the keyword list and the
-node headers. The scanner is written by hand and follows `scan.l` and `parser.c`.
+node headers. The scanner, the parse loop and the helpers the grammar calls are written by hand and follow
+`scan.l`, `parser.c` and `makefuncs.c`.
 
 To regenerate, for example after moving to a new PostgreSQL release:
 

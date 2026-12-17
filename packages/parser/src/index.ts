@@ -1,15 +1,41 @@
+import type { ParseResult } from "@pgsql/types";
+import { runParser } from "./driver";
 import { GrammarError, ParseError, TokenError } from "./errors";
+import type { GrammarContext } from "./grammar";
 import { SourceText } from "./source-text";
 import { SYMBOL } from "./generated/symbols";
+import { toJson } from "./to-json";
 import { TokenReader } from "./token-reader";
 
 export { ParseError } from "./errors";
+
+const POSTGRES_VERSION = 190000;
 
 /** A `$n` placeholder: its number and where it starts and ends as string indices. */
 export interface Parameter {
   readonly number: number;
   readonly start: number;
   readonly end: number;
+}
+
+/**
+ * Parses SQL the way PostgreSQL 19 does and returns its raw syntax trees in libpg_query's JSON shape.
+ * Throws a ParseError, with PostgreSQL's message and 1-based position, when PostgreSQL rejects the text.
+ */
+export function parse(sql: string): ParseResult {
+  if (sql === "") {
+    throw new ParseError("Query cannot be empty", null);
+  }
+
+  const reader = new TokenReader(new SourceText(sql));
+  const context: GrammarContext = { parsetree: null };
+
+  try {
+    runParser(reader, context);
+    return { version: POSTGRES_VERSION, stmts: (context.parsetree ?? []).map(toJson) };
+  } catch (error) {
+    throw toParseError(error, reader);
+  }
 }
 
 /**
@@ -51,6 +77,10 @@ function toParseError(error: unknown, reader: TokenReader): unknown {
       near === "" ? `${error.message} at end of input` : `${error.message} at or near "${near}"`;
 
     return new ParseError(message, text.countCharacters(text.getByteOffset(start)) + 1);
+  }
+
+  if (error instanceof RangeError && error.message.includes("call stack")) {
+    return new ParseError("stack depth limit exceeded", null);
   }
 
   return error;
