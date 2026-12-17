@@ -34,6 +34,8 @@ export default defineConfig(
 The Slonik plugin defaults `sql.type(...)` schema mismatches to suggestions instead of autofix.
 If you want `--fix` to rewrite the schema automatically, set `enforceType: "fix"` in the connection config.
 
+Schemas are checked against what Slonik's default type parsers return: `bigint` for `int8` and `count(*)`, `number` for `numeric`, timestamps and intervals, and `string` for `date`. If your pool uses its own `typeParsers`, describe them with [`overrides.types`](/api/#connections-overrides-types-optional).
+
 ### Zod Schema Validation
 
 SafeQL validates your Zod schemas against the actual query results:

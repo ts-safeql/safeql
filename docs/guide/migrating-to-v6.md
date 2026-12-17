@@ -79,7 +79,7 @@ Values inside `json` and `jsonb` are typed as the driver returns them:
 
 ## Libraries
 
-postgres.js, slonik and Kysely queries are found and checked as before. Upgrade their plugins with the rest of SafeQL. A slonik query that embeds a `sql.fragment` holding `sql.json()` was skipped in v5 and is now checked, so it may report errors v5 missed.
+postgres.js, slonik and Kysely queries are found and checked as before. Upgrade their plugins with the rest of SafeQL. A slonik query that embeds a `sql.fragment` holding `sql.json()` was skipped in v5 and is now checked, so it may report errors v5 missed. Schemas in `sql.type()` are now checked against what Slonik returns, so `count(*)` is `z.bigint()` and a `timestamptz` is `z.number()`.
 
 `@ts-safeql/generate` is no longer part of SafeQL and gets no more releases. The ESLint rule doesn't need it.
 

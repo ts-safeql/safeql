@@ -436,6 +436,48 @@ describe("slonik integration", () => {
     ],
   });
 
+  ruleTester.run("sql.type — values Slonik reads in its own way", rules["check-sql"], {
+    valid: [
+      {
+        name: "numbers",
+        options: withConnection(),
+        code: toSlonikZodSource(
+          "sql.type(z.object({ n: z.bigint(), avg: z.number() }))`SELECT count(*) AS n, 1.5::numeric AS avg`",
+        ),
+      },
+      {
+        name: "dates, times and intervals",
+        options: withConnection(),
+        code: toSlonikZodSource(
+          "sql.type(z.object({ d: z.string(), t: z.number(), tz: z.number(), span: z.number() }))`SELECT date '2020-01-01' AS d, timestamp '2020-01-01' AS t, timestamptz '2020-01-01' AS tz, interval '1 day' AS span`",
+        ),
+      },
+      {
+        name: "uuid, json and geometric values",
+        options: withConnection(),
+        code: toSlonikZodSource(
+          "sql.type(z.object({ id: z.string(), data: z.object({ a: z.number() }), p: z.object({ x: z.number(), y: z.number() }) }))`SELECT gen_random_uuid() AS id, '{\"a\":1}'::jsonb AS data, point(1, 2) AS p`",
+        ),
+      },
+      {
+        name: "arrays",
+        options: withConnection(),
+        code: toSlonikZodSource(
+          "sql.type(z.object({ ids: z.array(z.bigint()), days: z.array(z.string()) }))`SELECT ARRAY[1::int8] AS ids, ARRAY[date '2020-01-01'] AS days`",
+        ),
+      },
+    ],
+    invalid: [
+      {
+        name: "a count read as a string",
+        options: withConnection({ enforceType: "fix" }),
+        code: toSlonikZodSource("sql.type(z.object({ n: z.string() }))`SELECT count(*) AS n`"),
+        output: toSlonikZodSource("sql.type(z.object({ n: z.bigint() }))`SELECT count(*) AS n`"),
+        errors: [{ messageId: "pluginError" }],
+      },
+    ],
+  });
+
   ruleTester.run("sql.type — referenced schema variable", rules["check-sql"], {
     valid: [
       {
