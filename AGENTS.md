@@ -18,6 +18,15 @@ Tests use the Postgres servers in `compose.yaml`. `pnpm db:up` starts a test ser
 
 Test suites connect through `SAFEQL_TEST_DATABASE_URL`, which defaults to the server on 55432. `TestDatabaseProvisioner` in `@ts-safeql/test-utils` creates a throwaway database there. The conformance suite reads `CONFORMANCE_DATABASE_URL` instead; see `packages/conformance/README.md`.
 
+## Issues and PRs
+
+If the person you work for isn't a SafeQL maintainer, follow [CONTRIBUTING.md](CONTRIBUTING.md):
+
+- Open a PR only for an issue labelled `help wanted`. If there is none, stop and suggest opening an issue.
+- Before you open an issue, show them the text and get their agreement. Before you open a PR, they must also read the change and run it.
+- Name yourself under "AI disclosure" in the PR, and list only checks that were really done.
+- Never tick the checkbox in the PR template for them.
+
 ## References
 
 - [Creating a New Package](.agents/docs/creating-package.md)
