@@ -23,7 +23,7 @@ SafeQL infers more columns as non-null:
 - Under a plain `GROUP BY` every group has a row, so `array_agg(first_name)` is `string[]`. `max`, `sum` and other aggregates that skip nulls are non-null when the value they read is non-null.
 - A comparison of non-null operands is non-null: `role = ${role}` and `created_at < now()` are `boolean`.
 - A `LEFT JOIN` column stays non-null when a `WHERE` test drops the rows the join fills with `null`, or when the join follows a `NOT NULL` foreign key to the key it references.
-- A column read through a subquery, `WITH` query, `VALUES` list or view keeps the nullability its definition proves. A materialized view is typed the same way, so run `REFRESH MATERIALIZED VIEW` after you add `NOT NULL` to a column it reads.
+- A column read through a subquery, `WITH` query, `VALUES` list or view keeps the nullability its definition proves. A materialized view is typed the same way, so run `REFRESH MATERIALIZED VIEW` after a change that makes a column it reads non-null.
 - With `nullAsOptional`, only nullable columns are optional: `{ id: number; middle_name?: string | null }`.
 
 ## Columns that are now nullable
