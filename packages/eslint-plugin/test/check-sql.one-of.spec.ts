@@ -115,6 +115,33 @@ describe("check-sql", () => {
         `,
       },
       {
+        name: "a parameter that continues with a cast, an operator or a collation",
+        options: withConnection(connections.withTag),
+        code: normalizeIndent`
+          function continuedTest(name: "Ada" | "Grace") {
+            return [
+              sql<{ id: number }>\`SELECT id FROM member WHERE first_name = \${name}::text\`,
+              sql<{ id: number }>\`SELECT id FROM member WHERE first_name <> \${name}::text\`,
+              sql<{ id: number }>\`SELECT id FROM member WHERE first_name = \${name} || 'x'\`,
+              sql<{ id: number }>\`SELECT id FROM member WHERE first_name = \${name} COLLATE "C"\`,
+            ];
+          }
+        `,
+      },
+      {
+        name: "a parameter in a list, in parentheses and before another condition",
+        options: withConnection(connections.withTag),
+        code: normalizeIndent`
+          function endedTest(cert: "owner" | "admin") {
+            return [
+              sql<{ own: boolean; id: number }>\`SELECT role = \${cert} AS own, id FROM member\`,
+              sql<{ id: number }>\`SELECT id FROM member WHERE (role = \${cert}) AND id > 1\`,
+              sql<{ id: number }>\`SELECT id FROM member WHERE role = \${cert} AND id > 1\`,
+            ];
+          }
+        `,
+      },
+      {
         name: "a string literal that holds an apostrophe",
         options: withConnection(connections.withTag),
         code: normalizeIndent`
