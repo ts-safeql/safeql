@@ -26,7 +26,6 @@ import {
 import { deepMergeDefaults, doesMatchPattern } from "@ts-safeql/shared";
 import type { TSESLint, TSESTree } from "@typescript-eslint/utils";
 import type { JSONSchema4 } from "@typescript-eslint/utils/json-schema";
-import { match } from "ts-pattern";
 import { AnnotationResolver, UnresolvedTypeReference } from "../adapters/annotation-ts";
 import { TemplateQueryBuilder, type SourceQuery } from "../adapters/source-ts";
 import { TsTypeFactsResolver } from "../adapters/typefacts-ts";
@@ -335,11 +334,7 @@ class QuerySiteCollector {
       return this.checkConnectionByTagExpression({ ...params, target: params.target });
     }
 
-    if ("wrapper" in params.target) {
-      return this.checkConnectionByWrapperExpression({ ...params, target: params.target });
-    }
-
-    return match(params.target).exhaustive();
+    return this.checkConnectionByWrapperExpression({ ...params, target: params.target });
   }
 
   private checkConnectionByTagExpression(params: ConnectionCheck<TagTarget>): CheckSqlFinding[] {

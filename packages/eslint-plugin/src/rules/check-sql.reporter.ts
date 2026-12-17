@@ -6,7 +6,6 @@ import type {
 } from "@ts-safeql/plugin-utils";
 import type { TSESLint, TSESTree } from "@typescript-eslint/utils";
 import type { RuleFixer, SourceCode } from "@typescript-eslint/utils/ts-eslint";
-import { match } from "ts-pattern";
 import { EnforceTypeOption, RuleOptions } from "./RuleOptions";
 
 export const messages = {
@@ -189,44 +188,44 @@ export class CheckSqlReporter {
   }
 
   private reportComparison(params: ComparisonFinding) {
-    const { tag, baseNode, typeParameter, enforceType } = params;
+    const { tag, baseNode, typeParameter, enforceType, comparison } = params;
 
-    return match(params.comparison)
-      .with({ kind: "equal" }, () => undefined)
-      .with({ kind: "missing" }, ({ fixText }) => {
-        const data = { fix: fixText };
-
-        this.reportFixable({
+    switch (comparison.kind) {
+      case "equal":
+        return;
+      case "missing":
+        return this.reportFixable({
           node: tag,
           loc: baseNode.loc,
           messageId: "missingTypeAnnotations",
           suggestionId: "missingTypeAnnotations",
-          data,
-          fix: (fixer: RuleFixer) => fixer.insertTextAfterRange(baseNode.range, `<${fixText}>`),
+          data: { fix: comparison.fixText },
+          fix: (fixer: RuleFixer) => {
+            return fixer.insertTextAfterRange(baseNode.range, `<${comparison.fixText}>`);
+          },
           enforceType,
         });
-      })
-      .with({ kind: "unsupported-annotation" }, () => {
+      case "unsupported-annotation": {
         if (typeParameter) {
           const [annotation] = typeParameter.params;
-
-          this.context.report({
-            node: annotation,
-            messageId: "invalidTypeAnnotations",
-          });
+          this.context.report({ node: annotation, messageId: "invalidTypeAnnotations" });
         }
-      })
-      .with({ kind: "different" }, ({ expectedText, fixText }) => {
+
+        return;
+      }
+      case "different": {
         if (typeParameter) {
           this.reportIncorrectTypeAnnotations({
             typeParameter,
-            expected: expectedText,
-            actual: fixText === "" ? null : fixText,
+            expected: comparison.expectedText,
+            actual: comparison.fixText === "" ? null : comparison.fixText,
             enforceType,
           });
         }
-      })
-      .exhaustive();
+
+        return;
+      }
+    }
   }
 
   private reportDiagnostic(tag: TSESTree.Node, error: DiagnosticError) {

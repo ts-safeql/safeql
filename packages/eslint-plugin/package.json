@@ -63,7 +63,6 @@
   "dependencies": {
     "@ts-safeql/plugin-utils": "workspace:*",
     "postgres": "catalog:",
-    "ts-pattern": "^5.9.2",
     "tsx": "catalog:",
     "zod": "catalog:"
   },
