@@ -1,0 +1,20 @@
+name: Feature request
+description: Something SafeQL should do
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: Keep it short and in plain words. You may use AI, but the need should be your own. See [CONTRIBUTING.md](https://github.com/ts-safeql/safeql/blob/main/CONTRIBUTING.md).
+  - type: textarea
+    id: need
+    attributes:
+      label: What are you trying to do?
+      description: Show the query or config you would like to write.
+    validations:
+      required: true
+  - type: textarea
+    id: today
+    attributes:
+      label: What do you do today instead?
+    validations:
+      required: true

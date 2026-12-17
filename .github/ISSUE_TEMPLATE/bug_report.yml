@@ -1,0 +1,39 @@
+name: Bug report
+description: SafeQL reports something wrong, misses something, or crashes
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Keep it short and in plain words. You may use AI, but run the example yourself first. See [CONTRIBUTING.md](https://github.com/ts-safeql/safeql/blob/main/CONTRIBUTING.md).
+  - type: textarea
+    id: example
+    attributes:
+      label: Smallest example
+      description: The query, and the tables and SafeQL config it needs.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What should happen
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happens instead
+      description: Paste the full error message, if there is one.
+    validations:
+      required: true
+  - type: input
+    id: safeql
+    attributes:
+      label: SafeQL version
+    validations:
+      required: true
+  - type: input
+    id: postgres
+    attributes:
+      label: PostgreSQL version
+    validations:
+      required: true
