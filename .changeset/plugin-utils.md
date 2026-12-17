@@ -10,5 +10,6 @@ Plugin API v2: plugin hooks no longer receive the TypeScript checker or parser s
 - The TypeScript helpers in the `ast` export are methods of `ast.TypeScriptSymbolResolver`, built from a type checker. `getMethodName`, `getStringLiterals`, `getMemberNames`, `getRootIdentifier`, `getBindingInitializer`, `getPropertyName` and `getSymbolCandidates` are removed from `ast`. `ast.estree` is unchanged.
 - `QuerySourceMapEntry` no longer has an `offset`.
 - `onExpression` can return `{ sql, values }`, where `values` holds the expression sent for each `$N`. SafeQL reads from them which values can be null.
+- `connectionDefaults` can be a function. It receives `project.listImportedNames(moduleName)`, so defaults can depend on the libraries the project uses.
 
 Plugins that still need the checker can read `context.unstable_typescript`, which holds `{ checker, tsNode }` on TypeScript 5 and 6 and `null` on other hosts. See the [migration guide](https://safeql.dev/guide/migrating-to-v6#plugin-authors).

@@ -5,7 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { PluginTypeFactsReader, typescript as TS } from "../src/index";
+import { PluginProjectFactsReader, PluginTypeFactsReader, typescript as TS } from "../src/index";
 
 let rootDir: string;
 
@@ -158,6 +158,43 @@ describe("PluginTypeFactsReader", () => {
   });
 });
 
+describe("PluginProjectFactsReader", () => {
+  it("should list the names that the project's own files import from a module", () => {
+    // ARRANGE
+    const { program } = readTarget({
+      "node_modules/kysely/package.json": `{ "name": "kysely", "types": "index.d.ts" }`,
+      "node_modules/kysely/index.d.ts": dedent`
+        export declare class Kysely {}
+        export declare class MysqlDialect {}
+        export declare class PostgresDialect {}
+        export declare class SqliteDialect {}
+      `,
+      "node_modules/pkg/package.json": `{ "name": "pkg", "types": "index.ts" }`,
+      "node_modules/pkg/index.ts": `import { MysqlDialect } from "kysely"; export const other = MysqlDialect;`,
+      "dialect.ts": dedent`
+        import * as lib from "kysely";
+        export type Other = lib.SqliteDialect;
+        export const dialect = new lib.PostgresDialect();
+      `,
+      "main.ts": dedent`
+        import { Kysely as Database, type SqliteDialect } from "kysely";
+        import { other } from "pkg";
+        import { dialect } from "./dialect.js";
+        export const target = [Database, other, dialect];
+      `,
+    });
+
+    const project = new PluginProjectFactsReader(program);
+
+    // ACT
+    const names = project.listImportedNames("kysely");
+
+    // ASSERT
+    expect(new Set(names)).toEqual(new Set(["PostgresDialect", "Kysely"]));
+    expect(project.listImportedNames("pg")).toEqual([]);
+  });
+});
+
 function readTarget(files: Record<string, string>) {
   const projectDir = fs.mkdtempSync(path.join(rootDir, "project-"));
 
@@ -194,7 +231,7 @@ function readTarget(files: Record<string, string>) {
     throw new Error("Expected the target to have a value");
   }
 
-  return { types: new PluginTypeFactsReader(services), target: init };
+  return { program, types: new PluginTypeFactsReader(services), target: init };
 }
 
 function listElements(node: TSESTree.Expression): TSESTree.Node[] {

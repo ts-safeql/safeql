@@ -4,6 +4,7 @@ import { TypeScriptSymbolResolver, UNRESOLVED } from "./ast";
 import type {
   ExpressionContext,
   IsImportedFromOptions,
+  PluginProjectFacts,
   PluginTypeFacts,
   ResolveQueryContext,
   StaticValue,
@@ -58,6 +59,40 @@ export class PluginContextBuilder {
 
   buildUnstableTypeScriptAccess(node: TSESTree.Node): UnstableTypeScriptAccess {
     return { checker: this.checker, tsNode: this.types.getTsNode(node) };
+  }
+}
+
+/** Answers a plugin's project questions from the files of a TypeScript 5 or 6 program, and with nothing when there is none. */
+export class PluginProjectFactsReader implements PluginProjectFacts {
+  private static readonly programs = new WeakMap<ts.Program, Map<string, readonly string[]>>();
+
+  constructor(private readonly program: ts.Program | null) {}
+
+  listImportedNames(moduleName: string): readonly string[] {
+    if (this.program === null) {
+      return [];
+    }
+
+    const modules = PluginProjectFactsReader.programs.get(this.program) ?? new Map();
+    const names = modules.get(moduleName) ?? this.findImportedNames(this.program, moduleName);
+
+    modules.set(moduleName, names);
+    PluginProjectFactsReader.programs.set(this.program, modules);
+
+    return names;
+  }
+
+  private findImportedNames(program: ts.Program, moduleName: string): readonly string[] {
+    const names = program
+      .getSourceFiles()
+      .filter((file) => !file.isDeclarationFile && !program.isSourceFileFromExternalLibrary(file))
+      .flatMap((file) => file.statements.filter(TS.isImportDeclaration))
+      .filter(({ moduleSpecifier: specifier }) => {
+        return TS.isStringLiteral(specifier) && specifier.text === moduleName;
+      })
+      .flatMap((declaration) => listImportNames(declaration));
+
+    return [...new Set(names)];
   }
 }
 
@@ -221,6 +256,37 @@ function findVariableDeclaration(
 
 function isTypeReference(type: ts.Type): type is ts.TypeReference {
   return "target" in type;
+}
+
+function listImportNames(declaration: ts.ImportDeclaration): readonly string[] {
+  const { importClause: clause } = declaration;
+  const bindings = clause?.isTypeOnly ? undefined : clause?.namedBindings;
+
+  if (bindings === undefined) {
+    return [];
+  }
+
+  if (TS.isNamespaceImport(bindings)) {
+    return listMemberNames(declaration.getSourceFile(), bindings.name.text);
+  }
+
+  return bindings.elements
+    .filter((element) => !element.isTypeOnly)
+    .map((element) => (element.propertyName ?? element.name).text);
+}
+
+function listMemberNames(node: ts.Node, objectName: string): readonly string[] {
+  const names: string[] = [];
+
+  node.forEachChild((child) => {
+    names.push(...listMemberNames(child, objectName));
+  });
+
+  if (TS.isPropertyAccessExpression(node) && TS.isIdentifier(node.expression)) {
+    return node.expression.text === objectName ? [...names, node.name.text] : names;
+  }
+
+  return names;
 }
 
 class ProgramNodeLocator {

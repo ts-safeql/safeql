@@ -5,6 +5,7 @@ import {
   quoteIdentifier,
   quoteIdentifierPath,
   quoteLiteral,
+  type PluginProjectFacts,
   type PluginTypeFacts,
   type QuerySourceMapEntry,
   type ResolvedQuery,
@@ -61,7 +62,12 @@ export default definePlugin({
   name: "kysely",
   package: "@ts-safeql/plugin-kysely",
   setup(config: KyselyPluginConfig = {}) {
-    const hooks = { onTarget, onExpression, migrate: runMigrations };
+    const hooks = {
+      connectionDefaults: buildConnectionDefaults,
+      onTarget,
+      onExpression,
+      migrate: runMigrations,
+    };
 
     if (config.builder !== true) {
       return hooks;
@@ -76,6 +82,20 @@ export default definePlugin({
     };
   },
 });
+
+function buildConnectionDefaults(project: PluginProjectFacts) {
+  const usesPg = project.listImportedNames("kysely").includes("PostgresDialect");
+  return usesPg ? { overrides: { types: PG_TYPES } } : {};
+}
+
+const PG_TYPES = {
+  point: { parameter: "string", return: "{ x: number; y: number }" },
+  circle: { parameter: "string", return: "{ x: number; y: number; radius: number }" },
+  interval: {
+    parameter: "IPostgresInterval",
+    return: `{ years?: number; months?: number; days?: number; hours?: number; minutes?: number; seconds?: number; milliseconds?: number }`,
+  },
+};
 
 const terminalBuilderMethods = [
   "execute",

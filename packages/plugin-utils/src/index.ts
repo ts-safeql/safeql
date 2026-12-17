@@ -46,6 +46,12 @@ export interface PluginTypeFacts {
   getStaticValue(node: TSESTree.Node): StaticValue | Unresolved;
 }
 
+/** Answers a plugin's questions about the whole project that the linted file belongs to. */
+export interface PluginProjectFacts {
+  /** Returns the names that the project's own files import from `moduleName`, without type-only imports. */
+  listImportedNames(moduleName: string): readonly string[];
+}
+
 /** Holds the TypeScript checker and node, which only hosts on TypeScript 5 or 6 provide. Other hosts pass `null`. */
 export interface UnstableTypeScriptAccess {
   readonly checker: ts.TypeChecker;
@@ -162,8 +168,12 @@ export interface MigrateContext {
 export interface SafeQLPlugin {
   name: string;
 
-  /** Deep-merged into the connection config; user-provided values win. */
-  connectionDefaults?: Record<string, unknown>;
+  /**
+   * Deep-merged into the connection config; user-provided values win.
+   * Return them from a function when they depend on the linted project, such as on its driver.
+   */
+  connectionDefaults?:
+    Record<string, unknown> | ((project: PluginProjectFacts) => Record<string, unknown>);
 
   createConnection?: {
     /** Connections with the same key are reused. */
@@ -339,7 +349,11 @@ export { PluginManager } from "./resolve";
  */
 export { TS as typescript } from "./ts";
 
-export { PluginContextBuilder, PluginTypeFactsReader } from "./typefacts-ts";
+export {
+  PluginContextBuilder,
+  PluginProjectFactsReader,
+  PluginTypeFactsReader,
+} from "./typefacts-ts";
 
 export { quoteIdentifier, quoteIdentifierPath, quoteLiteral } from "./sql-text";
 
