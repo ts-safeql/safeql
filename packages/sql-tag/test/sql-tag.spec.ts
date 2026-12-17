@@ -148,7 +148,7 @@ describe("createTypedSqlTag", () => {
 });
 
 describe("when a typed tag has a transform", () => {
-  it("should run the transform once per value", () => {
+  it("should run the transform once per value, when the tag is created", () => {
     // ARRANGE
     const transformed: unknown[] = [];
 
@@ -161,10 +161,12 @@ describe("when a typed tag has a transform", () => {
 
     // ACT
     const query = sql`SELECT * FROM member WHERE id = ${1} OR id = ${2} OR id = ${3}`;
-    const reads = [query.text, query.values, query.query, query.values];
+    const transformedAtCreation = [...transformed];
+    const { values } = query;
 
     // ASSERT
-    assert.equal(reads.length, 4);
+    assert.deepEqual(transformedAtCreation, [1, 2, 3]);
+    assert.deepEqual(values, query.values);
     assert.deepEqual(transformed, [1, 2, 3]);
   });
 });
