@@ -1,5 +1,5 @@
 import { quoteStringLiteral, type TsType, type TypeScriptNullable } from "@ts-safeql/engine";
-import { PluginContextBuilder, typescript as TS } from "@ts-safeql/plugin-utils";
+import { PluginContextBuilder, quoteLiteral, typescript as TS } from "@ts-safeql/plugin-utils";
 import { defaultTypeMapping, doesMatchPattern, normalizeIndent } from "@ts-safeql/shared";
 import type { ParserServicesWithTypeInformation, TSESTree } from "@typescript-eslint/utils";
 import type * as ts from "typescript";
@@ -281,7 +281,7 @@ export class TsTypeFactsResolver {
     }
 
     if (type.isStringLiteral()) {
-      return { kind: "literal", value: `'${type.value}'`, cast: "text" };
+      return { kind: "literal", value: quoteLiteral(type.value), cast: "text" };
     }
 
     if (type.isNumberLiteral()) {

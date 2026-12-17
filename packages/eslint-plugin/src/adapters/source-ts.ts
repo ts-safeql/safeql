@@ -31,6 +31,12 @@ type TemplateDraft = {
 
 type StoppedQuery = Exclude<SourceQuery, { kind: "query" }>;
 
+interface AddInListOptions {
+  readonly original: Original;
+  readonly comparison: string;
+  readonly list: string;
+}
+
 export class TemplateQueryBuilder {
   private readonly draft: TemplateDraft = { sql: "", index: 0, params: [], sourcemaps: [] };
 
@@ -122,8 +128,12 @@ export class TemplateQueryBuilder {
       return this.addText(original, strategy.value);
     }
 
-    if (strategy?.kind === "one-of" && this.isInListComparison()) {
-      return this.addInList(original, strategy.values);
+    const comparison = strategy?.kind === "one-of" ? this.findListComparison() : null;
+
+    if (strategy?.kind === "one-of" && comparison !== null) {
+      const values = strategy.values.map(quoteLiteral);
+      const list = [...values, ...(nullable === "yes" ? ["NULL"] : [])].join(", ");
+      return this.addInList({ original, comparison, list });
     }
 
     this.draft.index += 1;
@@ -140,13 +150,13 @@ export class TemplateQueryBuilder {
     draft.sql += text;
   }
 
-  private addInList(original: Original, values: readonly string[]) {
+  private addInList({ original, comparison, list }: AddInListOptions) {
     const { draft } = this;
-    const { sql } = draft;
-    const comparison = sql.slice(sql.lastIndexOf("="));
-    const list = `IN (${values.map(quoteLiteral).join(", ")})`;
+    const kept = draft.sql.slice(0, -comparison.length);
+    const operator = comparison.trimEnd() === "=" ? "IN" : "NOT IN";
+    const text = `${/\s$/.test(kept) ? "" : " "}${operator} (${list})`;
     const shift = comparison.length;
-    const start = sql.length - shift + 1;
+    const start = kept.length + 1;
 
     draft.sourcemaps.push({
       original: {
@@ -154,18 +164,21 @@ export class TemplateQueryBuilder {
         end: original.end + 1 - shift,
         text: `${comparison}${original.text}`,
       },
-      generated: { start, end: start + list.length - 1, text: list },
+      generated: { start, end: start + text.length - 1, text },
       offset: shift,
     });
 
-    draft.sql = `${sql.replace(/(=)\s*$/, "")}${list}`;
+    draft.sql = `${kept}${text}`;
   }
 
-  private isInListComparison() {
+  private findListComparison(): string | null {
     const { sql } = this.draft;
-    return sql.trimEnd().endsWith("=") && isLastQueryContextOneOf(sql, IN_LIST_CONTEXTS);
+    const [, comparison = null] = sql.match(LIST_COMPARISON) ?? [];
+    return isLastQueryContextOneOf(sql, IN_LIST_CONTEXTS) ? comparison : null;
   }
 }
+
+const LIST_COMPARISON = /(?<![-+*/<>=~!@#%^&|`?:])((?:=|!=|<>)\s*)$/;
 
 const UNTYPED_PARAMETER = { strategy: null, nullable: "unknown" } as const;
 

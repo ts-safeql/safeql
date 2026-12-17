@@ -72,7 +72,68 @@ describe("check-sql", () => {
           }
         `,
       },
+      {
+        name: "a union that can be null gives a nullable comparison",
+        options: withConnection(connections.withTag),
+        code: normalizeIndent`
+          function nullableTest(name: "Ada" | "Grace" | null) {
+            return sql<{ same: boolean | null }>\`SELECT first_name = \${name} AS same FROM member\`
+          }
+        `,
+      },
+      {
+        name: "an inequality with an enum column",
+        options: withConnection(connections.withTag),
+        code: normalizeIndent`
+          function inequalityTest(cert: "owner" | "admin") {
+            return [
+              sql<{ id: number }>\`SELECT id FROM member WHERE role != \${cert}\`,
+              sql<{ id: number }>\`SELECT id FROM member WHERE role <> \${cert}\`,
+            ];
+          }
+        `,
+      },
+      {
+        name: "an ordered comparison with a text column",
+        options: withConnection(connections.withTag),
+        code: normalizeIndent`
+          function orderTest(name: "Ada" | "Grace") {
+            return sql<{ later: boolean }>\`SELECT first_name >= \${name} AS later FROM member\`
+          }
+        `,
+      },
+      {
+        name: "comparisons written without spaces",
+        options: withConnection(connections.withTag),
+        code: normalizeIndent`
+          function compactTest(cert: "owner" | "admin") {
+            return [
+              sql<{ id: number }>\`SELECT id FROM member WHERE role=\${cert}\`,
+              sql<{ id: number }>\`SELECT id FROM member WHERE role<>\${cert}\`,
+            ];
+          }
+        `,
+      },
+      {
+        name: "a string literal that holds an apostrophe",
+        options: withConnection(connections.withTag),
+        code: normalizeIndent`
+          const author = "O'Brien";
+          sql<{ author: "O'Brien" }>\`SELECT \${author}::text AS author\`;
+        `,
+      },
     ],
-    invalid: [],
+    invalid: [
+      {
+        name: "an inequality with a value the enum does not have",
+        options: withConnection(connections.withTag),
+        code: normalizeIndent`
+          function typoTest(cert: "owner" | "nobody") {
+            return sql<{ id: number }>\`SELECT id FROM member WHERE role != \${cert}\`
+          }
+        `,
+        errors: [{ messageId: "invalidQuery" }],
+      },
+    ],
   });
 });
