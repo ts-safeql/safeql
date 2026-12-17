@@ -19,7 +19,8 @@ select nickname from member
 ```
 
 An expected error is written `--> !! <code>: <message>`. Types are written
-on PostgreSQL 17; `--> [pg18] <type>` overrides one for another version.
+on PostgreSQL 17; `--> [pg18] <type>` overrides one from PostgreSQL 18 on,
+and `--> [pg16] <type>` one for PostgreSQL 16.
 
 `corpus/safeql/decisions/` holds the cases where SafeQL deliberately infers something looser than
 PostgreSQL allows. Each starts with a title line, and adds its reason only where the cases don't make it clear.
@@ -27,7 +28,7 @@ PostgreSQL allows. Each starts with a title line, and adds its reason only where
 A `--~` line says why the soundness check couldn't run a statement, so its values went unchecked:
 `--~ runtime error: <PostgreSQL's error>` for a statement PostgreSQL accepts but fails when it runs it, such as
 an INSERT that breaks a foreign key, or `--~ not run: <reason>`. SafeQL still reports only the type above it.
-`--~ [pg18] runs` says the statement runs on that version. A case that expects an error has no `--~` line.
+`--~ [pg18] runs` says the statement runs from that version on. A case that expects an error has no `--~` line.
 `-u` writes these lines too.
 
 `--~ <column> is never null: <reason>` says why the column's `| null` can't be tested by a real NULL, such as
