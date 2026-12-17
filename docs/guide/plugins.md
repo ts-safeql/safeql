@@ -110,7 +110,7 @@ When `databaseUrl` or `migrationsDir` is specified, `createConnection` is ignore
 
 ### `connectionDefaults`
 
-- **Type:** `Record<string, unknown>`
+- **Type:** `Record<string, unknown> | ((project: PluginProjectFacts) => Record<string, unknown>)`
 
 Default values deep-merged into the connection config. User values take priority. When multiple plugins provide defaults, all are merged.
 
@@ -119,6 +119,15 @@ connectionDefaults: {
   overrides: {
     types: { json: "MyJsonType" },
   },
+},
+```
+
+Return them from a function when they depend on the linted project. `project.listImportedNames(moduleName)` returns the names the project's files import from a module:
+
+```ts
+connectionDefaults: (project) => {
+  const usesPg = project.listImportedNames("kysely").includes("PostgresDialect");
+  return usesPg ? { overrides: { types: { point: "{ x: number; y: number }" } } } : {};
 },
 ```
 

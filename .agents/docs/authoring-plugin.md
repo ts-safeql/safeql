@@ -20,7 +20,7 @@ Custom database connection strategy. Returns a `postgres` Sql instance.
 
 ### `connectionDefaults`
 
-Default config values merged under user config. Use for library-specific type overrides.
+Default config values merged under user config. Use for library-specific type overrides. Use a function when they depend on the linted project: it receives `project.listImportedNames(moduleName)`.
 
 ### `onTarget({ node, context })`
 

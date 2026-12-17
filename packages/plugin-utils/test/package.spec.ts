@@ -26,6 +26,7 @@ describe("the published package", () => {
         ".": [
           "PluginContextBuilder",
           "PluginManager",
+          "PluginProjectFactsReader",
           "PluginTypeFactsReader",
           "ast",
           "definePlugin",

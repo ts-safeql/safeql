@@ -13,7 +13,9 @@ import type {
 } from "../workers/check-sql.messages";
 import {
   PluginManager,
+  PluginProjectFactsReader,
   matchesQueryNodeSelector,
+  type PluginProjectFacts,
   type PluginResolvedTarget,
   type QueryNodeSelector,
   type ResolvedQuery,
@@ -279,7 +281,9 @@ class QuerySiteCollector {
       resolveConnectionPlugins(rawConnection, this.projectDir),
     );
 
-    const connection = plugins.applyDefaults(rawConnection);
+    const program = this.context.sourceCode.parserServices?.program ?? null;
+    const project = new PluginProjectFactsReader(program);
+    const connection = plugins.applyDefaults(rawConnection, project);
     const facts = this.resolveTypeFacts(connection);
 
     const annotations = new AnnotationResolver({
@@ -625,13 +629,19 @@ class ConnectionPluginsAccessor {
     return undefined;
   }
 
-  applyDefaults(connection: RuleOptionConnection): RuleOptionConnection {
+  applyDefaults(
+    connection: RuleOptionConnection,
+    project: PluginProjectFacts,
+  ): RuleOptionConnection {
     return this.plugins.reduce((merged, { connectionDefaults }) => {
       if (!connectionDefaults) {
         return merged;
       }
 
-      return deepMergeDefaults(merged, connectionDefaults);
+      const defaults =
+        typeof connectionDefaults === "function" ? connectionDefaults(project) : connectionDefaults;
+
+      return deepMergeDefaults(merged, defaults);
     }, connection);
   }
 

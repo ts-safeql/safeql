@@ -275,6 +275,63 @@ describe("kysely integration: sql tag", () => {
   });
 });
 
+describe("kysely integration: types the driver parses", () => {
+  const schema = "CREATE TABLE place (spot POINT NOT NULL, area CIRCLE NOT NULL, stay INTERVAL);";
+  const withConnection = usePluginTestDatabase({ plugins: [kyselyPlugin], schema });
+  const pgRuleTester = createPluginRuleTester(path.resolve(__dirname, "./ts-fixture-pg"));
+
+  pgRuleTester.run("check-sql", rules["check-sql"], {
+    valid: [
+      {
+        name: "a project that creates PostgresDialect in another file gets the objects pg returns",
+        options: withConnection(),
+        code: toKyselySource(
+          "type Circle = { x: number; y: number; radius: number }; sql<{ spot: { x: number; y: number }; area: Circle }>`SELECT spot, area FROM place`",
+        ),
+      },
+      {
+        name: "an interval has the type pg returns",
+        options: withConnection(),
+        code: toKyselySource(
+          "sql<{ stay: { years?: number; months?: number; days?: number; hours?: number; minutes?: number; seconds?: number; milliseconds?: number } | null }>`SELECT stay FROM place`",
+        ),
+      },
+      {
+        name: "a type set in the connection wins over the driver's type",
+        options: withConnection({ overrides: { types: { point: "string" } } }),
+        code: toKyselySource("sql<{ spot: string }>`SELECT spot FROM place`"),
+      },
+      {
+        name: "a string is still sent as text",
+        options: withConnection(),
+        code: toKyselySource(
+          "declare const days: string; sql<{ days: string }>`SELECT upper(${days}) AS days FROM place`",
+        ),
+      },
+    ],
+    invalid: [
+      {
+        name: "a point is not a string",
+        options: withConnection(),
+        code: toKyselySource("sql<{ spot: string }>`SELECT spot FROM place`"),
+        output: toKyselySource("sql<{ spot: { x: number; y: number } }>`SELECT spot FROM place`"),
+        errors: [{ messageId: "incorrectTypeAnnotations" }],
+      },
+    ],
+  });
+
+  ruleTester.run("check-sql", rules["check-sql"], {
+    valid: [
+      {
+        name: "a project without PostgresDialect gets the text PostgreSQL sends",
+        options: withConnection(),
+        code: toKyselySource("sql<{ spot: string }>`SELECT spot FROM place`"),
+      },
+    ],
+    invalid: [],
+  });
+});
+
 describe("kysely integration: migrations", () => {
   const provisioner = new TestDatabaseProvisioner();
   const databaseName = toUnquotedPostgresIdentifier(provisioner.generateDatabaseName());
