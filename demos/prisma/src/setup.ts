@@ -20,21 +20,36 @@ async function main() {
 }
 
 async function seed(prisma: ReturnType<typeof createPrismaClient>) {
-  await prisma.user.createMany({
-    data: [
-      { name: "Alice", email: "alice@safeql.dev", createdAt: new Date("2021-01-01") },
-      { name: "Bob", email: "bob@safeql.dev", createdAt: new Date("2021-01-02") },
-      { name: "Charlie", email: "charlie@safeql.dev", createdAt: new Date("2021-01-03") },
-    ],
-  });
-
-  await prisma.post.createMany({
-    data: [
-      { title: "Hello World", content: "Hello World", published: true, authorId: 1 },
-      { title: "Foo Bar", content: "Foo Bar", published: true, authorId: 1 },
-      { title: "Lorem Ipsum", content: "Lorem Ipsum", published: false, authorId: 2 },
-    ],
-  });
+  await prisma.$transaction([
+    prisma.user.create({
+      data: {
+        name: "Alice",
+        email: "alice@safeql.dev",
+        createdAt: new Date("2021-01-01"),
+        Post: {
+          create: [
+            { title: "Hello World", content: "Hello World", published: true },
+            { title: "Foo Bar", content: "Foo Bar", published: true },
+          ],
+        },
+      },
+    }),
+    prisma.user.create({
+      data: {
+        name: "Bob",
+        email: "bob@safeql.dev",
+        createdAt: new Date("2021-01-02"),
+        Post: { create: { title: "Lorem Ipsum", content: "Lorem Ipsum", published: false } },
+      },
+    }),
+    prisma.user.create({
+      data: {
+        name: "Charlie",
+        email: "charlie@safeql.dev",
+        createdAt: new Date("2021-01-03"),
+      },
+    }),
+  ]);
 
   console.log("✅ Seeded database");
 }
