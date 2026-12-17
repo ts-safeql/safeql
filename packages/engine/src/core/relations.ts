@@ -850,6 +850,7 @@ class ExpressionScopeBuilder {
     VIEW_OUTPUTS.set(level.derived, built);
 
     if (!built.has(relation)) {
+      built.set(relation, null);
       built.set(relation, this.buildViewOutput(level, relation));
     }
 

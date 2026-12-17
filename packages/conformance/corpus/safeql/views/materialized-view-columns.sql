@@ -40,6 +40,15 @@ SELECT it.item_id, t.name
 FROM tag t
 LEFT JOIN item_tag it ON it.tag_id = t.id;
 
+CREATE VIEW current_tag AS
+SELECT id, name FROM tag;
+
+CREATE MATERIALIZED VIEW last_tag AS
+SELECT id, name FROM current_tag;
+
+CREATE OR REPLACE VIEW current_tag AS
+SELECT id, name FROM last_tag;
+
 --# when a materialized view reads a table's columns
 --# then each column keeps the nullability of the table's column
 SELECT id, name, slug, label FROM saved_tag
@@ -72,3 +81,12 @@ SELECT name, uses FROM used_tag
 --# then columns read through a plain view stay non-null
 SELECT id, name FROM saved_tag_name
 --> { id: number; name: string }
+
+--# when a view is replaced to read the materialized view that reads it
+--# then its columns are nullable, as no table proves them
+SELECT c.name AS current_name, l.name AS last_name
+FROM current_tag c
+JOIN last_tag l ON l.id = c.id
+--> { current_name: string | null; last_name: string | null }
+--~ current_name is never null: the saved rows were read from a NOT NULL column
+--~ last_name is never null: the saved rows were read from a NOT NULL column
