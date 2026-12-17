@@ -22,6 +22,10 @@ SELECT e.id, u.label, u.pos FROM item e, unnest(e.labels) WITH ORDINALITY AS u (
 SELECT u.label, u.score FROM item e, unnest(e.labels, e.scores) AS u (label, score)
 --> { label: string | null; score: number | null }
 
+--# then the WITH ORDINALITY position of two arrays is never padded
+SELECT u.label, u.pos FROM item e, unnest(e.labels, e.scores) WITH ORDINALITY AS u (label, score, pos)
+--> { label: string | null; pos: string }
+
 --# then ROWS FROM of two functions gives nullable columns
 SELECT t.a, t.b FROM ROWS FROM (generate_series(1, 3), unnest(ARRAY['x', 'y'])) AS t (a, b)
 --> { a: number | null; b: string | null }

@@ -22,6 +22,7 @@ import {
   type CatalogRelationColumn,
   type CatalogSnapshot,
   type CatalogSnapshotAccessor,
+  type CatalogType,
 } from "./catalog";
 import { type JoinTree, type Nulling, joins } from "./joins";
 import {
@@ -29,6 +30,7 @@ import {
   type DerivedNullability,
   type ExpressionScope,
   type Origin,
+  isType,
   scopes,
 } from "./scope";
 import { ast, type Query, type Statement } from "./ast";
@@ -1017,9 +1019,10 @@ class ExpressionScopeBuilder {
   private buildFunctionItem({ walk, body, place }: BuildFunctionItemOptions) {
     const scope = { ...walk.level, namespace: place.left };
 
-    const calls = (body.functions ?? []).map((fn) => {
-      const [first] = ast.unwrap(fn, "List")?.items ?? [];
-      return ast.unwrap(first, "FuncCall");
+    const calls = (body.functions ?? []).flatMap((fn) => {
+      const [first, defined] = ast.unwrap(fn, "List")?.items ?? [];
+      const call = ast.unwrap(first, "FuncCall");
+      return ast.unwrap(defined, "List") === undefined ? this.listZippedCalls(call) : [call];
     });
 
     const single = calls.length === 1;
@@ -1029,6 +1032,17 @@ class ExpressionScopeBuilder {
     const columns = this.buildFunctionColumns({ scope, body, calls, name });
     const entry = { relation: null, columns, complete: columns.length > 0, body: null };
     return this.buildLeaf({ walk, name, alias, entry, place });
+  }
+
+  private listZippedCalls(call: FuncCall | undefined): readonly (FuncCall | undefined)[] {
+    const args = call?.args ?? [];
+    const isUnnest = ast.listNames(call?.funcname).join(".") === "unnest";
+
+    if (call === undefined || !isUnnest || args.length < 2 || call.func_variadic !== undefined) {
+      return [call];
+    }
+
+    return args.map((arg) => ({ ...call, args: [arg] }));
   }
 
   private buildFunctionColumns({ scope, body, calls, name }: BuildFunctionColumnsOptions) {
@@ -1089,6 +1103,12 @@ class ExpressionScopeBuilder {
     }
 
     const source = this.resolveFunctionSource(scope, call);
+    const row = source?.kind === "elements" ? this.findElementRow(scope, source.array) : null;
+
+    if (row !== null) {
+      const columns = scope.snapshot.relations.get(row.relation)?.columns;
+      return columns?.map(({ name: field }) => [field, null] as const) ?? null;
+    }
 
     if (source !== null) {
       return [[JSON_ELEMENTS.has(callee ?? "") ? "value" : name, source]];
@@ -1100,6 +1120,14 @@ class ExpressionScopeBuilder {
     return scalar || isArrayValued(scope, { FuncCall: call })
       ? [[name, { kind: "expression", scope, node: { FuncCall: call } }]]
       : null;
+  }
+
+  private findElementRow(scope: ExpressionScope, array: Node): CatalogType | null {
+    const { catalog } = scope;
+    const type = scope.builtins.resolveType(scope, array);
+    const element = isType(type) ? catalog.findElementType(catalog.findBaseType(type)) : null;
+    const base = element === null ? null : catalog.findBaseType(element);
+    return base?.kind === "composite" ? base : null;
   }
 
   private isKeyedRows({ scope, call, name }: IsKeyedRowsOptions) {
