@@ -205,6 +205,19 @@ class ScopeReferenceResolver {
     return (query.groupClause ?? []).some((item) => ast.unwrap(item, "GroupingSet") !== undefined);
   }
 
+  toShape(scope: ExpressionScope, node: Node | undefined): string | undefined {
+    return JSON.stringify(node, (field, value: object | undefined) => {
+      switch (field) {
+        case "ColumnRef":
+          return this.toColumnShape(scope, value);
+        case "subselect":
+          return this.toLiteralKey(value);
+        default:
+          return POSITION.test(field) ? undefined : value;
+      }
+    });
+  }
+
   findGroupingNull(scope: ExpressionScope, node: Node | undefined): Nullability | null {
     if (
       ast.unwrap(node, "ColumnRef") !== undefined ||
@@ -675,19 +688,6 @@ class ScopeReferenceResolver {
   ): Nullability | null {
     const sourced = source === null ? null : this.resolveSourceNullability(scope, source);
     return sourced === null || stored === null ? sourced : removeBuiltins(sourced);
-  }
-
-  private toShape(scope: ExpressionScope, node: Node | undefined): string | undefined {
-    return JSON.stringify(node, (field, value: object | undefined) => {
-      switch (field) {
-        case "ColumnRef":
-          return this.toColumnShape(scope, value);
-        case "subselect":
-          return this.toLiteralKey(value);
-        default:
-          return POSITION.test(field) ? undefined : value;
-      }
-    });
   }
 
   private toColumnShape(scope: ExpressionScope, columnRef: ColumnRef | undefined): string {

@@ -78,6 +78,7 @@ export interface FunctionRow {
   readonly resultType: Oid;
   readonly variadicType: Oid;
   readonly defaultCount: number;
+  readonly returnsSet: boolean;
   readonly extension: string | null;
 }
 

@@ -485,7 +485,7 @@ class ExpressionScopeBuilder {
     }
 
     const built = { ...level, namespace, bodies: walk.bodies, ...empty };
-    const setReturningCalls = aggregates.listSetReturningCalls(built, body.targetList);
+    const setReturningCalls = aggregates.listRowSources(built, body.targetList);
     return this.applyNullRejections({ scope: { ...built, setReturningCalls }, trees, kind });
   }
 

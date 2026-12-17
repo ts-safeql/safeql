@@ -251,6 +251,7 @@ export function buildFunctionRow(options: BuildFunctionRowOptions): FunctionRow 
     resultType: result,
     variadicType: variadic,
     defaultCount: 0,
+    returnsSet: false,
     extension: null,
   };
 }

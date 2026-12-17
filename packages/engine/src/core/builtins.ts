@@ -25,6 +25,7 @@ import {
   type CatalogSnapshotAccessor,
   type CatalogType,
   type CastRow,
+  type FunctionRow,
 } from "./catalog";
 import type { BuiltinCall, Nullability } from "./rules";
 import type { Oid, ResolvedCall } from "./types";
@@ -321,7 +322,12 @@ export class CatalogBuiltinResolver {
   }
 
   isBuiltinCall(scope: ExpressionScope, call: FuncCall): boolean {
-    const name = ast.getBuiltinName(call.funcname) ?? "";
+    const name = ast.getBuiltinName(call.funcname);
+
+    if (name === null) {
+      return false;
+    }
+
     const shadowed = this.catalog.hasUserFunction(name);
 
     const types = listArguments(call).map((arg) => {
@@ -362,13 +368,30 @@ export class CatalogBuiltinResolver {
   }
 
   findOnlyExtension(names: readonly (string | undefined)[]): string | null {
+    const [only, ...others] = this.listVisibleFunctions(names);
+    return only !== undefined && others.length === 0 ? only.extension : null;
+  }
+
+  canReturnSet(scope: ExpressionScope, call: FuncCall): boolean {
+    const visible = this.listVisibleFunctions(ast.listNames(call.funcname));
+    const returning = visible.filter((row) => row.returnsSet);
+    const isNamed = call.args?.some((arg) => ast.unwrap(arg, "NamedArgExpr") !== undefined);
+
+    if (returning.length === 0 || isNamed === true) {
+      return returning.length > 0;
+    }
+
+    const types = listArguments(call).map((arg) => this.resolveType(scope, arg));
+    const called = new Set(this.overloads.listFunctions(call, types).map(({ row }) => row.oid));
+    return called.size === 0 || returning.some((row) => called.has(row.oid));
+  }
+
+  private listVisibleFunctions(names: readonly (string | undefined)[]): readonly FunctionRow[] {
     const [name = "", schema] = [...names].reverse();
 
-    const [only, ...others] = this.catalog.findFunctionRows(name).filter((row) => {
+    return this.catalog.findFunctionRows(name).filter((row) => {
       return schema === undefined ? this.catalog.isOnSearchPath(row) : row.schema === schema;
     });
-
-    return only !== undefined && others.length === 0 ? only.extension : null;
   }
 
   private resolveOperationType(scope: ExpressionScope, expression: A_Expr): ArgType {
