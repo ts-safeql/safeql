@@ -7,6 +7,7 @@ import { callRules } from "./calls";
 import type {
   A_Const,
   A_Expr,
+  BoolExpr,
   CaseExpr,
   CoalesceExpr,
   ColumnRef,
@@ -415,6 +416,27 @@ class ExpressionNullabilityResolver {
     );
   }
 
+  private applyGuards(scope: ExpressionScope, { boolop, args = [] }: BoolExpr): ExpressionScope {
+    switch (boolop) {
+      case "AND_EXPR":
+        return this.applyAndGuards(scope, args);
+      case "OR_EXPR":
+        return this.applyOrGuards(scope, args);
+      default:
+        return scope;
+    }
+  }
+
+  private applyOrGuards(scope: ExpressionScope, args: readonly Node[]): ExpressionScope {
+    const narrowed = scopes.addNarrowedKeys({
+      scope,
+      keys: args.flatMap((arg) => callRules.listFailedNullTests(scope, arg)),
+      by: "or-guard",
+    });
+
+    return { ...narrowed, windowInput: scope.windowInput ?? scope };
+  }
+
   private applyAndGuards(scope: ExpressionScope, args: readonly Node[]): ExpressionScope {
     const narrowed = scopes.addNarrowedKeys({
       scope,
@@ -463,7 +485,7 @@ class ExpressionNullabilityResolver {
       },
       BoolExpr: (scope, body) => {
         const args = body.args ?? [];
-        const guarded = body.boolop === "AND_EXPR" ? this.applyAndGuards(scope, args) : scope;
+        const guarded = this.applyGuards(scope, body);
 
         const types = args.map((arg) => scope.builtins.resolveType(guarded, arg));
 

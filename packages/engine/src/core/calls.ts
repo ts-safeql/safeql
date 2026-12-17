@@ -399,10 +399,7 @@ class CallRuleResolver {
     return addBuiltins(keys, scope.builtins.listOperationBuiltins(scope, expression));
   }
 
-  private listFailedNullTests(
-    scope: ExpressionScope,
-    condition: Node | undefined,
-  ): readonly RejectedKey[] {
+  listFailedNullTests(scope: ExpressionScope, condition: Node | undefined): readonly RejectedKey[] {
     const bool = ast.unwrap(condition, "BoolExpr");
 
     if (bool?.boolop === "OR_EXPR") {
