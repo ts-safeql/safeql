@@ -34,3 +34,7 @@ show.
 ```sh
 pnpm --filter @ts-safeql/parser test -- --run
 ```
+
+`test/libpg-query.spec.ts` parses the conformance corpus and PostgreSQL 18's regression statements with both
+this parser and libpg-query and compares the results. The first run downloads the regression files. Where
+PostgreSQL 19 builds a different tree than 18, `test/differences.ts` lists the difference and its reason.
