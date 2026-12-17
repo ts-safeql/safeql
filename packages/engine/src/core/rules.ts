@@ -9,7 +9,7 @@ export type Proof = Readonly<
   | {
       kind: "narrowed";
       rule: string;
-      by: "where" | "join-on" | "case-when" | "filter" | "and-guard" | "outer-join";
+      by: "where" | "join-on" | "case-when" | "filter" | "and-guard" | "or-guard" | "outer-join";
       builtins: readonly BuiltinCall[];
     }
 >;
@@ -80,6 +80,7 @@ const NARROWING_RULES = {
   "case-when": "case-when-narrows",
   filter: "aggregate-filter-narrows",
   "and-guard": "is-not-null-guard-narrows-and",
+  "or-guard": "is-null-guard-narrows-or",
   "outer-join": "outer-join-keeps-every-row",
 };
 
