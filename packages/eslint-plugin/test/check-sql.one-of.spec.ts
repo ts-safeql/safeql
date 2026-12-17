@@ -72,7 +72,97 @@ describe("check-sql", () => {
           }
         `,
       },
+      {
+        name: "a union that can be null gives a nullable comparison",
+        options: withConnection(connections.withTag),
+        code: normalizeIndent`
+          function nullableTest(name: "Ada" | "Grace" | null) {
+            return sql<{ same: boolean | null }>\`SELECT first_name = \${name} AS same FROM member\`
+          }
+        `,
+      },
+      {
+        name: "an inequality with an enum column",
+        options: withConnection(connections.withTag),
+        code: normalizeIndent`
+          function inequalityTest(cert: "owner" | "admin") {
+            return [
+              sql<{ id: number }>\`SELECT id FROM member WHERE role != \${cert}\`,
+              sql<{ id: number }>\`SELECT id FROM member WHERE role <> \${cert}\`,
+            ];
+          }
+        `,
+      },
+      {
+        name: "an ordered comparison with a text column",
+        options: withConnection(connections.withTag),
+        code: normalizeIndent`
+          function orderTest(name: "Ada" | "Grace") {
+            return sql<{ later: boolean }>\`SELECT first_name >= \${name} AS later FROM member\`
+          }
+        `,
+      },
+      {
+        name: "comparisons written without spaces",
+        options: withConnection(connections.withTag),
+        code: normalizeIndent`
+          function compactTest(cert: "owner" | "admin") {
+            return [
+              sql<{ id: number }>\`SELECT id FROM member WHERE role=\${cert}\`,
+              sql<{ id: number }>\`SELECT id FROM member WHERE role<>\${cert}\`,
+            ];
+          }
+        `,
+      },
+      {
+        name: "a parameter that continues with a cast, an operator or a collation",
+        options: withConnection(connections.withTag),
+        code: normalizeIndent`
+          function continuedTest(name: "Ada" | "Grace") {
+            return [
+              sql<{ id: number }>\`SELECT id FROM member WHERE first_name = \${name}::text\`,
+              sql<{ id: number }>\`SELECT id FROM member WHERE first_name <> \${name}::text\`,
+              sql<{ id: number }>\`SELECT id FROM member WHERE first_name = \${name} || 'x'\`,
+              sql<{ id: number }>\`SELECT id FROM member WHERE first_name = \${name} COLLATE "C"\`,
+            ];
+          }
+        `,
+      },
+      {
+        name: "a parameter in a list, in brackets, before an alias and before another condition",
+        options: withConnection(connections.withTag),
+        code: normalizeIndent`
+          function endedTest(cert: "owner" | "admin") {
+            return [
+              sql<{ own: boolean; id: number }>\`SELECT role = \${cert} AS own, id FROM member\`,
+              sql<{ own: boolean }>\`SELECT role = \${cert} "own" FROM member\`,
+              sql<{ own: boolean[] }>\`SELECT ARRAY[role = \${cert}] AS own FROM member\`,
+              sql<{ id: number }>\`SELECT id FROM member WHERE (role = \${cert}) AND id > 1\`,
+              sql<{ id: number }>\`SELECT id FROM member WHERE role = \${cert} AND id > 1\`,
+            ];
+          }
+        `,
+      },
+      {
+        name: "a string literal that holds an apostrophe",
+        options: withConnection(connections.withTag),
+        code: normalizeIndent`
+          const author = "O'Brien";
+          sql<{ author: "O'Brien" }>\`SELECT \${author}::text AS author\`;
+        `,
+      },
     ],
-    invalid: [],
+    invalid: [
+      {
+        name: "an inequality with a value the enum does not have",
+        options: withConnection(connections.withTag),
+        code: normalizeIndent`
+          function typoTest(cert: "owner" | "nobody") {
+            return sql<{ id: number }>\`SELECT id FROM member WHERE role != \${cert}\`
+          }
+        `,
+        errors: [{ messageId: "invalidQuery" }],
+      },
+    ],
   });
 });
