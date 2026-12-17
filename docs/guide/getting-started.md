@@ -14,19 +14,19 @@ Set up ESLint following [the `typescript-eslint` Getting Started docs](https://t
 == npm
 
 ```bash
-npm install --save-dev @ts-safeql/eslint-plugin libpg-query
+npm install --save-dev @ts-safeql/eslint-plugin
 ```
 
 == pnpm
 
 ```bash
-pnpm install --save-dev @ts-safeql/eslint-plugin libpg-query
+pnpm install --save-dev @ts-safeql/eslint-plugin
 ```
 
 == yarn
 
 ```bash
-yarn add --dev @ts-safeql/eslint-plugin libpg-query
+yarn add --dev @ts-safeql/eslint-plugin
 ```
 
 :::

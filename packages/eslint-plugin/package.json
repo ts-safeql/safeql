@@ -55,20 +55,14 @@
     "clean": "rm -rf dist"
   },
   "devDependencies": {
-    "@ts-safeql/connection-manager": "workspace:*",
     "@ts-safeql/engine": "workspace:*",
-    "@ts-safeql/generate": "workspace:*",
     "@ts-safeql/shared": "workspace:*",
-    "@ts-safeql/sql-ast": "workspace:*",
     "@ts-safeql/test-utils": "workspace:*",
     "@types/node": "catalog:",
-    "@typescript-eslint/eslint-plugin": "catalog:",
     "@typescript-eslint/parser": "catalog:",
     "@typescript-eslint/rule-tester": "catalog:",
-    "@typescript-eslint/typescript-estree": "catalog:",
     "dedent": "catalog:",
     "eslint": "catalog:",
-    "libpg-query": "^18.2.1",
     "publint": "catalog:",
     "typescript": "catalog:",
     "unbuild": "catalog:",
@@ -77,17 +71,14 @@
   "dependencies": {
     "@ts-safeql/plugin-utils": "workspace:*",
     "chokidar": "^6.0.0",
-    "fp-ts": "^2.16.11",
-    "pg-connection-string": "2.14.1",
+    "libpg-query": "^18.2.1",
     "postgres": "catalog:",
-    "synckit": "^0.12.3",
     "ts-pattern": "^5.9.2",
     "tsx": "catalog:",
-    "zod": "^4.6.7"
+    "zod": "catalog:"
   },
   "peerDependencies": {
     "@typescript-eslint/utils": ">=8.0.0",
-    "eslint": "^9.0.0 || ^10.0.0",
-    "libpg-query": ">=17.5.5"
+    "eslint": "^9.0.0 || ^10.0.0"
   }
 }
