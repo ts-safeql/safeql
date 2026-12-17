@@ -221,7 +221,7 @@ The `targets` tell SafeQL where to look for the queries. It's an array of `tag` 
 
 ### `connections.targets.tag`
 
-The name of the tag (which could be a string, regex, or a glob pattern using [minimatch](https://github.com/isaacs/minimatch)) that SafeQL will use to analyze the queries. For example:
+The name of the tag (which could be a string, regex, or a [glob pattern](/guide/configuration#example-6-using-glob-pattern)) that SafeQL will use to analyze the queries. For example:
 
 ```json
 {

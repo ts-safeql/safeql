@@ -19,6 +19,51 @@ describe("doesMatchPattern", () => {
   });
 
   it.each([
+    ["sql.+(type\\(*\\)|unsafe)", "sql.type(z.string())", true],
+    ["sql.+(type\\(*\\)|unsafe)", "sql.unsafe", true],
+    ["sql.+(type\\(*\\)|unsafe)", "sql.fragment", false],
+    ["?(client.)sql", "client.sql", true],
+    ["?(client.)sql", "sql", true],
+    ["?(client.)sql", "pool.sql", false],
+    ["db.!(raw)", "db.sql", true],
+    ["db.!(raw)", "db.raw", false],
+    ["@(db|tx).*(sql)", "tx.", true],
+  ])("should match the group in %s against %s", (pattern, text, expected) => {
+    // ACT
+    const matched = doesMatchPattern({ pattern, text });
+
+    // ASSERT
+    assert.equal(matched, expected);
+  });
+
+  it.each([
+    ["sql[12]", "sql1", true],
+    ["sql[12]", "sql3", false],
+    ["sql[!12]", "sql3", true],
+    ["string[]", "string[]", true],
+  ])("should match the brackets in %s against %s", (pattern, text, expected) => {
+    // ACT
+    const matched = doesMatchPattern({ pattern, text });
+
+    // ASSERT
+    assert.equal(matched, expected);
+  });
+
+  it.each([
+    ["!sql", "query", true],
+    ["!sql", "sql", false],
+    ["{sql}", "{sql}", true],
+    ["db.*", "db.a/b", true],
+    ["Parameter<*>", "Parameter<\n  string\n>", true],
+  ])("should match %s against %s as %s", (pattern, text, expected) => {
+    // ACT
+    const matched = doesMatchPattern({ pattern, text });
+
+    // ASSERT
+    assert.equal(matched, expected);
+  });
+
+  it.each([
     ["sql.*", "sqlQuery", true],
     ["sql.*", "prefixsqlQuery", false],
   ])("should anchor regex %s against %s", (regex, text, expected) => {
