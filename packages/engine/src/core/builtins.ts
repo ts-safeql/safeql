@@ -61,6 +61,7 @@ interface ReplaceUserCastArmsOptions {
   readonly types: readonly ArgType[];
   readonly arms: readonly Nullability[];
   readonly replacement: Nullability;
+  readonly target?: ArgType;
 }
 
 interface HasNoUserCastsOptions {
@@ -584,9 +585,9 @@ export class CatalogBuiltinResolver {
     return this.hasNoUserCasts(target === null ? options : { ...options, target });
   }
 
-  replaceUserCastArms({ types, arms, replacement }: ReplaceUserCastArmsOptions) {
-    const shared = this.isSharedType(types);
-    const common = this.findCombinedType(types);
+  replaceUserCastArms({ types, arms, replacement, target = null }: ReplaceUserCastArmsOptions) {
+    const shared = target === null && this.isSharedType(types);
+    const common = isType(target) ? target : this.findCombinedType(types);
 
     return arms.map((arm, index) => {
       const kept = arm.kind === "nullable" || this.canReachSafely(types[index] ?? null, common);
