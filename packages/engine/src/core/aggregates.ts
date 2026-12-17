@@ -152,7 +152,23 @@ class AggregateNullabilityResolver {
     );
   }
 
-  listSetReturningCalls(scope: ExpressionScope, node: object | undefined): readonly FuncCall[] {
+  listRowSources(scope: ExpressionScope, targets: object | undefined): readonly FuncCall[] {
+    const { sortClause, distinctClause, windowClause } = scope.query;
+    const selected = this.listSetReturningCalls(scope, targets);
+    const shapes = selected.map((call) => scopes.toShape(scope, { FuncCall: call }));
+    const clauses = [sortClause, distinctClause, windowClause];
+
+    const added = this.listSetReturningCalls(scope, clauses).filter((call) => {
+      return !shapes.includes(scopes.toShape(scope, { FuncCall: call }));
+    });
+
+    return [...selected, ...added];
+  }
+
+  private listSetReturningCalls(
+    scope: ExpressionScope,
+    node: object | undefined,
+  ): readonly FuncCall[] {
     return ast.listEntries(node).flatMap(([key, value]) => {
       switch (key) {
         case "SubLink":

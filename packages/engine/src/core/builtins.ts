@@ -323,7 +323,12 @@ export class CatalogBuiltinResolver {
   }
 
   isBuiltinCall(scope: ExpressionScope, call: FuncCall): boolean {
-    const name = ast.getBuiltinName(call.funcname) ?? "";
+    const name = ast.getBuiltinName(call.funcname);
+
+    if (name === null) {
+      return false;
+    }
+
     const shadowed = this.catalog.hasUserFunction(name);
 
     const types = listArguments(call).map((arg) => {
