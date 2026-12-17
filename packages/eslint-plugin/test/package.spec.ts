@@ -59,6 +59,17 @@ describe("the published package", () => {
     // ASSERT
     expect(required).toEqual(["@typescript-eslint/utils", "eslint"]);
   });
+
+  it("should publish config types that TypeScript 5.0 can parse", () => {
+    // ARRANGE
+    const declarations = path.join(import.meta.dirname, "..", "dist", "config.d.mts");
+
+    // ACT
+    const exported = fs.readFileSync(declarations, "utf8").match(/^export .*$/gm);
+
+    // ASSERT
+    expect(exported).toEqual(["export { config as default };"]);
+  });
 });
 
 function readManifest(packageDir: string): Manifest {

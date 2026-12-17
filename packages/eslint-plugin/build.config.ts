@@ -9,5 +9,13 @@ export default defineBuildConfig([
       inlineDependencies: true,
     },
     externals: ["libpg-query"],
+    hooks: {
+      "rollup:dts:options": (_, options) => {
+        options.plugins.push({
+          name: "drop-module-exports-type",
+          renderChunk: (code) => code.replace(/\w+ as "\\"module\.exports\\"", /, ""),
+        });
+      },
+    },
   },
 ]);
