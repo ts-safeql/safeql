@@ -47,6 +47,8 @@ SafeQL now types each value the way the database driver returns it:
 - `money` and `bit` are `string`. In v5 they were `number` and `boolean`.
 - `point` and the other geometric types, `xml`, `tsvector`, `tsquery`, ranges, multiranges, `reg*` types, `name`, `varbit` and the other types the driver returns as text are `string`. In v5 they were `unknown`.
 - `oid` is `number`.
+- A number or an array selected as it is, such as `` sql`SELECT ${id} AS id` ``, is `string`. The driver sends it without a type, so Postgres returns text. Write `${id}::int` to get a `number`.
+- A parameter whose type Postgres cannot tell, such as the ones in `` sql`SELECT jsonb_build_object('id', ${id})` `` and `` sql`... WHERE ${name} IS NULL` ``, is now an error, because the query fails at run time. Add a cast, such as `${id}::int`. Prisma's raw queries are not affected, since Prisma 6 and earlier send the type.
 - An array of anonymous records, such as `array_agg(ROW(id, first_name))`, is `string`, since the driver returns it as one string.
 - A declared array column, such as `int[]`, is typed with one level (`number[]`), although Postgres lets it hold nested arrays. Expressions that build nested arrays, such as `ARRAY[[1, 2], [3, 4]]`, get one level per dimension.
 

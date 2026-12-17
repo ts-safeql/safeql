@@ -36,11 +36,13 @@ export async function runBatch(params: RunBatchParams): Promise<readonly UnitOut
   const pending: Pending[] = [];
 
   units.forEach((unit, index) => {
+    const { sql, params: facts, sent } = unit;
+
     const key: ResultCacheKey = {
       fingerprint: snapshot.fingerprint,
       optionsHash,
-      sql: unit.sql,
-      paramsHash: hash(unit.params),
+      sql,
+      paramsHash: hash([facts, sent?.sql, sent?.params]),
     };
 
     const cached = cache.get(key);
@@ -61,7 +63,7 @@ export async function runBatch(params: RunBatchParams): Promise<readonly UnitOut
     return outcomes;
   }
 
-  const describes = pending.map(({ parsedUnit }) => parsedUnit.describe);
+  const describes = pending.flatMap(({ parsedUnit }) => parsedUnit.describes);
   const described = await host.resolveRequests(pickUniqueById(describes));
 
   const listValueChecks = (parsedUnit: ParsedUnit) => {
@@ -88,7 +90,7 @@ export async function runBatch(params: RunBatchParams): Promise<readonly UnitOut
     try {
       const analysis = engine.resolveAnalysis({ parsedUnit, snapshot, replies, options });
       const outcome = buildOutcome(id, analysis);
-      const requests = [parsedUnit.describe, ...listValueChecks(parsedUnit)];
+      const requests = [...parsedUnit.describes, ...listValueChecks(parsedUnit)];
 
       if (!requests.some((request) => isTransientError(replies.get(request.id)))) {
         cache.set(key, outcome);

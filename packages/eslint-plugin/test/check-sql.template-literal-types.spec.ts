@@ -74,12 +74,12 @@ describe("check-sql", () => {
         options: withConnection(connections.base),
         code: normalizeIndent`
         function run(values: \`\${number}\`[]) {
-          conn.query(sql\`SELECT \${values} AS col\`);
+          conn.query(sql\`SELECT \${values} || '{}'::text[] AS col\`);
         }
       `,
         output: normalizeIndent`
         function run(values: \`\${number}\`[]) {
-          conn.query<{ col: string[] }>(sql\`SELECT \${values} AS col\`);
+          conn.query<{ col: string[] }>(sql\`SELECT \${values} || '{}'::text[] AS col\`);
         }
       `,
         errors: [{ messageId: "missingTypeAnnotations" }],
@@ -90,13 +90,13 @@ describe("check-sql", () => {
         code: normalizeIndent`
         type Money = \`\${number}\` & { readonly __brand: "Money" };
         function run(amounts: Money[]) {
-          conn.query(sql\`SELECT \${amounts} AS col\`);
+          conn.query(sql\`SELECT \${amounts} || '{}'::text[] AS col\`);
         }
       `,
         output: normalizeIndent`
         type Money = \`\${number}\` & { readonly __brand: "Money" };
         function run(amounts: Money[]) {
-          conn.query<{ col: string[] }>(sql\`SELECT \${amounts} AS col\`);
+          conn.query<{ col: string[] }>(sql\`SELECT \${amounts} || '{}'::text[] AS col\`);
         }
       `,
         errors: [{ messageId: "missingTypeAnnotations" }],

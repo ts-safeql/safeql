@@ -22,12 +22,20 @@ export type QuerySourceMapEntry = Readonly<{
   generated: SourceSpan;
 }>;
 
+interface SentQuery {
+  readonly sql: string;
+  readonly params: readonly ParameterTypeFacts[];
+  readonly sourcemaps: readonly QuerySourceMapEntry[];
+}
+
 /** Carries one query and its source-side facts, so the engine never reads source code. */
 export interface QueryUnit {
   readonly id: string;
   readonly sql: string;
   readonly params: readonly ParameterTypeFacts[];
   readonly sourcemaps: readonly QuerySourceMapEntry[];
+  /** Holds the query as the driver sends it, when `sql` declares types only to check values. Its result is the one the driver returns. */
+  readonly sent?: SentQuery;
 }
 
 /** Chooses whether array elements count as non-null, since Postgres does not record it. */
