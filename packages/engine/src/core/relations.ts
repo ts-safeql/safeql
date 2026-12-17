@@ -1020,8 +1020,9 @@ class ExpressionScopeBuilder {
     const scope = { ...walk.level, namespace: place.left };
 
     const calls = (body.functions ?? []).flatMap((fn) => {
-      const [first] = ast.unwrap(fn, "List")?.items ?? [];
-      return this.listZippedCalls(ast.unwrap(first, "FuncCall"));
+      const [first, defined] = ast.unwrap(fn, "List")?.items ?? [];
+      const call = ast.unwrap(first, "FuncCall");
+      return ast.unwrap(defined, "List") === undefined ? this.listZippedCalls(call) : [call];
     });
 
     const single = calls.length === 1;
