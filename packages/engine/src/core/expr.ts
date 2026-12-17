@@ -492,9 +492,10 @@ class ExpressionNullabilityResolver {
         return this.applyRule(
           "boolean-operator-nonnull-with-nonnull-args",
           scope.builtins.replaceUserCastArms({
-            types: [...types, scope.builtins.findBuiltinType("bool")],
+            types,
             arms: args.map((arg) => this.resolveNullability(guarded, arg)),
             replacement: USER_CAST,
+            target: scope.builtins.findBuiltinType("bool"),
           }),
         );
       },

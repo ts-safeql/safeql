@@ -234,9 +234,10 @@ export class DerivedNullabilityResolver implements DerivedNullability {
 
       return resolveAll(stepped).map((column, index) => {
         const [nullability = UNPROVEN] = scope.builtins.replaceUserCastArms({
-          types: [scope.builtins.resolveSourceType(stepped[index] ?? null), types[index] ?? null],
+          types: [scope.builtins.resolveSourceType(stepped[index] ?? null)],
           arms: [column.nullability],
           replacement: USER_CAST,
+          target: types[index],
         });
 
         return { ...column, nullability };
