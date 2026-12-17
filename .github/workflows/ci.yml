@@ -73,7 +73,7 @@ jobs:
     timeout-minutes: 6
     strategy:
       matrix:
-        postgres-version: [16, 17, 18]
+        postgres-version: [16, 17, 18, 19]
       fail-fast: false
     env:
       TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
@@ -102,7 +102,7 @@ jobs:
     timeout-minutes: 6
     strategy:
       matrix:
-        postgres-version: [16, 17, 18]
+        postgres-version: [16, 17, 18, 19]
       fail-fast: false
     env:
       TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}

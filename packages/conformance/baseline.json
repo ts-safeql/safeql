@@ -2,36 +2,43 @@
   "neverNull": {
     "pg16": 6,
     "pg17": 7,
-    "pg18": 7
+    "pg18": 7,
+    "pg19": 7
   },
   "uncaughtDropNull": {
     "pg16": 5,
     "pg17": 6,
-    "pg18": 6
+    "pg18": 6,
+    "pg19": 6
   },
   "uncaughtWidenToString": {
     "pg16": 28,
     "pg17": 29,
-    "pg18": 31
+    "pg18": 31,
+    "pg19": 31
   },
   "uncaughtDropArray": {
     "pg16": 16,
     "pg17": 16,
-    "pg18": 16
+    "pg18": 16,
+    "pg19": 16
   },
   "builtinMismatches": {
     "pg16": 0,
     "pg17": 0,
-    "pg18": 0
+    "pg18": 0,
+    "pg19": 0
   },
   "sourceMismatches": {
     "pg16": 0,
     "pg17": 0,
-    "pg18": 0
+    "pg18": 0,
+    "pg19": 0
   },
   "outerJoinMismatches": {
     "pg16": 0,
     "pg17": 0,
-    "pg18": 0
+    "pg18": 0,
+    "pg19": 0
   }
 }

@@ -1,6 +1,10 @@
 import { quoteKey, type Diagnostic, type TsType, type UnitOutcome } from "@ts-safeql/engine";
 import type { Case } from "./group-file.ts";
 
+interface VersionLine {
+  readonly major: number;
+}
+
 export class ExpectedLineResolver {
   readonly serverMajor: number;
 
@@ -9,21 +13,23 @@ export class ExpectedLineResolver {
   }
 
   resolveExpected(entry: Case): readonly string[] {
-    const overrides =
-      this.serverMajor === EXPECTED_SERVER_MAJOR
-        ? []
-        : entry.versionExpected.filter((override) => override.major === this.serverMajor);
-
+    const overrides = this.listOverrides(entry.versionExpected);
     return overrides.length === 0 ? entry.expected : overrides.map((override) => override.line);
   }
 
   resolveUnchecked(entry: Case): string | null {
-    const override =
-      this.serverMajor === EXPECTED_SERVER_MAJOR
-        ? undefined
-        : entry.versionUnchecked.find((version) => version.major === this.serverMajor);
-
+    const [override] = this.listOverrides(entry.versionUnchecked);
     return override === undefined ? entry.unchecked : override.reason;
+  }
+
+  private listOverrides<T extends VersionLine>(lines: readonly T[]): readonly T[] {
+    const majors = lines
+      .map(({ major }) => major)
+      .filter((major) => major > EXPECTED_SERVER_MAJOR && major <= this.serverMajor);
+
+    const major = this.serverMajor < EXPECTED_SERVER_MAJOR ? this.serverMajor : Math.max(...majors);
+
+    return lines.filter((line) => line.major === major);
   }
 }
 
