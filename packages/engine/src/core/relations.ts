@@ -22,8 +22,6 @@ import {
   type CatalogRelationColumn,
   type CatalogSnapshot,
   type CatalogSnapshotAccessor,
-  toCatalogAccessor,
-  toSavedRowsSnapshot,
 } from "./catalog";
 import { type JoinTree, type Nulling, joins } from "./joins";
 import {
@@ -852,6 +850,7 @@ class ExpressionScopeBuilder {
     VIEW_OUTPUTS.set(level.derived, built);
 
     if (!built.has(relation)) {
+      built.set(relation, null);
       built.set(relation, this.buildViewOutput(level, relation));
     }
 
@@ -865,15 +864,8 @@ class ExpressionScopeBuilder {
       return null;
     }
 
-    const isSaved = relation.kind === "materialized-view";
-    const context = isSaved ? this.buildSavedRowsContext(level) : level;
-    const base = { ...context, outer: null, depth: level.depth + 1, ctes: [] };
+    const base = { ...level, outer: null, depth: level.depth + 1, ctes: [] };
     return this.buildOutputColumns(this.buildScope(ast.getFirstStatement(tree), base));
-  }
-
-  private buildSavedRowsContext(level: ExpressionScope): ExpressionScope {
-    const snapshot = toSavedRowsSnapshot(level.snapshot);
-    return { ...level, snapshot, catalog: toCatalogAccessor(snapshot) };
   }
 
   private parseViewTree(level: ExpressionScope, relation: CatalogRelation) {
