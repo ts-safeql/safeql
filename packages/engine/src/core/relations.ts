@@ -1017,9 +1017,9 @@ class ExpressionScopeBuilder {
   private buildFunctionItem({ walk, body, place }: BuildFunctionItemOptions) {
     const scope = { ...walk.level, namespace: place.left };
 
-    const calls = (body.functions ?? []).map((fn) => {
+    const calls = (body.functions ?? []).flatMap((fn) => {
       const [first] = ast.unwrap(fn, "List")?.items ?? [];
-      return ast.unwrap(first, "FuncCall");
+      return this.listZippedCalls(ast.unwrap(first, "FuncCall"));
     });
 
     const single = calls.length === 1;
@@ -1029,6 +1029,17 @@ class ExpressionScopeBuilder {
     const columns = this.buildFunctionColumns({ scope, body, calls, name });
     const entry = { relation: null, columns, complete: columns.length > 0, body: null };
     return this.buildLeaf({ walk, name, alias, entry, place });
+  }
+
+  private listZippedCalls(call: FuncCall | undefined): readonly (FuncCall | undefined)[] {
+    const args = call?.args ?? [];
+    const isUnnest = ast.listNames(call?.funcname).join(".") === "unnest";
+
+    if (call === undefined || !isUnnest || args.length < 2 || call.func_variadic !== undefined) {
+      return [call];
+    }
+
+    return args.map((arg) => ({ ...call, args: [arg] }));
   }
 
   private buildFunctionColumns({ scope, body, calls, name }: BuildFunctionColumnsOptions) {
