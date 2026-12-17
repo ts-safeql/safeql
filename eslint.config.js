@@ -14,6 +14,10 @@ const tests = [
 
 export default defineConfig(
   {
+    name: "safeql/generated",
+    ignores: ["packages/parser/src/generated/**"],
+  },
+  {
     name: "safeql/recommended",
     files: ["packages/**/*.ts"],
     extends: [eslint.configs.recommended, tseslint.configs.recommended],
