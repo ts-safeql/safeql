@@ -32,6 +32,10 @@ SELECT extract(epoch FROM expires_at) AS seconds, extract(year FROM joined_on) A
 SELECT floor(extract(epoch FROM now()) / 86400)::int AS day, extract(epoch FROM now() - joined_at) AS age, extract(epoch FROM date_trunc('day', expires_at)) AS expiry_day, age(now(), expires_at) AS left_time FROM member
 --> { day: number; age: string; expiry_day: string; left_time: string }
 
+--# then extract() and date_part() read a quoted field in any case
+SELECT date_part('YEAR', joined_on) AS joined_year, extract('Epoch' FROM expires_at) AS seconds FROM member
+--> { joined_year: number; seconds: string }
+
 --# then extract() of a nullable column is nullable
 SELECT extract(epoch FROM left_at) AS left_seconds FROM member
 --> { left_seconds: string | null }

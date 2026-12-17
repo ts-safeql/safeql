@@ -3,6 +3,11 @@ CREATE EXTENSION "uuid-ossp";
 
 ALTER EXTENSION "uuid-ossp" DROP FUNCTION uuid_generate_v1();
 
+CREATE TABLE job (
+  id integer PRIMARY KEY,
+  uuid_generate_v4 text
+);
+
 CREATE SCHEMA own;
 
 CREATE FUNCTION own.uuid_generate_v4() RETURNS uuid LANGUAGE sql AS 'SELECT NULL::uuid';
@@ -18,10 +23,14 @@ SELECT uuid_generate_v4() AS id
 SELECT uuid_generate_v1() AS id
 --> { id: string | null }
 
---# then two calls in one select list are non-null, also with the extension's schema
+--# then two calls next to each other are non-null, also with a schema name
 SELECT uuid_generate_v4() AS id, public.uuid_generate_v4() AS other_id
 --> { id: string; other_id: string }
 
 --# then a function of the same name in another schema is nullable
 SELECT own.uuid_generate_v4() AS id
 --> { id: string | null }
+
+--# then a column of that name read like a function call is nullable
+SELECT length(uuid_generate_v4(j)) AS size FROM job j
+--> { size: number | null }

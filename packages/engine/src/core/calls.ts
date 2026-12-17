@@ -65,7 +65,11 @@ class CallRuleResolver {
   isNonnullExtensionCall(scope: ExpressionScope, call: FuncCall): boolean {
     const names = ast.listNames(call.funcname);
     const extension = NONNULL_EXTENSION_FUNCTIONS.get(names.at(-1) ?? "");
-    return extension !== undefined && scope.builtins.findOnlyExtension(names) === extension;
+    return (
+      extension !== undefined &&
+      (call.args ?? []).length === 0 &&
+      scope.builtins.findOnlyExtension(names) === extension
+    );
   }
 
   findArrayConcatCall(scope: ExpressionScope, expression: A_Expr): FuncCall | undefined {
@@ -258,7 +262,7 @@ class CallRuleResolver {
       return (
         argTypes !== "every-overload" &&
         argTypes.some(canFit) &&
-        (fields === undefined || (field !== null && fields.includes(field)))
+        (fields === undefined || (field !== null && fields.includes(field.toLowerCase())))
       );
     });
 
