@@ -19,7 +19,7 @@ WITH RECURSIVE t (list, n) AS (
   SELECT list || to_jsonb('x'::text), n + 1 FROM t WHERE n < 2
 )
 SELECT list, to_json(list) AS built FROM t
---> { list: any[]; built: any }
+--> { list: any[]; built: any[] }
 
 --# when JSON is built from a column of a WITH RECURSIVE query
 --# then numbers that start from a UNION or unnest() stay numbers

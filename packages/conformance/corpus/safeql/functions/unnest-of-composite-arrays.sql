@@ -59,3 +59,8 @@ SELECT s.id, s.position FROM unnest(ARRAY(SELECT p.id FROM parcel p)) WITH ORDIN
 SELECT s.unit, s.position FROM parcel p, unnest(ARRAY(SELECT x FROM unnest(p.sizes) x)) WITH ORDINALITY AS s (width, unit, position)
 --> { unit: string | null; position: string | null }
 --~ position is never null: the engine does not read the type of a function's whole row
+
+--# when the array is written with elements of several types
+--# then the row number can not be null
+SELECT s.value, s.position FROM unnest(ARRAY[coalesce(NULL::int, 1), 2.5]) WITH ORDINALITY AS s (value, position)
+--> { value: string; position: string }
