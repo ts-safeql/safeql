@@ -262,7 +262,11 @@ interface ResolveProducedColumnsOptions {
   readonly name: string | null;
 }
 
-type Produced = readonly (readonly [name: string | null, source: ColumnSource | null])[];
+type Produced = readonly (readonly [
+  name: string | null,
+  source: ColumnSource | null,
+  field?: CatalogRelationColumn,
+])[];
 
 interface IsKeyedRowsOptions {
   readonly scope: ExpressionScope;
@@ -1061,16 +1065,19 @@ class ExpressionScopeBuilder {
     const known = defined.length === 0 && outputs.every((found) => found !== null);
     const sources = known ? outputs.flatMap((found) => found ?? []) : [];
 
-    const own = sources.map(([each, source], index) => {
-      return this.buildColumn({
+    const ordinality = body.ordinality === true ? ["ordinality"] : [];
+    const keepsRowType = calls.length === 1 && ordinality.length === 0;
+
+    const own = sources.map(([each, source, field = null], index) => {
+      const column = this.buildColumn({
         name: each,
         index,
         origin: "computed",
         source: calls.length === 1 ? source : null,
       });
-    });
 
-    const ordinality = body.ordinality === true ? ["ordinality"] : [];
+      return { ...column, stored: keepsRowType ? field : null };
+    });
 
     const numbered = ordinality.map((each) => {
       return this.buildColumn({
@@ -1107,7 +1114,7 @@ class ExpressionScopeBuilder {
 
     if (row !== null) {
       const columns = scope.snapshot.relations.get(row.relation)?.columns;
-      return columns?.map(({ name: field }) => [field, null] as const) ?? null;
+      return columns?.map((field) => [field.name, null, field] as const) ?? null;
     }
 
     if (source !== null) {
