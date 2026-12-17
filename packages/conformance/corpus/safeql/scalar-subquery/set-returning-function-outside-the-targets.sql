@@ -14,6 +14,10 @@ create function next_rank() returns int language sql as 'select 1';
 
 create function next_rank(int) returns setof int language sql as 'select 1 where false';
 
+create function pick(a int) returns int language sql as 'select 1';
+
+create function pick(b int, c text default '') returns setof int language sql as 'select 1 where false';
+
 --# when a scalar subquery calls a set-returning function outside its targets
 --# then ORDER BY can leave no row, so the value is nullable
 select (select 'ok' order by generate_series(1, 0)) as v
@@ -39,6 +43,10 @@ select (select 'ok' order by next_rank(), random()) as v
 
 --# then the form of that function that returns a set makes the value nullable
 select (select 'ok' order by next_rank(1)) as v
+--> { v: 'ok' | null }
+
+--# then a call with named arguments can be any form of the function
+select (select 'ok' order by pick(b => 1)) as v
 --> { v: 'ok' | null }
 
 --# when unnest() runs next to a longer series

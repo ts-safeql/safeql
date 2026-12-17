@@ -374,14 +374,16 @@ export class CatalogBuiltinResolver {
 
   canReturnSet(scope: ExpressionScope, call: FuncCall): boolean {
     const visible = this.listVisibleFunctions(ast.listNames(call.funcname));
+    const returning = visible.filter((row) => row.returnsSet);
+    const isNamed = call.args?.some((arg) => ast.unwrap(arg, "NamedArgExpr") !== undefined);
 
-    if (!visible.some((row) => row.returnsSet)) {
-      return false;
+    if (returning.length === 0 || isNamed === true) {
+      return returning.length > 0;
     }
 
     const types = listArguments(call).map((arg) => this.resolveType(scope, arg));
     const called = new Set(this.overloads.listFunctions(call, types).map(({ row }) => row.oid));
-    return visible.some((row) => row.returnsSet && (called.size === 0 || called.has(row.oid)));
+    return called.size === 0 || returning.some((row) => called.has(row.oid));
   }
 
   private listVisibleFunctions(names: readonly (string | undefined)[]): readonly FunctionRow[] {
