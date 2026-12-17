@@ -732,16 +732,14 @@ class ScopeReferenceResolver {
   }
 
   private findArrayType(scope: ExpressionScope, elements: readonly Node[]): ArgType {
-    const types = elements.map((element) => this.resolveArgType(scope, element));
-    const typed = types.filter((type) => type !== "unknown-literal");
-    const untyped = types.length > 0 ? this.findTypeByName(scope.catalog, "text") : null;
-    const [first = untyped, ...rest] = typed;
+    const types = elements.map((element) => scope.builtins.resolveType(scope, element));
+    const element = scope.builtins.findCommonType(types);
 
-    if (first === null || rest.some((type) => type !== first)) {
+    if (!isType(element)) {
       return null;
     }
 
-    return isArrayType(first) ? first : scope.catalog.findArrayType(first.oid);
+    return isArrayType(element) ? element : scope.catalog.findArrayType(element.oid);
   }
 }
 

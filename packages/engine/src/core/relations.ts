@@ -1110,15 +1110,17 @@ class ExpressionScopeBuilder {
     }
 
     const source = this.resolveFunctionSource(scope, call);
-    const row = source?.kind === "elements" ? this.findElementRow(scope, source.array) : null;
 
-    if (row !== null) {
-      const columns = scope.snapshot.relations.get(row.relation)?.columns;
-      return columns?.map((field) => [field.name, null, field] as const) ?? null;
+    const isJson = JSON_ELEMENTS.has(callee ?? "");
+
+    if (source?.kind === "elements" && !isJson) {
+      const type = scope.builtins.resolveType(scope, source.array);
+      const fields = isType(type) ? this.listElementFields(scope, type) : null;
+      return type === null ? null : (fields ?? [[name, source]]);
     }
 
     if (source !== null) {
-      return [[JSON_ELEMENTS.has(callee ?? "") ? "value" : name, source]];
+      return [[isJson ? "value" : name, source]];
     }
 
     const scalar =
@@ -1129,12 +1131,11 @@ class ExpressionScopeBuilder {
       : null;
   }
 
-  private findElementRow(scope: ExpressionScope, array: Node): CatalogType | null {
-    const { catalog } = scope;
-    const type = scope.builtins.resolveType(scope, array);
-    const element = isType(type) ? catalog.findElementType(catalog.findBaseType(type)) : null;
-    const base = element === null ? null : catalog.findBaseType(element);
-    return base?.kind === "composite" ? base : null;
+  private listElementFields({ catalog, snapshot }: ExpressionScope, array: CatalogType) {
+    const element = catalog.findElementType(catalog.findBaseType(array));
+    const { relation = 0 } = element === null ? {} : catalog.findBaseType(element);
+    const columns = snapshot.relations.get(relation)?.columns;
+    return columns?.map((field) => [field.name, null, field] as const) ?? null;
   }
 
   private isKeyedRows({ scope, call, name }: IsKeyedRowsOptions) {

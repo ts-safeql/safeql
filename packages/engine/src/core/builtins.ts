@@ -5,6 +5,7 @@ import type {
   JsonOutput,
   Node,
   ParseResult,
+  SubLink,
   TypeCast,
 } from "@pgsql/types";
 import {
@@ -21,6 +22,7 @@ import { type Overload, OverloadResolver } from "./overloads";
 import { scopeBuilder } from "./relations";
 import {
   FIRST_USER_OID,
+  isArrayType,
   isUserCast,
   type CatalogSnapshotAccessor,
   type CatalogType,
@@ -180,6 +182,8 @@ export class CatalogBuiltinResolver {
         return this.catalog.findCastType(body.typeName);
       case "FuncCall":
         return this.resolveCallType(scope, body);
+      case "SubLink":
+        return body.subLinkType === "ARRAY_SUBLINK" ? this.resolveArrayType(scope, body) : null;
       default:
         return null;
     }
@@ -193,6 +197,19 @@ export class CatalogBuiltinResolver {
 
   resolveSourceType(given: ColumnSource | null): ArgType {
     return this.sourceTypes.resolve(given, (source) => this.buildSourceType(source));
+  }
+
+  private resolveArrayType(scope: ExpressionScope, sublink: SubLink): ArgType {
+    const inner = scopeBuilder.getSubqueryTarget(scope, sublink).inner();
+    const [column] = scopeBuilder.buildOutputColumns(inner).columns;
+    const type = this.resolveSourceType(column?.source ?? null);
+    const element = type === "unknown-literal" ? this.findBuiltinType("text") : type;
+
+    if (!isType(element)) {
+      return null;
+    }
+
+    return isArrayType(element) ? element : this.catalog.findArrayType(element.oid);
   }
 
   private buildSourceType(source: ColumnSource | null): ArgType {
