@@ -82,6 +82,55 @@ describe("checkFunctionRules", { skip: SERVER_URL === undefined }, () => {
     expect(targets).toEqual(["nope(...)"]);
   });
 
+  it("should try only the listed fields as the first argument", async () => {
+    // ARRANGE
+    const rule: FunctionRule = {
+      id: "function-under-test",
+      name: "date_part",
+      argTypes: [["text", "timestamptz"]],
+      result: "all-args",
+      strict: true,
+    };
+
+    // ACT
+    const [unbounded, bounded] = await Promise.all([
+      runCheckFunctionRules({ functionRules: [{ ...rule, fields: ["epoch", "year"] }] }),
+      runCheckFunctionRules({ functionRules: [{ ...rule, fields: ["epoch", "hour"] }] }),
+    ]);
+
+    // ASSERT
+    expect(unbounded.violations).toEqual([]);
+
+    expect(bounded.violations).toEqual([
+      {
+        rule: "function-under-test",
+        target: "date_part(text, timestamptz)",
+        problem: expect.stringContaining("returned NULL for (('hour')::pg_catalog.text"),
+      },
+    ]);
+  });
+
+  it("should skip a rule for a function that only a newer server has", async () => {
+    // ARRANGE
+    const rule: FunctionRule = {
+      id: "function-under-test",
+      name: "nope",
+      argTypes: [[]],
+      result: "never-null",
+      strict: false,
+    };
+
+    // ACT
+    const [newer, older] = await Promise.all([
+      runCheckFunctionRules({ functionRules: [{ ...rule, since: 99 }] }),
+      runCheckFunctionRules({ functionRules: [{ ...rule, since: 16 }] }),
+    ]);
+
+    // ASSERT
+    expect(newer.violations).toEqual([]);
+    expect(older.violations).toHaveLength(1);
+  });
+
   it("should run a VARIADIC overload that needs two trailing elements", async () => {
     // ARRANGE
     const rule: FunctionRule = {

@@ -11,7 +11,8 @@ CREATE TABLE member (
   joined_on date NOT NULL,
   starts_at time NOT NULL,
   salary numeric NOT NULL,
-  expires_at timestamptz NOT NULL
+  expires_at timestamptz NOT NULL,
+  left_at timestamptz
 );
 
 --# when a column passes through a built-in function, operator or cast
@@ -22,6 +23,18 @@ SELECT lower(seats) AS first_seat, upper(seats) AS last_seat, lower('empty'::int
 --# then to_char() and extract() of a timestamp or date are nullable
 SELECT to_char(joined_at, 'YYYY') AS joined_year, extract(month FROM joined_at) AS joined_month, date_part('day', joined_on) AS joined_day, to_char('infinity'::timestamp, 'YYYY') AS never FROM member
 --> { joined_year: string | null; joined_month: string | null; joined_day: number | null; never: string | null }
+
+--# then extract() of a field that infinity has is non-null
+SELECT extract(epoch FROM expires_at) AS seconds, extract(year FROM joined_on) AS joined_year, date_part('century', joined_at) AS century, extract(epoch FROM 'infinity'::timestamptz) AS endless FROM member
+--> { seconds: string; joined_year: string; century: number; endless: string }
+
+--# then extract() of a nullable column is nullable
+SELECT extract(epoch FROM left_at) AS left_seconds FROM member
+--> { left_seconds: string | null }
+
+--# then date_part() with a computed field is nullable
+SELECT date_part(lower('HOUR'), t.at) AS part FROM (VALUES (now()), ('infinity')) AS t (at)
+--> { part: number | null }
 
 --# then text functions, to_char() of numeric and extract() of time are non-null
 SELECT lower(first_name) AS lowered, upper(last_name) AS raised, to_char(salary, '999D99') AS salary_text, extract(hour FROM starts_at) AS start_hour, date_part('minute', starts_at) AS start_minute FROM member

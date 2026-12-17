@@ -68,11 +68,10 @@ SELECT
   xpath('/a/text()', '<a>x</a>') AS nodes,
   pg_blocking_pids(pg_backend_pid()) AS blockers,
   pg_safe_snapshot_blocking_pids(pg_backend_pid()) AS waiting_on
---> { parts: string[] | null; words: string[]; places: number[] | null; moods: ('calm' | 'busy')[] | null; schemas: string[] | null; names: string[] | null; lexemes: string[] | null; lexized: string[] | null; nodes: string[] | null; blockers: number[] | null; waiting_on: number[] | null }
+--> { parts: string[] | null; words: string[]; places: number[] | null; moods: ('calm' | 'busy')[] | null; schemas: string[]; names: string[] | null; lexemes: string[] | null; lexized: string[] | null; nodes: string[] | null; blockers: number[] | null; waiting_on: number[] | null }
 --~ parts is never null: the function is strict and its arguments are not null
 --~ places is never null: the function is strict and its arguments are not null
 --~ moods is never null: the function is strict and its arguments are not null
---~ schemas is never null: the function is strict and its arguments are not null
 --~ names is never null: the function is strict and its arguments are not null
 --~ lexemes is never null: the function is strict and its arguments are not null
 --~ lexized is never null: the dictionary knows the word

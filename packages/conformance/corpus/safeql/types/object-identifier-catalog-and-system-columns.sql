@@ -55,9 +55,6 @@ SELECT b.ctid, b.xmin, b.cmin, b.tableoid
 FROM request b
 --> { ctid: string; xmin: string; cmin: string; tableoid: number }
 
---# then the snapshot and transaction id functions are nullable
+--# then the snapshot and transaction id functions are non-null strings
 SELECT pg_current_snapshot() AS snapshot, pg_current_xact_id() AS xid8, txid_current() AS legacy_xid
---> { snapshot: string | null; xid8: string | null; legacy_xid: string | null }
---~ snapshot is never null: a transaction always has a snapshot and an id
---~ xid8 is never null: a transaction always has a snapshot and an id
---~ legacy_xid is never null: a transaction always has a snapshot and an id
+--> { snapshot: string; xid8: string; legacy_xid: string }

@@ -5,6 +5,7 @@ import { isArrayType, type CatalogType } from "./catalog";
 import {
   type FunctionRule,
   functionRules,
+  NONNULL_EXTENSION_FUNCTIONS,
   operatorRules,
   type RejectedKey,
   type BuiltinCall,
@@ -59,6 +60,12 @@ class CallRuleResolver {
     return (
       this.findFunctionRule({ scope, name: functionName, call }) ?? "unlisted-function-can-be-null"
     );
+  }
+
+  isNonnullExtensionCall(scope: ExpressionScope, call: FuncCall): boolean {
+    const name = ast.getBuiltinName(call.funcname) ?? "";
+    const extension = NONNULL_EXTENSION_FUNCTIONS.get(name);
+    return extension !== undefined && scope.builtins.findOnlyExtension(name) === extension;
   }
 
   findArrayConcatCall(scope: ExpressionScope, expression: A_Expr): FuncCall | undefined {
@@ -244,9 +251,16 @@ class CallRuleResolver {
 
     const named = functionRules.filter((rule) => rule.name === name);
 
-    const specific = named.filter(
-      ({ argTypes }) => argTypes !== "every-overload" && argTypes.some(canFit),
-    );
+    const [first] = call.args ?? [];
+    const field = ast.getStringConstant(first);
+
+    const specific = named.filter(({ argTypes, fields }) => {
+      return (
+        argTypes !== "every-overload" &&
+        argTypes.some(canFit) &&
+        (fields === undefined || (field !== null && fields.includes(field)))
+      );
+    });
 
     const everyOverload = named.filter((rule) => rule.argTypes === "every-overload");
 
@@ -257,8 +271,8 @@ class CallRuleResolver {
 
     const matching = specific.length > 0 ? specific : fallback;
     const classes = new Set(matching.map((rule) => rule.result));
-    const [first] = matching;
-    return classes.size === 1 && scope.builtins.isBuiltinCall(scope, call) ? first : null;
+    const [matched] = matching;
+    return classes.size === 1 && scope.builtins.isBuiltinCall(scope, call) ? matched : null;
   }
 
   private listUnexcludedRules({ scope, name, call, rules }: ListUnexcludedRulesOptions) {

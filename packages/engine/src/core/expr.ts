@@ -225,6 +225,10 @@ class ExpressionNullabilityResolver {
       return scope.derived.resolve(unnested);
     }
 
+    if (callRules.isNonnullExtensionCall(scope, call)) {
+      return buildNonnull("extension-function-never-null");
+    }
+
     const rule = callRules.resolvePlainFunctionRule(scope, call);
 
     if (typeof rule === "string") {
