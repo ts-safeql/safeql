@@ -45,6 +45,7 @@ jobs:
       - run: pnpm run setup
       - run: pnpm build
       - run: pnpm typecheck
+      - run: pnpm publint
       - run: pnpm lint
       - run: pnpm format
       - run: pnpm test

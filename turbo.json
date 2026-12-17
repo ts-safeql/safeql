@@ -10,7 +10,7 @@
       "dependsOn": ["^typecheck"]
     },
     "test": {
-      "dependsOn": ["^build"],
+      "dependsOn": ["^build", "build"],
       "inputs": ["src/**", "test/**", "corpus/**"],
       "env": ["SAFEQL_TEST_DATABASE_URL"]
     },
