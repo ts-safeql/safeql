@@ -198,7 +198,7 @@ section("Supported postgres.js fragments", () => {
 
 section("Supported postgres.js typed and unsafe helpers", () => {
   example("typed helper", () => {
-    void sql<{ typed: string | null }[]>`
+    void sql<{ typed: string }[]>`
       SELECT ${sql.typed([13, 37, 42, 80], 1337)}::text AS typed
     `;
   });
@@ -225,7 +225,7 @@ section("Supported postgres.js typed and unsafe helpers", () => {
       },
     });
 
-    void typedSql<{ rect: string | null }[]>`
+    void typedSql<{ rect: string }[]>`
       SELECT ${typedSql.typed.rect({ x: 13, y: 37, width: 42, height: 80 })}::text AS rect
     `;
   });

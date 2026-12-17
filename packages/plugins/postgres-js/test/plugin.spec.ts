@@ -648,14 +648,141 @@ async function withISql(sql: ISql) {
   });
 
   ruleTester.run("typed helpers", rules["check-sql"], {
-    valid: [],
+    valid: [
+      {
+        name: "sql.typed with the number of a built-in type",
+        options: withConnection(),
+        code: toPostgresSource(
+          [
+            "sql<{ n: number; flag: boolean }[]>`SELECT ${sql.typed(42, 23)} AS n, ${sql.typed(true, 16)} AS flag`",
+            "sql<{ ids: number[] }[]>`SELECT ${sql.typed([1, 2], 1007)} AS ids`",
+          ].join(";\n"),
+        ),
+      },
+      {
+        name: "sql.typed with a value that can be null",
+        options: withConnection(),
+        code: toPostgresSource(
+          [
+            "const age = null as number | null",
+            "sql<{ age: number | null }[]>`SELECT ${sql.typed(age, 23)} AS age`",
+          ].join(";\n"),
+        ),
+      },
+      {
+        name: "sql.json in a list of columns",
+        options: withConnection(),
+        code: toPostgresSource(
+          [
+            "sql<{ a: unknown; b: unknown }[]>`SELECT ${sql.json('id')} AS a, ${sql.json({ id: 1 })} AS b FROM users`",
+            "const data = sql.json({ id: 1 })",
+            "sql<{ data: unknown }[]>`SELECT ${data} AS data`",
+          ].join(";\n"),
+        ),
+      },
+      {
+        name: "sql.array in a list of columns",
+        options: withConnection(),
+        code: toPostgresSource(
+          [
+            "sql<{ names: string[] }[]>`SELECT ${sql.array(['id', 'name'])} AS names FROM users`",
+            "sql<{ flags: boolean[] }[]>`SELECT ${sql.array([true, false])} AS flags`",
+            "sql<{ ids: number[] }[]>`SELECT ${sql.array([1, 2], 23)} AS ids`",
+          ].join(";\n"),
+        ),
+      },
+      {
+        name: "sql.array compared with a column",
+        options: withConnection(),
+        code: toPostgresSource(
+          [
+            "sql<{ id: number }[]>`SELECT id FROM users WHERE name = ANY(${sql.array(['Ada'])})`",
+            "sql<{ id: number }[]>`SELECT id FROM users WHERE id = ANY(${sql.array([1, 2], 23)})`",
+          ].join(";\n"),
+        ),
+      },
+      {
+        name: "a helper created in another file",
+        options: withConnection(),
+        code: toPostgresSource(
+          [
+            "import { one, none } from './values'",
+            "sql<{ one: number; none: number | null }[]>`SELECT ${one} AS one, ${none} AS none`",
+          ].join(";\n"),
+        ),
+      },
+      {
+        name: "a helper whose value has a generic type",
+        options: withConnection(),
+        code: toPostgresSource(
+          [
+            "function read<T extends number | null>(value: T) { return sql<{ v: number | null }[]>`SELECT ${sql.typed(value, 23)} AS v`; }",
+            "function load<T>(value: T) { return sql<{ v: number | null }[]>`SELECT ${sql.typed(value, 23)} AS v`; }",
+            "function find<T extends number>(value: T) { return sql<{ v: number }[]>`SELECT ${sql.typed(value, 23)} AS v`; }",
+          ].join(";\n"),
+        ),
+      },
+      {
+        name: "a variable that gets another helper later",
+        options: withConnection(),
+        code: toPostgresSource(
+          [
+            "let value = sql.typed(1, 23)",
+            "value = sql.typed(null, 23)",
+            "sql<{ n: number | null }[]>`SELECT ${value}::int AS n`",
+          ].join(";\n"),
+        ),
+      },
+      {
+        name: "a type number that changes later",
+        options: withConnection(),
+        code: toPostgresSource(
+          [
+            "let oid = 23",
+            "oid = 16",
+            "sql<{ flag: boolean }[]>`SELECT ${sql.typed(true, oid)}::bool AS flag`",
+            "sql<{ id: number }[]>`SELECT id FROM users WHERE ${sql.typed(true, oid)}`",
+          ].join(";\n"),
+        ),
+      },
+      {
+        name: "sql.array with elements of a generic type",
+        options: withConnection(),
+        code: toPostgresSource(
+          [
+            "function read<T extends boolean>(values: T[]) { return sql<{ flags: boolean[] }[]>`SELECT ${sql.array(values)} AS flags`; }",
+            "function find<T>(ids: T[]) { return sql<{ id: number }[]>`SELECT id FROM users WHERE id = ANY(${sql.array(ids)})`; }",
+          ].join(";\n"),
+        ),
+      },
+      {
+        name: "sql.array with a fixed length or with nulls",
+        options: withConnection(),
+        code: toPostgresSource(
+          [
+            "const pair: [number, number] = [1, 2]",
+            "sql<{ id: number }[]>`SELECT id FROM users WHERE id = ANY(${sql.array(pair, 23)})`",
+            "sql<{ flags: boolean[] }[]>`SELECT ${sql.array([true, null])} AS flags`",
+          ].join(";\n"),
+        ),
+      },
+      {
+        name: "a client named like a helper",
+        options: withConnection(),
+        code: [
+          "import postgres from 'postgres'",
+          "const json = postgres()",
+          "json<{ id: number }[]>`SELECT ${json('id')} FROM users`",
+        ].join(";\n"),
+      },
+    ],
     invalid: [
       {
         name: "inline sql.typed helper is linted",
         options: withConnection(),
         code: toPostgresSource("sql`SELECT ${sql.typed([13, 37, 42, 80], 1337)}::text AS typed`"),
         output: toPostgresSource(
-          "sql<{ typed: string | null }[]>`SELECT ${sql.typed([13, 37, 42, 80], 1337)}::text AS typed`",
+          "sql<{ typed: string }[]>`SELECT ${sql.typed([13, 37, 42, 80], 1337)}::text AS typed`",
         ),
         errors: [{ messageId: "missingTypeAnnotations" }],
       },
@@ -695,7 +822,7 @@ const sql = postgres({
     },
   },
 });
-sql<{ rect: string | null }[]>\`SELECT \${sql.typed.rect({ x: 13, y: 37, width: 42, height: 80 })} AS rect\``,
+sql<{ rect: string }[]>\`SELECT \${sql.typed.rect({ x: 13, y: 37, width: 42, height: 80 })} AS rect\``,
         errors: [{ messageId: "missingTypeAnnotations" }],
       },
     ],

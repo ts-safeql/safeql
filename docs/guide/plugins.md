@@ -159,7 +159,7 @@ onTarget({ node, context }) {
 
 ### `onExpression`
 
-- **Type:** `(params: { node; context }) => string | false | undefined`
+- **Type:** `(params: { node; context }) => string | ExpressionSql | false | undefined`
 - **Kind:** `sync`
 
 Called for each interpolated expression inside a matched template.
@@ -167,10 +167,16 @@ Called for each interpolated expression inside a matched template.
 **Return values:**
 
 - `string` — inline SQL fragment (`$N` as placeholder, e.g., `"$N::jsonb"`)
+- `{ sql, values }` — the same, with the expression sent for each `$N`, so SafeQL knows which values can be null
 - `false` — skip the entire query (too dynamic to analyze)
 - `undefined` — use SafeQL default behavior
 
 ```ts
+interface ExpressionSql {
+  sql: string;
+  values: readonly TSESTree.Expression[];
+}
+
 interface ExpressionContext {
   precedingSQL: string;
   types: PluginTypeFacts;
@@ -192,6 +198,7 @@ interface PluginTypeFacts {
   }): boolean;
   resolveInitializer(node: TSESTree.Identifier): TSESTree.Expression | null;
   listDeclarations(node: TSESTree.Identifier): readonly TSESTree.Node[];
+  isReassignable(node: TSESTree.Identifier): boolean;
   listTypeNamesFrom(node: TSESTree.Node, moduleName: string): readonly string[];
   getStaticValue(node: TSESTree.Node): StaticValue | { unresolved: true };
 }
@@ -203,7 +210,7 @@ Every hook that receives a node also receives `context.types`. Prefer it over `u
 
 ```ts
 onExpression({ node, context }) {
-  if (isCallTo(node, "json")) return "$N::jsonb";
+  if (isCallTo(node, "json")) return { sql: "$N::jsonb", values: [node.arguments[0]] };
   if (isCallTo(node, "identifier")) return buildIdentifier(node);
   if (isCallTo(node, "join")) return false; // too dynamic
   return undefined;

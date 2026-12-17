@@ -2,9 +2,11 @@ import type { TSESTree } from "@typescript-eslint/utils";
 import {
   ast,
   definePlugin,
+  type ExpressionSql,
   quoteIdentifierPath,
   type PluginTypeFacts,
 } from "@ts-safeql/plugin-utils";
+import { findTypeName, toArrayTypeName } from "./type-names";
 
 export default definePlugin({
   name: "postgres-js",
@@ -29,7 +31,10 @@ export default definePlugin({
       },
       onExpression: ({ node, context }) => {
         const builder = new PostgresExpressionSqlBuilder(context.types);
-        return builder.buildExpressionSQL(node, context.precedingSQL);
+
+        return (
+          builder.buildValueSQL(node) ?? builder.buildExpressionSQL(node, context.precedingSQL)
+        );
       },
     };
   },
@@ -66,7 +71,40 @@ class PostgresExpressionSqlBuilder {
     this.values = new StaticValueReader(types);
   }
 
+  buildValueSQL(node: TSESTree.Expression): ExpressionSql | undefined {
+    const expression = this.resolveExpression(node, new Set());
+
+    if (expression.type !== "CallExpression" || !this.tags.isPostgresTag(expression.callee)) {
+      return undefined;
+    }
+
+    const [value, type] = expression.arguments;
+
+    if (value === undefined || value.type === "SpreadElement") {
+      return undefined;
+    }
+
+    const [, ...names] = estree.getMemberNames({ node: expression.callee });
+
+    switch (true) {
+      case names.includes("typed") || names.includes("types"):
+        return { sql: buildTypedPlaceholder(this.findDeclaredType(type)), values: [value] };
+      case names.at(-1) === "json":
+        return { sql: "$N::jsonb", values: [value] };
+      case names.at(-1) === "array":
+        return { sql: this.buildArraySQL(value, type), values: [value] };
+      default:
+        return undefined;
+    }
+  }
+
   buildExpressionSQL(node: TSESTree.Expression, precedingSQL: string): string | false | undefined {
+    const value = this.buildValueSQL(node);
+
+    if (value !== undefined) {
+      return value.sql;
+    }
+
     const expression = estree.unwrap(node);
 
     if (expression.type === "TaggedTemplateExpression" && this.tags.isPostgresTag(expression.tag)) {
@@ -81,15 +119,65 @@ class PostgresExpressionSqlBuilder {
       return undefined;
     }
 
-    if (isTypedHelperCall(expression)) {
-      return "$N";
-    }
-
     if (isUnsafeHelperCall(expression)) {
       return this.buildUnsafeHelperSQL(expression);
     }
 
     return this.buildDynamicHelperSQL(expression, precedingSQL);
+  }
+
+  private resolveExpression(
+    node: TSESTree.Expression,
+    visited: ReadonlySet<TSESTree.Expression>,
+  ): TSESTree.Expression {
+    const expression = estree.unwrap(node);
+
+    if (expression.type !== "Identifier" || visited.has(expression)) {
+      return expression;
+    }
+
+    const initializer = this.types.resolveInitializer(expression);
+
+    return initializer === null || this.types.isReassignable(expression)
+      ? expression
+      : this.resolveExpression(initializer, new Set(visited).add(expression));
+  }
+
+  private findDeclaredType(type: TSESTree.CallExpressionArgument | undefined): string | undefined {
+    if (type === undefined || type.type === "SpreadElement") {
+      return undefined;
+    }
+
+    const oid = this.resolveExpression(type, new Set());
+    return oid.type === "Identifier" ? undefined : findTypeName(this.values.getStaticValue(oid));
+  }
+
+  private buildArraySQL(
+    value: TSESTree.Expression,
+    type: TSESTree.CallExpressionArgument | undefined,
+  ): string {
+    const element =
+      type === undefined ? this.findElementTypeName(value) : this.findDeclaredType(type);
+
+    return buildTypedPlaceholder(element === undefined ? undefined : toArrayTypeName(element));
+  }
+
+  private findElementTypeName(value: TSESTree.Expression): string | undefined {
+    const [first = null] = this.types.listTupleElementTypeTexts(value) ?? [];
+    const element = first ?? this.types.getArrayElementTypeText(value);
+    const members = (element ?? this.types.getTypeText(value)).split(" | ");
+    const [only, ...others] = new Set(members.map((member) => findSentTypeName(member)));
+
+    if (others.length === 0) {
+      return only;
+    }
+
+    const array = this.resolveExpression(value, new Set());
+    const [written = null] = array.type === "ArrayExpression" ? array.elements : [];
+
+    return written === null || written.type === "SpreadElement"
+      ? undefined
+      : findSentTypeName(this.types.getTypeText(written));
   }
 
   private buildVariableSQL(
@@ -100,6 +188,10 @@ class PostgresExpressionSqlBuilder {
 
     if (!initializer || this.openInitializers.has(initializer)) {
       return undefined;
+    }
+
+    if (this.buildValueSQL(initializer) !== undefined) {
+      return "$N";
     }
 
     this.openInitializers.add(initializer);
@@ -426,8 +518,30 @@ function isNestedFragment(node: TSESTree.TaggedTemplateExpression): boolean {
   return node.parent?.type === "TemplateLiteral";
 }
 
-function isTypedHelperCall(node: TSESTree.CallExpression): boolean {
-  return estree.getMemberNames({ node: node.callee }).includes("typed");
+function buildTypedPlaceholder(type: string | undefined): string {
+  return type === undefined ? "$N" : `$N::${type}`;
+}
+
+function findSentTypeName(typeText: string): string | undefined {
+  switch (typeText.replace(/(\[\])+$/, "")) {
+    case "any":
+    case "unknown":
+    case "never":
+      return undefined;
+    case "boolean":
+    case "true":
+    case "false":
+      return "bool";
+    case "bigint":
+      return "int8";
+    case "Date":
+      return "timestamptz";
+    case "Buffer":
+    case "Uint8Array":
+      return "bytea";
+    default:
+      return "text";
+  }
 }
 
 function isUnsafeHelperCall(node: TSESTree.CallExpression): boolean {

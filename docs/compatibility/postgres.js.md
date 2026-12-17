@@ -63,7 +63,8 @@ Legend: `✅` supported, `⚠️` partial support, `❌` unsupported.
 | Array and values helpers             | ✅      | `sql(array)` works in common `IN (...)` and `VALUES (...)` forms, including 1D and matrix-style input                                                          |
 | Multi-row insert helpers             | ✅      | `sql(rows)` and `sql(rows, "name", "age")` are supported in common `INSERT` helper positions                                                                   |
 | Direct nested fragments              | ✅      | Fragment variables and inline nested tags like `${where}` and `${sql\`...\`}` are inlined into the outer query                                                 |
-| Typed helpers                        | ✅      | `sql.typed(...)` and `sql.typed.foo(...)` are treated as parameters                                                                                            |
+| Typed helpers                        | ✅      | `sql.typed(value, oid)` has the type of the OID when PostgreSQL defines it. `sql.typed.foo(...)` is treated as a parameter without a type                      |
+| `sql.array` and `sql.json`           | ✅      | `sql.json(...)` is `jsonb`. `sql.array(...)` has the type the driver sends, which is `text[]` for numbers unless you pass a type: `sql.array(ids, 23)`         |
 | Unsafe SQL                           | ✅      | `sql.unsafe(...)` is inlined and checked when the SQL string is statically known                                                                               |
 | Direct ordering fragments            | ✅      | Direct fragments like `ORDER BY ${sql\`age DESC\`}` are supported                                                                                              |
 | Copy stream queries                  | ✅      | Copy forms like ``sql`COPY ... FROM STDIN`.writable()`` and ``sql`COPY ... TO STDOUT`.readable()`` are validated through the underlying tagged query           |
