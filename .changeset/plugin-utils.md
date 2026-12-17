@@ -12,4 +12,4 @@ Plugin API v2: plugin hooks no longer receive the TypeScript checker or parser s
 - `onExpression` can return `{ sql, values }`, where `values` holds the expression sent for each `$N`. SafeQL reads from them which values can be null.
 - `connectionDefaults` can be a function. It receives `project.listImportedNames(moduleName)`, so defaults can depend on the libraries the project uses.
 
-Plugins that still need the checker can read `context.unstable_typescript`, which holds `{ checker, tsNode }` on TypeScript 5 and 6 and `null` on other hosts. See the [migration guide](https://safeql.dev/guide/migrating-to-v6#plugin-authors).
+Plugins that still need the checker can read `context.unstable_typescript`, which holds `{ checker, tsNode }`, or `null` where there is no checker. It can change with any TypeScript release. See the [migration guide](https://safeql.dev/guide/migrating-to-v6#plugin-authors).
