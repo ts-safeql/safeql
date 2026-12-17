@@ -1,20 +1,23 @@
-import { execSync } from "child_process";
 import postgres from "postgres";
 
 const DATABASE_NAME = "safeql_postgresjs_demo";
+const SERVER_URL = "postgres://postgres:postgres@localhost:55432/postgres";
+const DATABASE_URL = `postgres://postgres:postgres@localhost:55432/${DATABASE_NAME}`;
 
 async function main() {
   // 1. Drop the database if exists
   console.log("Dropping database if exists...");
-  execSync(`psql -c "DROP DATABASE IF EXISTS ${DATABASE_NAME} WITH (FORCE);"`);
+  const admin = postgres(SERVER_URL);
+  await admin.unsafe(`DROP DATABASE IF EXISTS ${DATABASE_NAME} WITH (FORCE)`);
 
   // 2. Create a new database
   console.log("Creating database...");
-  execSync(`psql -U postgres -c "CREATE DATABASE ${DATABASE_NAME};"`);
+  await admin.unsafe(`CREATE DATABASE ${DATABASE_NAME}`);
+  await admin.end();
 
   // 3. Connect to the database
   console.log("Connecting to database...");
-  const sql = postgres(`postgres://postgres@localhost:5432/${DATABASE_NAME}`);
+  const sql = postgres(DATABASE_URL);
 
   // 4. Create tables
   console.log("Creating tables...");

@@ -10,7 +10,7 @@ unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_PROFILE 2>/d
 # Force a deterministic local connection target so the plugin fails fast on
 # missing IAM credentials instead of depending on any developer-specific .env.
 export SAFEQL_DATABASE_HOST=localhost
-export SAFEQL_DATABASE_PORT=5432
+export SAFEQL_DATABASE_PORT=55432
 export SAFEQL_DATABASE_USER=postgres
 export SAFEQL_DATABASE_NAME=postgres
 export SAFEQL_AWS_REGION=us-east-1

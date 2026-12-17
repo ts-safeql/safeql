@@ -3,7 +3,7 @@ import dotenv from "dotenv";
 
 dotenv.config({ path: ".env.development.local" });
 
-const FALLBACK_POSTGRES_URL = "postgres://postgres:postgres@localhost:5432/safeql_vercel";
+const FALLBACK_POSTGRES_URL = "postgres://postgres:postgres@localhost:55432/safeql_vercel";
 
 export default defineConfig({
   connections: {

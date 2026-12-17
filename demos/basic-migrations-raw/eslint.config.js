@@ -15,6 +15,7 @@ export default defineConfig({
   extends: [
     safeql.configs.connections({
       migrationsDir: "migrations",
+      connectionUrl: "postgres://postgres:postgres@localhost:55432/postgres",
       targets: [{ wrapper: "client.+(query|queryOne|queryOneOrNone)" }],
     }),
   ],

@@ -14,7 +14,7 @@ export default defineConfig({
   },
   extends: [
     safeql.configs.connections({
-      databaseUrl: "postgres://postgres:postgres@localhost:5432/safeql_basic_transform_type",
+      databaseUrl: "postgres://postgres:postgres@localhost:55432/safeql_basic_transform_type",
       targets: [{ wrapper: "client.query", transform: "{type}[]" }],
     }),
   ],
