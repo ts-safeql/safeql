@@ -375,17 +375,31 @@ class JoinNullingResolver {
       return isTrue(tree.quals) && !!body && aggregates.hasExactlyOneRow(body);
     }
 
-    if (scope.catalog.hasUserOperator("=")) {
-      return false;
-    }
-
-    if (joinedKind !== "RangeVar") {
+    if (joinedKind !== "RangeVar" || !this.isBuiltinMatch(scope, tree)) {
       return false;
     }
 
     return this.listKeyCandidates(scope, tree).some((pair) => {
       return this.isAlwaysMatching({ scope, tree, pair });
     });
+  }
+
+  private isBuiltinMatch(scope: ExpressionScope, tree: JoinNode): boolean {
+    const equality = ast.unwrap(tree.quals, "A_Expr");
+
+    if (equality !== undefined) {
+      return scope.builtins.isBuiltinOperation(scope, equality);
+    }
+
+    return ast.listNames(tree.join.usingClause).every((name) => {
+      const keys = tree.sides.map((side) => side.slots.find((slot) => slot.name === name));
+      return scope.builtins.isBuiltinEquality(keys.map((key) => this.findKeyType(scope, key)));
+    });
+  }
+
+  private findKeyType({ catalog }: ExpressionScope, key: Slot | undefined) {
+    const column = key?.target?.column;
+    return (column && scopes.findColumnType(catalog, column)) ?? null;
   }
 
   private resolveMergedNames(
@@ -453,16 +467,15 @@ class JoinNullingResolver {
   }
 
   private buildMergedSlot({ level, tree, name }: BuildMergedSlotOptions): Slot {
-    const strict = !level.catalog.hasUserOperator("=");
     const found = tree.sides.map((side) => side.slots.filter((slot) => slot.name === name));
 
-    const [leftType, rightType] = found.map((slots) => {
-      const [only] = slots;
-      const column = slots.length === 1 ? only.target?.column : undefined;
-      return column && scopes.findColumnType(level.catalog, column)?.oid;
+    const types = found.map(([key, ...others]) => {
+      return others.length === 0 ? this.findKeyType(level, key) : null;
     });
 
-    const exact = leftType !== undefined && leftType === rightType;
+    const [leftType, rightType] = types;
+    const exact = leftType !== null && leftType.oid === rightType?.oid;
+    const strict = level.builtins.isBuiltinEquality(types);
     const keys = found.map(([first]) => first);
     const [leftKey, rightKey] = keys;
 

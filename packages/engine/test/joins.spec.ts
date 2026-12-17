@@ -124,8 +124,8 @@ describe("join nullability", () => {
       name: "=",
       schema: "public",
       oid: 70_000,
-      left: OID.int4,
-      right: OID.int4,
+      left: OID.text,
+      right: OID.text,
       result: OID.bool,
     });
 
