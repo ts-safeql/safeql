@@ -380,12 +380,12 @@ function canPseudoTake(pseudo: PseudoType | undefined, type: CatalogType): boole
 function buildArgumentTypes(row: FunctionRow, count: number): readonly Oid[] {
   const { argTypes, variadicType, defaultCount } = row;
 
-  if (variadicType === 0) {
+  if (variadicType === 0 || count < argTypes.length) {
     return count >= argTypes.length - defaultCount ? argTypes.slice(0, count) : argTypes;
   }
 
   const fixed = argTypes.slice(0, -1);
-  const extra = Math.max(count - fixed.length, 0);
+  const extra = count - fixed.length;
   return [...fixed, ...Array.from({ length: extra }, () => variadicType)];
 }
 
