@@ -446,6 +446,11 @@ export const functionRules: readonly FunctionRule[] = [
     strict: false,
     names: "array_prepend array_fill",
   }),
+  ...buildRuleSeries({
+    result: "all-args",
+    strict: true,
+    names: `hashtext hashtextextended pg_try_advisory_lock pg_try_advisory_lock_shared pg_try_advisory_xact_lock pg_try_advisory_xact_lock_shared pg_advisory_unlock pg_advisory_unlock_shared`,
+  }),
 ];
 
 export const aggregateRules: readonly FunctionRule[] = [
