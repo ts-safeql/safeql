@@ -13,6 +13,7 @@ import {
 } from "../src/index";
 import { parser } from "../src/core/testing/engine";
 import {
+  OID,
   OPTIONS,
   RENDER_OPTIONS,
   SNAPSHOT,
@@ -79,6 +80,33 @@ describe("runBatch", () => {
     // ASSERT
     expect(failed).toMatchObject([{ kind: "diagnostics" }]);
     expect(checked).toMatchObject([{ kind: "ok" }]);
+  });
+
+  it("should check a query again after checking its values failed for a moment", async () => {
+    // ARRANGE
+    const error = { message: "canceling statement", code: "55P03", position: null, hint: null };
+    const { host } = createRecordingHost();
+    const cache = new ResultCache();
+    const values = { oneOf: ["1", "2"], isList: false };
+    const params = [{ index: 1, nullable: "no", values } as const];
+    const batch = [{ id: "q0", sql: "SELECT $1 + 1", params, sourcemaps: [] }];
+    const described = { kind: "described", params: [OID.int4], columns: null } as const;
+    const failed = { kind: "error", error, isTransient: true } as const;
+
+    const failingHost = {
+      ...host,
+      resolveRequests: async ([{ id }]: readonly HostRequest[]): Promise<HostReplies> => {
+        return new Map([[id, id.startsWith("main:") ? described : failed]]);
+      },
+    };
+
+    // ACT
+    const first = await run({ engine: createEngine(parser), host: failingHost, batch, cache });
+    const second = await run({ engine: createEngine(parser), host, batch, cache });
+
+    // ASSERT
+    expect(first).toMatchObject([{ kind: "diagnostics" }]);
+    expect(second).toMatchObject([{ kind: "ok" }]);
   });
 
   it("should parse each unit it analyzes once", async () => {
@@ -236,6 +264,7 @@ function createRecordingEngine(options?: RecordingEngineOptions) {
       parsed: { ok: true, tree: {} },
       describe: buildDescribeRequest(`main:${unit.sql}`, unit.sql),
     }),
+    listValueChecks: () => [],
     resolveAnalysis({ parsedUnit }) {
       analyzed.push(parsedUnit.unit.id);
 

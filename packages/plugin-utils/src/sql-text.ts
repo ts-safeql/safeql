@@ -7,5 +7,6 @@ export function quoteIdentifierPath(path: string): string {
 }
 
 export function quoteLiteral(value: string): string {
-  return `'${value.replaceAll("'", "''")}'`;
+  const quoted = `'${value.replaceAll("'", "''").replaceAll("\\", "\\\\")}'`;
+  return value.includes("\\") ? `E${quoted}` : quoted;
 }

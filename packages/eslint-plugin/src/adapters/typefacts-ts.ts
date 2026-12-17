@@ -1,5 +1,5 @@
 import { quoteStringLiteral, type TsType, type TypeScriptNullable } from "@ts-safeql/engine";
-import { PluginContextBuilder, quoteLiteral, typescript as TS } from "@ts-safeql/plugin-utils";
+import { PluginContextBuilder, typescript as TS } from "@ts-safeql/plugin-utils";
 import { defaultTypeMapping, doesMatchPattern, normalizeIndent } from "@ts-safeql/shared";
 import type { ParserServicesWithTypeInformation, TSESTree } from "@typescript-eslint/utils";
 import type * as ts from "typescript";
@@ -9,7 +9,7 @@ import { buildNamedType, buildOpaqueType } from "./annotation-ts";
 export type ParameterStrategy = Readonly<
   | { kind: "cast"; cast: string }
   | { kind: "literal"; value: string; cast: string }
-  | { kind: "one-of"; values: readonly string[]; cast: string }
+  | { kind: "one-of"; values: readonly string[]; isList: boolean; cast: string }
 >;
 
 export type Parameter = Readonly<{
@@ -175,18 +175,12 @@ export class TsTypeFactsResolver {
       return null;
     }
 
-    const literals = nonNull.flatMap((type) => (type.isStringLiteral() ? [type.value] : []));
-
-    if (literals.length === nonNull.length) {
-      return { kind: "one-of", values: literals, cast: "text" };
-    }
-
     const strategies = nonNull
       .map((type) => this.resolveStrategy(type))
       .filter((strategy) => strategy !== null);
 
     if (strategies.length > 0) {
-      return resolveSingleCast(strategies, "Union types must result in the same PostgreSQL type");
+      return mergeStrategies(strategies, "Union types must result in the same PostgreSQL type");
     }
 
     const members = nonNull.map((type) => this.checker.typeToString(type)).join(", ");
@@ -198,8 +192,13 @@ export class TsTypeFactsResolver {
       .map((type) => this.resolveStrategyOrNull(type))
       .filter((strategy) => strategy !== null);
 
-    if (strategies.length > 0) {
-      return resolveSingleCast(
+    if (strategies.length === 1) {
+      const [strategy] = strategies;
+      return strategy;
+    }
+
+    if (strategies.length > 1) {
+      return mergeStrategies(
         strategies,
         "Intersection types must result in the same PostgreSQL type",
       );
@@ -224,12 +223,12 @@ export class TsTypeFactsResolver {
       throw new NoPgType("Unsupported tuple type (only null)");
     }
 
-    const { cast } = resolveSingleCast(
+    const element = mergeStrategies(
       strategies,
       "Tuple types must result in the same PostgreSQL type",
     );
 
-    return { kind: "cast", cast: cast.endsWith("[]") ? cast : `${cast}[]` };
+    return element.cast.endsWith("[]") ? element : buildListStrategy(element);
   }
 
   private resolveStrategyOrNull(type: ts.Type): ParameterStrategy | null {
@@ -273,7 +272,7 @@ export class TsTypeFactsResolver {
     if (this.isArray(type)) {
       const [elementType] = this.checker.getTypeArguments(type);
       const element = this.resolveStrategy(elementType);
-      return element === null ? null : { kind: "cast", cast: `${element.cast}[]` };
+      return element === null ? null : buildListStrategy(element);
     }
 
     if (this.isTuple(type)) {
@@ -281,7 +280,7 @@ export class TsTypeFactsResolver {
     }
 
     if (type.isStringLiteral()) {
-      return { kind: "literal", value: quoteLiteral(type.value), cast: "text" };
+      return { kind: "literal", value: type.value, cast: "text" };
     }
 
     if (type.isNumberLiteral()) {
@@ -321,8 +320,11 @@ export class TsTypeFactsResolver {
       throw new NoPgType(`Conditional expression must have the same type (${casts})`);
     }
 
-    const either = whenTrue ?? whenFalse;
-    return either === null ? null : { kind: "cast", cast: either.cast };
+    const strategies = [whenTrue, whenFalse].filter((strategy) => strategy !== null);
+
+    return strategies.length === 0
+      ? null
+      : mergeStrategies(strategies, "Conditional expression must have the same type");
   }
 
   private resolveNullability(type: ts.Type): TypeScriptNullable {
@@ -609,7 +611,7 @@ const ANNOTATION_FLAG_NAMES = [
   "Void",
 ] as const;
 
-function resolveSingleCast(
+function mergeStrategies(
   strategies: readonly ParameterStrategy[],
   mismatchMessage: string,
 ): ParameterStrategy {
@@ -619,8 +621,30 @@ function resolveSingleCast(
     throw new NoPgType(`${mismatchMessage} (found ${casts.join(", ")})`);
   }
 
-  const [first] = strategies;
-  return first;
+  const [cast] = casts;
+  const lists = strategies.map(listTextValues);
+  const values = lists.filter((list) => list !== null).flat();
+
+  return lists.includes(null)
+    ? { kind: "cast", cast }
+    : { kind: "one-of", values: [...new Set(values)], isList: cast.endsWith("[]"), cast };
+}
+
+function listTextValues(strategy: ParameterStrategy): readonly string[] | null {
+  switch (strategy.kind) {
+    case "one-of":
+      return strategy.values;
+    case "literal":
+      return strategy.cast === "text" ? [strategy.value] : null;
+    case "cast":
+      return null;
+  }
+}
+
+function buildListStrategy(element: ParameterStrategy): ParameterStrategy {
+  const cast = `${element.cast}[]`;
+  const values = listTextValues(element);
+  return values === null ? { kind: "cast", cast } : { kind: "one-of", values, isList: true, cast };
 }
 
 function resolveEnumStrategy(type: ts.Type): ParameterStrategy | null {
@@ -649,7 +673,7 @@ function resolveEnumStrategy(type: ts.Type): ParameterStrategy | null {
   }
 
   return strings.length > 0
-    ? { kind: "one-of", values: strings, cast: "text" }
+    ? { kind: "one-of", values: strings, isList: false, cast: "text" }
     : { kind: "cast", cast: "int" };
 }
 

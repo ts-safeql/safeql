@@ -35,7 +35,6 @@ const _sourcemap: QuerySourceMapEntry = {
     end: 4,
     text: "SELECT",
   },
-  offset: 0,
 };
 
 const sampleResolvedQuery: ResolvedQuery = {

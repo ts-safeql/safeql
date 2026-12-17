@@ -16,7 +16,6 @@ export type QuerySourceMapEntry = {
     end: number;
     text: string;
   };
-  offset: number;
 };
 
 export type Unresolved = { readonly unresolved: true };

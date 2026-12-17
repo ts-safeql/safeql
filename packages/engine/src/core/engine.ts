@@ -19,6 +19,7 @@ import {
 import { DerivedNullabilityResolver } from "./derived";
 import { JsonShapeBuilder } from "./json";
 import { resolveJsonNullCast } from "./json-paths";
+import { ParameterValueChecker } from "./parameter-values";
 import { scopeBuilder } from "./relations";
 import { scopes } from "./scope";
 import { CatalogBuiltinResolver } from "./builtins";
@@ -50,8 +51,15 @@ export interface ResolveAnalysisParams {
   readonly options: EngineOptions;
 }
 
+export interface ListValueChecksParams {
+  readonly parsedUnit: ParsedUnit;
+  readonly snapshot: CatalogSnapshot;
+  readonly replies: HostReplies;
+}
+
 export interface Engine {
   parseUnit(unit: QueryUnit): ParsedUnit;
+  listValueChecks(params: ListValueChecksParams): readonly HostRequest[];
   resolveAnalysis(params: ResolveAnalysisParams): QueryAnalysis;
 }
 
@@ -74,6 +82,19 @@ export function createEngine(parser: Parser): Engine {
     parseUnit(unit) {
       const parsed = parser.parse(unit.sql);
       return { unit, parsed, describe: buildMainDescribe(unit.sql) };
+    },
+
+    listValueChecks({ parsedUnit, snapshot, replies }) {
+      const { unit, parsed, describe } = parsedUnit;
+      const reply = replies.get(describe.id);
+
+      if (!parsed.ok || reply?.kind !== "described") {
+        return [];
+      }
+
+      const catalog = toCatalogAccessor(snapshot);
+      const { tree } = parsed;
+      return new ParameterValueChecker({ catalog, unit, tree, types: reply.params }).listRequests();
     },
 
     resolveAnalysis({ parsedUnit, snapshot, replies, options }) {
@@ -115,8 +136,18 @@ export function createEngine(parser: Parser): Engine {
         tree: parsed.tree,
       }).listDiagnostics(columns);
 
+      const { tree } = parsed;
+      const values = new ParameterValueChecker({ catalog, unit, tree, types: reply.params });
+
       const params = reply.params.map((oid, index) => ({ index: index + 1, oid }));
-      return { kind, columns, params, diagnostics, calls: builtins.listResolvedCalls(parsed.tree) };
+
+      return {
+        kind,
+        columns,
+        params,
+        diagnostics: [...diagnostics, ...values.listDiagnostics(replies)],
+        calls: builtins.listResolvedCalls(parsed.tree),
+      };
     },
   };
 }
