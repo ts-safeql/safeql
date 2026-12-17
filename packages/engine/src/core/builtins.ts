@@ -22,7 +22,6 @@ import { scopeBuilder } from "./relations";
 import {
   FIRST_USER_OID,
   isUserCast,
-  isUserRow,
   type CatalogSnapshotAccessor,
   type CatalogType,
   type CastRow,
@@ -375,8 +374,14 @@ export class CatalogBuiltinResolver {
 
   canReturnSet(scope: ExpressionScope, call: FuncCall): boolean {
     const visible = this.listVisibleFunctions(ast.listNames(call.funcname));
-    const isBuiltin = this.isBuiltinCall(scope, call);
-    return visible.some((row) => row.returnsSet && !(isBuiltin && isUserRow(row)));
+
+    if (!visible.some((row) => row.returnsSet)) {
+      return false;
+    }
+
+    const types = listArguments(call).map((arg) => this.resolveType(scope, arg));
+    const called = new Set(this.overloads.listFunctions(call, types).map(({ row }) => row.oid));
+    return visible.some((row) => row.returnsSet && (called.size === 0 || called.has(row.oid)));
   }
 
   private listVisibleFunctions(names: readonly (string | undefined)[]): readonly FunctionRow[] {

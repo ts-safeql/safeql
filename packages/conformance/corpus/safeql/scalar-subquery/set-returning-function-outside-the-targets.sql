@@ -12,6 +12,8 @@ create function two_rows() returns setof int language sql as 'values (1), (2)';
 
 create function next_rank() returns int language sql as 'select 1';
 
+create function next_rank(int) returns setof int language sql as 'select 1 where false';
+
 --# when a scalar subquery calls a set-returning function outside its targets
 --# then ORDER BY can leave no row, so the value is nullable
 select (select 'ok' order by generate_series(1, 0)) as v
@@ -34,6 +36,10 @@ select (select 'ok' order by public.no_rows()) as v
 --# then the value is non-null
 select (select 'ok' order by next_rank(), random()) as v
 --> { v: 'ok' }
+
+--# then the form of that function that returns a set makes the value nullable
+select (select 'ok' order by next_rank(1)) as v
+--> { v: 'ok' | null }
 
 --# when unnest() runs next to a longer series
 --# then a series in ORDER BY pads the elements with a null

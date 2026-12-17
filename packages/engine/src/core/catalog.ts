@@ -458,7 +458,7 @@ function isComposite(type: CatalogType): boolean {
   return type.kind === "composite";
 }
 
-export function isUserRow(row: FunctionRow | OperatorRow): boolean {
+function isUserRow(row: FunctionRow | OperatorRow): boolean {
   return row.oid >= FIRST_USER_OID;
 }
 
