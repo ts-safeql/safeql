@@ -3,6 +3,7 @@ import type { ColumnSource, ExpressionScope } from "./scope";
 import type { NamespaceItem, Slot } from "./relations";
 import { buildNonnull, type RejectedKey, type BuiltinCall } from "./rules";
 import { scopes } from "./scope";
+import { aggregates } from "./aggregates";
 import { ast } from "./ast";
 
 type JoinSide = "left" | "right";
@@ -366,11 +367,17 @@ class JoinNullingResolver {
   }
 
   private isEveryRowMatched(scope: ExpressionScope, tree: JoinNode): boolean {
+    const [joinedKind] = ast.getEntry(tree.join.rarg);
+
+    if (joinedKind === "RangeSubselect") {
+      const [, joined] = tree.sides;
+      const body = joined?.entry?.body;
+      return isTrue(tree.quals) && !!body && aggregates.hasExactlyOneRow(body);
+    }
+
     if (scope.catalog.hasUserOperator("=")) {
       return false;
     }
-
-    const [joinedKind] = ast.getEntry(tree.join.rarg);
 
     if (joinedKind !== "RangeVar") {
       return false;
@@ -470,6 +477,10 @@ class JoinNullingResolver {
     const preserved = tree.type === RIGHT ? rightKey : leftKey;
     return { name, target: preserved.target ?? null };
   }
+}
+
+function isTrue(condition: Node | undefined): boolean {
+  return ast.unwrap(condition, "A_Const")?.boolval?.boolval === true;
 }
 
 export const joins = new JoinNullingResolver();
