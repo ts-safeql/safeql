@@ -335,8 +335,12 @@ export class CatalogBuiltinResolver {
     const typeOf = certain ? resolveInScope : resolveFromCatalog;
 
     return listComparisons({ scope, expression, typeOf }).every((check) => {
-      return this.isBuiltinOperator(check, expression);
+      return this.isBuiltinOperator(check, expression.name);
     });
+  }
+
+  isBuiltinEquality(types: readonly ArgType[]): boolean {
+    return this.isBuiltinOperator(["=", types]);
   }
 
   isBuiltinCall(scope: ExpressionScope, call: FuncCall): boolean {
@@ -536,7 +540,7 @@ export class CatalogBuiltinResolver {
     return this.catalog.findType(["pg_catalog"], name) ?? null;
   }
 
-  private isBuiltinOperator([name, types]: OperatorCheck, expression: A_Expr): boolean {
+  private isBuiltinOperator([name, types]: OperatorCheck, names?: readonly Node[]): boolean {
     if (name === null) {
       return false;
     }
@@ -545,7 +549,7 @@ export class CatalogBuiltinResolver {
       return true;
     }
 
-    const candidates = this.overloads.listOperators({ names: expression.name, name, types });
+    const candidates = this.overloads.listOperators({ names, name, types });
     return this.canCallSafely(candidates, types);
   }
 
@@ -727,6 +731,12 @@ function listComparisons({
 }: ListComparisonsOptions): readonly OperatorCheck[] {
   const kind = String(expression.kind);
   const name = ast.getOperatorName(expression);
+  const fields = listFieldPairs(expression);
+
+  if (fields !== null) {
+    return fields.map((pair) => [name, pair.map(typeOf)]);
+  }
+
   const left = typeOf(expression.lexpr);
   const right = expression.rexpr;
   const items = (ast.unwrap(right, "List")?.items ?? []).map(typeOf);
@@ -751,6 +761,16 @@ function listComparisons({
 
       return [[name, [left, typeOf(right)]]];
   }
+}
+
+function listFieldPairs({ kind, lexpr, rexpr }: A_Expr): readonly (readonly Node[])[] | null {
+  const [left, right] = [lexpr, rexpr].map((side) => ast.unwrap(side, "RowExpr")?.args ?? []);
+
+  if (kind !== "AEXPR_OP" || left.length === 0 || left.length !== right.length) {
+    return null;
+  }
+
+  return left.map((field, index) => [field, right[index]]);
 }
 
 interface ListElementTypesOptions {
