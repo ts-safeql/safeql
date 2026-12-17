@@ -7,6 +7,7 @@ interface SourceContext {
   readonly facts: TsTypeFactsResolver | null;
   readonly sourceCode: Readonly<TSESLint.SourceCode>;
   readonly plugins: readonly SafeQLPlugin[];
+  readonly sendsTypes: boolean;
 }
 
 export type SourceQuery =
@@ -15,18 +16,12 @@ export type SourceQuery =
       sql: QueryUnit["sql"];
       params: QueryUnit["params"];
       sourcemaps: QueryUnit["sourcemaps"];
+      sent: QueryUnit["sent"];
     }
   | { kind: "skip" }
   | { kind: "invalid"; message: string; node: TSESTree.Expression };
 
 type Original = QuerySourceMapEntry["original"];
-
-type TemplateDraft = {
-  sql: string;
-  index: number;
-  params: ParameterTypeFacts[];
-  sourcemaps: QuerySourceMapEntry[];
-};
 
 type StoppedQuery = Exclude<SourceQuery, { kind: "query" }>;
 
@@ -36,7 +31,9 @@ interface AddParameterOptions {
 }
 
 export class TemplateQueryBuilder {
-  private readonly draft: TemplateDraft = { sql: "", index: 0, params: [], sourcemaps: [] };
+  private readonly checked = new QueryDraft();
+  private readonly sent = new QueryDraft();
+  private readonly drafts = [this.checked, this.sent];
 
   constructor(
     private readonly quasi: TSESTree.TemplateLiteral,
@@ -45,7 +42,7 @@ export class TemplateQueryBuilder {
 
   build(): SourceQuery {
     for (const [position, element] of this.quasi.quasis.entries()) {
-      this.draft.sql += element.value.raw;
+      this.drafts.forEach((draft) => draft.addSource(element.value.raw));
 
       if (element.tail) {
         break;
@@ -58,8 +55,10 @@ export class TemplateQueryBuilder {
       }
     }
 
-    const { sql, params, sourcemaps } = this.draft;
-    return { kind: "query", sql, params, sourcemaps };
+    const checked = this.checked.build();
+    const sent = this.sent.build();
+    const isSame = this.context.sendsTypes || sent.sql === checked.sql;
+    return { kind: "query", ...checked, sent: isSame ? undefined : sent };
   }
 
   private addExpression(expression: TSESTree.Expression): StoppedQuery | null {
@@ -106,7 +105,7 @@ export class TemplateQueryBuilder {
       return undefined;
     }
 
-    const expressionContext = facts.contexts.buildExpressionContext(expression, this.draft.sql);
+    const expressionContext = facts.contexts.buildExpressionContext(expression, this.checked.sql);
 
     for (const plugin of plugins) {
       const fragment = plugin.onExpression?.({ node: expression, context: expressionContext });
@@ -121,47 +120,100 @@ export class TemplateQueryBuilder {
 
   private addFragment(original: Original, { sql, values }: ExpressionSql) {
     const { facts } = this.context;
-    const first = this.draft.index + 1;
-    const { text, nextIndex } = new PluginPlaceholderScanner(sql).replace(this.draft.index);
 
-    const params = values.flatMap((value, offset) => {
-      const nullable = facts?.resolveNullable(facts.createRef(value)) ?? "unknown";
-      return [{ index: first + offset, nullable }];
+    const nullables = values.map((value) => {
+      return facts?.resolveNullable(facts.createRef(value)) ?? "unknown";
     });
 
-    this.draft.params.push(...params);
-    this.draft.index = nextIndex;
-    this.addText(original, text);
+    this.drafts.forEach((draft) => draft.addFragment({ original, sql, nullables }));
   }
 
   private addParameter({ original, parameter }: AddParameterOptions) {
     const { strategy, nullable } = parameter;
 
-    if (strategy?.kind === "literal") {
-      const { value, cast } = strategy;
-      return this.addText(original, cast === "text" ? quoteLiteral(value) : value);
+    switch (strategy?.kind) {
+      case "literal": {
+        const { value, cast } = strategy;
+
+        if (cast === "text") {
+          this.drafts.forEach((draft) => draft.addText(original, quoteLiteral(value)));
+          return;
+        }
+
+        this.checked.addText(original, value);
+        this.sent.addParameter({ original, nullable, cast: findSentCast(cast) });
+        return;
+      }
+      case "one-of": {
+        const values = { oneOf: strategy.values, isList: strategy.isList };
+        this.drafts.forEach((draft) => draft.addParameter({ original, nullable, values }));
+        return;
+      }
+      case "cast":
+        this.checked.addParameter({ original, nullable, cast: strategy.cast });
+        this.sent.addParameter({ original, nullable, cast: findSentCast(strategy.cast) });
+        return;
+      case undefined:
+        this.drafts.forEach((draft) => draft.addParameter({ original, nullable }));
     }
-
-    this.draft.index += 1;
-    const { index } = this.draft;
-
-    if (strategy?.kind === "one-of") {
-      const { values, isList } = strategy;
-      this.draft.params.push({ index, nullable, values: { oneOf: values, isList } });
-      return this.addText(original, `$${index}`);
-    }
-
-    this.draft.params.push({ index, nullable });
-    this.addText(original, strategy === null ? `$${index}` : `$${index}::${strategy.cast}`);
-  }
-
-  private addText(original: Original, text: string) {
-    const { draft } = this;
-    const generated = { start: draft.sql.length, end: draft.sql.length + text.length, text };
-    draft.sourcemaps.push({ original, generated });
-    draft.sql += text;
   }
 }
+
+interface AddDraftFragmentOptions {
+  readonly original: Original;
+  readonly sql: string;
+  readonly nullables: readonly ParameterTypeFacts["nullable"][];
+}
+
+interface AddDraftParameterOptions {
+  readonly original: Original;
+  readonly nullable: ParameterTypeFacts["nullable"];
+  readonly values?: ParameterTypeFacts["values"];
+  readonly cast?: string;
+}
+
+class QueryDraft {
+  sql = "";
+  private index = 0;
+  private readonly params: ParameterTypeFacts[] = [];
+  private readonly sourcemaps: QuerySourceMapEntry[] = [];
+
+  build() {
+    const { sql, params, sourcemaps } = this;
+    return { sql, params, sourcemaps };
+  }
+
+  addSource(text: string) {
+    this.sql += text;
+  }
+
+  addText(original: Original, text: string) {
+    const generated = { start: this.sql.length, end: this.sql.length + text.length, text };
+    this.sourcemaps.push({ original, generated });
+    this.sql += text;
+  }
+
+  addFragment({ original, sql, nullables }: AddDraftFragmentOptions) {
+    const first = this.index + 1;
+    const { text, nextIndex } = new PluginPlaceholderScanner(sql).replace(this.index);
+    this.params.push(...nullables.map((nullable, offset) => ({ index: first + offset, nullable })));
+    this.index = nextIndex;
+    this.addText(original, text);
+  }
+
+  addParameter({ original, nullable, values, cast }: AddDraftParameterOptions) {
+    this.index += 1;
+    const { index } = this;
+    this.params.push({ index, nullable, values });
+    this.addText(original, cast === undefined ? `$${index}` : `$${index}::${cast}`);
+  }
+}
+
+function findSentCast(cast: string): string | undefined {
+  return SENT_WITHOUT_TYPE.test(cast) ? undefined : cast;
+}
+
+const SENT_WITHOUT_TYPE = /^(int|text)(\[\])*$/;
 
 const UNTYPED_PARAMETER = { strategy: null, nullable: "unknown" } as const;
 

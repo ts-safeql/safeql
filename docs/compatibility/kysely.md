@@ -176,6 +176,10 @@ safeql.configs.connections({
 const rows = await sql<{ firstName: string }>`SELECT first_name FROM person`.execute(db);
 ```
 
+## Types your driver parses
+
+Kysely returns values as its driver does. `PostgresDialect` uses `node-postgres`, which parses `point`, `circle` and `interval` into objects, while SafeQL types them as `string`. If you select them, [set their types](/compatibility/node-postgres#types-node-postgres-parses).
+
 ## Generating the `Database` interface
 
 SafeQL checks the `<T>` you write against the real result; it doesn't generate Kysely's

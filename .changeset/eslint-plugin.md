@@ -6,6 +6,8 @@ The rule infers types with a new engine. Many columns are more precise: interpol
 
 A parameter typed as a union of strings works in every position with an enum column: in `INSERT`, `UPDATE`, `IS DISTINCT FROM`, `= ANY(...)` and others. Each value is checked against the type PostgreSQL expects there. If PostgreSQL cannot tell the type, as in `${role} IS NULL`, its error is reported, because the query fails at run time too.
 
+A number or an array selected as it is, as in `SELECT ${id}`, is typed `string`, because drivers send it without a type and Postgres returns text. Write `${id}::int` to get a `number`. A query that PostgreSQL rejects without that type, such as `jsonb_build_object('id', ${id})`, is reported, because it fails at run time too. Prisma's raw queries keep the types, since Prisma 6 and earlier send them.
+
 Errors name their cause: a refused database connection, the migration file that failed, and the plugin whose connection failed. An annotation on a query with no result columns reports `Actual: No result columns`.
 
 The plugin reads SQL with its own parser, built from PostgreSQL's grammar, so you no longer install `libpg-query`. PostgreSQL 18 and 19 are supported. The rule no longer uses `@ts-safeql/generate`, which gets no more releases. Run `eslint --fix` to update annotations, and see the [migration guide](https://safeql.dev/guide/migrating-to-v6).

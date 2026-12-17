@@ -35,13 +35,13 @@ describe("check-sql", () => {
         code: normalizeIndent`
         type NumericId = number & { readonly __brand: "NumericId" };
         function run(id: NumericId) {
-          conn.query(sql\`SELECT \${id} AS col\`);
+          conn.query(sql\`SELECT \${id} + 1 AS col\`);
         }
       `,
         output: normalizeIndent`
         type NumericId = number & { readonly __brand: "NumericId" };
         function run(id: NumericId) {
-          conn.query<{ col: number }>(sql\`SELECT \${id} AS col\`);
+          conn.query<{ col: number }>(sql\`SELECT \${id} + 1 AS col\`);
         }
       `,
         errors: [{ messageId: "missingTypeAnnotations" }],
@@ -103,13 +103,13 @@ describe("check-sql", () => {
         code: normalizeIndent`
         type ID<T> = string & { readonly __brand: "ID"; readonly __type?: T };
         function run(ids: ID<"User">[]) {
-          conn.query(sql\`SELECT \${ids} AS col\`);
+          conn.query(sql\`SELECT \${ids} || '{}'::text[] AS col\`);
         }
       `,
         output: normalizeIndent`
         type ID<T> = string & { readonly __brand: "ID"; readonly __type?: T };
         function run(ids: ID<"User">[]) {
-          conn.query<{ col: string[] }>(sql\`SELECT \${ids} AS col\`);
+          conn.query<{ col: string[] }>(sql\`SELECT \${ids} || '{}'::text[] AS col\`);
         }
       `,
         errors: [{ messageId: "missingTypeAnnotations" }],
@@ -137,13 +137,13 @@ describe("check-sql", () => {
         code: normalizeIndent`
         type ID<T> = string & { readonly __brand: "ID"; readonly __type?: T };
         function run(ids: (ID<"User"> | null)[]) {
-          conn.query(sql\`SELECT \${ids} AS col\`);
+          conn.query(sql\`SELECT \${ids} || '{}'::text[] AS col\`);
         }
       `,
         output: normalizeIndent`
         type ID<T> = string & { readonly __brand: "ID"; readonly __type?: T };
         function run(ids: (ID<"User"> | null)[]) {
-          conn.query<{ col: string[] }>(sql\`SELECT \${ids} AS col\`);
+          conn.query<{ col: string[] }>(sql\`SELECT \${ids} || '{}'::text[] AS col\`);
         }
       `,
         errors: [{ messageId: "missingTypeAnnotations" }],

@@ -151,10 +151,12 @@ interface QuerySite {
   sql: string;
   params: QueryUnit["params"];
   sourcemaps: QuerySourceMapEntry[];
+  sent?: QueryUnit["sent"];
 }
 
 interface SourceQuerySite {
   tag: TSESTree.Node;
+  baseNode: TSESTree.Node;
   query?: ResolvedQuery;
   pluginCtx?: PluginContext;
 }
@@ -264,8 +266,8 @@ class QuerySiteCollector {
     }
 
     return [...groups.values()].map(({ request, sites }) => {
-      const units = sites.map(({ sql, params, sourcemaps }, index) => {
-        return { id: String(index), sql, params, sourcemaps };
+      const units = sites.map(({ sql, params, sourcemaps, sent }, index) => {
+        return { id: String(index), sql, params, sourcemaps, sent };
       });
 
       return { request: { ...request, units }, sites };
@@ -420,10 +422,11 @@ class QuerySiteCollector {
     draft: SourceQuerySite,
     facts: TsTypeFactsResolver | null,
   ): SourceQuery {
-    const { tag, query } = draft;
+    const { tag, baseNode, query } = draft;
 
     if (query !== undefined) {
-      return { kind: "query", sql: query.text, params: [], sourcemaps: query.sourcemaps };
+      const { text: sql, sourcemaps } = query;
+      return { kind: "query", sql, params: [], sourcemaps, sent: undefined };
     }
 
     if (tag.type !== "TaggedTemplateExpression") {
@@ -432,7 +435,36 @@ class QuerySiteCollector {
 
     const plugins = draft.pluginCtx?.plugins ?? [];
     const sourceCode = this.context.sourceCode;
-    return new TemplateQueryBuilder(tag.quasi, { facts, sourceCode, plugins }).build();
+    const sendsTypes = this.isPrismaMethod(baseNode);
+    return new TemplateQueryBuilder(tag.quasi, { facts, sourceCode, plugins, sendsTypes }).build();
+  }
+
+  private isPrismaMethod(node: TSESTree.Node): boolean {
+    if (node.type !== "MemberExpression" || node.property.type !== "Identifier") {
+      return false;
+    }
+
+    const { object, property } = node;
+
+    switch (property.name) {
+      case "$queryRaw":
+      case "$executeRaw":
+        return true;
+      case "sql":
+        return object.type === "Identifier" && this.getImportedName(object) === "Prisma";
+      default:
+        return false;
+    }
+  }
+
+  private getImportedName(identifier: TSESTree.Identifier): string {
+    const { references } = this.context.sourceCode.getScope(identifier);
+    const reference = references.find((candidate) => candidate.identifier === identifier);
+    const imported = reference?.resolved?.defs.at(0)?.node;
+
+    return imported?.type === "ImportSpecifier" && imported.imported.type === "Identifier"
+      ? imported.imported.name
+      : identifier.name;
   }
 }
 

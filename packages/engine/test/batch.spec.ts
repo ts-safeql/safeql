@@ -262,7 +262,7 @@ function createRecordingEngine(options?: RecordingEngineOptions) {
     parseUnit: (unit) => ({
       unit,
       parsed: { ok: true, tree: {} },
-      describe: buildDescribeRequest(`main:${unit.sql}`, unit.sql),
+      describes: [buildDescribeRequest(`main:${unit.sql}`, unit.sql)],
     }),
     listValueChecks: () => [],
     resolveAnalysis({ parsedUnit }) {
