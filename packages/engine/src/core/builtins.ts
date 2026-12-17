@@ -361,9 +361,13 @@ export class CatalogBuiltinResolver {
     return isType(source) && this.canBeCast(call, [source]) && this.canRelabel(source, target);
   }
 
-  findOnlyExtension(name: string): string | null {
-    const rows = this.catalog.findFunctionRows(name);
-    const [only, ...others] = rows.filter((row) => this.catalog.isOnSearchPath(row));
+  findOnlyExtension(names: readonly (string | undefined)[]): string | null {
+    const [name = "", schema] = [...names].reverse();
+
+    const [only, ...others] = this.catalog.findFunctionRows(name).filter((row) => {
+      return schema === undefined ? this.catalog.isOnSearchPath(row) : row.schema === schema;
+    });
+
     return only !== undefined && others.length === 0 ? only.extension : null;
   }
 

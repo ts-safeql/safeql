@@ -63,9 +63,9 @@ class CallRuleResolver {
   }
 
   isNonnullExtensionCall(scope: ExpressionScope, call: FuncCall): boolean {
-    const name = ast.getBuiltinName(call.funcname) ?? "";
-    const extension = NONNULL_EXTENSION_FUNCTIONS.get(name);
-    return extension !== undefined && scope.builtins.findOnlyExtension(name) === extension;
+    const names = ast.listNames(call.funcname);
+    const extension = NONNULL_EXTENSION_FUNCTIONS.get(names.at(-1) ?? "");
+    return extension !== undefined && scope.builtins.findOnlyExtension(names) === extension;
   }
 
   findArrayConcatCall(scope: ExpressionScope, expression: A_Expr): FuncCall | undefined {
