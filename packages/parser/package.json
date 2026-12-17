@@ -34,9 +34,13 @@
   },
   "devDependencies": {
     "@types/node": "catalog:",
+    "dedent": "catalog:",
     "eslint": "catalog:",
     "typescript": "catalog:",
     "unbuild": "catalog:",
     "vitest": "catalog:"
+  },
+  "dependencies": {
+    "@pgsql/types": "catalog:"
   }
 }
