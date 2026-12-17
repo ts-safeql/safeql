@@ -234,7 +234,7 @@ class CallRuleResolver {
   }
 
   private resolveArgTypes({ scope, name, args }: ResolveArgTypesOptions) {
-    const types = args.map((arg) => scopes.resolveArgType(scope, arg));
+    const types = args.map((arg) => scope.builtins.resolveType(scope, arg));
     const castable = scope.catalog.isTypeName(name);
     return castable ? types : types.map((type) => this.resolveBaseType(scope, type));
   }

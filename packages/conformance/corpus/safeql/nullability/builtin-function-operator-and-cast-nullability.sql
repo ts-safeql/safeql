@@ -28,6 +28,10 @@ SELECT to_char(joined_at, 'YYYY') AS joined_year, extract(month FROM joined_at) 
 SELECT extract(epoch FROM expires_at) AS seconds, extract(year FROM joined_on) AS joined_year, date_part('century', joined_at) AS century, extract(epoch FROM 'infinity'::timestamptz) AS endless FROM member
 --> { seconds: string; joined_year: string; century: number; endless: string }
 
+--# then extract() of the epoch of a function's result or a difference is non-null
+SELECT floor(extract(epoch FROM now()) / 86400)::int AS day, extract(epoch FROM now() - joined_at) AS age, extract(epoch FROM date_trunc('day', expires_at)) AS expiry_day, age(now(), expires_at) AS left_time FROM member
+--> { day: number; age: string; expiry_day: string; left_time: string }
+
 --# then extract() of a nullable column is nullable
 SELECT extract(epoch FROM left_at) AS left_seconds FROM member
 --> { left_seconds: string | null }
