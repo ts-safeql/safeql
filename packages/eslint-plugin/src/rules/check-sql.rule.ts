@@ -33,7 +33,10 @@ import { TsTypeFactsResolver } from "../adapters/typefacts-ts";
 import { isInEditorEnv } from "../utils/is-in-editor";
 import { memoize } from "../utils/memoize";
 import { findNearestPackageJsonDir } from "../utils/node.utils";
-import { hasParserServicesWithTypeInformation } from "../utils/parser-services";
+import {
+  assertSameTypeScript,
+  hasParserServicesWithTypeInformation,
+} from "../utils/parser-services";
 import { workers } from "../workers";
 import {
   ConnectionTarget,
@@ -299,6 +302,7 @@ class QuerySiteCollector {
     const services = this.context.sourceCode.parserServices;
 
     if (hasParserServicesWithTypeInformation(services)) {
+      assertSameTypeScript(services);
       return new TsTypeFactsResolver({ services, overrides: connection.overrides?.types });
     }
 
