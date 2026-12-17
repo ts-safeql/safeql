@@ -22,9 +22,11 @@ import { scopeBuilder } from "./relations";
 import {
   FIRST_USER_OID,
   isUserCast,
+  isUserRow,
   type CatalogSnapshotAccessor,
   type CatalogType,
   type CastRow,
+  type FunctionRow,
 } from "./catalog";
 import type { BuiltinCall, Nullability } from "./rules";
 import type { Oid, ResolvedCall } from "./types";
@@ -362,13 +364,22 @@ export class CatalogBuiltinResolver {
   }
 
   findOnlyExtension(names: readonly (string | undefined)[]): string | null {
+    const [only, ...others] = this.listVisibleFunctions(names);
+    return only !== undefined && others.length === 0 ? only.extension : null;
+  }
+
+  canReturnSet(scope: ExpressionScope, call: FuncCall): boolean {
+    const visible = this.listVisibleFunctions(ast.listNames(call.funcname));
+    const isBuiltin = this.isBuiltinCall(scope, call);
+    return visible.some((row) => row.returnsSet && !(isBuiltin && isUserRow(row)));
+  }
+
+  private listVisibleFunctions(names: readonly (string | undefined)[]): readonly FunctionRow[] {
     const [name = "", schema] = [...names].reverse();
 
-    const [only, ...others] = this.catalog.findFunctionRows(name).filter((row) => {
+    return this.catalog.findFunctionRows(name).filter((row) => {
       return schema === undefined ? this.catalog.isOnSearchPath(row) : row.schema === schema;
     });
-
-    return only !== undefined && others.length === 0 ? only.extension : null;
   }
 
   private resolveOperationType(scope: ExpressionScope, expression: A_Expr): ArgType {

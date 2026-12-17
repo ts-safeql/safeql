@@ -78,6 +78,7 @@ export interface FunctionRow {
   readonly resultType: Oid;
   readonly variadicType: Oid;
   readonly defaultCount: number;
+  readonly returnsSet: boolean;
   readonly extension: string | null;
 }
 
@@ -457,7 +458,7 @@ function isComposite(type: CatalogType): boolean {
   return type.kind === "composite";
 }
 
-function isUserRow(row: FunctionRow | OperatorRow): boolean {
+export function isUserRow(row: FunctionRow | OperatorRow): boolean {
   return row.oid >= FIRST_USER_OID;
 }
 

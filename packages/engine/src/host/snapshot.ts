@@ -325,6 +325,7 @@ SELECT
   p.prorettype AS "resultType",
   p.provariadic AS "variadicType",
   p.pronargdefaults AS "defaultCount",
+  p.proretset AS "returnsSet",
   e.extname AS extension
 FROM pg_proc p
 JOIN pg_namespace n ON n.oid = p.pronamespace

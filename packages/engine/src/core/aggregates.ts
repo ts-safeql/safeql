@@ -158,13 +158,9 @@ class AggregateNullabilityResolver {
         case "SubLink":
           return [];
         case "FuncCall": {
-          const singleRow =
-            this.isAggregateOrWindowCall(scope, value) ||
-            callRules.isNonnullExtensionCall(scope, value) ||
-            (SINGLE_ROW.has(this.getFunctionName(value)) &&
-              scope.builtins.isBuiltinCall(scope, value));
-
-          return singleRow ? this.listSetReturningCalls(scope, value) : [value];
+          return scope.builtins.canReturnSet(scope, value)
+            ? [value]
+            : this.listSetReturningCalls(scope, value);
         }
         default:
           return this.listSetReturningCalls(scope, value);

@@ -230,6 +230,20 @@ class ScopeReferenceResolver {
     return isNulled ? GROUPING_SET_NULLED : null;
   }
 
+  listHiddenTargets(scope: ExpressionScope): readonly Node[] {
+    const { sortClause = [], distinctClause = [], windowClause = [] } = scope.query;
+
+    const targets = (ast.getTargetList(scope.query) ?? []).map((target) => {
+      return this.toShape(scope, ast.unwrap(target, "ResTarget")?.val);
+    });
+
+    const sorted = sortClause.map((item) => ast.unwrap(item, "SortBy")?.node ?? item);
+
+    return [...sorted, ...distinctClause, ...windowClause].filter((node) => {
+      return !targets.includes(this.toShape(scope, node));
+    });
+  }
+
   hasEmptyGroupingSet(query: Query): boolean {
     return (
       this.hasGroupingSets(query) &&
