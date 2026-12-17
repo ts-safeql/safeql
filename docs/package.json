@@ -13,7 +13,7 @@
     "@shikijs/magic-move": "^4.5.0",
     "gsap": "^3.15.0",
     "shiki": "^4.5.0",
-    "vitepress": "^1.6.4",
+    "vitepress": "2.0.0-alpha.21",
     "vitepress-plugin-tabs": "^0.9.1",
     "vue": "^3.5.44"
   },
