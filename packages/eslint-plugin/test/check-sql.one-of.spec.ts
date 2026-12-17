@@ -129,12 +129,14 @@ describe("check-sql", () => {
         `,
       },
       {
-        name: "a parameter in a list, in parentheses and before another condition",
+        name: "a parameter in a list, in brackets, before an alias and before another condition",
         options: withConnection(connections.withTag),
         code: normalizeIndent`
           function endedTest(cert: "owner" | "admin") {
             return [
               sql<{ own: boolean; id: number }>\`SELECT role = \${cert} AS own, id FROM member\`,
+              sql<{ own: boolean }>\`SELECT role = \${cert} "own" FROM member\`,
+              sql<{ own: boolean[] }>\`SELECT ARRAY[role = \${cert}] AS own FROM member\`,
               sql<{ id: number }>\`SELECT id FROM member WHERE (role = \${cert}) AND id > 1\`,
               sql<{ id: number }>\`SELECT id FROM member WHERE role = \${cert} AND id > 1\`,
             ];

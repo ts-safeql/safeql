@@ -181,14 +181,14 @@ export class TemplateQueryBuilder {
   private findListComparison(following: string): string | null {
     const { sql } = this.draft;
     const [, comparison = null] = sql.match(LIST_COMPARISON) ?? [];
-    const isWholeOperand = OPERAND_END.test(following);
+    const isWholeOperand = !CONTINUES_OPERAND.test(following);
     return isWholeOperand && isLastQueryContextOneOf(sql, IN_LIST_CONTEXTS) ? comparison : null;
   }
 }
 
 const LIST_COMPARISON = /(?<![-+*/<>=~!@#%^&|`?:])((?:=|!=|<>)\s*)$/;
 
-const OPERAND_END = /^\s*($|[),;]|--|\/\*|(?!(collate|at|operator)\b)[a-z])/i;
+const CONTINUES_OPERAND = /^\s*(::|\[|(?!--|\/\*)[-+*/%^|&#~!@?<>=]|(collate|at|operator)\b)/i;
 
 const UNTYPED_PARAMETER = { strategy: null, nullable: "unknown" } as const;
 
