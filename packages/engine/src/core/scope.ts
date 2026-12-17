@@ -214,11 +214,11 @@ class ScopeReferenceResolver {
       return null;
     }
 
-    const shape = toShape(node);
+    const shape = this.toShape(scope, node);
 
     const isNamed: IsNamed = (member) => {
       const grouped = this.findGroupedExpression(scope, member);
-      return grouped === undefined || toShape(grouped) === shape;
+      return grouped === undefined || this.toShape(scope, grouped) === shape;
     };
 
     const items = scope.query.groupClause ?? [];
@@ -677,9 +677,27 @@ class ScopeReferenceResolver {
     return sourced === null || stored === null ? sourced : removeBuiltins(sourced);
   }
 
+  private toShape(scope: ExpressionScope, node: Node | undefined): string | undefined {
+    return JSON.stringify(node, (field, value: object | undefined) => {
+      switch (field) {
+        case "ColumnRef":
+          return this.toColumnShape(scope, value);
+        case "subselect":
+          return this.toLiteralKey(value);
+        default:
+          return POSITION.test(field) ? undefined : value;
+      }
+    });
+  }
+
+  private toColumnShape(scope: ExpressionScope, columnRef: ColumnRef | undefined): string {
+    const reference = this.resolveReference(scope, columnRef);
+    return reference.kind === "column" ? reference.key : this.toLiteralKey(columnRef);
+  }
+
   private toLiteralKey(node: object | undefined): string {
     return JSON.stringify(node, (field, value: unknown) => {
-      return field === "location" ? undefined : value;
+      return POSITION.test(field) ? undefined : value;
     });
   }
 
@@ -771,11 +789,9 @@ function listRowMembers(item: Node): readonly Node[] {
   return row === undefined ? [item] : (row.args ?? []);
 }
 
-function toShape(node: Node | undefined): string | undefined {
-  return JSON.stringify(node, (key, value: unknown) => (key === "location" ? undefined : value));
-}
-
 const SETS = "GROUPING_SET_SETS";
+
+const POSITION = /^(location|(rexpr_)?list_(start|end))$/;
 
 const WHOLE_ROW = buildNonnull("whole-row-reference-never-null");
 
