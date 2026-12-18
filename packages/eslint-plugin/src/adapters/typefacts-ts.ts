@@ -460,7 +460,7 @@ export class TsTypeFactsResolver {
 
       return (
         this.services.program.isSourceFileDefaultLibrary(source) ||
-        source.fileName.includes("/node_modules/")
+        (source.fileName.includes("/node_modules/") && symbol.valueDeclaration !== undefined)
       );
     });
   }
