@@ -1,6 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { deflateRawSync } from "node:zlib";
 import { type BisonOutput, readBisonOutput } from "./bison.ts";
@@ -17,13 +16,13 @@ import {
   POSTGRES_TAG,
   SYSTEM_CONSTANTS,
 } from "./inputs.ts";
+import { CACHE, hashText, readCheckedInput, readInput } from "./sources.ts";
 import { buildAction } from "./translate.ts";
 
 const ACTION_PARAMETERS = ["yyval", "yyvsp", "yylsp", "yytop", "yyloc", "ctx"];
 const SINGLE_ASSIGNMENT = /^\{\s*yyval = (?<value>[^;{}]*);\s*\}$/;
 
 const PACKAGE = path.resolve(import.meta.dirname, "..");
-const CACHE = path.join(PACKAGE, "node_modules", ".cache", "postgres", POSTGRES_TAG);
 const OUTPUT = path.join(PACKAGE, "src", "generated");
 
 const LICENSE = `/*
@@ -113,31 +112,7 @@ function checkPortedSources(): void {
   }
 }
 
-function readInput(input: Input): string {
-  const file = path.join(CACHE, input.path);
-
-  if (!existsSync(file)) {
-    const url = `https://raw.githubusercontent.com/postgres/postgres/${POSTGRES_TAG}/${input.path}`;
-    const body = execFileSync("curl", ["-sfL", url]);
-    mkdirSync(path.dirname(file), { recursive: true });
-    writeFileSync(file, body);
-  }
-
-  return readFileSync(file, "utf8");
-}
-
-function hashText(text: string): string {
-  return createHash("sha256").update(text).digest("hex");
-}
-
 function loadInput(input: Input): string {
-  const text = readInput(input);
-  const hash = hashText(text);
-
-  if (hash !== input.sha256) {
-    throw new Error(`${input.path} has sha256 ${hash}, expected ${input.sha256}`);
-  }
-
   return LIBPG_QUERY_TREE_SHAPE.filter((edit) => edit.path === input.path).reduce(
     (edited, edit) => {
       if (!edited.includes(edit.find)) {
@@ -146,7 +121,7 @@ function loadInput(input: Input): string {
 
       return edited.replace(edit.find, edit.replace);
     },
-    text,
+    readCheckedInput(input),
   );
 }
 

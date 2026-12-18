@@ -1,24 +1,16 @@
-import { readdirSync, readFileSync } from "node:fs";
-import { join, relative } from "node:path";
 import { loadModule, parseSync } from "libpg-query";
 import { beforeAll, describe, expect, it } from "vitest";
 import { ParseError, parse } from "../src/index";
 import { type JsonValue, TREE_DIFFERENCES, toLibpgQueryShape } from "./differences";
-import { readRegressionFiles } from "./regression-files";
-import { splitStatements } from "./statements";
+import { type SqlText, readCorpusTexts, readRegressionTexts } from "./sql-texts";
 
 type Position = number | null | typeof FIRST_OR_NONE;
 
 type Outcome =
   { readonly tree: JsonValue } | { readonly error: string; readonly position: Position };
 
-interface Text {
-  readonly source: string;
-  readonly sql: string;
-}
-
 interface Comparison {
-  readonly text: Text;
+  readonly text: SqlText;
   readonly sameVerdict: boolean;
   readonly sameTree: boolean;
   readonly differences: readonly string[];
@@ -29,10 +21,9 @@ interface Outcomes {
   readonly actual: Outcome;
 }
 
-const CORPUS = join(import.meta.dirname, "../../conformance/corpus");
 const REGRESSION_TAG = "REL_18_7";
 const FIRST_OR_NONE = "the first character or none";
-const NEWER_THAN_LIBPG_QUERY = /^--# min_version 19/m;
+const LIBPG_QUERY_VERSION = 180_000;
 const PARAMETER_FOLLOWED_BY_LETTERS = /\$\d+[A-Za-z_]/;
 
 describe("parse compared with libpg-query", () => {
@@ -40,7 +31,12 @@ describe("parse compared with libpg-query", () => {
 
   beforeAll(async () => {
     await loadModule();
-    const texts = [...readCorpusTexts(), ...(await readRegressionTexts())];
+
+    const texts = [
+      ...readCorpusTexts(LIBPG_QUERY_VERSION),
+      ...(await readRegressionTexts(REGRESSION_TAG)),
+    ];
+
     comparisons = texts.map(compare);
   }, 300_000);
 
@@ -73,7 +69,7 @@ describe("parse compared with libpg-query", () => {
   });
 });
 
-function compare(text: Text): Comparison {
+function compare(text: SqlText): Comparison {
   const expected = readWithLibpgQuery(text.sql);
   const actual = readWithParser(text.sql);
   const used = new Set<string>();
@@ -150,41 +146,4 @@ function isSameTree({ expected, actual }: Outcomes, used: Set<string>): boolean 
 
 function getComparablePosition(expected: Position, actual: Position): Position {
   return expected === FIRST_OR_NONE && (actual === 1 || actual === null) ? FIRST_OR_NONE : actual;
-}
-
-function readCorpusTexts(): Text[] {
-  return listFiles(CORPUS).flatMap((file) => {
-    const source = relative(CORPUS, file);
-    const text = readFileSync(file, "utf8");
-
-    if (NEWER_THAN_LIBPG_QUERY.test(text)) {
-      return [];
-    }
-
-    return text
-      .split(/^--[#>].*$/m)
-      .map((block) => block.trim())
-      .filter((sql) => sql !== "")
-      .map((sql) => ({ source, sql }));
-  });
-}
-
-async function readRegressionTexts(): Promise<Text[]> {
-  const files = await readRegressionFiles(REGRESSION_TAG);
-
-  return [...files].flatMap(([name, text]) => {
-    return splitStatements(text).map((sql) => ({ source: name, sql }));
-  });
-}
-
-function listFiles(directory: string): string[] {
-  return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
-    const path = join(directory, entry.name);
-
-    if (entry.isDirectory()) {
-      return listFiles(path);
-    }
-
-    return entry.name.endsWith(".sql") ? [path] : [];
-  });
 }
