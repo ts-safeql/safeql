@@ -6,4 +6,4 @@
 "@ts-safeql/zod-annotator": major
 ---
 
-Works with `@ts-safeql/eslint-plugin` 6 and plugin API v2. Upgrade together with `@ts-safeql/eslint-plugin`.
+Works with `@ts-safeql/eslint-plugin` 6. Upgrade both together.

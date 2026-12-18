@@ -1,4 +1,5 @@
 {
+  "cleanUrls": true,
   "git": {
     "deploymentEnabled": {
       "v6": false,
