@@ -17,16 +17,16 @@ export class ServerParser {
   }
 
   static async connect(url: string): Promise<ServerParser> {
-    const tlsMode = readTlsMode(new URL(url));
+    const connections = Array.from({ length: CONNECTIONS }, () => new ServerConnection(url));
+    const [first] = connections;
+    const tls = first.readTlsSetting();
 
-    if (tlsMode !== null) {
+    if (tls !== false) {
       throw new Error(
-        `The database URL asks for TLS (${tlsMode}), but the comparison reads PostgreSQL's notices from an unencrypted connection. Use a local PostgreSQL ${MAJOR_VERSION} server without TLS.`,
+        `The connection asks for TLS (${tls}), but the comparison reads PostgreSQL's notices from an unencrypted connection. Use a local PostgreSQL ${MAJOR_VERSION} server without TLS.`,
       );
     }
 
-    const connections = Array.from({ length: CONNECTIONS }, () => new ServerConnection(url));
-    const [first] = connections;
     const version = await first.readMajorVersion();
 
     if (version !== MAJOR_VERSION) {
@@ -81,6 +81,10 @@ class ServerConnection {
     };
 
     this.sql = postgres(url, options);
+  }
+
+  readTlsSetting(): postgres.Options<never>["ssl"] {
+    return this.sql.options.ssl;
   }
 
   async readMajorVersion(): Promise<number> {
@@ -175,15 +179,4 @@ function readFields(body: Buffer): Map<number, Buffer> {
   }
 
   return fields;
-}
-
-const PLAIN_MODES = new Set(["disable", "false"]);
-
-function readTlsMode({ searchParams }: URL): string | null {
-  const mode =
-    searchParams.get("sslrootcert") === "system"
-      ? "verify-full"
-      : (searchParams.get("sslmode") ?? searchParams.get("ssl"));
-
-  return mode === null || PLAIN_MODES.has(mode) ? null : mode;
 }

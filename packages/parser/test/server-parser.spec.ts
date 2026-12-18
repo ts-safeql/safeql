@@ -1,14 +1,22 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ServerParser } from "./server-parser";
 
 const CLOSED_PORT_URL = "postgres://postgres:secret-password@127.0.0.1:1/postgres";
 
 describe("ServerParser.connect", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
   it("should reject a URL that asks for TLS before connecting", async () => {
     // ARRANGE
-    const urls = ["sslmode=require", "sslmode=verify-full", "ssl=true", "sslrootcert=system"].map(
-      (setting) => `${CLOSED_PORT_URL}?${setting}`,
-    );
+    const urls = [
+      "sslmode=require",
+      "sslmode=verify-full",
+      "ssl=true",
+      "sslrootcert=system",
+      "sslmode=disable&sslmode=require",
+    ].map((setting) => `${CLOSED_PORT_URL}?${setting}`);
 
     // ACT
     const errors = await Promise.all(urls.map(readConnectError));
@@ -19,7 +27,19 @@ describe("ServerParser.connect", () => {
       expect.stringContaining("asks for TLS (verify-full)"),
       expect.stringContaining("asks for TLS (true)"),
       expect.stringContaining("asks for TLS (verify-full)"),
+      expect.stringContaining("asks for TLS (require)"),
     ]);
+  });
+
+  it("should reject TLS that PGSSL asks for when the URL does not set it", async () => {
+    // ARRANGE
+    vi.stubEnv("PGSSL", "require");
+
+    // ACT
+    const error = await readConnectError(CLOSED_PORT_URL);
+
+    // ASSERT
+    expect(error).toContain("asks for TLS (require)");
   });
 
   it("should keep the password out of its errors", async () => {
