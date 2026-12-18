@@ -1,5 +1,16 @@
 # @ts-safeql/plugin-auth-aws
 
+## 6.0.0
+
+### Major Changes
+
+- 5495b09: SafeQL v6 checks your queries with a new engine. Read the [release post](https://safeql.dev/blog/safeql-v6) for what changed and how to upgrade.
+
+### Patch Changes
+
+- Updated dependencies [5495b09]
+  - @ts-safeql/plugin-utils@6.0.0
+
 ## 4.3.5
 
 ### Patch Changes
