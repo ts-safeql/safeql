@@ -145,7 +145,7 @@ class GlobParser {
 
     if (this.tokens[this.position] !== ")") {
       this.position = start;
-      return [...token].map((text) => ({ kind: "text", text }));
+      return [...this.parseToken(token.charAt(0)), { kind: "text", text: "(" }];
     }
 
     this.position++;
@@ -178,44 +178,51 @@ function toChar(member: string): string {
   return member.length === 2 ? member.charAt(1) : member;
 }
 
+type GroupNode = Extract<GlobNode, { kind: "group" }>;
+
+type Step = Readonly<{ starts: ReadonlySet<number>; rest: readonly (readonly GlobNode[])[] }>;
+
+type Exclusion = Readonly<{ node: GroupNode; start: number; rest: Step["rest"] }>;
+
 class GlobMatcher {
   constructor(private readonly text: string) {}
 
   isFullMatch(sequence: readonly GlobNode[]): boolean {
-    return this.findSequenceEnds(sequence, new Set([0])).has(this.text.length);
+    return this.findSequenceEnds(sequence, { starts: new Set([0]), rest: [] }).has(
+      this.text.length,
+    );
   }
 
-  private findSequenceEnds(
-    sequence: readonly GlobNode[],
-    starts: ReadonlySet<number>,
-  ): Set<number> {
+  private findSequenceEnds(sequence: readonly GlobNode[], { starts, rest }: Step): Set<number> {
     let ends = new Set(starts);
 
-    for (const node of sequence) {
-      ends = this.findNodeEnds(node, ends);
+    for (const [index, node] of sequence.entries()) {
+      ends = this.findNodeEnds(node, { starts: ends, rest: [sequence.slice(index + 1), ...rest] });
     }
 
     return ends;
   }
 
-  private findNodeEnds(node: GlobNode, starts: ReadonlySet<number>): Set<number> {
+  private findNodeEnds(node: GlobNode, step: Step): Set<number> {
     switch (node.kind) {
       case "text":
-        return this.findEnds(starts, (start) => {
+        return this.findEnds(step.starts, (start) => {
           return this.text.startsWith(node.text, start) ? start + node.text.length : null;
         });
       case "any":
-        return this.findEnds(starts, (start) => (start < this.text.length ? start + 1 : null));
+        return this.findEnds(step.starts, (start) => {
+          return start < this.text.length ? start + 1 : null;
+        });
       case "class":
-        return this.findEnds(starts, (start) => {
+        return this.findEnds(step.starts, (start) => {
           return start < this.text.length && node.isMatch(this.text.charAt(start))
             ? start + 1
             : null;
         });
       case "star":
-        return this.listEndsFrom(Math.min(...starts));
+        return this.listEndsFrom(Math.min(...step.starts));
       case "group":
-        return this.findGroupEnds(node, starts);
+        return this.findGroupEnds(node, step);
     }
   }
 
@@ -228,44 +235,34 @@ class GlobMatcher {
     return new Set(Array.from({ length: count }, (_, offset) => start + offset));
   }
 
-  private findGroupEnds(
-    node: Extract<GlobNode, { kind: "group" }>,
-    starts: ReadonlySet<number>,
-  ): Set<number> {
+  private findGroupEnds(node: GroupNode, step: Step): Set<number> {
     switch (node.quantifier) {
       case "?":
-        return new Set([...starts, ...this.findAlternativeEnds(node, starts)]);
+        return new Set([...step.starts, ...this.findAlternativeEnds(node, step)]);
       case "+":
-        return this.findRepeatedEnds(node, starts);
+        return this.findRepeatedEnds(node, step);
       case "*":
-        return new Set([...starts, ...this.findRepeatedEnds(node, starts)]);
+        return new Set([...step.starts, ...this.findRepeatedEnds(node, step)]);
       case "!":
-        return this.findExcludedEnds(node, starts);
+        return this.findExcludedEnds(node, step);
       default:
-        return this.findAlternativeEnds(node, starts);
+        return this.findAlternativeEnds(node, step);
     }
   }
 
-  private findAlternativeEnds(
-    node: Extract<GlobNode, { kind: "group" }>,
-    starts: ReadonlySet<number>,
-  ): Set<number> {
+  private findAlternativeEnds(node: GroupNode, step: Step): Set<number> {
     return new Set(
-      node.alternatives.flatMap((alternative) => {
-        return [...this.findSequenceEnds(alternative, starts)];
-      }),
+      node.alternatives.flatMap((alternative) => [...this.findSequenceEnds(alternative, step)]),
     );
   }
 
-  private findRepeatedEnds(
-    node: Extract<GlobNode, { kind: "group" }>,
-    starts: ReadonlySet<number>,
-  ): Set<number> {
+  private findRepeatedEnds(node: GroupNode, step: Step): Set<number> {
     const ends = new Set<number>();
-    let frontier: ReadonlySet<number> = starts;
+    let frontier: ReadonlySet<number> = step.starts;
 
     while (frontier.size > 0) {
-      const next = [...this.findAlternativeEnds(node, frontier)].filter((end) => !ends.has(end));
+      const found = this.findAlternativeEnds(node, { ...step, starts: frontier });
+      const next = [...found].filter((end) => !ends.has(end));
       next.forEach((end) => ends.add(end));
       frontier = new Set(next);
     }
@@ -273,15 +270,21 @@ class GlobMatcher {
     return ends;
   }
 
-  private findExcludedEnds(
-    node: Extract<GlobNode, { kind: "group" }>,
-    starts: ReadonlySet<number>,
-  ): Set<number> {
+  private findExcludedEnds(node: GroupNode, { starts, rest }: Step): Set<number> {
     return new Set(
-      [...starts].flatMap((start) => {
-        const excluded = this.findAlternativeEnds(node, new Set([start]));
-        return [...this.listEndsFrom(start)].filter((end) => !excluded.has(end));
-      }),
+      [...starts]
+        .filter((start) => !this.isExcludedAt({ node, start, rest }))
+        .flatMap((start) => [...this.listEndsFrom(start)]),
     );
+  }
+
+  private isExcludedAt({ node, start, rest }: Exclusion) {
+    let ends = this.findAlternativeEnds(node, { starts: new Set([start]), rest });
+
+    for (const [index, sequence] of rest.entries()) {
+      ends = this.findSequenceEnds(sequence, { starts: ends, rest: rest.slice(index + 1) });
+    }
+
+    return ends.has(this.text.length);
   }
 }

@@ -29,6 +29,9 @@ describe("doesMatchPattern", () => {
     ["db.!(raw)", "db.raw", false],
     ["db.@(!(raw)).sql", "db.rawQuery.sql", true],
     ["db.@(!(raw)).sql", "db.raw.sql", false],
+    ["db.!(raw)*", "db.sql", true],
+    ["db.!(raw)*", "db.raw", false],
+    ["sql*(", "sqlQuery(", true],
     ["@(db|tx).*(sql)", "tx.", true],
   ])("should match the group in %s against %s", (pattern, text, expected) => {
     // ACT
