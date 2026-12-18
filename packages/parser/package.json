@@ -1,0 +1,48 @@
+{
+  "name": "@ts-safeql/parser",
+  "private": true,
+  "version": "0.0.0",
+  "description": "PostgreSQL's SQL parser in TypeScript, generated from PostgreSQL's grammar",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ts-safeql/safeql.git",
+    "directory": "packages/parser"
+  },
+  "files": [
+    "dist",
+    "package.json"
+  ],
+  "type": "module",
+  "types": "dist/index.d.mts",
+  "main": "dist/index.mjs",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.mts",
+      "default": "./dist/index.mjs"
+    }
+  },
+  "scripts": {
+    "build": "unbuild",
+    "dev": "unbuild --stub",
+    "generate": "node generator/generate.ts",
+    "test": "vitest",
+    "test:postgres": "vitest run --config vitest.postgres.ts",
+    "lint": "eslint src test generator",
+    "lint!": "eslint src test generator --fix",
+    "typecheck": "tsc --noEmit",
+    "clean": "rm -rf dist"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "dedent": "catalog:",
+    "eslint": "catalog:",
+    "postgres": "catalog:",
+    "typescript": "catalog:",
+    "unbuild": "catalog:",
+    "vitest": "catalog:"
+  },
+  "dependencies": {
+    "@pgsql/types": "catalog:"
+  }
+}

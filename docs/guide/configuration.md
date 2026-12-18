@@ -434,7 +434,7 @@ export default defineConfig(
 
 ## Example 6: Using glob pattern
 
-SafeQL uses [minimatch](https://github.com/isaacs/minimatch) to match the glob pattern.
+A glob pattern can use `*`, `?`, `[abc]`, `{a,b}` and the groups `?(a)`, `*(a)`, `+(a|b)`, `@(a|b)` and `!(a)`. A backslash matches the next character as it is.
 
 :::tabs key:eslintrc
 == Flat Config

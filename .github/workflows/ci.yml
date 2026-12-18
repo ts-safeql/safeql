@@ -3,9 +3,9 @@ name: CI
 # Controls when the workflow will run
 on:
   push:
-    branches: ["main"]
+    branches: ["main", "v6"]
   pull_request:
-    branches: [main, /^\d+\.\d+\.\d+$/]
+    branches: [main, v6, "v6-*", /^\d+\.\d+\.\d+$/]
 
   # Allows you to run this workflow manually from the Actions tab
   workflow_dispatch:
@@ -26,21 +26,12 @@ jobs:
           - postgres-version: 17
             typescript: 5
       fail-fast: false
-    services:
-      postgres:
-        image: postgres:${{ matrix.postgres-version }}
-        env:
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: postgres
-        ports:
-          - 5432:5432
-        options: --health-cmd pg_isready --health-interval 10s --health-timeout 5s --health-retries 5
     env:
       TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
       TURBO_TEAM: ${{ vars.TURBO_TEAM }}
     steps:
       - uses: actions/checkout@v6
+      - run: docker compose up -d --wait postgres pg${{ matrix.postgres-version }}
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v6
         with:
@@ -52,13 +43,85 @@ jobs:
           pnpm install --no-frozen-lockfile
       - run: pnpm install
       - run: pnpm run setup
-        env:
-          PGUSER: postgres
-          PGPASSWORD: postgres
-          PGHOST: localhost
-          PGDATABASE: postgres
       - run: pnpm build
       - run: pnpm typecheck
+      - run: pnpm publint
       - run: pnpm lint
       - run: pnpm format
       - run: pnpm test
+        env:
+          SAFEQL_TEST_DATABASE_URL: postgres://postgres:postgres@localhost:554${{ matrix.postgres-version }}/postgres
+          CONFORMANCE_DATABASE_URL: postgres://postgres:postgres@localhost:554${{ matrix.postgres-version }}/postgres
+      - run: pnpm test:scripts
+
+  parser-tables:
+    name: parser tables
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24.17.0
+      - run: node packages/parser/generator/generate.ts
+      - run: |
+          git add --intent-to-add packages/parser/src/generated
+          git diff --exit-code packages/parser/src/generated
+
+  conformance:
+    name: conformance (${{ matrix.postgres-version }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    strategy:
+      matrix:
+        postgres-version: [16, 17, 18, 19]
+      fail-fast: false
+    env:
+      TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
+      TURBO_TEAM: ${{ vars.TURBO_TEAM }}
+    steps:
+      - uses: actions/checkout@v6
+      - run: docker compose up -d --wait pg${{ matrix.postgres-version }}
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24.17.0
+          cache: "pnpm"
+      - run: pnpm install
+      - run: pnpm build --filter='@ts-safeql/conformance^...'
+      - run: pnpm --filter @ts-safeql/conformance conformance
+        env:
+          CONFORMANCE_DATABASE_URL: postgres://postgres:postgres@localhost:554${{ matrix.postgres-version }}/postgres
+      - if: matrix.postgres-version == 19
+        run: pnpm --filter @ts-safeql/parser test:postgres
+        env:
+          PARSER_DATABASE_URL: postgres://postgres:postgres@localhost:554${{ matrix.postgres-version }}/postgres
+      - if: matrix.postgres-version == 18
+        run: pnpm --filter @ts-safeql/engine test -- --run
+        env:
+          SAFEQL_TEST_DATABASE_URL: postgres://postgres:postgres@localhost:554${{ matrix.postgres-version }}/postgres
+
+  function-rules:
+    name: function rules (${{ matrix.postgres-version }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    strategy:
+      matrix:
+        postgres-version: [16, 17, 18, 19]
+      fail-fast: false
+    env:
+      TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
+      TURBO_TEAM: ${{ vars.TURBO_TEAM }}
+    steps:
+      - uses: actions/checkout@v6
+      - run: docker compose up -d --wait pg${{ matrix.postgres-version }}
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24.17.0
+          cache: "pnpm"
+      - run: pnpm install
+      - run: pnpm build --filter='@ts-safeql/conformance^...'
+      - run: pnpm --filter @ts-safeql/conformance function-rules
+        env:
+          CONFORMANCE_DATABASE_URL: postgres://postgres:postgres@localhost:554${{ matrix.postgres-version }}/postgres

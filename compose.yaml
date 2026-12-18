@@ -1,0 +1,40 @@
+name: safeql
+
+x-postgres: &postgres
+  environment:
+    POSTGRES_PASSWORD: postgres
+  command:
+    ["postgres", "-c", "fsync=off", "-c", "full_page_writes=off", "-c", "max_connections=300"]
+  tmpfs:
+    - /var/lib/postgresql/data
+  healthcheck:
+    test: ["CMD", "pg_isready", "-U", "postgres"]
+    interval: 2s
+    timeout: 5s
+    retries: 30
+
+services:
+  postgres:
+    <<: *postgres
+    image: postgres:17
+    ports: ["127.0.0.1:55432:5432"]
+  pg16:
+    <<: *postgres
+    image: postgres:16
+    ports: ["127.0.0.1:55416:5432"]
+  pg17:
+    <<: *postgres
+    image: postgres:17
+    ports: ["127.0.0.1:55417:5432"]
+  pg18:
+    <<: *postgres
+    image: postgres:18
+    ports: ["127.0.0.1:55418:5432"]
+    tmpfs:
+      - /var/lib/postgresql
+  pg19:
+    <<: *postgres
+    image: postgres:19
+    ports: ["127.0.0.1:55419:5432"]
+    tmpfs:
+      - /var/lib/postgresql

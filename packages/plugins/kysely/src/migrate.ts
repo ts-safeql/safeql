@@ -4,90 +4,16 @@ import path from "path";
 import type { MigrateContext } from "@ts-safeql/plugin-utils";
 import type { Migration, MigrationProvider } from "kysely/migration";
 
-const MIGRATION_FILE = /\.(?:m|c)?[jt]s$/;
-const DECLARATION_FILE = /\.d\.(?:m|c)?ts$/;
-
-export class TsxFileMigrationProvider implements MigrationProvider {
-  constructor(private readonly migrationFolder: string) {}
-
-  async getMigrations(): Promise<Record<string, Migration>> {
-    const folder = path.resolve(this.migrationFolder);
-
-    if (!fs.existsSync(folder)) {
-      return {};
-    }
-
-    const files = fs
-      .readdirSync(folder)
-      .filter((file) => MIGRATION_FILE.test(file) && !DECLARATION_FILE.test(file))
-      .sort();
-
-    const migrations: Record<string, Migration> = {};
-
-    for (const file of files) {
-      const fullPath = path.join(folder, file);
-      const name = file.replace(MIGRATION_FILE, "");
-      if (name in migrations) {
-        throw new Error(
-          `Duplicate Kysely migration name "${name}" (e.g. two files differing only by extension). Migration names must be unique.`,
-        );
-      }
-      const mod = loadModule(fullPath);
-      migrations[name] = { up: mod.up, down: mod.down };
-    }
-
-    return migrations;
-  }
-}
-
-interface MigrationModule {
-  up: Migration["up"];
-  down?: Migration["down"];
-}
-
-function loadModule(absolutePath: string): MigrationModule {
-  const tsx = loadTsx();
-  const mod = tsx.require(absolutePath, import.meta.url);
-  const resolved = (mod as { default?: unknown }).default ?? mod;
-
-  if (
-    typeof resolved !== "object" ||
-    resolved === null ||
-    typeof (resolved as { up?: unknown }).up !== "function" ||
-    ((resolved as { down?: unknown }).down !== undefined &&
-      typeof (resolved as { down?: unknown }).down !== "function")
-  ) {
-    throw new Error(
-      `Kysely migration "${absolutePath}" must export an \`up\` function (\`down\` is optional).`,
-    );
-  }
-
-  return resolved as MigrationModule;
-}
-
-function loadTsx(): { require: (id: string, fromFile: string) => unknown } {
-  try {
-    return createRequire(import.meta.url)("tsx/cjs/api") as {
-      require: (id: string, fromFile: string) => unknown;
-    };
-  } catch (cause) {
-    throw new Error(
-      'SafeQL could not load "tsx", which is required to run Kysely TypeScript migrations. ' +
-        "Install it in your project (e.g. `npm i -D tsx`).",
-      { cause },
-    );
-  }
-}
-
-export async function migrate({ databaseUrl, migrationsDir }: MigrateContext): Promise<void> {
-  const { Kysely, PostgresDialect } = await loadKysely();
-  const { Migrator } = await loadKyselyMigration();
-  const { Pool } = await loadPg();
+export async function runMigrations({ databaseUrl, migrationsDir }: MigrateContext): Promise<void> {
+  const { Kysely, PostgresDialect } = await loadForMigrations("kysely", () => import("kysely"));
+  const { Migrator } = await loadKyselyMigration((specifier) => import(specifier));
+  const { Pool } = await loadForMigrations("pg", () => import("pg"));
 
   const pool = new Pool({ connectionString: databaseUrl });
 
   try {
     const db = new Kysely<unknown>({ dialect: new PostgresDialect({ pool }) });
+
     const migrator = new Migrator({
       db,
       provider: new TsxFileMigrationProvider(migrationsDir),
@@ -106,28 +32,100 @@ export async function migrate({ databaseUrl, migrationsDir }: MigrateContext): P
   }
 }
 
-async function loadKysely(): Promise<typeof import("kysely")> {
-  try {
-    return await import("kysely");
-  } catch (cause) {
-    throw new Error(
-      'SafeQL could not load "kysely". Install it in your project to run Kysely migrations.',
-      { cause },
-    );
-  }
-}
-
 export async function loadKyselyMigration(
-  importModule: (specifier: string) => Promise<unknown> = (specifier) => import(specifier),
+  load: (specifier: string) => Promise<unknown>,
 ): Promise<typeof import("kysely/migration")> {
   for (const specifier of ["kysely/migration", "kysely"]) {
-    const mod = await importModule(specifier).catch(() => undefined);
-    if (isKyselyMigrationModule(mod)) return mod;
+    const mod = await load(specifier).catch(() => undefined);
+
+    if (isKyselyMigrationModule(mod)) {
+      return mod;
+    }
   }
 
   throw new Error(
     'SafeQL could not load the Kysely migrator. Install "kysely" in your project to run Kysely migrations.',
   );
+}
+
+const MIGRATION_FILE = /\.(?:m|c)?[jt]s$/;
+const DECLARATION_FILE = /\.d\.(?:m|c)?ts$/;
+
+class TsxFileMigrationProvider implements MigrationProvider {
+  constructor(private readonly migrationFolder: string) {}
+
+  async getMigrations(): Promise<Record<string, Migration>> {
+    const folder = path.resolve(this.migrationFolder);
+    const files = fs
+      .readdirSync(folder)
+      .filter((file) => MIGRATION_FILE.test(file) && !DECLARATION_FILE.test(file))
+      .sort();
+
+    const migrations: Record<string, Migration> = {};
+
+    for (const file of files) {
+      const name = file.replace(MIGRATION_FILE, "");
+
+      if (name in migrations) {
+        throw new Error(
+          `Duplicate Kysely migration name "${name}" (e.g. two files differing only by extension). Migration names must be unique.`,
+        );
+      }
+
+      migrations[name] = loadMigrationModule(path.join(folder, file));
+    }
+
+    return migrations;
+  }
+}
+
+interface MigrationExports {
+  default?: MigrationExports | null;
+  up?: Migration["up"];
+  down?: Migration["down"];
+}
+
+interface TsxApi {
+  require(id: string, fromFile: string): MigrationExports | null;
+}
+
+function loadMigrationModule(absolutePath: string): Migration {
+  const exports = loadTsx().require(absolutePath, import.meta.url);
+  const resolved = exports?.default === undefined ? exports : exports.default;
+  const up = resolved?.up;
+  const down = resolved?.down;
+
+  if (typeof up !== "function" || (down !== undefined && typeof down !== "function")) {
+    throw new Error(
+      `Kysely migration "${absolutePath}" must export an \`up\` function (\`down\` is optional).`,
+    );
+  }
+
+  return { up, down };
+}
+
+function loadTsx(): TsxApi {
+  try {
+    const tsx: TsxApi = createRequire(import.meta.url)("tsx/cjs/api");
+    return tsx;
+  } catch (cause) {
+    throw new Error(
+      'SafeQL could not load "tsx", which is required to run Kysely TypeScript migrations. ' +
+        "Install it in your project (e.g. `npm i -D tsx`).",
+      { cause },
+    );
+  }
+}
+
+async function loadForMigrations<T>(name: string, load: () => Promise<T>): Promise<T> {
+  try {
+    return await load();
+  } catch (cause) {
+    throw new Error(
+      `SafeQL could not load "${name}". Install it in your project to run Kysely migrations.`,
+      { cause },
+    );
+  }
 }
 
 function isKyselyMigrationModule(mod: unknown): mod is typeof import("kysely/migration") {
@@ -137,15 +135,4 @@ function isKyselyMigrationModule(mod: unknown): mod is typeof import("kysely/mig
     "Migrator" in mod &&
     typeof mod.Migrator === "function"
   );
-}
-
-async function loadPg(): Promise<typeof import("pg")> {
-  try {
-    return await import("pg");
-  } catch (cause) {
-    throw new Error(
-      'SafeQL could not load "pg". Install it in your project to run Kysely migrations.',
-      { cause },
-    );
-  }
 }

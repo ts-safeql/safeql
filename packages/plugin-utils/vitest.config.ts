@@ -5,7 +5,7 @@ export default mergeConfig(
   shared,
   defineConfig({
     test: {
-      exclude: [...configDefaults.exclude, "**/*.contract.test.ts"],
+      exclude: [...configDefaults.exclude, "**/*.contract.spec.ts"],
     },
   }),
 );

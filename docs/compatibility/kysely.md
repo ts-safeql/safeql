@@ -176,6 +176,16 @@ safeql.configs.connections({
 const rows = await sql<{ firstName: string }>`SELECT first_name FROM person`.execute(db);
 ```
 
+## Types your driver parses
+
+Kysely returns values as its driver does. When your project creates its database with `PostgresDialect`, the plugin gives `point`, `circle` and `interval` the types that [`node-postgres` returns](/compatibility/node-postgres#types-node-postgres-parses):
+
+```typescript
+const rows = await sql<{ spot: { x: number; y: number } }>`SELECT spot FROM place`.execute(db);
+```
+
+The plugin looks for an import of `PostgresDialect` in the files of your TypeScript project. With another dialect, or when another package creates the database, these columns are `string`. To use another type, such as `IPostgresInterval` for `interval`, set it in [`overrides.types`](/api/#connections-overrides-types-optional), which always wins.
+
 ## Generating the `Database` interface
 
 SafeQL checks the `<T>` you write against the real result; it doesn't generate Kysely's

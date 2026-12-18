@@ -1,3 +1,5 @@
+import { copyFile } from "node:fs/promises";
+import path from "node:path";
 import { defineConfig } from "vitepress";
 import { tabsMarkdownPlugin } from "vitepress-plugin-tabs";
 
@@ -17,6 +19,10 @@ export default defineConfig({
       },
     ],
   ],
+  async buildEnd({ srcDir, outDir }) {
+    const guide = "guide/migrating-to-v6.md";
+    await copyFile(path.join(srcDir, guide), path.join(outDir, guide));
+  },
   markdown: {
     theme: {
       dark: "material-theme-ocean",
@@ -47,6 +53,10 @@ export default defineConfig({
           { text: "Configuration", link: "/guide/configuration" },
           { text: "Running in CI", link: "/guide/ci" },
         ],
+      },
+      {
+        text: "Upgrading",
+        items: [{ text: "Migrate from v5 to v6", link: "/guide/migrating-to-v6" }],
       },
       {
         text: "Compatibility",

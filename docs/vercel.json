@@ -1,0 +1,8 @@
+{
+  "git": {
+    "deploymentEnabled": {
+      "v6": false,
+      "v6-*": false
+    }
+  }
+}

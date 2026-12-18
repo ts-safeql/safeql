@@ -8,38 +8,28 @@
     "directory": "packages/eslint-plugin"
   },
   "files": [
+    "LICENSE-POSTGRESQL",
     "dist",
     "package.json"
   ],
   "type": "module",
-  "types": "dist/index.d.ts",
-  "module": "dist/index.mjs",
-  "main": "dist/index.cjs",
+  "types": "dist/index.d.mts",
+  "main": "dist/index.mjs",
   "typesVersions": {
     "*": {
       "config": [
-        "./dist/config.d.ts"
+        "./dist/config.d.mts"
       ]
     }
   },
   "exports": {
     ".": {
-      "types": {
-        "import": "./dist/index.d.mts",
-        "require": "./dist/index.d.cts",
-        "default": "./dist/index.d.ts"
-      },
-      "import": "./dist/index.mjs",
-      "require": "./dist/index.cjs"
+      "types": "./dist/index.d.mts",
+      "default": "./dist/index.mjs"
     },
     "./config": {
-      "types": {
-        "import": "./dist/config.d.mts",
-        "require": "./dist/config.d.cts",
-        "default": "./dist/config.d.ts"
-      },
-      "import": "./dist/config.mjs",
-      "require": "./dist/config.cjs"
+      "types": "./dist/config.d.mts",
+      "default": "./dist/config.mjs"
     }
   },
   "scripts": {
@@ -48,25 +38,23 @@
     "dev": "unbuild --stub",
     "test": "vitest",
     "bench": "tsx bench/bench.mts",
-    "lint": "eslint src",
-    "lint!": "eslint src --fix",
-    "publint": "publint",
-    "typecheck": "tsc -b",
+    "lint": "eslint src test",
+    "lint!": "eslint src test --fix",
+    "publint": "publint --strict",
+    "typecheck": "tsc --noEmit",
     "clean": "rm -rf dist"
   },
   "devDependencies": {
-    "@ts-safeql/connection-manager": "workspace:*",
-    "@ts-safeql/generate": "workspace:*",
+    "@ts-safeql/engine": "workspace:*",
+    "@ts-safeql/parser": "workspace:*",
     "@ts-safeql/shared": "workspace:*",
-    "@ts-safeql/sql-ast": "workspace:*",
     "@ts-safeql/test-utils": "workspace:*",
     "@types/node": "catalog:",
-    "@typescript-eslint/eslint-plugin": "catalog:",
     "@typescript-eslint/parser": "catalog:",
     "@typescript-eslint/rule-tester": "catalog:",
-    "@typescript-eslint/typescript-estree": "catalog:",
+    "@typescript-eslint/utils": "catalog:",
+    "dedent": "catalog:",
     "eslint": "catalog:",
-    "libpg-query": "catalog:",
     "publint": "catalog:",
     "typescript": "catalog:",
     "unbuild": "catalog:",
@@ -74,18 +62,15 @@
   },
   "dependencies": {
     "@ts-safeql/plugin-utils": "workspace:*",
-    "chokidar": "^6.0.0",
-    "fp-ts": "^2.16.11",
-    "pg-connection-string": "2.14.1",
     "postgres": "catalog:",
-    "synckit": "^0.12.3",
-    "ts-pattern": "^5.9.2",
     "tsx": "catalog:",
-    "zod": "^4.6.7"
+    "zod": "catalog:"
   },
   "peerDependencies": {
     "@typescript-eslint/utils": ">=8.0.0",
-    "eslint": "^9.0.0 || ^10.0.0",
-    "libpg-query": ">=13.2.5"
+    "eslint": "^9.0.0 || ^10.0.0"
+  },
+  "engines": {
+    "node": ">=22.12.0"
   }
 }

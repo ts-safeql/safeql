@@ -7,3 +7,4 @@ generated
 .env.local
 .DS_Store
 packages/*/bench/.fixture/
+!packages/parser/src/generated

@@ -6,6 +6,8 @@ layout: doc
 
 ## Prerequisites
 
+SafeQL needs Node.js `>=22.12.0`.
+
 Set up ESLint following [the `typescript-eslint` Getting Started docs](https://typescript-eslint.io/getting-started), to enable TypeScript language support in ESLint.
 
 ## Installation
@@ -14,19 +16,19 @@ Set up ESLint following [the `typescript-eslint` Getting Started docs](https://t
 == npm
 
 ```bash
-npm install --save-dev @ts-safeql/eslint-plugin libpg-query
+npm install --save-dev @ts-safeql/eslint-plugin
 ```
 
 == pnpm
 
 ```bash
-pnpm install --save-dev @ts-safeql/eslint-plugin libpg-query
+pnpm install --save-dev @ts-safeql/eslint-plugin
 ```
 
 == yarn
 
 ```bash
-yarn add --dev @ts-safeql/eslint-plugin libpg-query
+yarn add --dev @ts-safeql/eslint-plugin
 ```
 
 :::
@@ -43,10 +45,13 @@ In order for SafeQL to be able to lint your queries, you need to specify either 
 
 import safeql from "@ts-safeql/eslint-plugin/config";
 import { defineConfig } from "eslint/config";
+import tseslint from "typescript-eslint";
 
 export default defineConfig(
   {
+    files: ["**/*.ts"],
     languageOptions: {
+      parser: tseslint.parser,
       parserOptions: {
         projectService: true,
       },

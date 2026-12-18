@@ -14,7 +14,7 @@ export default defineConfig(
     },
   },
   safeql.configs.connections({
-    databaseUrl: "postgres://postgres:postgres@localhost:5432/safeql_basic_flat_config",
+    databaseUrl: "postgres://postgres:postgres@localhost:55432/safeql_basic_flat_config",
     targets: [{ tag: "sql", transform: "{type}[]" }],
   }),
 );

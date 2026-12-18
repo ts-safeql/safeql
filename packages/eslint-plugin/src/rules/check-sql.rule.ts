@@ -1,46 +1,44 @@
-import { ResolvedTarget } from "@ts-safeql/generate";
+import {
+  AnnotationComparer,
+  type ComparableType,
+  type CompareOptions,
+  type QueryUnit,
+  type TsType,
+} from "@ts-safeql/engine";
+import type {
+  ConnectionDescriptor,
+  QueryOutcome,
+  WorkerRequest,
+  WorkerResponse,
+} from "../workers/check-sql.messages";
 import {
   PluginManager,
+  PluginProjectFactsReader,
   matchesQueryNodeSelector,
-  type IncorrectTypeAnnotationReport,
+  type PluginProjectFacts,
   type PluginResolvedTarget,
-  type ResolvedQueryTypeCheckContext,
-  type ResolvedQueryTypeCheckResult,
   type QueryNodeSelector,
+  type ResolvedQuery,
   type SafeQLPlugin,
   type QuerySourceMapEntry,
-  type TargetContext,
   type TargetMatch,
 } from "@ts-safeql/plugin-utils";
-import { InvalidConfigError, deepMergeDefaults, doesMatchPattern, fmap } from "@ts-safeql/shared";
-import {
-  ESLintUtils,
-  ParserServices,
-  ParserServicesWithTypeInformation,
-  TSESLint,
-  TSESTree,
-} from "@typescript-eslint/utils";
-import { JSONSchema4 } from "@typescript-eslint/utils/json-schema";
-import { match } from "ts-pattern";
-import type * as ts from "typescript";
-import { TS } from "../ts";
-import { ESTreeUtils } from "../utils";
-import { E, J, flow, pipe } from "../utils/fp-ts";
-import {
-  ExpectedResolvedTarget,
-  getResolvedTargetByTypeNode,
-} from "../utils/get-resolved-target-by-type-node";
+import { deepMergeDefaults, doesMatchPattern, InvalidConfigError } from "@ts-safeql/shared";
+import type { TSESLint, TSESTree } from "@typescript-eslint/utils";
+import type { JSONSchema4 } from "@typescript-eslint/utils/json-schema";
+import { AnnotationResolver, UnresolvedTypeReference } from "../adapters/annotation-ts";
+import { TemplateQueryBuilder, type SourceQuery } from "../adapters/source-ts";
+import { TsTypeFactsResolver } from "../adapters/typefacts-ts";
 import { isInEditorEnv } from "../utils/is-in-editor";
 import { memoize } from "../utils/memoize";
-import { locateNearestPackageJsonDir } from "../utils/node.utils";
-import { hasParserServicesWithTypeInformation } from "../utils/parser-services";
-import { mapTemplateLiteralToQueryText } from "../utils/ts-pg.utils";
-import { workers } from "../workers";
-import { WorkerError, WorkerResult } from "../workers/check-sql.worker";
+import { findNearestPackageJsonDir } from "../utils/node.utils";
 import {
-  Config,
+  assertSameTypeScript,
+  hasParserServicesWithTypeInformation,
+} from "../utils/parser-services";
+import { workers } from "../workers";
+import {
   ConnectionTarget,
-  InferLiteralsOption,
   RuleOptionConnection,
   RuleOptions,
   TagTarget,
@@ -49,312 +47,435 @@ import {
 } from "./RuleOptions";
 import { getConfigFromFileWithContext } from "./check-sql.config";
 import {
-  TypeTransformer,
-  getFinalResolvedTargetString,
-  getResolvedTargetComparableString,
-  getResolvedTargetsEquality,
-  getResolvedTargetString,
-  reportBaseError,
-  reportDuplicateColumns,
-  reportIncorrectTypeAnnotations,
-  reportInvalidConfig,
-  reportInvalidQueryError,
-  reportInvalidTypeAnnotations,
-  reportMissingTypeAnnotations,
-  reportPostgresError,
-  shouldLintFile,
-} from "./check-sql.utils";
+  CheckSqlReporter,
+  messages,
+  type CheckSqlFinding,
+  type RuleContext,
+  type RuleMessage,
+} from "./check-sql.reporter";
 import z from "zod";
 
-const messages = {
-  typeInferenceFailed: "Type inference failed {{error}}",
-  error: "{{error}}",
-  invalidQuery: "Invalid Query: {{error}}",
-  missingTypeAnnotations: "Query is missing type annotation\n\tFix with: {{fix}}",
-  incorrectTypeAnnotations: `Query has incorrect type annotation.\n\tExpected: {{expected}}\n\t  Actual: {{actual}}`,
-  invalidTypeAnnotations: `Query has invalid type annotation (SafeQL does not support it. If you think it should, please open an issue)`,
-  pluginError: `{{error}}`,
-  pluginSuggestion: "Apply suggested plugin fix",
-};
-export type RuleMessage = keyof typeof messages;
-
-export type RuleContext = Readonly<TSESLint.RuleContext<RuleMessage, RuleOptions>>;
-
-interface PluginContext {
-  plugins: SafeQLPlugin[];
-  targetMatch: TargetMatch | false | undefined;
-}
-
-type CheckNode = TSESTree.Node;
-
-type TerminalCallQuery = {
-  text: string;
-  sourcemaps: QuerySourceMapEntry[];
-  typeCheck?: (
-    ctx: ResolvedQueryTypeCheckContext,
-  ) => readonly ResolvedQueryTypeCheckResult[] | undefined;
-};
-
-function check(params: {
-  context: RuleContext;
-  config: Config;
-  tag: CheckNode;
-  projectDir: string;
-}) {
-  const connections = Array.isArray(params.config.connections)
-    ? params.config.connections
-    : [params.config.connections];
-
-  for (const rawConnection of connections) {
-    const plugins = resolveConnectionPlugins(rawConnection, params.projectDir);
-    const connection = applyPluginDefaults(rawConnection, plugins);
-    const targetCtx = plugins.length > 0 ? getTargetContext(params.context) : undefined;
-    const targetMatch =
-      params.tag.type === "TaggedTemplateExpression"
-        ? resolvePluginTargetMatch(plugins, params.tag, targetCtx)
-        : undefined;
-    const pluginCtx: PluginContext = { plugins, targetMatch };
-
-    const targets = connection.targets ?? [];
-
-    if (
-      params.tag.type === "CallExpression" &&
-      !anyPluginClaimsCallExpression(plugins, params.tag)
-    ) {
-      continue;
-    }
-
-    if (targets.length === 0 && targetMatch) {
-      reportCheck({
-        ...params,
-        tag: params.tag,
-        connection,
-        target: {
-          tag: { regex: ".*" },
-          skipTypeAnnotations: targetMatch.skipTypeAnnotations,
-        },
-        pluginCtx,
-        baseNode: getBaseNodeFromCheckNode(params.tag),
-        typeParameter:
-          params.tag.type === "TaggedTemplateExpression" ? params.tag.typeArguments : undefined,
-      });
-      continue;
-    }
-
-    if (params.tag.type === "CallExpression") {
-      const query = resolveQueryFromPlugins({
-        node: params.tag,
-        plugins,
-        context: params.context,
-      });
-
-      if (query === undefined) {
-        continue;
-      }
-
-      return reportCheck({
-        context: params.context,
-        projectDir: params.projectDir,
-        connection,
-        tag: params.tag,
-        target: {
-          tag: { regex: ".*" },
-        },
-        baseNode: getBaseNodeFromCheckNode(params.tag),
-        typeParameter: params.tag.typeArguments,
-        query,
-      });
-    }
-
-    if (targets.length > 0) {
-      for (const target of targets) {
-        if (params.tag.type === "TaggedTemplateExpression") {
-          checkConnection({ ...params, tag: params.tag, connection, target, pluginCtx });
-        }
-      }
-    }
-  }
-}
-
-function anyPluginClaimsCallExpression(
-  plugins: SafeQLPlugin[],
-  node: TSESTree.CallExpression,
-): boolean {
-  return plugins.some((plugin) =>
-    (plugin.queryNodeKinds ?? []).some((selector) => matchesQueryNodeSelector(node, selector)),
-  );
-}
-
-function collectCallExpressionSelectors(config: Config, projectDir: string): QueryNodeSelector[] {
-  const connections = Array.isArray(config.connections) ? config.connections : [config.connections];
-
-  if (!connections.some(declaresPlugins)) {
-    return [];
-  }
-
-  const selectors: QueryNodeSelector[] = [];
-  for (const connection of connections) {
-    for (const plugin of resolveConnectionPlugins(connection, projectDir)) {
-      for (const selector of plugin.queryNodeKinds ?? []) {
-        if (selector.kind === "CallExpression") {
-          selectors.push(selector);
-        }
-      }
-    }
-  }
-  return selectors;
-}
-
-function declaresPlugins(connection: RuleOptionConnection): boolean {
-  return "plugins" in connection && Boolean(connection.plugins?.length);
-}
-
-function getBaseNodeFromCheckNode(node: CheckNode): TSESTree.Node {
-  if (node.type === "TaggedTemplateExpression") {
-    return node.tag;
-  }
-
-  if (node.type === "CallExpression") {
-    return node.callee;
-  }
-
-  return node;
-}
-
-function resolveQueryFromPlugins(params: {
-  node: TSESTree.Node;
-  plugins: SafeQLPlugin[];
-  context: RuleContext;
-}): TerminalCallQuery | undefined {
-  const targetCtx = getTargetContext(params.context);
-  if (targetCtx === undefined) {
-    return undefined;
-  }
-
-  const tsNode = targetCtx.parser.esTreeNodeToTSNodeMap.get(params.node);
-  if (!tsNode) {
-    return undefined;
-  }
-
-  let lazyTsType: ts.Type | undefined;
-  let lazyTsTypeText: string | undefined;
-  const sharedResolveContext = {
-    checker: targetCtx.checker,
-    parser: targetCtx.parser,
-    precedingSQL: "",
-    tsNode,
-    get tsType(): ts.Type {
-      return (lazyTsType ??= targetCtx.checker.getTypeAtLocation(tsNode));
+const checkSql: TSESLint.RuleModule<RuleMessage, RuleOptions> = {
+  meta: {
+    fixable: "code",
+    hasSuggestions: true,
+    docs: {
+      description: "Ensure that sql queries have type annotations",
+      url: "https://github.com/ts-safeql/safeql",
     },
-    get tsTypeText(): string {
-      return (lazyTsTypeText ??= targetCtx.checker.typeToString(this.tsType));
+    messages: messages,
+    type: "problem",
+    schema: z.toJSONSchema(RuleOptions, { target: "draft-4" }) as JSONSchema4,
+  },
+  defaultOptions: [],
+  create(context) {
+    return checkSqlListener(context);
+  },
+};
+
+export default checkSql;
+
+function checkSqlListener(context: RuleContext): TSESLint.RuleListener {
+  if (!/\.(ts|tsx|mts|mtsx)$/.test(context.filename)) {
+    return {};
+  }
+
+  const collector = new QuerySiteCollector(context);
+  const outcomes = new QueryOutcomeChecker(context.sourceCode);
+  const reporter = new CheckSqlReporter(context);
+
+  const report = (findings: readonly CheckSqlFinding[]) => {
+    findings.forEach((finding) => reporter.report(finding));
+  };
+
+  const listener: TSESLint.RuleListener = {
+    TaggedTemplateExpression(tag) {
+      report(collector.collectTag(tag));
+    },
+    "Program:exit"() {
+      const groups = collector.groupSites();
+
+      if (groups.length === 0) {
+        return;
+      }
+
+      const responses = workers.check(groups.map(({ request }) => request));
+      fatalError = outcomes.findFatalError(groups, responses) ?? fatalError;
+      report(outcomes.check(groups, responses));
     },
   };
 
-  const isCallExpression = params.node.type === "CallExpression";
-
-  for (const plugin of params.plugins) {
-    if (!plugin.resolveQuery) {
-      continue;
-    }
-
-    if (
-      isCallExpression &&
-      !anyPluginClaimsCallExpression([plugin], params.node as TSESTree.CallExpression)
-    ) {
-      continue;
-    }
-
-    const result = plugin.resolveQuery(sharedResolveContext);
-
-    if (result === "skip" || result === undefined) {
-      continue;
-    }
-
-    return {
-      text: result.text,
-      sourcemaps: result.sourcemaps,
-      typeCheck: result.typeCheck,
+  if (collector.callSelectors.length > 0) {
+    listener.CallExpression = (node) => {
+      report(collector.collectCall(node));
     };
   }
 
-  return undefined;
+  return listener;
 }
 
-function isTagMemberValid(
-  expr: TSESTree.TaggedTemplateExpression,
-): expr is TSESTree.TaggedTemplateExpression &
-  (
-    | { tag: TSESTree.Identifier }
-    | { tag: TSESTree.MemberExpression & { property: TSESTree.Identifier } }
-    | { tag: TSESTree.CallExpression }
-  ) {
-  if (ESTreeUtils.isIdentifier(expr.tag)) {
-    return true;
-  }
+let fatalError: { message: string } | undefined;
 
-  if (ESTreeUtils.isMemberExpression(expr.tag) && ESTreeUtils.isIdentifier(expr.tag.property)) {
-    return true;
-  }
+const pluginManager = new PluginManager();
 
-  if (expr.tag.type === "CallExpression") {
-    return true;
-  }
-
-  return false;
+interface PluginContext {
+  plugins: readonly SafeQLPlugin[];
+  targetMatch: TargetMatch | false | undefined;
 }
 
-function checkConnection(params: {
-  context: RuleContext;
-  connection: RuleOptionConnection;
+type TypeFactsLookup = TsTypeFactsResolver | "linter-without-types" | "parser-without-program";
+
+interface ResolvedConnection {
+  readonly plugins: ConnectionPluginsAccessor;
+  readonly connection: RuleOptionConnection;
+  readonly facts: TypeFactsLookup;
+  readonly annotations: AnnotationResolver;
+}
+
+interface SiteDraft {
+  tag: TSESTree.Node;
+  resolved: ResolvedConnection;
   target: ConnectionTarget;
-  tag: TSESTree.TaggedTemplateExpression;
-  projectDir: string;
-  pluginCtx: PluginContext;
-}) {
-  if (params.pluginCtx.targetMatch === false) {
-    return;
-  }
+  typeParameter?: TSESTree.TSTypeParameterInstantiation;
+  baseNode: TSESTree.Node;
+  query?: ResolvedQuery;
+  pluginCtx?: PluginContext;
+}
 
-  if (params.pluginCtx.targetMatch !== undefined) {
-    const target: ConnectionTarget = {
-      ...params.target,
-      skipTypeAnnotations:
-        params.pluginCtx.targetMatch.skipTypeAnnotations ?? params.target.skipTypeAnnotations,
-    };
-    return reportCheck({
-      context: params.context,
-      tag: params.tag,
-      connection: params.connection,
-      target,
-      projectDir: params.projectDir,
-      baseNode: params.tag.tag,
-      typeParameter: params.tag.typeArguments,
-      pluginCtx: params.pluginCtx,
+interface QuerySite {
+  tag: TSESTree.Node;
+  target: ConnectionTarget;
+  typeParameter?: TSESTree.TSTypeParameterInstantiation;
+  baseNode: TSESTree.Node;
+  query?: ResolvedQuery;
+  pluginCtx?: PluginContext;
+  connection: RuleOptionConnection;
+  annotations: AnnotationResolver;
+  facts: TsTypeFactsResolver | null;
+  sql: string;
+  params: QueryUnit["params"];
+  sourcemaps: QuerySourceMapEntry[];
+  sent?: QueryUnit["sent"];
+}
+
+interface SourceQuerySite {
+  tag: TSESTree.Node;
+  baseNode: TSESTree.Node;
+  query?: ResolvedQuery;
+  pluginCtx?: PluginContext;
+}
+
+type SiteGroup = { request: WorkerRequest; sites: QuerySite[] };
+
+type ConnectionCheck<T extends ConnectionTarget> = {
+  tag: TSESTree.TaggedTemplateExpression;
+  resolved: ResolvedConnection;
+  target: T;
+  pluginCtx: PluginContext;
+};
+
+class QuerySiteCollector {
+  readonly callSelectors: readonly QueryNodeSelector[];
+  private readonly projectDir: string;
+  private readonly connections: readonly ResolvedConnection[];
+  private readonly sites: QuerySite[] = [];
+
+  constructor(private readonly context: RuleContext) {
+    const projectDir = memoize({
+      key: context.filename,
+      value: () => findNearestPackageJsonDir(context.filename),
+    });
+
+    const config = memoize({
+      key: JSON.stringify({ key: "config", options: context.options, projectDir }),
+      value: () => getConfigFromFileWithContext({ context, projectDir }),
+    });
+
+    this.projectDir = projectDir;
+
+    this.connections = [config.connections].flat().map((connection) => {
+      return this.resolveConnection(connection);
+    });
+
+    this.callSelectors = this.connections.flatMap(({ plugins }) => {
+      return plugins.listCallSelectors();
     });
   }
 
-  if ("tag" in params.target) {
-    return checkConnectionByTagExpression({ ...params, target: params.target });
+  collectTag(tag: TSESTree.TaggedTemplateExpression): CheckSqlFinding[] {
+    return this.connections.flatMap((resolved) => {
+      const targetMatch = resolved.plugins.matchTarget(tag, resolved.facts);
+      const pluginCtx: PluginContext = { plugins: resolved.plugins.plugins, targetMatch };
+      const targets = resolved.connection.targets ?? [];
+
+      if (targets.length === 0 && targetMatch) {
+        return this.collectSite({
+          tag,
+          resolved,
+          target: { tag: { regex: ".*" }, skipTypeAnnotations: targetMatch.skipTypeAnnotations },
+          pluginCtx,
+          baseNode: tag.tag,
+          typeParameter: tag.typeArguments,
+        });
+      }
+
+      return targets.flatMap((target) => {
+        return this.checkConnection({ tag, resolved, target, pluginCtx });
+      });
+    });
   }
 
-  if ("wrapper" in params.target) {
-    return checkConnectionByWrapperExpression({ ...params, target: params.target });
+  collectCall(node: TSESTree.CallExpression): CheckSqlFinding[] {
+    if (!this.callSelectors.some((selector) => matchesQueryNodeSelector(node, selector))) {
+      return [];
+    }
+
+    for (const resolved of this.connections) {
+      if (!resolved.plugins.hasCallSelector(node)) {
+        continue;
+      }
+
+      const { facts } = resolved;
+
+      if (!(facts instanceof TsTypeFactsResolver)) {
+        continue;
+      }
+
+      const query = resolved.plugins.resolveQuery(node, facts);
+
+      if (query !== undefined) {
+        return this.collectSite({
+          tag: node,
+          resolved,
+          target: { tag: { regex: ".*" } },
+          baseNode: node.callee,
+          typeParameter: node.typeArguments,
+          query,
+        });
+      }
+    }
+
+    return [];
   }
 
-  return match(params.target).exhaustive();
+  groupSites(): SiteGroup[] {
+    const groups = new Map<string, { request: WorkerRequest; sites: QuerySite[] }>();
+
+    for (const site of this.sites.splice(0)) {
+      const request = buildWorkerRequest(site, this.projectDir);
+      const key = JSON.stringify(request);
+      const group = groups.get(key) ?? { request, sites: [] };
+      group.sites.push(site);
+      groups.set(key, group);
+    }
+
+    return [...groups.values()].map(({ request, sites }) => {
+      const units = sites.map(({ sql, params, sourcemaps, sent }, index) => {
+        return { id: String(index), sql, params, sourcemaps, sent };
+      });
+
+      return { request: { ...request, units }, sites };
+    });
+  }
+
+  private resolveConnection(rawConnection: RuleOptionConnection): ResolvedConnection {
+    const plugins = new ConnectionPluginsAccessor(
+      resolveConnectionPlugins(rawConnection, this.projectDir),
+    );
+
+    const program = this.context.sourceCode.parserServices?.program ?? null;
+    const project = new PluginProjectFactsReader(program);
+    const connection = plugins.applyDefaults(rawConnection, project);
+    const facts = this.resolveTypeFacts(connection);
+
+    const annotations = new AnnotationResolver({
+      facts: facts instanceof TsTypeFactsResolver ? facts : null,
+      sourceCode: this.context.sourceCode,
+      reserved: collectReservedTypes(connection),
+    });
+
+    return { plugins, connection, facts, annotations };
+  }
+
+  private resolveTypeFacts(connection: RuleOptionConnection): TypeFactsLookup {
+    const services = this.context.sourceCode.parserServices;
+
+    if (hasParserServicesWithTypeInformation(services)) {
+      assertSameTypeScript(services);
+      return new TsTypeFactsResolver({ services, overrides: connection.overrides?.types });
+    }
+
+    return services?.program === undefined ? "linter-without-types" : "parser-without-program";
+  }
+
+  private checkConnection(params: ConnectionCheck<ConnectionTarget>): CheckSqlFinding[] {
+    const { tag, pluginCtx } = params;
+
+    if (pluginCtx.targetMatch === false) {
+      return [];
+    }
+
+    if (pluginCtx.targetMatch !== undefined) {
+      const target: ConnectionTarget = {
+        ...params.target,
+        skipTypeAnnotations:
+          pluginCtx.targetMatch.skipTypeAnnotations ?? params.target.skipTypeAnnotations,
+      };
+
+      return this.collectSite({
+        ...params,
+        target,
+        baseNode: tag.tag,
+        typeParameter: tag.typeArguments,
+      });
+    }
+
+    if ("tag" in params.target) {
+      return this.checkConnectionByTagExpression({ ...params, target: params.target });
+    }
+
+    if ("wrapper" in params.target) {
+      return this.checkConnectionByWrapperExpression({ ...params, target: params.target });
+    }
+
+    throw new InvalidConfigError(
+      `A target needs a "tag" or a "wrapper": ${JSON.stringify(params.target)}`,
+    );
+  }
+
+  private checkConnectionByTagExpression(params: ConnectionCheck<TagTarget>): CheckSqlFinding[] {
+    const { tag, target } = params;
+
+    const tagAsText = this.context.sourceCode.getText(tag.tag).replace(/^this\./, "");
+
+    if (!doesMatchPattern({ pattern: target.tag, text: tagAsText })) {
+      return [];
+    }
+
+    return this.collectSite({ ...params, baseNode: tag.tag, typeParameter: tag.typeArguments });
+  }
+
+  private checkConnectionByWrapperExpression(
+    params: ConnectionCheck<WrapperTarget>,
+  ): CheckSqlFinding[] {
+    const { tag, target } = params;
+
+    if (!isTagMemberValid(tag)) {
+      return [];
+    }
+
+    const wrapperNode = getValidParentUntilDepth(tag.parent, target.maxDepth ?? 0);
+
+    if (wrapperNode === null) {
+      return [];
+    }
+
+    const calleeAsText = this.context.sourceCode.getText(wrapperNode.callee).replace(/^this\./, "");
+
+    if (!doesMatchPattern({ pattern: target.wrapper, text: calleeAsText })) {
+      return [];
+    }
+
+    return this.collectSite({
+      ...params,
+      baseNode: wrapperNode.callee,
+      typeParameter: wrapperNode.typeArguments,
+    });
+  }
+
+  private collectSite({ resolved, ...draft }: SiteDraft): CheckSqlFinding[] {
+    const { tag } = draft;
+    const { connection, facts, annotations } = resolved;
+
+    if (fatalError !== undefined) {
+      const hint = isInEditorEnv()
+        ? "If you think this is a bug, please open an issue. If not, please try to fix the error and restart ESLint."
+        : "If you think this is a bug, please open an issue.";
+
+      return [{ kind: "base-error", error: fatalError, tag, hint }];
+    }
+
+    const invalidColumnKey = findInvalidColumnKey(connection);
+
+    if (invalidColumnKey !== undefined) {
+      const message = `Internal error: Invalid override column key: ${invalidColumnKey}. Expected format: table.column`;
+      return [{ kind: "base-error", error: { message }, tag }];
+    }
+
+    if (facts === "parser-without-program") {
+      return [{ kind: "invalid-config", message: "Parser services are not available", tag }];
+    }
+
+    const typedFacts = facts === "linter-without-types" ? null : facts;
+    const query = this.resolveSourceQuery(draft, typedFacts);
+
+    if (query.kind === "invalid") {
+      return [{ kind: "invalid-query", message: query.message, node: query.node }];
+    }
+
+    if (query.kind === "query") {
+      this.sites.push({
+        ...draft,
+        connection,
+        annotations,
+        facts: typedFacts,
+        ...query,
+        sourcemaps: [...query.sourcemaps],
+      });
+    }
+
+    return [];
+  }
+
+  private resolveSourceQuery(
+    draft: SourceQuerySite,
+    facts: TsTypeFactsResolver | null,
+  ): SourceQuery {
+    const { tag, baseNode, query } = draft;
+
+    if (query !== undefined) {
+      const { text: sql, sourcemaps } = query;
+      return { kind: "query", sql, params: [], sourcemaps, sent: undefined };
+    }
+
+    if (tag.type !== "TaggedTemplateExpression") {
+      return { kind: "skip" };
+    }
+
+    const plugins = draft.pluginCtx?.plugins ?? [];
+    const sourceCode = this.context.sourceCode;
+    const sendsTypes = this.isPrismaMethod(baseNode);
+    return new TemplateQueryBuilder(tag.quasi, { facts, sourceCode, plugins, sendsTypes }).build();
+  }
+
+  private isPrismaMethod(node: TSESTree.Node): boolean {
+    if (node.type !== "MemberExpression" || node.property.type !== "Identifier") {
+      return false;
+    }
+
+    const { object, property } = node;
+
+    switch (property.name) {
+      case "$queryRaw":
+      case "$executeRaw":
+        return true;
+      case "sql":
+        return object.type === "Identifier" && this.getImportedName(object) === "Prisma";
+      default:
+        return false;
+    }
+  }
+
+  private getImportedName(identifier: TSESTree.Identifier): string {
+    const { references } = this.context.sourceCode.getScope(identifier);
+    const reference = references.find((candidate) => candidate.identifier === identifier);
+    const imported = reference?.resolved?.defs.at(0)?.node;
+
+    return imported?.type === "ImportSpecifier" && imported.imported.type === "Identifier"
+      ? imported.imported.name
+      : identifier.name;
+  }
 }
-
-const generateSyncE = flow(
-  workers.generateSync,
-  E.chain(J.parse),
-  E.chainW((parsed) => parsed as unknown as E.Either<WorkerError, WorkerResult>),
-  E.mapLeft((error) => error as unknown as WorkerError),
-);
-
-let fatalError: WorkerError | undefined;
-
-const pluginManager = new PluginManager();
 
 function resolveConnectionPlugins(
   connection: RuleOptionConnection,
@@ -367,442 +488,33 @@ function resolveConnectionPlugins(
   return pluginManager.resolvePluginsSync(connection.plugins, projectDir);
 }
 
-function applyPluginDefaults(
-  connection: RuleOptionConnection,
-  plugins: SafeQLPlugin[],
-): RuleOptionConnection {
-  let merged = connection;
-  for (const plugin of plugins) {
-    if (plugin.connectionDefaults) {
-      merged = deepMergeDefaults(merged, plugin.connectionDefaults);
-    }
-  }
-  return merged;
+function findInvalidColumnKey(connection: RuleOptionConnection) {
+  return Object.keys(connection.overrides?.columns ?? {}).find((key) => !key.includes("."));
 }
 
-function getTargetContext(context: RuleContext): TargetContext | undefined {
-  const services = context.sourceCode.parserServices;
-  if (!hasParserServicesWithTypeInformation(services)) return undefined;
-  const checker = services.program?.getTypeChecker();
-  if (!checker) return undefined;
-  return { checker, parser: services };
-}
+function collectReservedTypes(connection: RuleOptionConnection): Set<string> {
+  return memoize({
+    key: `reserved-types:${JSON.stringify(connection.overrides)}`,
+    value: () => {
+      const typeNames = Object.values(connection.overrides?.types ?? {}).map((value) => {
+        return typeof value === "string" ? value : value.return;
+      });
 
-function resolvePluginTargetMatch(
-  plugins: SafeQLPlugin[],
-  tag: TSESTree.TaggedTemplateExpression,
-  targetCtx: TargetContext | undefined,
-): TargetMatch | false | undefined {
-  if (!targetCtx) return undefined;
-
-  for (const plugin of plugins) {
-    const result = plugin.onTarget?.({ node: tag, context: targetCtx });
-    if (result !== undefined) {
-      return result;
-    }
-  }
-
-  return undefined;
-}
-
-function makeGetComparableString(
-  connection: RuleOptionConnection,
-): (target: PluginResolvedTarget) => string {
-  return (target) =>
-    getResolvedTargetComparableString({
-      target: target as ExpectedResolvedTarget,
-      nullAsOptional: connection.nullAsOptional ?? false,
-      nullAsUndefined: connection.nullAsUndefined ?? false,
-      inferLiterals: connection.inferLiterals ?? defaultInferLiteralOptions,
-    });
-}
-
-function reportPluginTypeCheck(params: {
-  context: RuleContext;
-  tag: TSESTree.TaggedTemplateExpression;
-  connection: RuleOptionConnection;
-  checker: ts.TypeChecker;
-  parser: ParserServices;
-  output: PluginResolvedTarget;
-  typeCheck: NonNullable<TargetMatch["typeCheck"]>;
-}): void {
-  const { context, tag, connection, checker, parser, output, typeCheck } = params;
-
-  const result = typeCheck({
-    node: tag,
-    output,
-    checker,
-    parser,
-    sourceCode: context.sourceCode,
-    getComparableString: makeGetComparableString(connection),
-  });
-
-  if (result) {
-    reportTypeCheckResult({ context, connection, result, defaultNode: tag.tag });
-  }
-}
-
-function isIncorrectTypeAnnotationReport(
-  result: ResolvedQueryTypeCheckResult,
-): result is IncorrectTypeAnnotationReport {
-  return "kind" in result && result.kind === "incorrect-type-annotation";
-}
-
-function reportTypeCheckResult(params: {
-  context: RuleContext;
-  connection: RuleOptionConnection;
-  result: ResolvedQueryTypeCheckResult;
-  defaultNode: TSESTree.Node;
-}): void {
-  const { context, connection, result, defaultNode } = params;
-
-  if (isIncorrectTypeAnnotationReport(result)) {
-    return reportIncorrectTypeAnnotations({
-      context,
-      typeParameter: result.typeParameter,
-      expected: result.expected,
-      actual: result.actual,
-      enforceType: connection.enforceType,
-    });
-  }
-
-  const enforceType = connection.enforceType ?? "fix";
-
-  const reportNode = result.node ?? defaultNode;
-  const reportData = { error: result.message };
-  const reportFixData = result.fix;
-  const reportFix = reportFixData
-    ? (fixer: TSESLint.RuleFixer) => fixer.replaceText(reportFixData.node, reportFixData.text)
-    : undefined;
-
-  if (!reportFix || enforceType === "fix") {
-    context.report({
-      node: reportNode,
-      messageId: "pluginError",
-      data: reportData,
-      fix: reportFix,
-    });
-    return;
-  }
-
-  context.report({
-    node: reportNode,
-    messageId: "pluginError",
-    data: reportData,
-    suggest: [
-      {
-        messageId: "pluginSuggestion",
-        data: reportData,
-        fix: reportFix,
-      },
-    ],
+      const columnTypes = Object.values(connection.overrides?.columns ?? {});
+      return new Set<string>([...typeNames, ...columnTypes]);
+    },
   });
 }
 
-function reportCheck(params: {
-  context: RuleContext;
-  tag: CheckNode;
-  connection: RuleOptionConnection;
-  target: ConnectionTarget;
-  projectDir: string;
-  typeParameter?: TSESTree.TSTypeParameterInstantiation;
-  baseNode: TSESTree.Node;
-  query?: TerminalCallQuery;
-  pluginCtx?: PluginContext;
-}) {
-  const {
-    context,
-    tag,
-    connection,
-    target,
-    projectDir,
-    typeParameter,
-    baseNode,
-    query: overrideQuery,
-  } = params;
-  const queryTypeParameter = typeParameter;
-
-  if (fatalError !== undefined) {
-    const hint = isInEditorEnv()
-      ? "If you think this is a bug, please open an issue. If not, please try to fix the error and restart ESLint."
-      : "If you think this is a bug, please open an issue.";
-
-    return reportBaseError({ context, error: fatalError, tag, hint });
-  }
-
-  const nullAsOptional = connection.nullAsOptional ?? false;
-  const nullAsUndefined = connection.nullAsUndefined ?? false;
-
-  return pipe(
-    E.Do,
-    E.bind("parser", () => {
-      return hasParserServicesWithTypeInformation(context.sourceCode.parserServices)
-        ? E.right(context.sourceCode.parserServices)
-        : E.left(new InvalidConfigError("Parser services are not available"));
-    }),
-    E.bind("checker", ({ parser }) => {
-      return !parser.program
-        ? E.left(new InvalidConfigError("Type checker is not available"))
-        : E.right(parser.program.getTypeChecker());
-    }),
-    E.bindW("query", ({ parser, checker }) =>
-      overrideQuery !== undefined
-        ? E.right({ text: overrideQuery.text, sourcemaps: overrideQuery.sourcemaps })
-        : tag.type === "TaggedTemplateExpression"
-          ? mapTemplateLiteralToQueryText(
-              tag.quasi,
-              parser,
-              checker,
-              params.connection,
-              params.context.sourceCode,
-              params.pluginCtx?.plugins,
-            )
-          : E.right(null),
-    ),
-    E.bindW("result", ({ query }) => {
-      if (query === null) {
-        return E.right(null);
-      }
-      return generateSyncE({ query, connection, target, projectDir });
-    }),
-    E.fold(
-      (error) => {
-        return match(error)
-          .with({ _tag: "InvalidConfigError" }, (error) => {
-            return reportInvalidConfig({ context, error, tag });
-          })
-          .with({ _tag: "DuplicateColumnsError" }, (error) => {
-            return reportDuplicateColumns({ context, error, tag });
-          })
-          .with({ _tag: "PostgresError" }, (error) => {
-            return reportPostgresError({ context, error, tag });
-          })
-          .with({ _tag: "InvalidQueryError" }, (error) => {
-            return reportInvalidQueryError({ context, error });
-          })
-          .with(
-            { _tag: "InvalidMigrationError" },
-            { _tag: "InvalidMigrationsPathError" },
-            { _tag: "DatabaseInitializationError" },
-            { _tag: "InternalError" },
-            { _tag: "PluginError" },
-            (error) => {
-              if (params.connection.keepAlive === true) {
-                fatalError = error;
-              }
-
-              return reportBaseError({ context, error, tag });
-            },
-          )
-          .exhaustive();
-      },
-      ({ result, checker, parser }) => {
-        if (result === null) {
-          return;
-        }
-
-        const pluginTypeCheck =
-          params.pluginCtx?.targetMatch && params.pluginCtx.targetMatch.typeCheck;
-
-        if (pluginTypeCheck && result.output && tag.type === "TaggedTemplateExpression") {
-          return reportPluginTypeCheck({
-            context,
-            tag,
-            connection,
-            checker,
-            parser,
-            output: result.output,
-            typeCheck: pluginTypeCheck,
-          });
-        }
-
-        const shouldSkipTypeAnnotations = target.skipTypeAnnotations === true;
-
-        if (shouldSkipTypeAnnotations) {
-          return;
-        }
-
-        const reservedTypes = memoize({
-          key: `reserved-types:${JSON.stringify(connection.overrides)}`,
-          value: () => {
-            const types = new Set<string>();
-
-            for (const value of Object.values(connection.overrides?.types ?? {})) {
-              types.add(typeof value === "string" ? value : value.return);
-            }
-
-            for (const columnType of Object.values(connection.overrides?.columns ?? {})) {
-              types.add(columnType);
-            }
-
-            return types;
-          },
-        });
-
-        const isRowTypeInferredByBuilder =
-          tag.type === "CallExpression" && !calleeAcceptsTypeArgument(tag, checker, parser);
-
-        if (isRowTypeInferredByBuilder) {
-          return reportResolvedQueryTypeCheck({
-            context,
-            connection,
-            tag,
-            output: result.output,
-            typeCheck: overrideQuery?.typeCheck,
-            checker,
-            parser,
-            reservedTypes,
-          });
-        }
-
-        const isMissingTypeAnnotations = queryTypeParameter === undefined;
-
-        if (isMissingTypeAnnotations) {
-          if (result.output === null) {
-            return;
-          }
-
-          return reportMissingTypeAnnotations({
-            tag: tag,
-            context: context,
-            baseNode: baseNode,
-            actual: getFinalResolvedTargetString({
-              target: result.output,
-              nullAsOptional: connection.nullAsOptional ?? false,
-              nullAsUndefined: connection.nullAsUndefined ?? false,
-              transform: target.transform,
-              inferLiterals: connection.inferLiterals ?? defaultInferLiteralOptions,
-            }),
-            enforceType: connection.enforceType,
-          });
-        }
-
-        const typeAnnotationState = getTypeAnnotationState({
-          generated: result.output,
-          typeParameter: queryTypeParameter,
-          transform: target.transform,
-          checker: checker,
-          parser: parser,
-          reservedTypes: reservedTypes,
-          nullAsOptional: nullAsOptional,
-          nullAsUndefined: nullAsUndefined,
-          inferLiterals: connection.inferLiterals ?? defaultInferLiteralOptions,
-        });
-
-        if (typeAnnotationState === "INVALID") {
-          return reportInvalidTypeAnnotations({
-            context: context,
-            typeParameter: queryTypeParameter,
-          });
-        }
-
-        if (!typeAnnotationState.isEqual) {
-          return reportIncorrectTypeAnnotations({
-            context,
-            typeParameter: queryTypeParameter,
-            expected: fmap(typeAnnotationState.expected, (expected) =>
-              getResolvedTargetString({
-                target: expected,
-                nullAsOptional: false,
-                nullAsUndefined: false,
-                inferLiterals: params.connection.inferLiterals ?? defaultInferLiteralOptions,
-              }),
-            ),
-            actual: fmap(result.output, (output) =>
-              getFinalResolvedTargetString({
-                target: output,
-                nullAsOptional: connection.nullAsOptional ?? false,
-                nullAsUndefined: connection.nullAsUndefined ?? false,
-                transform: target.transform,
-                inferLiterals: connection.inferLiterals ?? defaultInferLiteralOptions,
-              }),
-            ),
-            enforceType: connection.enforceType,
-          });
-        }
-      },
-    ),
-  );
-}
-
-function reportResolvedQueryTypeCheck(params: {
-  context: RuleContext;
-  connection: RuleOptionConnection;
-  tag: TSESTree.CallExpression;
-  output: ResolvedTarget | null;
-  typeCheck?: (
-    ctx: ResolvedQueryTypeCheckContext,
-  ) => readonly ResolvedQueryTypeCheckResult[] | undefined;
-  checker: ts.TypeChecker;
-  parser: ParserServices;
-  reservedTypes: Set<string>;
-}): void {
-  const { context, connection, tag, output, typeCheck, checker, parser, reservedTypes } = params;
-
-  if (typeCheck === undefined) {
-    return;
-  }
-
-  const results = typeCheck({
-    terminal: tag,
-    output: output as PluginResolvedTarget | null,
-    checker,
-    parser,
-    sourceCode: context.sourceCode,
-    getComparableString: makeGetComparableString(connection),
-    resolveExpectedType: (typeNode) =>
-      getResolvedTargetByTypeNode({
-        checker,
-        parser,
-        typeNode,
-        reservedTypes,
-      }) as PluginResolvedTarget | null,
-  });
-
-  for (const result of results ?? []) {
-    reportTypeCheckResult({ context, connection, result, defaultNode: tag });
-  }
-}
-
-function calleeAcceptsTypeArgument(
-  node: TSESTree.CallExpression,
-  checker: ts.TypeChecker,
-  parser: ParserServicesWithTypeInformation,
-): boolean {
-  const tsCall = parser.esTreeNodeToTSNodeMap.get(node);
-  if (tsCall === undefined || !TS.isCallExpression(tsCall)) {
-    return false;
-  }
-
-  return checker
-    .getTypeAtLocation(tsCall.expression)
-    .getCallSignatures()
-    .some((signature) => (signature.getTypeParameters()?.length ?? 0) > 0);
-}
-
-function checkConnectionByTagExpression(params: {
-  context: RuleContext;
-  connection: RuleOptionConnection;
-  target: TagTarget;
-  tag: TSESTree.TaggedTemplateExpression;
-  projectDir: string;
-  pluginCtx: PluginContext;
-}) {
-  const { context, tag, projectDir, connection, target } = params;
-
-  const tagAsText = context.sourceCode.getText(tag.tag).replace(/^this\./, "");
-
-  if (doesMatchPattern({ pattern: target.tag, text: tagAsText })) {
-    return reportCheck({
-      context,
-      tag,
-      connection,
-      target,
-      projectDir,
-      baseNode: tag.tag,
-      typeParameter: tag.typeArguments,
-      pluginCtx: params.pluginCtx,
-    });
+function isTagMemberValid(expr: TSESTree.TaggedTemplateExpression): boolean {
+  switch (expr.tag.type) {
+    case "Identifier":
+    case "CallExpression":
+      return true;
+    case "MemberExpression":
+      return expr.tag.property.type === "Identifier";
+    default:
+      return false;
   }
 }
 
@@ -818,169 +530,364 @@ function getValidParentUntilDepth(node: TSESTree.Node, depth: number) {
   return null;
 }
 
-function checkConnectionByWrapperExpression(params: {
-  context: RuleContext;
-  connection: RuleOptionConnection;
-  target: WrapperTarget;
-  tag: TSESTree.TaggedTemplateExpression;
-  projectDir: string;
-  pluginCtx: PluginContext;
-}) {
-  const { context, tag, projectDir, connection, target } = params;
+function buildWorkerRequest(site: QuerySite, projectDir: string): WorkerRequest {
+  const { connection, target } = site;
 
-  if (!isTagMemberValid(tag)) {
-    return;
+  return {
+    version: 2,
+    projectDir,
+    connection: toConnectionDescriptor(connection),
+    keepAlive: connection.keepAlive ?? true,
+    options: { arrayElements: "assume-non-null", checkUnions: false },
+    renderOptions: {
+      overrides: {
+        types: connection.overrides?.types ?? {},
+        columns: connection.overrides?.columns ?? {},
+      },
+      fieldTransform: target.fieldTransform ?? null,
+    },
+    units: [],
+  };
+}
+
+function toConnectionDescriptor(connection: RuleOptionConnection): ConnectionDescriptor {
+  if ("databaseUrl" in connection) {
+    return { kind: "databaseUrl", databaseUrl: connection.databaseUrl };
   }
 
-  const wrapperNode = getValidParentUntilDepth(tag.parent, target.maxDepth ?? 0);
-
-  if (wrapperNode === null) {
-    return;
+  if ("migrationsDir" in connection) {
+    return {
+      kind: "migrations",
+      migrationsDir: connection.migrationsDir,
+      connectionUrl: connection.connectionUrl ?? DEFAULT_CONNECTION_URL,
+      databaseName: connection.databaseName ?? null,
+      watchMode: connection.watchMode ?? true,
+      plugins: listPluginEntries(connection),
+    };
   }
 
-  const calleeAsText = context.sourceCode.getText(wrapperNode.callee).replace(/^this\./, "");
+  if (connection.plugins && connection.plugins.length > 0) {
+    return { kind: "plugins", plugins: listPluginEntries(connection) };
+  }
 
-  if (doesMatchPattern({ pattern: target.wrapper, text: calleeAsText })) {
-    return reportCheck({
-      context,
-      tag,
-      connection,
-      target,
-      projectDir,
-      baseNode: wrapperNode.callee,
-      typeParameter: wrapperNode.typeArguments,
-      pluginCtx: params.pluginCtx,
+  throw new Error(
+    "Invalid connection configuration: must specify databaseUrl, migrationsDir, or plugins",
+  );
+}
+
+const DEFAULT_CONNECTION_URL = "postgres://postgres:postgres@localhost:5432/postgres";
+
+function listPluginEntries(connection: RuleOptionConnection) {
+  return (connection.plugins ?? []).map((plugin) => ({
+    package: plugin.package,
+    config: plugin.config ?? {},
+  }));
+}
+
+class ConnectionPluginsAccessor {
+  constructor(readonly plugins: readonly SafeQLPlugin[]) {}
+
+  hasCallSelector(node: TSESTree.CallExpression): boolean {
+    return this.plugins.some((plugin) => hasCallSelector(plugin, node));
+  }
+
+  resolveQuery(
+    node: TSESTree.CallExpression,
+    facts: TsTypeFactsResolver,
+  ): ResolvedQuery | undefined {
+    const resolveContext = facts.contexts.buildResolveQueryContext(node);
+
+    for (const plugin of this.plugins) {
+      if (!plugin.resolveQuery || !hasCallSelector(plugin, node)) {
+        continue;
+      }
+
+      const result = plugin.resolveQuery(resolveContext);
+
+      if (result !== "skip" && result !== undefined) {
+        return result;
+      }
+    }
+
+    return undefined;
+  }
+
+  matchTarget(
+    tag: TSESTree.TaggedTemplateExpression,
+    facts: TypeFactsLookup,
+  ): TargetMatch | false | undefined {
+    if (!(facts instanceof TsTypeFactsResolver)) {
+      return undefined;
+    }
+
+    for (const plugin of this.plugins) {
+      const result = plugin.onTarget?.({
+        node: tag,
+        context: facts.contexts.buildTargetContext(tag),
+      });
+
+      if (result !== undefined) {
+        return result;
+      }
+    }
+
+    return undefined;
+  }
+
+  applyDefaults(
+    connection: RuleOptionConnection,
+    project: PluginProjectFacts,
+  ): RuleOptionConnection {
+    return this.plugins.reduce((merged, { connectionDefaults }) => {
+      if (!connectionDefaults) {
+        return merged;
+      }
+
+      const defaults =
+        typeof connectionDefaults === "function" ? connectionDefaults(project) : connectionDefaults;
+
+      return deepMergeDefaults(merged, defaults);
+    }, connection);
+  }
+
+  listCallSelectors(): QueryNodeSelector[] {
+    return this.plugins.flatMap((plugin) => {
+      return (plugin.queryNodeKinds ?? []).filter((selector) => selector.kind === "CallExpression");
     });
   }
 }
 
-type GetTypeAnnotationStateParams = {
-  generated: ResolvedTarget | null;
-  typeParameter?: TSESTree.TSTypeParameterInstantiation;
-  transform?: TypeTransformer;
-  parser: ParserServices;
-  checker: ts.TypeChecker;
-  reservedTypes: Set<string>;
-  nullAsOptional: boolean;
-  nullAsUndefined: boolean;
-  inferLiterals: InferLiteralsOption;
+function hasCallSelector(plugin: SafeQLPlugin, node: TSESTree.CallExpression): boolean {
+  return (plugin.queryNodeKinds ?? []).some((selector) => matchesQueryNodeSelector(node, selector));
+}
+
+type GetComparableString = (target: ComparableType) => string;
+
+type CheckTargetTypesOptions = {
+  site: QuerySite;
+  tag: TSESTree.TaggedTemplateExpression;
+  facts: TsTypeFactsResolver;
+  output: ComparableType;
+  typeCheck: NonNullable<TargetMatch["typeCheck"]>;
+  getComparableString: GetComparableString;
 };
 
-function getTypeAnnotationState({
-  generated,
-  typeParameter,
-  transform,
-  parser,
-  checker,
-  reservedTypes,
-  nullAsOptional,
-  nullAsUndefined,
-  inferLiterals,
-}: GetTypeAnnotationStateParams) {
-  if (typeParameter !== undefined && typeParameter.params.length !== 1) {
-    return "INVALID" as const;
-  }
+type CheckAnnotationOptions = {
+  site: QuerySite;
+  output: ComparableType | null;
+  comparer: AnnotationComparer;
+  getComparableString: GetComparableString;
+};
 
-  const expected = getExpectedTarget({
-    typeNode: typeParameter?.params.at(0),
-    checker,
-    parser,
-    reservedTypes,
-  });
+type CheckCallTypesOptions = {
+  site: QuerySite;
+  tag: TSESTree.CallExpression;
+  facts: TsTypeFactsResolver;
+  output: ComparableType | null;
+  getComparableString: GetComparableString;
+};
 
-  if (expected === null) {
-    return "INVALID" as const;
-  }
+class QueryOutcomeChecker {
+  constructor(private readonly sourceCode: Readonly<TSESLint.SourceCode>) {}
 
-  return getResolvedTargetsEquality({
-    expected,
-    generated,
-    nullAsOptional,
-    nullAsUndefined,
-    inferLiterals,
-    transform,
-  });
-}
+  findFatalError(
+    groups: readonly SiteGroup[],
+    responses: readonly WorkerResponse[],
+  ): { message: string } | undefined {
+    const errors = groups.flatMap(({ sites }, index) => {
+      const response = responses[index];
 
-function getExpectedTarget({
-  typeNode,
-  checker,
-  parser,
-  reservedTypes,
-}: {
-  typeNode?: TSESTree.TypeNode;
-  checker: ts.TypeChecker;
-  parser: ParserServices;
-  reservedTypes: Set<string>;
-}): ExpectedResolvedTarget | null {
-  if (typeNode === undefined) {
-    return null;
-  }
+      if (response.kind === "outcomes" || !sites.some(isKeptAlive)) {
+        return [];
+      }
 
-  return getResolvedTargetByTypeNode({
-    checker,
-    parser,
-    typeNode,
-    reservedTypes,
-  });
-}
-
-const createRule = ESLintUtils.RuleCreator(() => `https://github.com/ts-safeql/safeql`)<
-  RuleOptions,
-  RuleMessage
->;
-
-export default createRule({
-  name: "check-sql",
-  meta: {
-    fixable: "code",
-    hasSuggestions: true,
-    docs: {
-      description: "Ensure that sql queries have type annotations",
-    },
-    messages: messages,
-    type: "problem",
-    schema: z.toJSONSchema(RuleOptions, { target: "draft-4" }) as JSONSchema4,
-  },
-  defaultOptions: [],
-  create(context) {
-    if (!shouldLintFile(context)) {
-      return {};
-    }
-
-    const projectDir = memoize({
-      key: context.filename,
-      value: () => locateNearestPackageJsonDir(context.filename),
+      return [response.error];
     });
 
-    const config = memoize({
-      key: JSON.stringify({ key: "config", options: context.options, projectDir }),
-      value: () => getConfigFromFileWithContext({ context, projectDir }),
-    });
+    return errors.at(-1);
+  }
 
-    const callExpressionSelectors = memoize({
-      key: JSON.stringify({ key: "call-selectors", options: context.options, projectDir }),
-      value: () => collectCallExpressionSelectors(config, projectDir),
-    });
+  check(groups: readonly SiteGroup[], responses: readonly WorkerResponse[]): CheckSqlFinding[] {
+    return groups.flatMap(({ sites }, index) => {
+      const response = responses[index];
 
-    const listener: TSESLint.RuleListener = {
-      TaggedTemplateExpression(tag) {
-        check({ context, tag, config, projectDir });
-      },
-    };
-
-    const hasBuilderPlugin = callExpressionSelectors.length > 0;
-
-    if (hasBuilderPlugin) {
-      listener.CallExpression = (node) => {
-        if (!callExpressionSelectors.some((selector) => matchesQueryNodeSelector(node, selector))) {
-          return;
+      return sites.flatMap((site, siteIndex): CheckSqlFinding[] => {
+        if (response.kind === "outcomes") {
+          return this.checkOutcome(site, response.outcomes[siteIndex]);
         }
 
-        check({ context, tag: node, config, projectDir });
-      };
+        return [{ kind: "base-error", error: response.error, tag: site.tag }];
+      });
+    });
+  }
+
+  private checkOutcome(site: QuerySite, outcome: QueryOutcome): CheckSqlFinding[] {
+    const { tag, facts, sourcemaps } = site;
+
+    if (outcome.kind === "diagnostics") {
+      return [{ kind: "diagnostics", tag, sourcemaps, diagnostics: outcome.diagnostics }];
     }
 
-    return listener;
-  },
-});
+    const { output } = outcome;
+    const typeCheck = site.pluginCtx?.targetMatch && site.pluginCtx.targetMatch.typeCheck;
+
+    const comparer = new AnnotationComparer({
+      ...toCompareOptions(site.connection),
+      transform: site.target.transform,
+    });
+
+    const getComparableString = (target: ComparableType) => comparer.toComparableText(target);
+
+    if (typeCheck && output && facts && tag.type === "TaggedTemplateExpression") {
+      return this.checkTargetTypes({ site, tag, facts, output, typeCheck, getComparableString });
+    }
+
+    if (site.target.skipTypeAnnotations === true) {
+      return [];
+    }
+
+    return this.checkAnnotation({ site, output, comparer, getComparableString });
+  }
+
+  private checkTargetTypes({
+    site,
+    tag,
+    facts,
+    output,
+    typeCheck,
+    getComparableString,
+  }: CheckTargetTypesOptions): CheckSqlFinding[] {
+    const result = typeCheck({
+      ...facts.contexts.buildTargetContext(tag),
+      node: tag,
+      output: toPluginTarget(output),
+      sourceCode: this.sourceCode,
+      getComparableString,
+    });
+
+    if (!result) {
+      return [];
+    }
+
+    return [
+      {
+        kind: "type-check",
+        result,
+        defaultNode: tag.tag,
+        enforceType: site.connection.enforceType,
+      },
+    ];
+  }
+
+  private checkAnnotation({
+    site,
+    output,
+    comparer,
+    getComparableString,
+  }: CheckAnnotationOptions): CheckSqlFinding[] {
+    const { tag, connection, facts, typeParameter } = site;
+
+    if (
+      tag.type === "CallExpression" &&
+      facts &&
+      !facts.canCalleeTakeTypeArgument(facts.createRef(tag))
+    ) {
+      return this.checkCallTypes({ site, tag, facts, output, getComparableString });
+    }
+
+    const expected = this.resolveExpectedRowType(site, typeParameter?.params ?? []);
+
+    if (expected instanceof UnresolvedTypeReference) {
+      return [{ kind: "type-reference-skipped", node: expected.node }];
+    }
+
+    const comparison = comparer.compare({
+      actual: output,
+      expected,
+      hasAnnotation: Boolean(typeParameter),
+    });
+
+    return [
+      {
+        kind: "comparison",
+        comparison,
+        tag,
+        baseNode: site.baseNode,
+        typeParameter,
+        enforceType: connection.enforceType,
+      },
+    ];
+  }
+
+  private checkCallTypes({
+    site,
+    tag,
+    facts,
+    output,
+    getComparableString,
+  }: CheckCallTypesOptions): CheckSqlFinding[] {
+    const { connection, annotations } = site;
+
+    const results = site.query?.typeCheck?.({
+      terminal: tag,
+      output: output === null ? null : toPluginTarget(output),
+      types: facts.contexts.types,
+      sourceCode: this.sourceCode,
+      getComparableString,
+      resolveExpectedType: (typeNode) => {
+        return toPluginTarget(annotations.resolve(typeNode));
+      },
+    });
+
+    return (results ?? []).map((result) => {
+      return { kind: "type-check", result, defaultNode: tag, enforceType: connection.enforceType };
+    });
+  }
+
+  private resolveExpectedRowType(
+    site: QuerySite,
+    annotations: readonly TSESTree.TypeNode[],
+  ): TsType | null | UnresolvedTypeReference {
+    const [annotation] = annotations;
+
+    try {
+      return annotations.length === 1 ? site.annotations.resolve(annotation) : null;
+    } catch (error) {
+      if (!(error instanceof UnresolvedTypeReference)) {
+        throw error;
+      }
+
+      return error;
+    }
+  }
+}
+
+function isKeptAlive(site: QuerySite) {
+  return site.connection.keepAlive === true;
+}
+
+function toCompareOptions(connection: RuleOptionConnection): CompareOptions {
+  return {
+    nullAsOptional: connection.nullAsOptional ?? false,
+    nullAsUndefined: connection.nullAsUndefined ?? false,
+    inferLiterals: connection.inferLiterals ?? defaultInferLiteralOptions,
+  };
+}
+
+function toPluginTarget(target: ComparableType): PluginResolvedTarget {
+  switch (target.kind) {
+    case "type":
+      return { kind: "type", value: target.value };
+    case "literal":
+      return { kind: "literal", value: target.value, base: toPluginTarget(target.base) };
+    case "union":
+      return { kind: "union", value: target.value.map(toPluginTarget) };
+    case "array":
+      return { kind: "array", value: toPluginTarget(target.value) };
+    case "object":
+      return {
+        kind: "object",
+        value: target.value.map(([key, value, optional]) => [key, toPluginTarget(value), optional]),
+      };
+  }
+}

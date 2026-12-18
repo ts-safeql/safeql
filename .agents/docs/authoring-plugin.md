@@ -7,7 +7,7 @@
 - [ ] Add `postgres` as a dependency (if using `createConnection`)
 - [ ] Add `@typescript-eslint/utils` as a devDependency if you import `TSESTree`/`ParserServices` types
 - [ ] Default-export a `definePlugin()` result
-- [ ] Add tests under `src/plugin.test.ts` and `src/plugin.integration.test.ts`
+- [ ] Add tests under `test/plugin.spec.ts`
 - [ ] Add a demo under `demos/plugin-<name>/`
 - [ ] Add a docs page at `docs/plugins/<name>.md` or update `docs/compatibility/<name>.md`
 - [ ] Add sidebar entry in `docs/.vitepress/config.ts`
@@ -20,7 +20,7 @@ Custom database connection strategy. Returns a `postgres` Sql instance.
 
 ### `connectionDefaults`
 
-Default config values merged under user config. Use for library-specific type overrides.
+Default config values merged under user config. Use for library-specific type overrides. Use a function when they depend on the linted project: it receives `project.listImportedNames(moduleName)`.
 
 ### `onTarget({ node, context })`
 
@@ -35,6 +35,7 @@ Called for each TaggedTemplateExpression. Return:
 Called for each interpolated expression. Return:
 
 - `string` - SQL fragment (use `$N` for placeholder)
+- `{ sql, values }` - the same, with the expression sent for each `$N`, so SafeQL knows which can be null
 - `false` - skip the entire query
 - `undefined` - use default `$N::type` behavior
 
@@ -43,16 +44,15 @@ Called for each interpolated expression. Return:
 - Use `type` aliases (not `interface`) for the config type
 - Plugin names are auto-prefixed with `safeql-plugin-`
 - Package names must be prefixed with `plugin-` (e.g., `@ts-safeql/plugin-auth-aws`)
-- Test file naming: `plugin.test.ts` for unit tests, `plugin.integration.test.ts` for DB tests
 
 ## Example Structure
 
 ```
 packages/plugins/my-lib/
 ├── src/
-│   ├── index.ts              # definePlugin() export
-│   ├── plugin.test.ts        # Unit tests (PluginTestDriver)
-│   └── plugin.integration.test.ts  # Integration tests (RuleTester)
+│   └── index.ts              # definePlugin() export
+├── test/
+│   └── plugin.spec.ts        # PluginTestDriver and RuleTester tests
 ├── package.json
 ├── tsconfig.json
 └── build.config.ts
@@ -60,7 +60,7 @@ packages/plugins/my-lib/
 
 ## Testing
 
-Unit tests use `PluginTestDriver` from `@ts-safeql/plugin-utils/testing`:
+Test the SQL a plugin builds with `PluginTestDriver` from `@ts-safeql/plugin-utils/testing`:
 
 ```ts
 import { PluginTestDriver } from "@ts-safeql/plugin-utils/testing";
@@ -71,4 +71,4 @@ const result = driver.toSQL(`import { sql } from "my-lib"; sql.unsafe\`SELECT 1\
 expect(result).toEqual({ sql: "SELECT 1" });
 ```
 
-Integration tests use `@typescript-eslint/rule-tester` with a real database.
+Test the rule end to end with `@typescript-eslint/rule-tester` and a real database.

@@ -58,6 +58,8 @@ const zOverrideTypeResolver = z.union([
   z.object({ parameter: zStringOrRegex, return: z.string() }),
 ]);
 
+export type TypeOverride = z.infer<typeof zOverrideTypeResolver>;
+
 const zPluginDescriptor = z.object({
   package: z.string(),
   config: z.looseObject({}).optional(),
@@ -118,7 +120,7 @@ const zBaseSchema = z.object({
   plugins: z.array(zPluginDescriptor).optional(),
 });
 
-export const zConnectionMigration = z.object({
+const zConnectionMigration = z.object({
   /**
    * The path where the migration files are located.
    */

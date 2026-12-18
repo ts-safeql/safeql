@@ -98,3 +98,7 @@ const query = prisma.$queryRaw`SELECT id FROM users`;
 // After: ✅
 const query = prisma.$queryRaw<{ id: number; }[]>`SELECT id FROM users`;
 ```
+
+## Numbers without a column
+
+What `SELECT ${id} AS id` returns depends on how Prisma connects. Prisma 6 and earlier return a `bigint`, and a driver adapter, as in Prisma 7, returns text. SafeQL types it as `number`. Write `${id}::int`, which is a `number` in every version.

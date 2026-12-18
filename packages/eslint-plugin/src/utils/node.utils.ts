@@ -1,11 +1,19 @@
 import path from "path";
 import fs from "fs";
 
-export function locateNearestPackageJsonDir(filePath: string): string {
-  const dir = path.dirname(filePath);
-  const packageJsonFile = path.join(dir, "package.json");
-  if (fs.existsSync(packageJsonFile)) {
-    return dir;
+export function findNearestPackageJsonDir(filePath: string): string {
+  const start = path.dirname(filePath);
+  let dir = start;
+
+  while (!fs.existsSync(path.join(dir, "package.json"))) {
+    const parent = path.dirname(dir);
+
+    if (parent === dir) {
+      return start;
+    }
+
+    dir = parent;
   }
-  return locateNearestPackageJsonDir(dir);
+
+  return dir;
 }

@@ -15,6 +15,7 @@ export default defineConfig({
   extends: [
     safeql.configs.connections({
       migrationsDir: "./prisma/migrations",
+      connectionUrl: "postgres://postgres:postgres@localhost:55432/postgres",
       targets: [{ tag: "prisma.+($queryRaw|$executeRaw)", transform: "{type}[]" }],
     }),
   ],

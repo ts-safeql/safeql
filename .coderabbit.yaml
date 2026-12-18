@@ -1,0 +1,7 @@
+reviews:
+  auto_review:
+    base_branches:
+      - "^v6(-.+)?$"
+    auto_incremental_review: false
+    labels:
+      - "!cases-only"

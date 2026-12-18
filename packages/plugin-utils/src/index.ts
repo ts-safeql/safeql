@@ -1,6 +1,9 @@
-import type { ParserServices, TSESLint, TSESTree } from "@typescript-eslint/utils";
-import type ts from "typescript";
+import type { TSESLint, TSESTree } from "@typescript-eslint/utils";
 import type { Sql } from "postgres";
+import type * as ts from "typescript";
+import type { StaticValue } from "./ast";
+
+export type { StaticValue };
 
 export type QuerySourceMapEntry = {
   original: {
@@ -13,31 +16,71 @@ export type QuerySourceMapEntry = {
     end: number;
     text: string;
   };
-  offset: number;
 };
+
+export type Unresolved = { readonly unresolved: true };
+
+export interface IsImportedFromOptions {
+  node: TSESTree.Identifier;
+  moduleName: string;
+  exportName?: string;
+}
+
+/** Answers a plugin's questions about types, the same way on every TypeScript version. */
+export interface PluginTypeFacts {
+  getTypeText(node: TSESTree.Node): string;
+  getApparentTypeText(node: TSESTree.Node): string;
+  listPropertyNames(node: TSESTree.Node): readonly string[];
+  listBaseTypeNames(node: TSESTree.Node): readonly string[];
+  getArrayElementTypeText(node: TSESTree.Node): string | null;
+  listTupleElementTypeTexts(node: TSESTree.Node): readonly string[] | null;
+  isImportedFrom(options: IsImportedFromOptions): boolean;
+  /** Returns the expression an identifier is bound to, following it across files of the program. */
+  resolveInitializer(node: TSESTree.Identifier): TSESTree.Expression | null;
+  /** Returns the declarations of the identifier's symbol, with aliases resolved, from any file of the program. */
+  listDeclarations(node: TSESTree.Identifier): readonly TSESTree.Node[];
+  /** Returns whether the identifier names a variable that can get another value, so its initializer proves nothing. */
+  isReassignable(node: TSESTree.Identifier): boolean;
+  /** Returns the names of the node's type and apparent type that are declared in `moduleName`. */
+  listTypeNamesFrom(node: TSESTree.Node, moduleName: string): readonly string[];
+  getStaticValue(node: TSESTree.Node): StaticValue | Unresolved;
+}
+
+/** Answers a plugin's questions about the whole project that the linted file belongs to. */
+export interface PluginProjectFacts {
+  /** Returns the names that the project's own files import from `moduleName`, without type-only imports. */
+  listImportedNames(moduleName: string): readonly string[];
+}
+
+/** Holds the TypeScript checker and node, which can change with any TypeScript release. Hosts without a checker pass `null`. */
+export interface UnstableTypeScriptAccess {
+  readonly checker: ts.TypeChecker;
+  readonly tsNode: ts.Node;
+}
 
 export interface ExpressionContext {
   precedingSQL: string;
-  checker: ts.TypeChecker;
-  tsNode: ts.Node;
-  tsType: ts.Type;
-  tsTypeText: string;
+  types: PluginTypeFacts;
+  typeText: string;
+  unstable_typescript: UnstableTypeScriptAccess | null;
+}
+
+/** SQL for one interpolated expression, with the expression sent for each `$N`, so the check covers the ones that can be null. */
+export interface ExpressionSql {
+  sql: string;
+  values: readonly TSESTree.Expression[];
 }
 
 export interface TargetContext {
-  checker: ts.TypeChecker;
-  parser: ParserServices;
+  types: PluginTypeFacts;
+  unstable_typescript: UnstableTypeScriptAccess | null;
 }
 
 export interface ResolveQueryContext {
-  checker: ts.TypeChecker;
-  parser: ParserServices;
+  node: TSESTree.CallExpression;
   precedingSQL: string;
-  tsNode: ts.Node;
-  /** May be computed lazily; read only when needed. */
-  readonly tsType: ts.Type;
-  /** May be computed lazily; read only when needed. */
-  readonly tsTypeText: string;
+  types: PluginTypeFacts;
+  unstable_typescript: UnstableTypeScriptAccess | null;
 }
 
 /**
@@ -83,8 +126,7 @@ export function matchesQueryNodeSelector(
 export interface ResolvedQueryTypeCheckContext {
   terminal: TSESTree.CallExpression;
   output: PluginResolvedTarget | null;
-  checker: ts.TypeChecker;
-  parser: ParserServices;
+  types: PluginTypeFacts;
   sourceCode: Readonly<TSESLint.SourceCode>;
   getComparableString(target: PluginResolvedTarget): string;
   /** Resolves a user-written `<T>` into the same shape as the database output, so the two are comparable. */
@@ -126,8 +168,12 @@ export interface MigrateContext {
 export interface SafeQLPlugin {
   name: string;
 
-  /** Deep-merged into the connection config; user-provided values win. */
-  connectionDefaults?: Record<string, unknown>;
+  /**
+   * Deep-merged into the connection config; user-provided values win.
+   * Return them from a function when they depend on the linted project, such as on its driver.
+   */
+  connectionDefaults?:
+    Record<string, unknown> | ((project: PluginProjectFacts) => Record<string, unknown>);
 
   createConnection?: {
     /** Connections with the same key are reused. */
@@ -148,11 +194,11 @@ export interface SafeQLPlugin {
   queryNodeKinds?: QueryNodeSelector[];
   resolveQuery?(params: ResolveQueryContext): ResolvedQuery | "skip";
 
-  /** Per interpolated expression: a SQL fragment (`$N` placeholder), `false` to skip, or `undefined` for the default `$N::type`. */
+  /** Per interpolated expression: SQL with `$N` placeholders, `false` to skip, or `undefined` for the default `$N::type`. */
   onExpression?(params: {
     node: TSESTree.Expression;
     context: ExpressionContext;
-  }): string | false | undefined;
+  }): string | ExpressionSql | false | undefined;
 }
 
 export type PluginResolvedTarget =
@@ -160,7 +206,7 @@ export type PluginResolvedTarget =
   | { kind: "literal"; value: string; base: PluginResolvedTarget }
   | { kind: "union"; value: PluginResolvedTarget[] }
   | { kind: "array"; value: PluginResolvedTarget }
-  | { kind: "object"; value: [string, PluginResolvedTarget][] };
+  | { kind: "object"; value: [name: string, type: PluginResolvedTarget, optional?: boolean][] };
 
 /**
  * Whether `actual` (DB-resolved) satisfies `expected` (user-declared): `any`/`unknown` accept
@@ -205,11 +251,21 @@ export function isAssignableTo(
 
   if (actual.kind === "object" && expected.kind === "object") {
     if (actual.value.length !== expected.value.length) return false;
-    for (const [name, actualType] of actual.value) {
+
+    for (const [name, actualType, isActualOptional = false] of actual.value) {
       const expectedProp = expected.value.find(([n]) => n === name);
-      if (!expectedProp) return false;
-      if (!isAssignableTo(actualType, expectedProp[1])) return false;
+
+      if (!expectedProp) {
+        return false;
+      }
+
+      const [, expectedType, isExpectedOptional = false] = expectedProp;
+
+      if (isActualOptional !== isExpectedOptional || !isAssignableTo(actualType, expectedType)) {
+        return false;
+      }
     }
+
     return true;
   }
 
@@ -227,8 +283,8 @@ function isLiteralOfType(literalValue: string, typeName: string): boolean {
 export interface TypeCheckContext {
   node: TSESTree.TaggedTemplateExpression;
   output: PluginResolvedTarget;
-  checker: ts.TypeChecker;
-  parser: ParserServices;
+  types: PluginTypeFacts;
+  unstable_typescript: UnstableTypeScriptAccess | null;
   sourceCode: Readonly<TSESLint.SourceCode>;
   getComparableString(target: PluginResolvedTarget): string;
 }
@@ -258,6 +314,7 @@ export interface DefinePluginOptions<TConfig> {
   setup: (config: TConfig) => Omit<SafeQLPlugin, "name">;
 }
 
+// eslint-disable-next-line @typescript-eslint/no-empty-object-type
 export type SafeQLPluginExport<TConfig> = ({} extends TConfig
   ? { (): PluginDescriptor; (config: TConfig): PluginDescriptor }
   : { (config: TConfig): PluginDescriptor }) & {
@@ -265,6 +322,7 @@ export type SafeQLPluginExport<TConfig> = ({} extends TConfig
 };
 
 /** The returned function is both the user-facing config helper and (via `.factory`) the worker-side constructor. */
+// eslint-disable-next-line @typescript-eslint/no-empty-object-type
 export function definePlugin<TConfig extends Record<string, unknown> = {}>(
   options: DefinePluginOptions<TConfig>,
 ): SafeQLPluginExport<TConfig> {
@@ -284,5 +342,19 @@ export function definePlugin<TConfig extends Record<string, unknown> = {}>(
 }
 
 export { PluginManager } from "./resolve";
+
+/**
+ * Loads the `typescript` module on first use.
+ * Use it only after `unstable_typescript` or the parser services provide a TypeScript program, so hosts without TypeScript never load it.
+ */
+export { TS as typescript } from "./ts";
+
+export {
+  PluginContextBuilder,
+  PluginProjectFactsReader,
+  PluginTypeFactsReader,
+} from "./typefacts-ts";
+
+export { quoteIdentifier, quoteIdentifierPath, quoteLiteral } from "./sql-text";
 
 export * as ast from "./ast";

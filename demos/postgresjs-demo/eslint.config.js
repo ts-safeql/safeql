@@ -15,7 +15,7 @@ export default defineConfig({
   },
   extends: [
     safeql.configs.connections({
-      databaseUrl: "postgres://postgres:postgres@localhost:5432/safeql_postgresjs_demo",
+      databaseUrl: "postgres://postgres:postgres@localhost:55432/safeql_postgresjs_demo",
       plugins: [postgresjs()],
     }),
   ],

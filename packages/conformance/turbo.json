@@ -1,0 +1,11 @@
+{
+  "$schema": "https://turborepo.org/schema.json",
+  "extends": ["//"],
+  "tasks": {
+    "test": {
+      "inputs": ["src/**/*.ts", "corpus/**", "baseline.json"],
+      "env": ["CONFORMANCE_DATABASE_URL"],
+      "passThroughEnv": ["CI"]
+    }
+  }
+}

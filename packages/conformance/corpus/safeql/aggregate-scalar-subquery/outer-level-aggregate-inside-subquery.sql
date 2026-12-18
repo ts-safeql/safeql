@@ -1,0 +1,85 @@
+--# setup
+create table member (
+  id int primary key,
+  handle text not null unique,
+  karma int not null default 0
+);
+
+create table item (
+  id int primary key,
+  member_id int not null references member (id),
+  word_count int not null
+);
+
+create table note (
+  id int primary key,
+  score int
+);
+
+create table tag (
+  id int primary key
+);
+
+--# when an aggregate in a subquery takes only outer columns
+--# then count() of an outer column over an inner table is nullable
+select (select count(a.id) from tag) as n from member a
+--> { n: string | null }
+
+--# then sum() of an outer column over an inner table is nullable
+select (select sum(p.word_count) from tag) as words from item p
+--> { words: string | null }
+
+--# then max() of an outer column without FROM is nullable
+select (select max(p.word_count)) as longest from item p
+--> { longest: number | null }
+
+--# then count() of an outer column without FROM is a non-null string
+select (select count(p.id)) as n from item p
+--> { n: string }
+
+--# then a grouped outer count() over an inner table is nullable
+select p.member_id, (select count(p.id) from tag) as n from item p group by p.member_id
+--> { member_id: number; n: string | null }
+--~ n is never null: the subquery is empty only when tag is, and the seed fills tag
+
+--# then a grouped outer count() without FROM is a non-null string
+select p.member_id, (select count(p.id)) as n from item p group by p.member_id
+--> { member_id: number; n: string }
+
+--# when outer columns appear in the aggregate, FILTER or WHERE of a subquery
+--# then count() over outer and inner columns is a non-null string
+select a.id, (select count(a.id + p.id) from item p) as n from member a
+--> { id: number; n: string }
+
+--# then count(*) with an outer max() in WHERE is a non-null string
+select p.member_id, (select count(*) from note c where c.score > max(p.word_count)) as n from item p group by p.member_id
+--> { member_id: number; n: string }
+
+--# then an outer array_agg() over an inner table is nullable
+select (select array_agg(a.handle) from tag limit 1) as handles from member a
+--> { handles: string[] | null }
+
+--# then count(*) with an outer-only WHERE is a non-null string
+select (select count(*) from tag where a.karma > 10) as n from member a
+--> { n: string }
+
+--# then EXISTS with an outer count() is a non-null boolean
+select p.member_id, exists (select 1 from tag where count(p.id) > 2) as prolific from item p group by p.member_id
+--> { member_id: number; prolific: boolean }
+
+--# then an outer max() plus an inner count(*) is a non-null string
+select p.member_id, (select max(p.word_count) + count(*) from tag) as mixed from item p group by p.member_id
+--> { member_id: number; mixed: string }
+
+--# then count(*) with an outer-only FILTER over a table is nullable
+select (select count(*) filter (where a.karma > 0) from item p limit 1) as n from member a
+--> { n: string | null }
+
+--# then count(*) with an outer-only FILTER without FROM is non-null
+select (select count(*) filter (where a.karma > 0)) as n from member a
+--> { n: string }
+
+--# when an outer-only FILTER makes count(*) an aggregate of the outer query
+--# then the query fails because a.id is not in GROUP BY
+select a.id, (select count(*) filter (where a.karma > 0) from item p where p.member_id = a.id) as n from member a
+--> !! postgres-error: column "a.id" must appear in the GROUP BY clause or be used in an aggregate function

@@ -26,11 +26,7 @@ import myPlugin from "safeql-plugin-example";
 
 export default [
   safeql.configs.connections({
-    plugins: [
-      myPlugin({
-        /* options */
-      }),
-    ],
+    plugins: [myPlugin({/* options */})],
     targets: [{ tag: "sql" }],
   }),
 ];
@@ -114,7 +110,7 @@ When `databaseUrl` or `migrationsDir` is specified, `createConnection` is ignore
 
 ### `connectionDefaults`
 
-- **Type:** `Record<string, unknown>`
+- **Type:** `Record<string, unknown> | ((project: PluginProjectFacts) => Record<string, unknown>)`
 
 Default values deep-merged into the connection config. User values take priority. When multiple plugins provide defaults, all are merged.
 
@@ -123,6 +119,15 @@ connectionDefaults: {
   overrides: {
     types: { json: "MyJsonType" },
   },
+},
+```
+
+Return them from a function when they depend on the linted project. `project.listImportedNames(moduleName)` returns the names the project's files import from a module:
+
+```ts
+connectionDefaults: (project) => {
+  const usesPg = project.listImportedNames("kysely").includes("PostgresDialect");
+  return usesPg ? { overrides: { types: { point: "{ x: number; y: number }" } } } : {};
 },
 ```
 
@@ -163,7 +168,7 @@ onTarget({ node, context }) {
 
 ### `onExpression`
 
-- **Type:** `(params: { node; context }) => string | false | undefined`
+- **Type:** `(params: { node; context }) => string | ExpressionSql | false | undefined`
 - **Kind:** `sync`
 
 Called for each interpolated expression inside a matched template.
@@ -171,24 +176,50 @@ Called for each interpolated expression inside a matched template.
 **Return values:**
 
 - `string` — inline SQL fragment (`$N` as placeholder, e.g., `"$N::jsonb"`)
+- `{ sql, values }` — the same, with the expression sent for each `$N`, so SafeQL knows which values can be null
 - `false` — skip the entire query (too dynamic to analyze)
 - `undefined` — use SafeQL default behavior
 
 ```ts
+interface ExpressionSql {
+  sql: string;
+  values: readonly TSESTree.Expression[];
+}
+
 interface ExpressionContext {
   precedingSQL: string;
-  checker: ts.TypeChecker;
-  tsNode: ts.Node;
-  tsType: ts.Type;
-  tsTypeText: string;
+  types: PluginTypeFacts;
+  typeText: string;
+  unstable_typescript: { checker: ts.TypeChecker; tsNode: ts.Node } | null;
+}
+
+interface PluginTypeFacts {
+  getTypeText(node: TSESTree.Node): string;
+  getApparentTypeText(node: TSESTree.Node): string;
+  listPropertyNames(node: TSESTree.Node): readonly string[];
+  listBaseTypeNames(node: TSESTree.Node): readonly string[];
+  getArrayElementTypeText(node: TSESTree.Node): string | null;
+  listTupleElementTypeTexts(node: TSESTree.Node): readonly string[] | null;
+  isImportedFrom(options: {
+    node: TSESTree.Identifier;
+    moduleName: string;
+    exportName?: string;
+  }): boolean;
+  resolveInitializer(node: TSESTree.Identifier): TSESTree.Expression | null;
+  listDeclarations(node: TSESTree.Identifier): readonly TSESTree.Node[];
+  isReassignable(node: TSESTree.Identifier): boolean;
+  listTypeNamesFrom(node: TSESTree.Node, moduleName: string): readonly string[];
+  getStaticValue(node: TSESTree.Node): StaticValue | { unresolved: true };
 }
 ```
+
+Every hook that receives a node also receives `context.types`. Prefer it over `unstable_typescript`, which can change with any TypeScript release and is `null` where there is no checker. When it is `null`, return `undefined` from `onTarget` and `onExpression`, and `"skip"` from `resolveQuery`.
 
 **Example:** Handle library-specific helpers:
 
 ```ts
 onExpression({ node, context }) {
-  if (isCallTo(node, "json")) return "$N::jsonb";
+  if (isCallTo(node, "json")) return { sql: "$N::jsonb", values: [node.arguments[0]] };
   if (isCallTo(node, "identifier")) return buildIdentifier(node);
   if (isCallTo(node, "join")) return false; // too dynamic
   return undefined;

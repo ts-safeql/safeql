@@ -1,0 +1,964 @@
+import { FIRST_USER_OID, isArrayType, toJsonLeaf, type CatalogType } from "./catalog";
+import { constantLiterals, expressionNullability } from "./expr";
+import { type ColumnSource, type ExpressionScope, isType, SourceCache, scopes } from "./scope";
+import type {
+  ColumnRef,
+  FuncCall,
+  JsonAggConstructor,
+  JsonArrayAgg,
+  JsonArrayConstructor,
+  JsonKeyValue,
+  JsonObjectConstructor,
+  JsonOutput,
+  JsonValueExpr,
+  Node,
+  SubLink,
+  WindowDef,
+} from "@pgsql/types";
+import { ast } from "./ast";
+import { callRules } from "./calls";
+import { scopeBuilder, type Slot, type NamespaceItem } from "./relations";
+import { findConstructorName } from "./json-paths";
+import type { ArrayElementPolicy, Oid } from "./types";
+import type { ColumnOrigin, SqlType } from "../render/render";
+import { type Nullability, UNPROVEN, toElementNullability, buildNonnull } from "./rules";
+
+interface ShapeInputs {
+  readonly policy: ArrayElementPolicy;
+}
+
+interface ResolveJsonColumnOptions {
+  readonly scope: ExpressionScope;
+  readonly node: Node | undefined;
+  readonly source: ColumnSource | null;
+  readonly type: SqlType;
+  readonly depth: number;
+}
+
+type ResolvedJsonColumn = { readonly type: SqlType; readonly nullability: Nullability | null };
+
+export type JsonLeaf = "string" | "number" | "boolean";
+
+export type SqlSource = Readonly<{ type: Oid; column: ColumnOrigin | null }>;
+
+export type JsonShape = Readonly<
+  | { kind: "leaf"; leaf: JsonLeaf; from: SqlSource | null }
+  | { kind: "literal"; value: string | number | boolean; type: Oid | null }
+  | { kind: "null" }
+  | {
+      kind: "object";
+      fields: readonly Readonly<{
+        key: string;
+        shape: JsonShape;
+        nullability: Nullability;
+        optional?: boolean;
+      }>[];
+    }
+  | { kind: "array"; element: JsonShape; elements: Nullability; from: SqlSource | null }
+  | { kind: "record"; value: JsonShape }
+  | { kind: "union"; members: readonly JsonShape[] }
+  | { kind: "any"; from: SqlSource | null }
+>;
+
+export type JsonField = Extract<JsonShape, { kind: "object" }>["fields"][number];
+
+type SetOperationSource = Extract<ColumnSource, { kind: "setop" }>;
+
+type StoredSource = Extract<ColumnSource, { kind: "stored" }>;
+
+type Located = readonly [ExpressionScope, NamespaceItem];
+
+type ScopedNode = readonly [ExpressionScope, Node | undefined];
+
+interface ResultShape {
+  readonly shape: JsonShape;
+  readonly constant: boolean;
+}
+
+interface FromCallOptions {
+  readonly scope: ExpressionScope;
+  readonly call: FuncCall;
+  readonly args: readonly Node[];
+}
+
+interface AggregateSyntax {
+  readonly over?: WindowDef;
+  readonly agg_filter?: Node;
+  readonly agg_within_group?: boolean;
+}
+
+interface FromAggregateOptions {
+  readonly scope: ExpressionScope;
+  readonly call: AggregateSyntax;
+  readonly args: readonly (Node | undefined)[];
+}
+
+interface ListRowFieldsOptions {
+  readonly scope: ExpressionScope;
+  readonly item: NamespaceItem;
+  readonly present: boolean;
+}
+
+interface BuildArrayOptions {
+  readonly scope: ExpressionScope;
+  readonly elements: readonly (Node | undefined)[];
+  readonly shapes: readonly JsonShape[];
+}
+
+interface BuildObjectOptions {
+  readonly scope: ExpressionScope;
+  readonly keys: readonly string[];
+  readonly values: readonly (Node | undefined)[];
+  readonly absentOnNull: boolean;
+}
+
+interface StandardConstructor {
+  readonly pairs: readonly JsonKeyValue[];
+  readonly aggregate: JsonAggConstructor | undefined;
+  readonly output: JsonOutput | undefined;
+  readonly absentOnNull: boolean;
+  readonly array: boolean;
+}
+
+export class JsonShapeBuilder {
+  private readonly sourceShapes = new SourceCache<JsonShape>();
+
+  constructor(private readonly inputs: ShapeInputs) {}
+
+  resolveColumn(options: ResolveJsonColumnOptions): ResolvedJsonColumn {
+    const { scope, node, source, type, depth } = options;
+
+    const resolveShape = () => {
+      return node === undefined ? this.fromSource(scope, source) : this.fromNode(scope, node);
+    };
+
+    if (type.kind === "array" && type.element.kind === "json") {
+      const element = Array.from({ length: depth }).reduce(toElementShape, resolveShape());
+      const shape = hasUnknown(element) ? null : element;
+      return { type: { ...type, element: { ...type.element, shape } }, nullability: null };
+    }
+
+    if (type.kind !== "json") {
+      return { type, nullability: null };
+    }
+
+    const json = resolveShape();
+    const nullability = node === undefined ? null : this.resolveNullability(scope, node);
+    return { type: hasUnknown(json) ? type : { ...type, shape: json }, nullability };
+  }
+
+  private fromNode(scope: ExpressionScope, node: Node | undefined): JsonShape {
+    if (node === undefined) {
+      return ANY;
+    }
+
+    const [key, body] = ast.getEntry(node);
+
+    switch (key) {
+      case "A_Const":
+      case "TypeCast": {
+        const row = this.findWholeRow(scope, node);
+        return row === null ? this.fromConstant(scope, node) : this.buildRowObject(row);
+      }
+      case "ColumnRef":
+        return this.fromReference(scope, body);
+      case "FuncCall": {
+        const shape = this.fromCall({ scope, call: body, args: body.args ?? [] });
+
+        if (shape === null) {
+          return this.fromSourceType(scope, { kind: "expression", scope, node });
+        }
+
+        const aggregate = /_agg(_strict)?$/.test(ast.getCalleeName(body) ?? "");
+        const kind = body.over ? "window-aggregate" : "aggregate";
+        scope.builtins.recordCall({ scope, call: body, kind: aggregate ? kind : "json" });
+        return shape;
+      }
+      case "SubLink":
+        return this.fromSublink(scope, body);
+      case "CoalesceExpr":
+        return this.fromCoalesce(scope, body.args ?? []);
+      case "CaseExpr":
+        return this.fromResults(scope, callRules.listCaseResults(scope, body));
+      case "SQLValueFunction":
+        return STRING_LEAF;
+      case "JsonObjectConstructor":
+        return this.fromStandard(scope, toListedConstructor(body, false));
+      case "JsonArrayConstructor":
+        return this.fromStandard(scope, toListedConstructor(body, true));
+      case "JsonArrayAgg":
+        return this.fromStandard(scope, toAggregateConstructor(body));
+      case "RowExpr":
+        return this.buildRow(scope, body.args ?? []);
+      case "A_ArrayExpr": {
+        const elements = body.elements ?? [];
+        const shapes = this.collectSharedShapes(scope, listFilledSources(scope, elements));
+        return this.buildArray({ scope, elements, shapes });
+      }
+      default:
+        return this.fromSourceType(scope, { kind: "expression", scope, node });
+    }
+  }
+
+  private resolveNullability(scope: ExpressionScope, node: Node | undefined): Nullability {
+    const grouped = scopes.findGroupingNull(scope, node);
+
+    if (grouped !== null) {
+      return grouped;
+    }
+
+    const [key] = ast.getEntry(node);
+
+    if (/^Json(Object|Array)Constructor$/.test(key ?? "")) {
+      return BUILT;
+    }
+
+    const call = ast.unwrap(node, "FuncCall");
+    const [arg, ...rest] = call?.args ?? [];
+    const pretty = rest.every((flag) => ast.unwrap(flag, "A_Const")?.boolval !== undefined);
+    const toJson = call !== undefined && TO_JSON.has(findBuiltinConstructor(scope, call) ?? "");
+
+    if (toJson && pretty) {
+      return this.resolveNullability(scope, arg);
+    }
+
+    return this.resolveValueNullability(scope, node);
+  }
+
+  private fromSource(scope: ExpressionScope, given: ColumnSource | null): JsonShape {
+    return this.sourceShapes.resolve(given, (source) => this.buildSourceShape(scope, source));
+  }
+
+  private buildSourceShape(scope: ExpressionScope, source: ColumnSource | null): JsonShape {
+    switch (source?.kind) {
+      case "expression":
+        return this.fromNode(source.scope, source.node);
+      case "stored":
+        return this.fromStoredColumn(scope, source);
+      case "known":
+        return this.fromType(scope, scope.snapshot.types.get(source.typeOid ?? 0));
+      case "setop":
+        return this.fromSetOperation(source);
+      case "values": {
+        const sources = listFilledSources(source.scope, source.nodes);
+        return buildUnion(this.collectSharedShapes(scope, sources).map(widenShape));
+      }
+      case "elements": {
+        const array = this.fromNode(source.scope, source.array);
+        return array.kind === "array" && array.element.kind !== "array" ? array.element : ANY;
+      }
+      case "recursive":
+        return this.fromSourceType(source.scope, source);
+      default:
+        return ANY;
+    }
+  }
+
+  private fromStoredColumn(scope: ExpressionScope, { relation, column }: StoredSource): JsonShape {
+    const shape = this.fromType(scope, scope.snapshot.types.get(column.typeOid));
+    return setColumn(shape, { table: relation.oid, column: column.number });
+  }
+
+  private resolveValueNullability(scope: ExpressionScope, node: Node | undefined): Nullability {
+    const row = this.findWholeRow(scope, node);
+
+    if (row !== null) {
+      const [owner, item] = row;
+      return scopes.resolveRowNullability({ scope, owner, entry: item.entry });
+    }
+
+    const nullability = expressionNullability.resolveNullability(scope, node);
+    const source = this.resolveSource(scope, ast.unwrap(node, "ColumnRef"));
+    const unproven = nullability.kind === "nullable" && nullability.reason.kind === "no-rule";
+
+    if (!unproven || source?.kind !== "expression") {
+      return nullability;
+    }
+
+    return this.resolveNullability(source.scope, source.node);
+  }
+
+  private fromSetOperation(source: SetOperationSource): JsonShape {
+    const arms = (["larg", "rarg"] as const).map((key) => {
+      const arm = scopes.findArmScope(source.scope, key);
+      const output = arm && scopeBuilder.buildOutputColumns(arm);
+      return output?.columns[source.index]?.source ?? null;
+    });
+
+    return buildUnion(this.collectSharedShapes(source.scope, arms));
+  }
+
+  private fromType(scope: ExpressionScope, type: CatalogType | undefined): JsonShape {
+    if (type === undefined || type.kind === "pseudo") {
+      return ANY;
+    }
+
+    const shape = this.fromBaseType(scope, scope.catalog.findBaseType(type));
+    return "from" in shape ? { ...shape, from: { type: type.oid, column: null } } : shape;
+  }
+
+  private fromBaseType(scope: ExpressionScope, type: CatalogType): JsonShape {
+    if (JSON_TYPES.has(scope.catalog.toTypeName(type))) {
+      return ANY;
+    }
+
+    return type.kind === "composite"
+      ? this.fromCompositeType(scope, type)
+      : this.fromPlainType(scope, type);
+  }
+
+  private fromCompositeType(scope: ExpressionScope, type: CatalogType): JsonShape {
+    const columns = scope.snapshot.relations.get(type.relation)?.columns ?? [];
+
+    const fields = columns.map(({ name, typeOid }) => {
+      return {
+        key: name,
+        shape: this.fromType(scope, scope.snapshot.types.get(typeOid)),
+        nullability: UNPROVEN,
+      };
+    });
+
+    return { kind: "object", fields };
+  }
+
+  private fromPlainType(scope: ExpressionScope, type: CatalogType): JsonShape {
+    const elements = toElementNullability(this.inputs.policy);
+    const element = isArrayType(type) ? scope.snapshot.types.get(type.element) : undefined;
+
+    if (element !== undefined) {
+      return listOf(this.fromType(scope, element), elements);
+    }
+
+    if (type.oid >= FIRST_USER_OID && type.kind === "base") {
+      return EXTENSION_LEAVES.get(type.name) ?? STRING_LEAF;
+    }
+
+    const name = scope.catalog.toTypeName(type);
+    const named = NUMBER_TYPES.has(name) ? "number" : name === "bool" ? "boolean" : null;
+    return { kind: "leaf", leaf: named ?? "string", from: null };
+  }
+
+  private fromConstant(scope: ExpressionScope, node: Node): JsonShape {
+    const [constant] = constantLiterals.collectConstants(scope.catalog, node) ?? [];
+    const value = constant?.kind === "value" ? constant : null;
+
+    if (value?.lossless) {
+      return { kind: "literal", value: value.value, type: null };
+    }
+
+    if (typeof value?.value === "number") {
+      return { kind: "leaf", leaf: "number", from: null };
+    }
+
+    const source = { kind: "expression", scope, node } as const;
+    return ast.unwrap(node, "TypeCast") === undefined ? ANY : this.fromSourceType(scope, source);
+  }
+
+  private fromReference(scope: ExpressionScope, columnRef: ColumnRef): JsonShape {
+    const row = this.findRow(scope, columnRef);
+
+    if (row !== null) {
+      return this.buildRowObject(row);
+    }
+
+    const reference = scopes.resolveReference(scope, columnRef);
+
+    if (reference.kind !== "column") {
+      return ANY;
+    }
+
+    const traced = this.fromSource(scope, this.resolveSource(scope, columnRef));
+    const unknown = traced.kind === "any" && traced.from === null;
+    return unknown ? this.fromType(scope, reference.type) : traced;
+  }
+
+  private resolveSource(
+    scope: ExpressionScope,
+    columnRef: ColumnRef | undefined,
+  ): ColumnSource | null {
+    const reference = scopes.resolveReference(scope, columnRef);
+
+    if (reference.kind !== "column") {
+      return null;
+    }
+
+    const hasReferenceKey = ({ target }: Slot) => {
+      return target !== null && scopes.toTargetKey(target) === reference.key;
+    };
+
+    const located = findOutward(scope, (at) => {
+      return at.namespace.flatMap((item) => item.slots).find(hasReferenceKey);
+    });
+
+    const [, slot] = located ?? [];
+    const target = slot?.target;
+    const own = target?.entry.columns.find((each) => each.attnum === target.column.attnum);
+    return (own ?? target?.column)?.source ?? null;
+  }
+
+  private findWholeRow(scope: ExpressionScope, node: Node | undefined): Located | null {
+    const cast = ast.unwrap(node, "TypeCast");
+    const row = this.findRow(scope, ast.unwrap(cast === undefined ? node : cast.arg, "ColumnRef"));
+
+    const [, item] = row ?? [];
+    const target = cast === undefined ? null : findCastName(node);
+    return target === null || target === item?.entry?.relation?.name ? row : null;
+  }
+
+  private findRow(scope: ExpressionScope, columnRef: ColumnRef | undefined): Located | null {
+    const starred = scopes.findStarredItems(scope, columnRef);
+
+    if (starred !== null) {
+      const [only] = starred;
+      return starred.length === 1 ? [scope, only] : null;
+    }
+
+    const [name, ...rest] = ast.listNames(columnRef?.fields);
+
+    if (scopes.resolveReference(scope, columnRef).kind !== "row" || rest.length > 0) {
+      return null;
+    }
+
+    return findOutward(scope, (at) => at.namespace.find((item) => item.name === name));
+  }
+
+  private buildRowObject([scope, item]: Located): JsonShape {
+    const fields = this.listRowFields({ scope, item, present: item.entry !== null });
+    return fields === null ? ANY : { kind: "object", fields: mergeRepeatedKeys(fields) };
+  }
+
+  private buildRow(scope: ExpressionScope, args: readonly Node[]): JsonShape {
+    const values = args.map((arg) => this.listRowValues(scope, arg));
+
+    if (values.includes(null)) {
+      return ANY;
+    }
+
+    const fields = values.flatMap((value) => value ?? []);
+    return { kind: "object", fields: fields.map((field, i) => ({ ...field, key: `f${i + 1}` })) };
+  }
+
+  private listRowValues(scope: ExpressionScope, arg: Node): readonly JsonField[] | null {
+    if (!isStarred(arg)) {
+      const shape = this.fromNode(scope, arg);
+      return [{ key: "", shape, nullability: this.resolveNullability(scope, arg) }];
+    }
+
+    const starred = scopes.findStarredItems(scope, ast.unwrap(arg, "ColumnRef")) ?? [];
+    const [item] = starred;
+    return starred.length === 1 ? this.listRowFields({ scope, item, present: false }) : null;
+  }
+
+  private listRowFields({ scope, item, present }: ListRowFieldsOptions) {
+    if (!item.complete || item.slots.some((slot) => slot.name === null)) {
+      return null;
+    }
+
+    return item.slots.map((slot): JsonField => {
+      const { name, target } = slot;
+
+      if (target === null) {
+        return { key: name ?? "", shape: ANY, nullability: UNPROVEN };
+      }
+
+      const { source } = target.column;
+      const joined: ColumnSource = { kind: "slot", scope, slot };
+      const own = item.entry === null ? undefined : target.column.stored?.name;
+
+      const nullability =
+        scope.narrowed.get(scopes.toTargetKey(target)) ??
+        scopes.resolveSourceNullability(scope, present ? source : joined);
+
+      return { key: own ?? name ?? "", shape: this.fromSource(scope, source), nullability };
+    });
+  }
+
+  private fromCall({ scope, call, args }: FromCallOptions): JsonShape | null {
+    const name = findBuiltinConstructor(scope, call) ?? "";
+    const [first] = args;
+
+    if (TO_JSON.has(name)) {
+      return args.length <= 2 ? this.fromNode(scope, first) : ANY;
+    }
+
+    if (/^jsonb?_build_array$/.test(name)) {
+      return this.buildArray({ scope, elements: args, shapes: this.collectShapes(scope, args) });
+    }
+
+    if (/^jsonb?_agg_strict$/.test(name)) {
+      return removeNulls(this.fromAggregate({ scope, call, args }));
+    }
+
+    if (/^(jsonb?|array)_agg$/.test(name)) {
+      return this.fromAggregate({ scope, call, args });
+    }
+
+    return /^jsonb?_build_object$/.test(name) ? this.buildKeyedObject(scope, args) : null;
+  }
+
+  private buildKeyedObject(scope: ExpressionScope, args: readonly Node[]): JsonShape {
+    if (args.length % 2 === 1) {
+      return ANY;
+    }
+
+    const keys = args.filter((_, index) => index % 2 === 0).map((key) => findKeyText(scope, key));
+
+    if (keys.includes(null)) {
+      return ANY;
+    }
+
+    const pairs = new Map(keys.map((key, index) => [String(key), args[index * 2 + 1]]));
+    const values = [...pairs.values()];
+    return this.buildObject({ scope, keys: [...pairs.keys()], values, absentOnNull: false });
+  }
+
+  private collectShapes(scope: ExpressionScope, nodes: readonly (Node | undefined)[]): JsonShape[] {
+    return nodes.filter(isFilled).map((node) => this.fromNode(scope, node));
+  }
+
+  private collectSharedShapes(
+    scope: ExpressionScope,
+    sources: readonly (ColumnSource | null)[],
+  ): JsonShape[] {
+    const typed = sources.filter((source) => !isUntypedConstant(source));
+    const types = typed.map((source) => scope.builtins.resolveSourceType(source)).filter(isType);
+    const shapes = typed.map((source) => this.fromSourceType(scope, source));
+    const keepsText = shapes.every((shape) => shape.kind === "leaf" && shape.leaf === "string");
+    const shared = this.findCommonType(scope, sources);
+    const isJson = shared !== null && JSON_TYPES.has(scope.catalog.toTypeName(shared));
+
+    return sources.map((source) => {
+      return keepsText || !isUntypedConstant(source)
+        ? setLiteralType(this.fromSource(scope, source), isJson ? null : shared)
+        : buildUnion(types.map((type) => this.fromSourceType(scope, toCastSource(source, type))));
+    });
+  }
+
+  private findCommonType(
+    scope: ExpressionScope,
+    sources: readonly (ColumnSource | null)[],
+  ): CatalogType | null {
+    const types = sources.map((source) => scope.builtins.resolveSourceType(source));
+    const type = scope.builtins.findCommonType(types);
+    return isType(type) ? type : null;
+  }
+
+  private fromSourceType(scope: ExpressionScope, source: ColumnSource | null): JsonShape {
+    const type = scope.builtins.resolveSourceType(source);
+
+    if (type === "unknown-literal") {
+      return STRING_LEAF;
+    }
+
+    const shape = this.fromType(scope, type ?? undefined);
+
+    if (shape.kind !== "array") {
+      return shape;
+    }
+
+    const elements = scope.derived.resolveSourceElements(source);
+    const depth = scope.derived.resolveSourceDepth(scope, source);
+    const isKnown = depth !== null && !Number.isNaN(depth);
+    return isKnown ? buildNestedList({ ...shape, elements }, depth) : ANY;
+  }
+
+  private buildObject({ scope, keys, values, absentOnNull }: BuildObjectOptions) {
+    const fields = values.map((value, index) => {
+      return {
+        key: keys[index],
+        shape: this.fromNode(scope, value),
+        nullability: this.resolveNullability(scope, value),
+      };
+    });
+
+    const present = absentOnNull ? fields.map(toAbsentOnNull) : fields;
+    return { kind: "object", fields: mergeRepeatedKeys(present) } as const;
+  }
+
+  private buildArray({ scope, elements, shapes }: BuildArrayOptions): JsonShape {
+    const nullabilities = elements.map((value) => this.resolveNullability(scope, value));
+
+    return listOf(
+      buildUnion(shapes),
+      expressionNullability.mergeNullability({
+        nullClass: "all-args",
+        rule: "json-array-nonnull-with-nonnull-elements",
+        inputs: nullabilities,
+      }),
+    );
+  }
+
+  private fromAggregate({ scope, call, args }: FromAggregateOptions): JsonShape {
+    const [arg] = args;
+
+    if (args.length !== 1 || call.agg_within_group !== undefined) {
+      return ANY;
+    }
+
+    const rows = toRowsBeforeGrouping(scope, call);
+    const proven = callRules.listNullRejected(rows, call.agg_filter);
+    const filtered = scopes.addNarrowedKeys({ scope: rows, keys: proven, by: "filter" });
+    return listOf(this.fromNode(filtered, arg), this.resolveNullability(filtered, arg));
+  }
+
+  private fromSublink(scope: ExpressionScope, sublink: SubLink): JsonShape {
+    const { select, value, single, inner } = scopeBuilder.getSubqueryTarget(scope, sublink);
+    const kind = String(sublink.subLinkType);
+
+    if (/^(EXISTS|ANY|ALL)_SUBLINK$/.test(kind)) {
+      return BOOLEAN_LEAF;
+    }
+
+    if (!single || ast.isSetOperation(select) || !/^(EXPR|ARRAY)_SUBLINK$/.test(kind)) {
+      return ANY;
+    }
+
+    const nested = inner();
+    const shape = this.fromNode(nested, value);
+    return kind === "EXPR_SUBLINK" ? shape : listOf(shape, this.resolveNullability(nested, value));
+  }
+
+  private fromStandard(scope: ExpressionScope, built: StandardConstructor): JsonShape {
+    const { pairs, aggregate, absentOnNull } = built;
+    const absent = absentOnNull ? removeNulls : (shape: JsonShape) => shape;
+    const inputs = pairs.map((pair) => findJsonInput(pair.value));
+
+    if (inputs.includes(undefined) || !isJsonReturning(scope, built.output)) {
+      return ANY;
+    }
+
+    if (aggregate) {
+      return absent(this.fromAggregate({ scope, call: aggregate, args: inputs }));
+    }
+
+    if (built.array) {
+      const shapes = this.collectShapes(scope, inputs);
+      return absent(this.buildArray({ scope, elements: inputs, shapes }));
+    }
+
+    const keys = pairs.map((pair) => findKeyText(scope, pair.key));
+
+    if (keys.includes(null)) {
+      return ANY;
+    }
+
+    return this.buildObject({ scope, keys: keys.map(String), values: inputs, absentOnNull });
+  }
+
+  private fromResults(scope: ExpressionScope, results: readonly ScopedNode[]): JsonShape {
+    const sources = results.flatMap(([at, result]) => listFilledSources(at, [result]));
+    return mergeResults(this.listResults(scope, sources));
+  }
+
+  private fromCoalesce(scope: ExpressionScope, args: readonly Node[]): JsonShape {
+    const kept = args.filter(isFilled);
+    const last = kept.findIndex((arg) => this.resolveNullability(scope, arg).kind !== "nullable");
+    const results = this.listResults(scope, listFilledSources(scope, kept));
+    return mergeResults(last === -1 ? results : results.slice(0, last + 1));
+  }
+
+  private listResults(scope: ExpressionScope, sources: readonly ColumnSource[]): ResultShape[] {
+    const json = sources.some((source) => this.isJsonValued(scope, source));
+    const type = this.findCommonType(scope, sources);
+
+    return this.collectSharedShapes(scope, sources).map((shape, index) => {
+      const source = sources[index];
+      const constant = findPlainJson(source, json);
+      const empty = constant !== null || isEmptyArray(source, shape);
+      return { shape: constant ?? setResultType(shape, type), constant: empty };
+    });
+  }
+
+  private isJsonValued(scope: ExpressionScope, source: ColumnSource): boolean {
+    const type = scope.builtins.resolveSourceType(source);
+    return isType(type) && JSON_TYPES.has(scope.catalog.toTypeName(type));
+  }
+}
+
+const STRING_LEAF: JsonShape = { kind: "leaf", leaf: "string", from: null };
+const BOOLEAN_LEAF: JsonShape = { kind: "leaf", leaf: "boolean", from: null };
+
+const EXTENSION_LEAVES: ReadonlyMap<string, JsonShape> = new Map(
+  Object.entries({
+    hstore: { kind: "record", value: STRING_LEAF },
+    geometry: {
+      kind: "object",
+      fields: [
+        {
+          key: "type",
+          shape: STRING_LEAF,
+          nullability: buildNonnull("geojson-type-key-never-null"),
+        },
+      ],
+    },
+  }),
+);
+
+const ANY: JsonShape = { kind: "any", from: null };
+const NULL_SHAPE: JsonShape = { kind: "null" };
+const BUILT = buildNonnull("json-built-value-never-null");
+const NUMBER_TYPES = new Set(["int2", "int4", "int8", "float4", "float8", "numeric"]);
+const JSON_TYPES = new Set(["json", "jsonb"]);
+const NULLABLE_KINDS = new Set<JsonShape["kind"]>(["any", "null"]);
+const TO_JSON = new Set(["to_json", "to_jsonb", "row_to_json", "array_to_json"]);
+
+function findCastName(node: Node | undefined): string | undefined {
+  const typeName = ast.unwrap(node, "TypeCast")?.typeName;
+  const names = ast.listNames(typeName?.names);
+  const [schema] = names;
+  const builtin = names.length === 1 || (names.length === 2 && schema === "pg_catalog");
+
+  if (typeName === undefined) {
+    return undefined;
+  }
+
+  return builtin && typeName.arrayBounds === undefined ? names.at(-1) : "";
+}
+
+function findConstantText(node: Node | undefined): string | null {
+  return ast.getStringConstant(ast.unwrap(node, "TypeCast")?.arg ?? node);
+}
+
+function findKeyText(scope: ExpressionScope, node: Node | undefined): string | null {
+  const [constant, ...rest] = constantLiterals.collectConstants(scope.catalog, node) ?? [];
+  const keepsText = constant?.kind === "value" && constant.lossless && rest.length === 0;
+  return keepsText ? String(constant.value) : null;
+}
+
+function listFilledSources(
+  scope: ExpressionScope,
+  nodes: readonly (Node | undefined)[],
+): ColumnSource[] {
+  return nodes.filter(isFilled).map((node) => ({ kind: "expression", scope, node }));
+}
+
+function isUntypedConstant(source: ColumnSource | null): boolean {
+  return source?.kind === "expression" && ast.unwrap(source.node, "A_Const")?.sval !== undefined;
+}
+
+function toCastSource(source: ColumnSource | null, type: CatalogType): ColumnSource | null {
+  if (source?.kind !== "expression") {
+    return source;
+  }
+
+  const typeName = { names: ast.buildNames([type.schema, type.name]) };
+  return { ...source, node: { TypeCast: { arg: source.node, typeName } } };
+}
+
+function isStarred(node: Node): boolean {
+  const fields = ast.unwrap(node, "A_Indirection")?.indirection;
+  return ast.hasStar(ast.unwrap(node, "ColumnRef")) || ast.isStar(fields?.at(-1));
+}
+
+function toElementShape(shape: JsonShape): JsonShape {
+  switch (shape.kind) {
+    case "array":
+      return shape.element;
+    case "union":
+      return buildUnion(shape.members.map(toElementShape));
+    default:
+      return ANY;
+  }
+}
+
+function listMembers(shape: JsonShape): readonly JsonShape[] {
+  return shape.kind === "union" ? shape.members : [shape];
+}
+
+function hasUnknown(shape: JsonShape): boolean {
+  return listMembers(shape).some((member) => member.kind === "any");
+}
+
+function setLiteralType(shape: JsonShape, type: CatalogType | null): JsonShape {
+  return shape.kind === "literal" ? { ...shape, type: type?.oid ?? null } : shape;
+}
+
+function buildUnion(shapes: readonly JsonShape[]): JsonShape {
+  const members = shapes.flatMap(listMembers);
+
+  if (members.length === 0 || members.some((each) => each.kind === "any" && each.from === null)) {
+    return ANY;
+  }
+
+  const [only] = members;
+  return members.length === 1 ? only : { kind: "union", members };
+}
+
+function listOf(element: JsonShape, elements: Nullability): JsonShape {
+  return { kind: "array", element, elements, from: null };
+}
+
+function setColumn(shape: JsonShape, column: ColumnOrigin | null): JsonShape {
+  return "from" in shape && shape.from !== null
+    ? { ...shape, from: { ...shape.from, column } }
+    : shape;
+}
+
+function setResultType(shape: JsonShape, type: CatalogType | null): JsonShape {
+  return shape.kind === "any" && shape.from !== null && type !== null
+    ? { kind: "any", from: { type: type.oid, column: null } }
+    : setColumn(shape, null);
+}
+
+function isFilled(node: Node | undefined) {
+  return node !== undefined && !ast.isNullConstant(node);
+}
+
+function findPlainJson(source: ColumnSource, json: boolean): JsonShape | null {
+  const node = source.kind === "expression" ? source.node : undefined;
+  const cast = findCastName(node);
+  const parsed = cast === undefined ? json : JSON_TYPES.has(cast);
+
+  switch (parsed ? findConstantText(node)?.trim() : null) {
+    case "[]":
+      return listOf(ANY, UNPROVEN);
+    case "{}":
+      return { kind: "object", fields: [] };
+    case "null":
+      return NULL_SHAPE;
+    default:
+      return null;
+  }
+}
+
+function isEmptyArray(source: ColumnSource, shape: JsonShape): boolean {
+  const node = source.kind === "expression" ? source.node : undefined;
+  return shape.kind === "array" && findConstantText(node)?.trim() === "{}";
+}
+
+function mergeResults(results: readonly ResultShape[]): JsonShape {
+  const members = results.flatMap(({ shape, constant }) => {
+    return listMembers(shape).map((member) => ({ shape: member, constant }));
+  });
+
+  const built = new Set(members.filter((each) => !each.constant).map((each) => each.shape.kind));
+  const kept = members.filter((each) => !each.constant || !built.has(each.shape.kind));
+  const shapes = kept.map((each) => each.shape);
+  const unknown = shapes.find((shape) => shape.kind === "any");
+
+  if (unknown !== undefined) {
+    return unknown;
+  }
+
+  const canBeEmpty = members.some((each) => each.constant && each.shape.kind === "object");
+  return buildUnion(canBeEmpty ? shapes.map(setKeysOptional) : shapes);
+}
+
+function buildNestedList(list: JsonShape, depth: number): JsonShape {
+  const levels = Array.from({ length: depth - 1 });
+  return levels.reduce<JsonShape>((element) => ({ ...list, element, elements: BUILT }), list);
+}
+
+function isJsonReturning(scope: ExpressionScope, output: JsonOutput | undefined): boolean {
+  const target = output?.typeName;
+  return target === undefined || JSON_TYPES.has(scope.catalog.findCastTypeName(target) ?? "");
+}
+
+function findJsonInput(value: JsonValueExpr | undefined): Node | undefined {
+  return value?.format?.format_type === "JS_FORMAT_DEFAULT" ? value.raw_expr : undefined;
+}
+
+function toListedConstructor(
+  body: JsonObjectConstructor | JsonArrayConstructor,
+  array: boolean,
+): StandardConstructor {
+  const pairs = (body.exprs ?? []).map((each): JsonKeyValue => {
+    return ast.unwrap(each, "JsonKeyValue") ?? { value: ast.unwrap(each, "JsonValueExpr") };
+  });
+
+  const absentOnNull = body.absent_on_null === true;
+  return { pairs, aggregate: undefined, output: body.output, absentOnNull, array };
+}
+
+function toAggregateConstructor(body: JsonArrayAgg): StandardConstructor {
+  const aggregate = body.constructor;
+
+  return {
+    pairs: aggregate ? [{ value: body.arg }] : [],
+    aggregate,
+    output: aggregate?.output,
+    absentOnNull: body.absent_on_null === true,
+    array: false,
+  };
+}
+
+function removeNulls(shape: JsonShape): JsonShape {
+  return shape.kind === "array" ? { ...shape, elements: BUILT } : shape;
+}
+
+function toAbsentOnNull(field: JsonField): JsonField {
+  return field.nullability.kind === "nullable" || canBeJsonNull(field.shape)
+    ? { ...field, optional: true, nullability: BUILT }
+    : field;
+}
+
+function canBeJsonNull(shape: JsonShape): boolean {
+  return listMembers(shape).some((member) => NULLABLE_KINDS.has(member.kind));
+}
+
+function setKeysOptional(shape: JsonShape): JsonShape {
+  if (shape.kind !== "object") {
+    return shape;
+  }
+
+  return { kind: "object", fields: shape.fields.map((each) => ({ ...each, optional: true })) };
+}
+
+function widenShape(shape: JsonShape): JsonShape {
+  switch (shape.kind) {
+    case "union":
+      return buildUnion(shape.members.map(widenShape));
+    case "literal":
+      return { kind: "leaf", leaf: toJsonLeaf(shape.value), from: null };
+    default:
+      return shape;
+  }
+}
+
+function mergeRepeatedKeys(fields: readonly JsonField[]): readonly JsonField[] {
+  const keys = [...new Set(fields.map((field) => field.key))];
+  return keys.map((key) => fields.filter((field) => field.key === key).reduce(mergeFields));
+}
+
+function mergeFields(earlier: JsonField, later: JsonField): JsonField {
+  return later.optional
+    ? { ...later, shape: buildUnion([earlier.shape, later.shape]), optional: earlier.optional }
+    : later;
+}
+
+function findOutward<T>(
+  scope: ExpressionScope | null,
+  pick: (scope: ExpressionScope) => T | undefined,
+) {
+  for (let at = scope; at !== null; at = at.outer) {
+    const found = pick(at);
+
+    if (found !== undefined) {
+      return [at, found] as const;
+    }
+  }
+
+  return null;
+}
+
+function toRowsBeforeGrouping(scope: ExpressionScope, call: AggregateSyntax): ExpressionScope {
+  const { query } = scope;
+
+  if (call.over !== undefined) {
+    return scope;
+  }
+
+  const groupClause = (query.groupClause ?? []).filter((by) => {
+    return ast.unwrap(by, "GroupingSet") === undefined;
+  });
+
+  return { ...scope, query: { ...query, groupClause } };
+}
+
+function findBuiltinConstructor(scope: ExpressionScope, call: FuncCall) {
+  return findConstructorName({
+    catalog: scope.catalog,
+    call,
+    resolvesToBuiltin: () => scope.builtins.isBuiltinCall(scope, call),
+  });
+}

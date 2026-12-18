@@ -1,0 +1,30 @@
+{
+  "name": "@ts-safeql/conformance",
+  "version": "0.0.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "corpus:verify": "node scripts/verify.ts",
+    "test": "vitest",
+    "lint": "eslint src scripts",
+    "lint!": "eslint src scripts --fix",
+    "typecheck": "tsc --noEmit",
+    "conformance": "vitest run --config vitest.conformance.ts",
+    "conformance:update-baseline": "CONFORMANCE_UPDATE_BASELINE=1 vitest run --config vitest.conformance.ts",
+    "function-rules": "node scripts/function-rules.ts"
+  },
+  "devDependencies": {
+    "@pgsql/types": "catalog:",
+    "@ts-safeql/engine": "workspace:*",
+    "@ts-safeql/parser": "workspace:*",
+    "@ts-safeql/shared": "workspace:*",
+    "@types/node": "catalog:",
+    "dedent": "catalog:",
+    "eslint": "catalog:",
+    "postgres": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:",
+    "zod": "catalog:"
+  }
+}

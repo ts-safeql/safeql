@@ -96,3 +96,24 @@ const query = client.query("SELECT id FROM users");
 // After: ✅
 const query = client.query(sql`SELECT id FROM users`);
 ```
+
+## Types node-postgres parses
+
+SafeQL types `point`, `circle` and `interval` as `string`. `node-postgres` parses them into objects, so set their types in [`overrides.types`](/api/#connections-overrides-types-optional) if you select them:
+
+```json
+{
+  "connections": {
+    // ...
+    "overrides": {
+      "types": {
+        "point": "{ x: number; y: number }",
+        "circle": "{ x: number; y: number; radius: number }",
+        "interval": "IPostgresInterval"
+      }
+    }
+  }
+}
+```
+
+`IPostgresInterval` comes from the [`postgres-interval`](https://github.com/bendrucker/postgres-interval) package, which `node-postgres` uses.

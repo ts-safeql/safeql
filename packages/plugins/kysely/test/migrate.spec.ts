@@ -1,0 +1,198 @@
+import dedent from "dedent";
+import fs from "fs";
+import os from "os";
+import path from "path";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { type TestDatabaseHandle, TestDatabaseProvisioner } from "@ts-safeql/test-utils";
+import type { Sql } from "postgres";
+import plugin from "../src/index";
+
+const CREATE_LOG = `export async function up(db) { await db.schema.createTable("log").addColumn("name", "text").execute(); }\n`;
+const INSERT_LOG = `export async function up(db) { await db.insertInto("log").values({ name: "second" }).execute(); }\n`;
+
+describe("the migrate hook", () => {
+  const applicationName = "safeql_kysely_migrate_test";
+  const folders: string[] = [];
+  let testDatabase!: TestDatabaseHandle;
+  let sql!: Sql;
+  let databaseUrl!: string;
+
+  beforeAll(async () => {
+    testDatabase = await new TestDatabaseProvisioner().create();
+    sql = testDatabase.sql;
+    const url = new URL(testDatabase.url);
+    url.searchParams.set("application_name", applicationName);
+    databaseUrl = url.toString();
+  });
+
+  afterEach(async () => {
+    for (const folder of folders.splice(0)) fs.rmSync(folder, { recursive: true, force: true });
+    await sql.unsafe("drop schema public cascade; create schema public;");
+  });
+
+  afterAll(async () => {
+    await testDatabase.remove();
+  });
+
+  it("should run TypeScript migrations in alpha-numeric order, ignoring other files", async () => {
+    // ARRANGE
+    const migrationsDir = createFolder({
+      "0002_second.ts": INSERT_LOG,
+      "0001_first.ts": CREATE_LOG,
+      "types.d.ts": "export type X = number;\n",
+      "README.md": "# not a migration\n",
+    });
+
+    // ACT
+    await runMigrations(migrationsDir);
+    const applied = await listAppliedMigrations();
+    const logged = await sql<{ name: string }[]>`select name from log`;
+
+    // ASSERT
+    expect(applied).toEqual(["0001_first", "0002_second"]);
+    expect(logged).toEqual([{ name: "second" }]);
+  });
+
+  it("should read a folder given relative to the working directory", async () => {
+    // ARRANGE
+    const migrationsDir = createFolder({ "0001_first.ts": CREATE_LOG });
+
+    // ACT
+    await runMigrations(path.relative(process.cwd(), migrationsDir));
+    const applied = await listAppliedMigrations();
+
+    // ASSERT
+    expect(applied).toEqual(["0001_first"]);
+  });
+
+  it("should apply nothing from a folder with no migrations", async () => {
+    // ARRANGE
+    const migrationsDir = createFolder({});
+
+    // ACT
+    await runMigrations(migrationsDir);
+    const applied = await listAppliedMigrations();
+
+    // ASSERT
+    expect(applied).toEqual([]);
+  });
+
+  it("should run a migration that exports `up` and `down` as its default export", async () => {
+    // ARRANGE
+    const migrationsDir = createFolder({
+      "0001_first.ts": dedent`
+        export default {
+          up: async (db) => { await db.schema.createTable("log").addColumn("name", "text").execute(); },
+          down: async () => {},
+        };
+      `,
+    });
+
+    // ACT
+    await runMigrations(migrationsDir);
+    const tables = await sql`select to_regclass('log') as log`;
+
+    // ASSERT
+    expect(tables).toEqual([{ log: "log" }]);
+  });
+
+  it("should fail on a missing folder, like the built-in .sql runner", async () => {
+    // ARRANGE
+    const migrationsDir = path.join(createFolder({}), "does-not-exist");
+
+    // ACT
+    const migration = runMigrations(migrationsDir);
+
+    // ASSERT
+    await expect(migration).rejects.toThrow("ENOENT");
+  });
+
+  it("should fail when two files share a migration name", async () => {
+    // ARRANGE
+    const migrationsDir = createFolder({
+      "0001_first.ts": "export async function up() {}\n",
+      "0001_first.js": "exports.up = async () => {};\n",
+    });
+
+    // ACT
+    const migration = runMigrations(migrationsDir);
+
+    // ASSERT
+    await expect(migration).rejects.toThrow('Duplicate Kysely migration name "0001_first"');
+  });
+
+  it("should fail when a migration has no `up` function", async () => {
+    // ARRANGE
+    const migrationsDir = createFolder({ "0001_first.ts": "export const up = 1;\n" });
+
+    // ACT
+    const migration = runMigrations(migrationsDir);
+
+    // ASSERT
+    await expect(migration).rejects.toThrow("must export an `up` function");
+  });
+
+  it("should close its connections after migrating", async () => {
+    // ARRANGE
+    const migrationsDir = createFolder({ "0001_first.ts": CREATE_LOG });
+
+    // ACT
+    await runMigrations(migrationsDir);
+    const tables = await sql`select to_regclass('log') as log`;
+
+    // ASSERT
+    expect(tables).toEqual([{ log: "log" }]);
+    await expect.poll(countMigrationConnections).toBe(0);
+  });
+
+  it("should close its connections when a migration fails", async () => {
+    // ARRANGE
+    const migrationsDir = createFolder({
+      "0001_fail.ts": `export async function up() { throw new Error("boom"); }\n`,
+    });
+
+    // ACT
+    const migration = runMigrations(migrationsDir);
+
+    // ASSERT
+    await expect(migration).rejects.toThrow('Kysely migration failed (in "0001_fail"): boom');
+    await expect.poll(countMigrationConnections).toBe(0);
+  });
+
+  function createFolder(files: Record<string, string>): string {
+    const folder = fs.mkdtempSync(path.join(os.tmpdir(), "safeql-kysely-migrate-"));
+    folders.push(folder);
+
+    for (const [name, source] of Object.entries(files)) {
+      fs.writeFileSync(path.join(folder, name), source);
+    }
+
+    return folder;
+  }
+
+  function runMigrations(migrationsDir: string) {
+    const hooks = plugin.factory({});
+    return hooks.migrate?.({ databaseUrl, sql, migrationsDir, projectDir: process.cwd() });
+  }
+
+  async function listAppliedMigrations() {
+    const [{ exists }] = await sql<{ exists: boolean }[]>`
+      select to_regclass('kysely_migration') is not null as exists
+    `;
+
+    if (!exists) {
+      return [];
+    }
+
+    const rows = await sql<{ name: string }[]>`select name from kysely_migration order by name`;
+    return rows.map((row) => row.name);
+  }
+
+  async function countMigrationConnections() {
+    const [{ count }] = await sql<{ count: number }[]>`
+      select count(*)::int as count from pg_stat_activity where application_name = ${applicationName}
+    `;
+
+    return count;
+  }
+});

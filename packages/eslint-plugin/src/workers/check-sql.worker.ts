@@ -1,157 +1,121 @@
-import { createGenerator, GenerateError, GenerateResult } from "@ts-safeql/generate";
 import {
-  DatabaseInitializationError,
-  InternalError,
-  InvalidMigrationError,
-  InvalidMigrationsPathError,
-  PluginError,
-  QuerySourceMapEntry,
-} from "@ts-safeql/shared";
-import path from "path";
-import { runAsWorker } from "synckit";
-import { match } from "ts-pattern";
-import { createConnectionManager, type ConnectionPayload } from "@ts-safeql/connection-manager";
-import {
-  getConnectionStartegyByRuleOptionConnection,
-  getMigrationDatabaseMetadata,
-  isWatchMigrationsDirEnabled,
-  runMigrations,
-} from "../rules/check-sql.utils";
-import { ConnectionTarget, RuleOptionConnection } from "../rules/RuleOptions";
-import { J, pipe, TE } from "../utils/fp-ts";
-import { initDatabase } from "../utils/pg.utils";
-import { createWatchManager } from "../utils/watch-manager";
+  runBatch,
+  createEngine,
+  ResultCache,
+  type Diagnostic,
+  type Parser,
+  type TsType,
+  type UnitOutcome,
+} from "@ts-safeql/engine";
+import { buildInternalFatalError, buildPluginFatalError } from "@ts-safeql/shared";
+import { ParseError, parse } from "@ts-safeql/parser";
+import { ConnectionOpener, FatalWorkerError } from "../utils/connections";
+import { handleSyncCalls } from "./sync-call";
+import type { FatalError, QueryOutcome, WorkerRequest, WorkerResponse } from "./check-sql.messages";
 
-export interface CheckSQLWorkerParams {
-  connection: RuleOptionConnection;
-  target: ConnectionTarget;
-  query: { text: string; sourcemaps: QuerySourceMapEntry[] };
-  projectDir: string;
+const parser: Parser = {
+  parse(sql) {
+    try {
+      return { ok: true, tree: parse(sql) };
+    } catch (error) {
+      const position = error instanceof ParseError ? error.position : null;
+      const message = error instanceof Error ? error.message : String(error);
+      return { ok: false, error: { message, code: null, position, hint: null } };
+    }
+  },
+};
+
+export async function handleRequests(
+  requests: readonly WorkerRequest[],
+): Promise<WorkerResponse[]> {
+  const responses: WorkerResponse[] = [];
+  for (const request of requests) responses.push(await handleRequest(request));
+  return responses;
 }
 
-export type CheckSQLWorkerHandler = typeof handler;
+async function handleRequest(request: WorkerRequest): Promise<WorkerResponse> {
+  let pluginName: string | undefined;
 
-const generator = createGenerator();
-const connections = createConnectionManager();
-const watchers = createWatchManager();
-const ignoreNotice = () => {};
+  try {
+    const connected = await opener.open(request);
+    pluginName = connected.pluginName;
 
-export async function handler(params: CheckSQLWorkerParams) {
-  const strategy = getConnectionStartegyByRuleOptionConnection({
-    connection: params.connection,
-    projectDir: params.projectDir,
-  });
-
-  if (isWatchMigrationsDirEnabled(params.connection)) {
-    watchers.watchMigrationsDir({
-      connection: params.connection,
-      projectDir: params.projectDir,
-      dropCacheKeyFn: generator.dropCacheKey,
-      closeConnectionFn: () => connections.close(strategy),
+    const outcomes = await runBatch({
+      engine,
+      host: connected.host,
+      cache,
+      units: request.units,
+      options: request.options,
+      renderOptions: request.renderOptions,
     });
+
+    return { version: 2, kind: "outcomes", outcomes: outcomes.map(toQueryOutcome) };
+  } catch (error) {
+    return { version: 2, kind: "fatal", error: toFatalError(error, pluginName) };
+  } finally {
+    if (!request.keepAlive) {
+      await opener.close(request);
+    }
+  }
+}
+
+function toQueryOutcome(outcome: UnitOutcome): QueryOutcome {
+  if (outcome.kind === "diagnostics") {
+    return { kind: "diagnostics", diagnostics: outcome.diagnostics };
   }
 
-  const result = await workerHandler(params)();
+  const { output } = outcome.rendered;
 
-  if (params.connection.keepAlive === false) {
-    connections.close(strategy);
+  if (output !== null && isDeeperThan(output, MAX_TYPE_DEPTH)) {
+    return { kind: "diagnostics", diagnostics: [TOO_DEEP_TO_CHECK] };
   }
 
-  return J.stringify(result);
+  return { kind: "ok", output };
 }
 
-runAsWorker(handler);
-
-export type WorkerError =
-  | InvalidMigrationsPathError
-  | InvalidMigrationError
-  | InternalError
-  | PluginError
-  | DatabaseInitializationError
-  | GenerateError;
-export type WorkerResult = GenerateResult;
-
-function resolveConnectionPayload(params: {
-  connection: RuleOptionConnection;
-  projectDir: string;
-}): TE.TaskEither<WorkerError, ConnectionPayload> {
-  const strategy = getConnectionStartegyByRuleOptionConnection(params);
-
-  return match(strategy)
-    .with({ type: "databaseUrl" }, ({ databaseUrl }) =>
-      TE.right(connections.getOrCreate(databaseUrl)),
-    )
-    .with({ type: "pluginsOnly" }, ({ plugins }) =>
-      TE.tryCatch(
-        () => connections.getOrCreateFromPlugins(plugins, params.projectDir),
-        (error) => (error instanceof PluginError ? error : PluginError.from("unknown")(error)),
-      ),
-    )
-    .with({ type: "migrations" }, ({ migrationsDir, databaseName, connectionUrl }) => {
-      const { connectionOptions, databaseUrl } = getMigrationDatabaseMetadata({
-        connectionUrl,
-        databaseName,
-      });
-      const { sql, isFirst } = connections.getOrCreate(databaseUrl);
-      const { sql: migrationSql } = connections.getOrCreate(connectionUrl, {
-        onnotice: ignoreNotice,
-      });
-      const connectionPayload: ConnectionPayload = { sql, isFirst, databaseUrl };
-
-      if (isFirst) {
-        const migrationsPath = path.join(params.projectDir, migrationsDir);
-
-        let pluginMigrate: ReturnType<typeof connections.resolveMigrate>;
-        try {
-          pluginMigrate = params.connection.plugins?.length
-            ? connections.resolveMigrate(params.connection.plugins, params.projectDir)
-            : undefined;
-        } catch (error) {
-          return TE.left(error instanceof PluginError ? error : PluginError.from("unknown")(error));
-        }
-
-        const applyMigrations: TE.TaskEither<WorkerError, unknown> = pluginMigrate
-          ? TE.tryCatch(
-              () =>
-                pluginMigrate.handler({
-                  databaseUrl,
-                  sql,
-                  migrationsDir: migrationsPath,
-                  projectDir: params.projectDir,
-                }),
-              PluginError.from(pluginMigrate.pluginName),
-            )
-          : runMigrations({ migrationsPath, sql });
-
-        return pipe(
-          TE.Do,
-          TE.chainW(() => initDatabase(migrationSql, connectionOptions.database)),
-          TE.chainW(() => applyMigrations),
-          TE.map(() => connectionPayload),
-        );
-      }
-
-      return TE.right(connectionPayload);
-    })
-    .exhaustive();
+function isDeeperThan(type: TsType, levels: number): boolean {
+  return levels === 0 || listNestedTypes(type).some((nested) => isDeeperThan(nested, levels - 1));
 }
 
-function workerHandler(params: CheckSQLWorkerParams): TE.TaskEither<WorkerError, WorkerResult> {
-  return pipe(
-    resolveConnectionPayload(params),
-    TE.chainW(({ sql, databaseUrl, pluginName }) => {
-      return TE.tryCatch(
-        () =>
-          generator.generate({
-            sql,
-            query: params.query,
-            cacheKey: databaseUrl,
-            overrides: params.connection.overrides,
-            fieldTransform: params.target.fieldTransform,
-          }),
-        (e) => (pluginName ? PluginError.from(pluginName)(e) : InternalError.to(e)),
-      );
-    }),
-    TE.chainW(TE.fromEither),
-  );
+function listNestedTypes(type: TsType): readonly TsType[] {
+  switch (type.kind) {
+    case "type":
+    case "literal":
+      return [];
+    case "union":
+      return type.value;
+    case "array":
+      return [type.value];
+    case "object":
+      return type.value.map(([, nested]) => nested);
+  }
 }
+
+function toFatalError(error: unknown, pluginName: string | undefined): FatalError {
+  if (error instanceof FatalWorkerError) {
+    return error.fatal;
+  }
+
+  if (pluginName === undefined) {
+    return buildInternalFatalError(error);
+  }
+
+  return buildPluginFatalError({ plugin: pluginName, error });
+}
+
+const MAX_TYPE_DEPTH = 256;
+
+const TOO_DEEP_TO_CHECK: Diagnostic = {
+  code: "internal",
+  message: `This query's result type is nested too deeply for SafeQL to check (more than ${MAX_TYPE_DEPTH} levels)`,
+  position: null,
+  hint: null,
+};
+
+const engine = createEngine(parser);
+const cache = new ResultCache();
+const opener = new ConnectionOpener();
+
+export type CheckSQLWorkerHandler = typeof handleRequests;
+
+handleSyncCalls(handleRequests);

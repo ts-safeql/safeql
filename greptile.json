@@ -1,0 +1,4 @@
+{
+  "disabledLabels": ["cases-only"],
+  "ignorePatterns": "packages/parser/src/generated/**"
+}

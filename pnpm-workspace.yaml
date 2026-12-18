@@ -4,6 +4,8 @@ packages:
   - "demos/*"
   - "docs"
 
+minimumReleaseAge: 20160
+
 allowBuilds:
   # Build/test tooling and the Prisma demo (pnpm prisma generate) need their scripts.
   '@prisma/client': true
@@ -17,25 +19,30 @@ allowBuilds:
 
 catalog:
   "@changesets/cli": "^3.0.3"
+  "@pgsql/types": "^18.0.0"
   "@eslint/js": "^10.0.1"
   "@types/node": "^24.12.0"
-  "@typescript-eslint/eslint-plugin": "^8.72.0"
-  "@typescript-eslint/parser": "^8.72.0"
-  "@typescript-eslint/rule-tester": "^8.72.0"
-  "@typescript-eslint/typescript-estree": "^8.72.0"
-  "@typescript-eslint/utils": "^8.72.0"
-  "eslint": "^10.13.0"
-  "libpg-query": "^17.8.1"
+  "@typescript-eslint/eslint-plugin": "^8.74.0"
+  "@typescript-eslint/parser": "^8.74.0"
+  "@typescript-eslint/rule-tester": "^8.74.0"
+  "@typescript-eslint/typescript-estree": "^8.74.0"
+  "@typescript-eslint/utils": "^8.74.0"
+  "dedent": "^1.7.2"
+  "eslint": "^10.16.0"
+  "eslint-plugin-n": "^18.5.0"
   "postgres": "^3.4.9"
   "prettier": "^3.9.10"
   "publint": "^0.3.25"
   "tsx": "^4.23.15"
   "turbo": "^2.11.10"
   "typescript": "^6.0.3"
-  "typescript-eslint": "^8.72.0"
+  "typescript-eslint": "^8.74.0"
   "unbuild": "^3.6.1"
-  "vite": "^8.3.5"
+  "vite": "^8.4.1"
   "vitest": "^5.0.5"
+  "zod": "^4.6.7"
 
 overrides:
   rollup-plugin-dts: "6.2.3"
+  "css-what@7": "^8.1.0"
+  "@prisma/config>effect": "^3.22.6"

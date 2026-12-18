@@ -10,8 +10,9 @@
       "dependsOn": ["^typecheck"]
     },
     "test": {
-      "dependsOn": ["^build"],
-      "inputs": ["src/**/*.ts", "test/**/*.ts"]
+      "dependsOn": ["^build", "build"],
+      "inputs": ["src/**", "test/**", "corpus/**"],
+      "env": ["SAFEQL_TEST_DATABASE_URL"]
     },
     "lint": {
       "dependsOn": ["^build"]

@@ -15,6 +15,7 @@ export default defineConfig({
   extends: [
     safeql.configs.connections({
       migrationsDir: "migrations",
+      connectionUrl: "postgres://postgres:postgres@localhost:55432/postgres",
       targets: [{ tag: "sql", transform: "{type}[]" }],
       overrides: {
         types: {

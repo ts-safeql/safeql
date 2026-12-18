@@ -1,7 +1,5 @@
 import { Sql } from "postgres";
 
-export const CHECK_SQL_POSTGRES_URL = "postgres://postgres:postgres@localhost:5432/postgres";
-
 export function runCheckSqlMigrations<TTypes extends Record<string, unknown>>(sql: Sql<TTypes>) {
   return sql.unsafe(`
     CREATE TYPE role AS ENUM ('owner', 'admin', 'editor', 'contributor', 'viewer', 'guest');
