@@ -134,6 +134,14 @@ const cases: readonly ReferenceCase[] = [
     fix: "{ id: number }",
   },
   {
+    name: "an interface from an installed package",
+    declarations: 'import type { LineAndCharacter } from "typescript";',
+    valid: "LineAndCharacter",
+    invalid: 'Pick<LineAndCharacter, "line">',
+    query: "SELECT id AS line, id AS character FROM member",
+    fix: "{ line: number; character: number }",
+  },
+  {
     name: "a class from node_modules through an override",
     declarations: dedent`
       import postgres from "postgres";
