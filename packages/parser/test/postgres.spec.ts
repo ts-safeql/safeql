@@ -31,6 +31,15 @@ type ComparedValue = {
 type ParserReading =
   { readonly tree: unknown } | { readonly error: string; readonly position: number | null };
 
+const INTEGER_TEXT = /^[-+]?\d+$/;
+const INT32_MIN = -(2 ** 31);
+const INT32_MAX = 2 ** 31 - 1;
+
+const INTEGER_KEYS: ReadonlyMap<string, string> = new Map([
+  ["Float", "Integer"],
+  ["fval", "ival"],
+]);
+
 const SERVER_URL =
   process.env.PARSER_DATABASE_URL ?? "postgres://postgres:postgres@localhost:55419/postgres";
 
@@ -97,7 +106,7 @@ function compare({ text, reading, writer }: ComparedText): Comparison {
     const [first, ...others] = readNodeTexts(reading.tree).map((tree) => {
       return findDifference({
         expected: writer.writeStatements(tree),
-        actual: actual.tree,
+        actual: readAsPrinted(actual.tree),
         path: "stmts",
       });
     });
@@ -125,6 +134,40 @@ function readWithParser(sql: string): ParserReading {
 
     return { error: error.message, position: error.position };
   }
+}
+
+function readAsPrinted(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map(readAsPrinted);
+  }
+
+  if (typeof value !== "object" || value === null) {
+    return value;
+  }
+
+  const { fval, ...fields } = Object.fromEntries(
+    Object.entries(value).map(([key, field]) => {
+      const read = readAsPrinted(field);
+      const integerKey = INTEGER_KEYS.get(key);
+
+      const readsAsInteger =
+        integerKey !== undefined && typeof read === "object" && read !== null && !("fval" in read);
+
+      return readsAsInteger ? [integerKey, read] : [key, read];
+    }),
+  );
+
+  if (typeof fval !== "string" || !INTEGER_TEXT.test(fval)) {
+    return fval === undefined ? fields : { ...fields, fval };
+  }
+
+  const number = Number(fval);
+
+  if (number < INT32_MIN || number > INT32_MAX) {
+    return { ...fields, fval };
+  }
+
+  return number === 0 ? fields : { ...fields, ival: number };
 }
 
 function findDifference({ expected, actual, path }: ComparedValue): string | null {
