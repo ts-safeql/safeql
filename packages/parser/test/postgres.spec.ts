@@ -5,7 +5,7 @@ import { readCheckedInput } from "../generator/sources.ts";
 import { PG_VERSION_NUM } from "../src/generated/constants";
 import { ParseError, parse } from "../src/index";
 import { NodeJsonWriter } from "./node-json";
-import { readNodeText } from "./node-text";
+import { readNodeTexts } from "./node-text";
 import { ServerParser, type ServerReading } from "./server-parser";
 import { type SqlText, readCorpusTexts, readRegressionTexts } from "./sql-texts";
 
@@ -86,14 +86,23 @@ function compare({ text, reading, writer }: ComparedText): Comparison {
   const actual = readWithParser(text.sql);
 
   if ("tree" in reading) {
-    const expected = writer.writeStatements(readNodeText(reading.tree, text.sql));
+    if ("error" in actual) {
+      return {
+        ...text,
+        verdict: `PostgreSQL accepts it, parse throws ${actual.error}`,
+        tree: null,
+      };
+    }
 
-    return {
-      ...text,
-      verdict: "error" in actual ? `PostgreSQL accepts it, parse throws ${actual.error}` : null,
-      tree:
-        "tree" in actual ? findDifference({ expected, actual: actual.tree, path: "stmts" }) : null,
-    };
+    const [first, ...others] = readNodeTexts(reading.tree).map((tree) => {
+      return findDifference({
+        expected: writer.writeStatements(tree),
+        actual: actual.tree,
+        path: "stmts",
+      });
+    });
+
+    return { ...text, verdict: null, tree: others.includes(null) ? null : first };
   }
 
   const verdict =
