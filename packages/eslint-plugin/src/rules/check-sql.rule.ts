@@ -23,10 +23,9 @@ import {
   type QuerySourceMapEntry,
   type TargetMatch,
 } from "@ts-safeql/plugin-utils";
-import { deepMergeDefaults, doesMatchPattern } from "@ts-safeql/shared";
+import { deepMergeDefaults, doesMatchPattern, InvalidConfigError } from "@ts-safeql/shared";
 import type { TSESLint, TSESTree } from "@typescript-eslint/utils";
 import type { JSONSchema4 } from "@typescript-eslint/utils/json-schema";
-import { match } from "ts-pattern";
 import { AnnotationResolver, UnresolvedTypeReference } from "../adapters/annotation-ts";
 import { TemplateQueryBuilder, type SourceQuery } from "../adapters/source-ts";
 import { TsTypeFactsResolver } from "../adapters/typefacts-ts";
@@ -339,7 +338,9 @@ class QuerySiteCollector {
       return this.checkConnectionByWrapperExpression({ ...params, target: params.target });
     }
 
-    return match(params.target).exhaustive();
+    throw new InvalidConfigError(
+      `A target needs a "tag" or a "wrapper": ${JSON.stringify(params.target)}`,
+    );
   }
 
   private checkConnectionByTagExpression(params: ConnectionCheck<TagTarget>): CheckSqlFinding[] {
