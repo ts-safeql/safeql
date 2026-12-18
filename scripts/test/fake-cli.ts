@@ -11,6 +11,7 @@ type FakeRelease = {
 export type FakeState = {
   npm: Record<string, string[]>;
   tags: Record<string, string>;
+  tagObjects: Record<string, string>;
   releases: Record<string, FakeRelease>;
   requests: string[];
 };
@@ -54,6 +55,14 @@ function handleGitHubApi(args: string[]) {
     handleTagRead(route.slice("git/ref/tags/".length));
   } else if (method === "POST" && route === "git/refs") {
     handleTagCreate(readField(args, "ref").replace("refs/tags/", ""), readField(args, "sha"));
+  } else if (method === "GET" && route.startsWith("git/tags/")) {
+    writeResponse({
+      object: { sha: state.tagObjects[route.slice("git/tags/".length)], type: "commit" },
+    });
+  } else if (method === "GET" && route === "releases/latest") {
+    writeResponse(
+      Object.values(state.releases).findLast((release) => release.make_latest === "true"),
+    );
   } else if (method === "GET" && route.startsWith("releases/tags/")) {
     writeResponse(state.releases[route.slice("releases/tags/".length)]);
   } else if (method === "POST" && route === "releases") {
@@ -67,7 +76,8 @@ function handleGitHubApi(args: string[]) {
 
 function handleTagRead(tag: string) {
   const sha = state.tags[tag];
-  const ref = { ref: `refs/tags/${tag}`, object: { sha, type: "commit" } };
+  const type = sha in state.tagObjects ? "tag" : "commit";
+  const ref = { ref: `refs/tags/${tag}`, object: { sha, type } };
   writeResponse(sha === undefined ? undefined : ref);
 }
 

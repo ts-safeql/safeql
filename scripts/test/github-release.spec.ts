@@ -50,7 +50,7 @@ class ReleaseRepository {
     });
 
     this.createCommit("chore: start");
-    this.writeState({ npm: {}, tags: {}, releases: {}, requests: [] });
+    this.writeState({ npm: {}, tags: {}, tagObjects: {}, releases: {}, requests: [] });
 
     for (const tool of ["gh", "npm"]) {
       const file = path.join(this.toolsDir, "bin", tool);
@@ -96,6 +96,28 @@ class ReleaseRepository {
   addTag(tag: string, commit: string) {
     const state = this.readState();
     state.tags[tag] = commit;
+    this.writeState(state);
+  }
+
+  addAnnotatedTag(tag: string, commit: string) {
+    const state = this.readState();
+    const tagObject = `tag-object-${tag}`;
+    state.tags[tag] = tagObject;
+    state.tagObjects[tagObject] = commit;
+    this.writeState(state);
+  }
+
+  addRelease(tag: string) {
+    const state = this.readState();
+
+    state.releases[tag] = {
+      tag_name: tag,
+      target_commitish: "",
+      prerelease: false,
+      make_latest: "true",
+      body: "",
+    };
+
     this.writeState(state);
   }
 
@@ -345,6 +367,50 @@ describe("github-release", () => {
     expect(result.stderr).toContain(`@scope/core@6.0.0 -> ${laterCommit}`);
     expect(repo.readState().tags).toEqual({ "@scope/core@6.0.0": laterCommit });
     expect(repo.readState().releases).toEqual({});
+  });
+
+  it("should accept an annotated tag that points at the version commit", () => {
+    // ARRANGE
+    const repo = new ReleaseRepository();
+    const versionCommit = repo.setVersion("6.0.0", ordinaryChangelogs);
+    repo.addToNpm("6.0.0", ["@scope/core", "@scope/plugin"]);
+    repo.addAnnotatedTag("@scope/core@6.0.0", versionCommit);
+
+    // ACT
+    const result = repo.run();
+
+    // ASSERT
+    expect(result.stderr).toBe("");
+    expect(result.status).toBe(0);
+    expect(repo.readState().releases["v6.0.0"].target_commitish).toBe(versionCommit);
+  });
+
+  it("should not make a release the latest when a newer version is released", () => {
+    // ARRANGE
+    const repo = new ReleaseRepository();
+    repo.setVersion("6.0.0", ordinaryChangelogs);
+    repo.addToNpm("6.0.0", ["@scope/core", "@scope/plugin"]);
+    repo.addRelease("v6.0.1");
+
+    // ACT
+    repo.run();
+
+    // ASSERT
+    expect(repo.readState().releases["v6.0.0"].make_latest).toBe("false");
+  });
+
+  it("should make a release the latest when it is newer than a package release", () => {
+    // ARRANGE
+    const repo = new ReleaseRepository();
+    repo.setVersion("6.0.0", ordinaryChangelogs);
+    repo.addToNpm("6.0.0", ["@scope/core", "@scope/plugin"]);
+    repo.addRelease("@scope/core@5.4.2");
+
+    // ACT
+    repo.run();
+
+    // ASSERT
+    expect(repo.readState().releases["v6.0.0"].make_latest).toBe("true");
   });
 
   it("should mark a prerelease without making it the latest release", () => {

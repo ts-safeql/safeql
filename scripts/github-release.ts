@@ -86,7 +86,7 @@ function buildRelease({ group, tag, commit }: ReleaseInput): Release {
     name: tag,
     body: buildReleaseNotes(group, version),
     prerelease,
-    make_latest: prerelease ? "false" : "true",
+    make_latest: prerelease || isOlderThanLatestRelease(version) ? "false" : "true",
   };
 }
 
@@ -257,8 +257,14 @@ function getTagCommit(tag: string): string | null {
     return null;
   }
 
-  const ref: { object: { sha: string } } = JSON.parse(readGhOutput(result));
-  return ref.object.sha;
+  const ref: { object: { sha: string; type: string } } = JSON.parse(readGhOutput(result));
+  return ref.object.type === "tag" ? readTaggedCommit(ref.object.sha) : ref.object.sha;
+}
+
+function readTaggedCommit(tagObject: string): string {
+  const result = runGitHubApi([`repos/${repository}/git/tags/${tagObject}`]);
+  const tag: { object: { sha: string } } = JSON.parse(readGhOutput(result));
+  return tag.object.sha;
 }
 
 function createTag(tag: string, commit: string) {
@@ -282,6 +288,29 @@ function createTag(tag: string, commit: string) {
 function getRelease(tag: string): unknown {
   const result = runGitHubApi([`repos/${repository}/releases/tags/${tag}`]);
   return isNotFound(result) ? null : JSON.parse(readGhOutput(result));
+}
+
+function isOlderThanLatestRelease(version: string): boolean {
+  const result = runGitHubApi([`repos/${repository}/releases/latest`]);
+
+  if (isNotFound(result)) {
+    return false;
+  }
+
+  const latest: { tag_name: string } = JSON.parse(readGhOutput(result));
+  const latestVersion = latest.tag_name
+    .slice(latest.tag_name.lastIndexOf("@") + 1)
+    .replace(/^v/, "");
+  return compareVersions(latestVersion, version) > 0;
+}
+
+function compareVersions(left: string, right: string): number {
+  const [leftParts, rightParts] = [left, right].map((version) =>
+    version.split("-")[0].split(".").map(Number),
+  );
+
+  const index = leftParts.findIndex((part, position) => part !== rightParts[position]);
+  return index === -1 ? 0 : leftParts[index] - rightParts[index];
 }
 
 function createRelease(release: Release) {
