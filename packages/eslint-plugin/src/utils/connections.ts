@@ -251,24 +251,92 @@ export class ConnectionOpener {
 
 type Watch = Readonly<{ key: string; directory: string; onChange: () => void }>;
 
+type FolderWatch = Readonly<{
+  identity: string | null;
+  layout: string;
+  watchers: readonly fs.FSWatcher[];
+  isChanged: boolean;
+}>;
+
 class DirectoryWatcher {
-  private readonly watchers = new Map<string, fs.FSWatcher>();
+  private readonly watches = new Map<string, FolderWatch>();
 
   watch({ key, directory, onChange }: Watch) {
-    if (this.watchers.has(key) || !fs.existsSync(directory)) {
+    const current = this.watches.get(key);
+    const identity = readFolderIdentity(directory);
+
+    if (current?.identity === identity && !current.isChanged) {
       return;
     }
 
-    const watcher = fs.watch(directory, { recursive: true, persistent: false }, onChange);
+    const folders = identity === null ? [] : listWatchedFolders(directory);
+    const layout = folders.join("\n");
 
-    watcher.on("error", () => {
-      watcher.close();
-      this.watchers.delete(key);
+    if (current?.identity === identity && current.layout === layout) {
+      this.watches.set(key, { ...current, isChanged: false });
+      return;
+    }
+
+    if (current !== undefined) {
+      current.watchers.forEach((watcher) => watcher.close());
       onChange();
+    }
+
+    const recordChange = (changes: Partial<FolderWatch>) => {
+      const watch = this.watches.get(key);
+
+      this.watches.set(key, {
+        identity,
+        layout,
+        watchers: [],
+        ...watch,
+        isChanged: true,
+        ...changes,
+      });
+
+      onChange();
+    };
+
+    const watchers = folders.map((folder) => {
+      return fs
+        .watch(folder, { recursive: true, persistent: false }, () => recordChange({}))
+        .on("error", () => recordChange({ layout: "" }));
     });
 
-    this.watchers.set(key, watcher);
+    this.watches.set(key, { identity, layout, watchers, isChanged: false });
   }
+}
+
+function readFolderIdentity(directory: string): string | null {
+  const stats = fs.statSync(directory, { throwIfNoEntry: false });
+  return stats?.isDirectory() ? `${stats.dev}:${stats.ino}` : null;
+}
+
+function listWatchedFolders(directory: string): string[] {
+  const folder = fs.realpathSync(directory);
+  return [folder, ...listLinkedFolders(folder, new Set([folder]))];
+}
+
+function listLinkedFolders(folder: string, seen: Set<string>): string[] {
+  return fs.readdirSync(folder, { withFileTypes: true }).flatMap((entry) => {
+    const entryPath = path.join(folder, entry.name);
+
+    if (entry.isDirectory()) {
+      return listLinkedFolders(entryPath, seen);
+    }
+
+    const isLinkedFolder =
+      entry.isSymbolicLink() && fs.statSync(entryPath, { throwIfNoEntry: false })?.isDirectory();
+
+    const target = isLinkedFolder ? fs.realpathSync(entryPath) : null;
+
+    if (target === null || seen.has(target)) {
+      return [];
+    }
+
+    seen.add(target);
+    return [target, ...listLinkedFolders(target, seen)];
+  });
 }
 
 export class FatalWorkerError extends Error {

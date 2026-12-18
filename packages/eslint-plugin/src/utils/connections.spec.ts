@@ -103,7 +103,7 @@ describe("ConnectionOpener", () => {
     await Promise.all(requests.map((request) => opener.close(request)));
   });
 
-  it("should rebuild a database when a migrations folder that replaced the old one changes", async () => {
+  it("should rebuild a database when a replaced migrations folder changes", async () => {
     // ARRANGE
     const migrationsDir = writeMigrations({ "1.sql": "SELECT 1" });
     const directory = path.join(projectDir(), migrationsDir);
@@ -115,7 +115,7 @@ describe("ConnectionOpener", () => {
     const { host } = await opener.open(request);
 
     // ACT
-    const rebuilt = await reopenAfterWrites({ opener, request, directory, host });
+    const rebuilt = await openAfterWrites({ opener, request, directory, host });
 
     // ASSERT
     expect(rebuilt).not.toBe(host);
@@ -128,16 +128,18 @@ describe("ConnectionOpener", () => {
     const nested = path.join(projectDir(), linkedDir, "nested");
     fs.mkdirSync(nested);
     const migrationsDir = writeMigrations({});
+
     fs.symlinkSync(
       path.join(projectDir(), linkedDir),
       path.join(projectDir(), migrationsDir, "linked"),
     );
+
     const request = buildWatchRequest(migrationsDir);
     const opener = new ConnectionOpener();
     const { host } = await opener.open(request);
 
     // ACT
-    const rebuilt = await reopenAfterWrites({ opener, request, directory: nested, host });
+    const rebuilt = await openAfterWrites({ opener, request, directory: nested, host });
 
     // ASSERT
     expect(rebuilt).not.toBe(host);
@@ -255,7 +257,7 @@ describe("ConnectionOpener", () => {
     return buildWorkerRequest(projectDir(), connection);
   }
 
-  function reopenAfterWrites(
+  function openAfterWrites(
     params: Readonly<{
       opener: ConnectionOpener;
       request: ReturnType<typeof buildWatchRequest>;
