@@ -3,13 +3,12 @@ import { runParser } from "./driver";
 import { GrammarError, ParseError, TokenError } from "./errors";
 import type { GrammarContext } from "./grammar";
 import { SourceText } from "./source-text";
+import { PG_VERSION_NUM } from "./generated/constants";
 import { SYMBOL } from "./generated/symbols";
 import { toJson } from "./to-json";
 import { TokenReader } from "./token-reader";
 
 export { ParseError } from "./errors";
-
-const POSTGRES_VERSION = 190000;
 
 /** A `$n` placeholder: its number and where it starts and ends as string indices. */
 export interface Parameter {
@@ -32,7 +31,7 @@ export function parse(sql: string): ParseResult {
 
   try {
     runParser(reader, context);
-    return { version: POSTGRES_VERSION, stmts: (context.parsetree ?? []).map(toJson) };
+    return { version: PG_VERSION_NUM, stmts: (context.parsetree ?? []).map(toJson) };
   } catch (error) {
     throw toParseError(error, reader);
   }

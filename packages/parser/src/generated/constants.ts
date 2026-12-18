@@ -22,6 +22,7 @@
  * PROVIDE MAINTENANCE, SUPPORT, UPDATES, ENHANCEMENTS, OR MODIFICATIONS.
  */
 
+export const PG_VERSION_NUM = 190000;
 export const T_Invalid = 0;
 export const CMD_UNKNOWN = 0;
 export const CMD_SELECT = 1;
