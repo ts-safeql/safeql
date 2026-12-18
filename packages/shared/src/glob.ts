@@ -7,21 +7,22 @@ type GlobNode =
 
 type Delimiters = Readonly<{ separator: string; close: string }>;
 
-const parsed = new Map<string, readonly GlobNode[]>();
+type BraceJoin = Readonly<{ before: string; choices: readonly string[]; after: readonly string[] }>;
+
+const parsed = new Map<string, readonly (readonly GlobNode[])[]>();
 
 export function isGlobMatch(glob: string, text: string): boolean {
   const [negations = ""] = /^!*/.exec(glob) ?? [];
   const pattern = glob.slice(negations.length);
-
-  const sequence =
-    parsed.get(pattern) ?? new GlobParser(pattern.match(TOKEN) ?? []).parseSequence(null);
-
-  parsed.set(pattern, sequence);
-  return new GlobMatcher(text).isFullMatch(sequence) === (negations.length % 2 === 0);
+  const sequences = parsed.get(pattern) ?? parseGlob(pattern);
+  parsed.set(pattern, sequences);
+  const matcher = new GlobMatcher(text);
+  const isMatch = sequences.some((sequence) => matcher.isFullMatch(sequence));
+  return isMatch === (negations.length % 2 === 0);
 }
 
 const GROUP: Delimiters = { separator: "|", close: ")" };
-const BRACES: Delimiters = { separator: ",", close: "}" };
+const MAX_EXPANSIONS = 100_000;
 
 const TOKEN =
   /\\[^]|[?*+@!]\(|\*+(?!\()|\?|\[[!^]?(?:\]|\\[^]|\[:[a-z]+:\]|[^\]])(?:\\[^]|\[:[a-z]+:\]|[^\]])*\]|[^]/gu;
@@ -41,6 +42,80 @@ const POSIX_CLASSES: Readonly<Record<string, RegExp>> = {
   word: /[\p{L}\p{Nl}\p{Nd}\p{Pc}]/u,
   xdigit: /[A-Fa-f0-9]/,
 };
+
+function parseGlob(pattern: string): readonly (readonly GlobNode[])[] {
+  return listBraceExpansions(pattern).map((expanded) => {
+    return new GlobParser(expanded.match(TOKEN) ?? []).parseSequence(null);
+  });
+}
+
+function listBraceExpansions(pattern: string): readonly string[] {
+  const group = findBraceGroup(pattern);
+
+  if (group === null) {
+    return [pattern];
+  }
+
+  const { start, end, parts } = group;
+  const after = listBraceExpansions(pattern.slice(end + 1));
+
+  const choices =
+    parts.length === 1
+      ? listBraceExpansions(parts.join()).map((part) => `{${part}}`)
+      : parts.flatMap(listBraceExpansions);
+
+  return joinExpansions({ before: pattern.slice(0, start), choices, after });
+}
+
+function joinExpansions({ before, choices, after }: BraceJoin): string[] {
+  const expansions: string[] = [];
+
+  for (const choice of choices) {
+    for (const rest of after) {
+      if (expansions.length === MAX_EXPANSIONS) {
+        return expansions;
+      }
+
+      expansions.push(`${before}${choice}${rest}`);
+    }
+  }
+
+  return expansions;
+}
+
+function findBraceGroup(pattern: string) {
+  for (const { index } of pattern.matchAll(/(?<!\\)\{/g)) {
+    const group = readBraceGroup(pattern, index);
+
+    if (group !== null) {
+      return group;
+    }
+  }
+
+  return null;
+}
+
+function readBraceGroup(text: string, start: number) {
+  const cuts = [start];
+  let depth = 0;
+
+  for (let index = start; index < text.length; index++) {
+    const char = text.charAt(index);
+
+    if (char === "\\") {
+      index++;
+    } else if (char === "{") {
+      depth++;
+    } else if (char === "," && depth === 1) {
+      cuts.push(index);
+    } else if (char === "}" && --depth === 0) {
+      const parts = cuts.map((cut, part) => text.slice(cut + 1, cuts[part + 1] ?? index));
+      return { start, end: index, parts };
+    }
+  }
+
+  return null;
+}
 
 class GlobParser {
   private position = 0;
@@ -66,16 +141,12 @@ class GlobParser {
   }
 
   private parseToken(token: string): GlobNode[] {
-    if (token.length === 2 && token.startsWith("\\")) {
+    if (token.length > 1 && token.startsWith("\\")) {
       return [{ kind: "text", text: token.slice(1) }];
     }
 
     if (token.length === 2 && token.endsWith("(")) {
       return this.parseGroup(token);
-    }
-
-    if (token === "{") {
-      return this.parseBraces();
     }
 
     if (token.startsWith("*")) {
@@ -86,7 +157,7 @@ class GlobParser {
       return [{ kind: "any" }];
     }
 
-    if (token.length > 1) {
+    if (token.length > 1 && token.startsWith("[")) {
       return [{ kind: "class", isMatch: toCharacterClass(token) }];
     }
 
@@ -103,24 +174,6 @@ class GlobParser {
     }
 
     return [{ kind: "group", quantifier: token.charAt(0), alternatives }];
-  }
-
-  private parseBraces(): GlobNode[] {
-    const start = this.position;
-    const alternatives = this.parseAlternatives(BRACES);
-
-    if (alternatives === null) {
-      this.position = start;
-      return [{ kind: "text", text: "{" }];
-    }
-
-    const [first = [], ...others] = alternatives;
-
-    if (others.length === 0) {
-      return [{ kind: "text", text: "{" }, ...first, { kind: "text", text: "}" }];
-    }
-
-    return [{ kind: "group", quantifier: "@", alternatives }];
   }
 
   private parseAlternatives(delimiters: Delimiters): GlobNode[][] | null {

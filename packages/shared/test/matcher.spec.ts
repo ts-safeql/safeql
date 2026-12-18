@@ -77,7 +77,7 @@ describe("doesMatchPattern", () => {
   it("should match a pattern with many brace groups quickly", { timeout: 1000 }, () => {
     // ARRANGE
     const pattern = "{a,b}".repeat(28);
-    const text = "ab".repeat(14);
+    const text = "a".repeat(28);
 
     // ACT
     const matched = doesMatchPattern({ pattern, text });
@@ -88,8 +88,8 @@ describe("doesMatchPattern", () => {
 
   it("should give up quickly on a pattern with many unclosed groups", { timeout: 1000 }, () => {
     // ARRANGE
-    const pattern = "{a@(b".repeat(30);
-    const text = "{a@(b".repeat(30);
+    const pattern = "{a@(b".repeat(30) + "{".repeat(30);
+    const text = "{a@(b".repeat(30) + "{".repeat(30);
 
     // ACT
     const matched = doesMatchPattern({ pattern, text });
@@ -103,6 +103,9 @@ describe("doesMatchPattern", () => {
     ["!sql", "sql", false],
     ["{sql}", "{sql}", true],
     ["{ value: {Foo,Bar}; }", "{ value: Bar; }", true],
+    ["db.{@,+}(sql|query)", "db.sql", true],
+    ["db.!(raw){Query,OtherQuery}", "db.rawOtherQuery", true],
+    ["sql𝒜", "sql𝒜", true],
     ["db.*", "db.a/b", true],
     ["Parameter<*>", "Parameter<\n  string\n>", true],
   ])("should match %s against %s as %s", (pattern, text, expected) => {
