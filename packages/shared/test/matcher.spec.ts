@@ -10,6 +10,7 @@ describe("doesMatchPattern", () => {
     ["{sql,query}*", "other", false],
     ["sql?", "sql1", true],
     ["sql?", "sql12", false],
+    ["sql?", "sql𝒜", true],
   ])("should match glob %s against %s", (pattern, text, expected) => {
     // ACT
     const matched = doesMatchPattern({ pattern, text });
@@ -48,6 +49,8 @@ describe("doesMatchPattern", () => {
     ["string[]", "string[]", true],
     ["sql[[:digit:]]", "sql1", true],
     ["sql[![:digit:]]", "sql1", false],
+    ["sql[[:alpha:]]", "sql𝒜", true],
+    ["sql[𝒜b]", "sql𝒜", true],
     ["sql[a\\-z]", "sql-", true],
     ["sql[a\\-z]", "sqlq", false],
     ["sql[\\]]", "sql]", true],

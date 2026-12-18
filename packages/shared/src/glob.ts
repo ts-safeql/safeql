@@ -24,9 +24,9 @@ const GROUP: Delimiters = { separator: "|", close: ")" };
 const BRACES: Delimiters = { separator: ",", close: "}" };
 
 const TOKEN =
-  /\\[^]|[?*+@!]\(|\*+(?!\()|\?|\[[!^]?(?:\]|\\[^]|\[:[a-z]+:\]|[^\]])(?:\\[^]|\[:[a-z]+:\]|[^\]])*\]|[^]/g;
+  /\\[^]|[?*+@!]\(|\*+(?!\()|\?|\[[!^]?(?:\]|\\[^]|\[:[a-z]+:\]|[^\]])(?:\\[^]|\[:[a-z]+:\]|[^\]])*\]|[^]/gu;
 
-const CLASS_MEMBER = /\[:([a-z]+):\]|(\\[^]|[^\\])-(\\[^]|[^\\])|\\([^])|([^])/g;
+const CLASS_MEMBER = /\[:([a-z]+):\]|(\\[^]|[^\\])-(\\[^]|[^\\])|\\([^])|([^])/gu;
 
 const POSIX_CLASSES: Readonly<Record<string, RegExp>> = {
   alnum: /[\p{L}\p{Nl}\p{Nd}]/u,
@@ -151,7 +151,7 @@ function toCharacterClass(token: string): (char: string) => boolean {
 
     if (from !== undefined && to !== undefined) {
       const [first, last] = [toChar(from), toChar(to)];
-      return (char: string) => first <= char && char <= last;
+      return (char: string) => isBetween({ char, first, last });
     }
 
     return (char: string) => char === (escaped ?? literal);
@@ -160,8 +160,13 @@ function toCharacterClass(token: string): (char: string) => boolean {
   return (char) => tests.some((test) => test(char)) !== isNegated;
 }
 
+function isBetween({ char, first, last }: Readonly<{ char: string; first: string; last: string }>) {
+  const codePoint = char.codePointAt(0) ?? -1;
+  return (first.codePointAt(0) ?? 0) <= codePoint && codePoint <= (last.codePointAt(0) ?? -1);
+}
+
 function toChar(member: string): string {
-  return member.length === 2 ? member.charAt(1) : member;
+  return member.startsWith("\\") && member.length > 1 ? member.slice(1) : member;
 }
 
 type GroupNode = Extract<GlobNode, { kind: "group" }>;
@@ -197,19 +202,24 @@ class GlobMatcher {
         });
       case "any":
         return this.findEnds(step.starts, (start) => {
-          return start < this.text.length ? start + 1 : null;
+          const char = this.readChar(start);
+          return char === "" ? null : start + char.length;
         });
       case "class":
         return this.findEnds(step.starts, (start) => {
-          return start < this.text.length && node.isMatch(this.text.charAt(start))
-            ? start + 1
-            : null;
+          const char = this.readChar(start);
+          return char !== "" && node.isMatch(char) ? start + char.length : null;
         });
       case "star":
         return this.listEndsFrom(Math.min(...step.starts));
       case "group":
         return this.findGroupEnds(node, step);
     }
+  }
+
+  private readChar(start: number): string {
+    const codePoint = this.text.codePointAt(start);
+    return codePoint === undefined ? "" : String.fromCodePoint(codePoint);
   }
 
   private findEnds(starts: ReadonlySet<number>, findEnd: (start: number) => number | null) {
