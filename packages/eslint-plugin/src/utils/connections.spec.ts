@@ -146,6 +146,36 @@ describe("ConnectionOpener", () => {
     await opener.close(request);
   });
 
+  it("should keep watching when a linked folder vanishes while its watch starts", async () => {
+    // ARRANGE
+    const linkedDir = writeMigrations({});
+    const migrationsDir = writeMigrations({});
+    const directory = path.join(projectDir(), migrationsDir);
+    fs.symlinkSync(path.join(projectDir(), linkedDir), path.join(directory, "linked"));
+    let calls = 0;
+
+    const watchFolder = ((...args: Parameters<typeof fs.watch>) => {
+      calls++;
+
+      if (calls === 2) {
+        throw Object.assign(new Error("gone"), { code: "ENOENT" });
+      }
+
+      return fs.watch(...args);
+    }) as typeof fs.watch;
+
+    const request = buildWatchRequest(migrationsDir);
+    const opener = new ConnectionOpener({ watchFolder });
+
+    // ACT
+    const { host } = await opener.open(request);
+
+    // ASSERT
+    const rebuilt = await openAfterWrites({ opener, request, directory, host });
+    expect(rebuilt).not.toBe(host);
+    await opener.close(request);
+  });
+
   it("should keep a database open for its request when a migration is saved", async () => {
     // ARRANGE
     const migrationsDir = writeMigrations({});

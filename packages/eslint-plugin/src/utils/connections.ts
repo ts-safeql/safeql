@@ -39,9 +39,13 @@ type Opening = Readonly<{ key: string; connect: () => Promise<Connection> }>;
 
 export class ConnectionOpener {
   private readonly plugins = new PluginManager();
-  private readonly watcher = new DirectoryWatcher();
+  private readonly watcher: DirectoryWatcher;
   private readonly connections = new Map<string, Promise<Connection>>();
   private readonly outdated = new Set<string>();
+
+  constructor(options?: Readonly<{ watchFolder?: typeof fs.watch }>) {
+    this.watcher = new DirectoryWatcher(options?.watchFolder ?? fs.watch);
+  }
 
   async open(request: WorkerRequest): Promise<Connection> {
     const { connection, projectDir } = request;
@@ -251,15 +255,24 @@ export class ConnectionOpener {
 
 type Watch = Readonly<{ key: string; directory: string; onChange: () => void }>;
 
+type WatcherStart = Readonly<{
+  key: string;
+  folders: readonly string[];
+  watchers: fs.FSWatcher[];
+  onChange: () => void;
+}>;
+
 type FolderWatch = Readonly<{
   identity: string | null;
-  layout: string;
+  layout: string | null;
   watchers: readonly fs.FSWatcher[];
   isChanged: boolean;
 }>;
 
 class DirectoryWatcher {
   private readonly watches = new Map<string, FolderWatch>();
+
+  constructor(private readonly watchFolder: typeof fs.watch) {}
 
   watch({ key, directory, onChange }: Watch) {
     const current = this.watches.get(key);
@@ -282,28 +295,37 @@ class DirectoryWatcher {
       onChange();
     }
 
+    const watchers: fs.FSWatcher[] = [];
+    this.watches.set(key, { identity, layout, watchers, isChanged: false });
+    this.startWatchers({ key, folders, watchers, onChange });
+  }
+
+  private startWatchers({ key, folders, watchers, onChange }: WatcherStart) {
     const recordChange = (changes: Partial<FolderWatch>) => {
       const watch = this.watches.get(key);
 
-      this.watches.set(key, {
-        identity,
-        layout,
-        watchers: [],
-        ...watch,
-        isChanged: true,
-        ...changes,
-      });
-
-      onChange();
+      if (watch?.watchers === watchers) {
+        this.watches.set(key, { ...watch, isChanged: true, ...changes });
+        onChange();
+      }
     };
 
-    const watchers = folders.map((folder) => {
-      return fs
-        .watch(folder, { recursive: true, persistent: false }, () => recordChange({}))
-        .on("error", () => recordChange({ layout: "" }));
-    });
+    const stop = () => {
+      watchers.forEach((watcher) => watcher.close());
+      recordChange({ layout: null });
+    };
 
-    this.watches.set(key, { identity, layout, watchers, isChanged: false });
+    try {
+      for (const folder of folders) {
+        const watcher = this.watchFolder(folder, { recursive: true, persistent: false }, () => {
+          recordChange({});
+        });
+
+        watchers.push(watcher.on("error", stop));
+      }
+    } catch {
+      stop();
+    }
   }
 }
 
