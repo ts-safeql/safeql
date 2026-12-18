@@ -63,7 +63,9 @@ jobs:
         with:
           node-version: 24.17.0
       - run: node packages/parser/generator/generate.ts
-      - run: git diff --exit-code packages/parser/src/generated
+      - run: |
+          git add --intent-to-add packages/parser/src/generated
+          git diff --exit-code packages/parser/src/generated
 
   conformance:
     name: conformance (${{ matrix.postgres-version }})
