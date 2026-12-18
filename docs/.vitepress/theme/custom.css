@@ -79,3 +79,9 @@
 .success .line.highlighted span {
   color: var(--vp-c-green-1) !important;
 }
+
+.vp-doc :not(pre) > code {
+  display: inline-block;
+  max-width: 100%;
+  line-height: 1.2;
+}

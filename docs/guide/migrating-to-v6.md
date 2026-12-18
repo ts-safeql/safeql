@@ -2,96 +2,362 @@
 layout: doc
 ---
 
-# Migrating to v6
+# Migrate from v5 to v6
 
-SafeQL 6 infers types with a new engine. Most annotations stay valid. Run ESLint with `--fix` after upgrading and it rewrites the annotations that changed. This page lists each kind of change, so you can tell a correction from a bug in your query.
+SafeQL 6 infers types with a new engine. Most annotations stay valid, and `eslint --fix` can rewrite the ones that changed. Rule option names stay the same, but some [glob patterns](#glob-patterns) match differently.
 
-## Upgrade steps
+Follow the [steps](#steps), then look up what is left under [Errors to fix by hand](#errors-to-fix-by-hand). The rest of the page shows what changed, so you can tell a correction from a bug in your query.
 
-1. Use Node.js 22.12 or later (`>=22.12.0`). Every `@ts-safeql` package now ships as ES modules only. An `eslint.config.cjs` keeps working, since these Node.js versions load ES modules with `require()`.
-2. Remove `libpg-query` from your own dependencies. The plugin now reads SQL with its own parser, built from PostgreSQL's grammar.
-3. Upgrade `@ts-safeql/eslint-plugin` and every other `@ts-safeql` package you use to the same version. From 6.0.0 all of them share one version number. A plugin that reads the TypeScript checker, as SafeQL's own plugins did before 6.0.0, needs the changes under [Plugin authors](#plugin-authors).
-4. Run `eslint --fix` and review the changed annotations against the sections below.
+## Use an AI agent
 
-The rule's options are unchanged. A plugin's `createConnection` keeps working: SafeQL turns off prepared statements on the connection it returns, so checking queries leaves no statements behind on the server. PostgreSQL 18 and 19 are supported. SafeQL reads SQL the way PostgreSQL 19 does, so the column alias `ignore` or `respect` needs `AS` on every version: write `SELECT 1 AS ignore`, not `SELECT 1 ignore`.
+Give your agent this prompt. It links to this page as plain Markdown.
+
+```text
+Upgrade SafeQL from v5 to v6 in this repository.
+
+Read https://safeql.dev/guide/migrating-to-v6.md and follow its steps in order.
+Fix each remaining error as "Errors to fix by hand" describes.
+Don't silence errors with eslint-disable, type assertions or overrides.
+
+When lint and type checks pass, list:
+- the annotations that gained "| null", and how the code now handles null
+- the queries you changed
+- anything you couldn't fix
+```
+
+Review the result yourself. A column that gained `| null` can reveal a bug your code already had.
+
+## Steps
+
+1. **Check Node.js.** v6 needs 22.12 or later:
+
+   ```sh
+   node --version
+   ```
+
+2. **Lint with v5 first**, and fix or commit what it reports. Everything reported later then comes from the upgrade.
+
+3. **Remove `libpg-query`**, unless your own code imports it:
+
+   ```sh
+   npm uninstall libpg-query
+   ```
+
+4. **Upgrade every `@ts-safeql` package you use** to the same version, plugins included:
+
+   ```sh
+   npm ls | grep @ts-safeql
+   npm install -D @ts-safeql/eslint-plugin@6
+   ```
+
+5. **Rewrite the annotations.** With `enforceType: "suggest"`, `--fix` leaves them alone and you apply each suggestion yourself:
+
+   ```sh
+   npx eslint . --fix
+   ```
+
+6. **Check types.** Code that reads a column that gained `| null` has to handle it:
+
+   ```sh
+   npx tsc --noEmit
+   ```
+
+7. **Review the diff** against the sections below.
+
+## Errors to fix by hand
+
+### Values that need a cast
+
+PostgreSQL can't always tell the type of a value you pass. These queries fail at run time too, and v6 now reports them with one of these errors:
+
+```text
+could not determine data type of parameter $1
+operator is not unique: unknown + unknown
+could not determine polymorphic type because input has type unknown
+```
+
+Add a cast to the value:
+
+```diff
+- WHERE ${name} IS NULL
++ WHERE ${name}::text IS NULL
+
+- SELECT jsonb_build_object('id', ${id})
++ SELECT jsonb_build_object('id', ${id}::int)
+
+- SELECT ${a} + ${b}
++ SELECT ${a}::int + ${b}
+
+- SELECT cardinality(${ids})
++ SELECT cardinality(${ids}::int[])
+```
+
+Prisma 6 and earlier send each value's type, so their raw queries don't need this. Prisma 7 sends values through a driver adapter without a type, so add the casts there too. SafeQL doesn't report a missing cast in Prisma's raw queries.
+
+### Aliases named `ignore` or `respect`
+
+SafeQL reads SQL the way PostgreSQL 19 does, so these two need `AS`. Without it, the error is `syntax error at or near "ignore"`.
+
+```diff
+- SELECT 1 ignore
++ SELECT 1 AS ignore
+```
+
+### Two TypeScript versions
+
+When SafeQL and the ESLint parser load different TypeScript versions, linting stops with:
+
+```text
+SafeQL loads TypeScript 6.0.3, but the ESLint parser loads a different version. Install a single version. "npm ls typescript" lists the installed ones.
+```
+
+See which versions are installed and what pulls each one in. This only reads:
+
+```sh
+npm ls typescript   # or: pnpm why typescript, yarn why typescript
+```
+
+Keep one TypeScript 5 or 6 in your `devDependencies`. With npm, also run `npm dedupe`. If a package still installs its own copy, pin yours with `overrides` in `package.json` (`pnpm.overrides` with pnpm, `resolutions` with Yarn), then run the command above again.
+
+### Plugins you wrote
+
+Plugin hooks no longer receive the TypeScript checker, so a v5 plugin can fail with `Cannot read properties of undefined`. Follow [Plugin authors](#plugin-authors).
+
+## What else changed
+
+- Every package ships as ES modules only. An `eslint.config.cjs` file keeps working.
+- All packages share one version number.
+- SafeQL reads SQL with its own parser, built from PostgreSQL's grammar. It supports PostgreSQL 18 and 19.
+- SafeQL turns off prepared statements on a connection that a plugin creates, so it leaves none behind on the server.
+
+The rest of this page shows the types that changed. Under each query, the `-` line is the type in v5 and the `+` line is the type in v6.
 
 ## Columns that are no longer nullable
 
-SafeQL infers more columns as non-null:
+v5 added `| null` to these columns, although they are never null:
 
-- An interpolated value keeps its TypeScript type. With `flag: boolean`, `` sql`SELECT ${flag} AS flag` `` is `{ flag: boolean }`. A value typed `boolean | null` stays nullable.
-- Under a plain `GROUP BY` every group has a row, so `array_agg(first_name)` is `string[]`. `max`, `sum` and other aggregates that skip nulls are non-null when the value they read is non-null.
-- A comparison of non-null operands is non-null: `role = ${role}` and `created_at < now()` are `boolean`.
-- A `LEFT JOIN` column stays non-null when a `WHERE` test drops the rows the join fills with `null`, or when the join follows a `NOT NULL` foreign key to the key it references.
-- A column read through a subquery, `WITH` query, `VALUES` list or view keeps the nullability its definition proves. A materialized view is typed the same way, so run `REFRESH MATERIALIZED VIEW` after a change that makes a column it reads non-null.
-- With `nullAsOptional`, only nullable columns are optional: `{ id: number; middle_name?: string | null }`.
+```diff
+  SELECT array_agg(first_name) FROM member GROUP BY role
+- string[] | null
++ string[]
+
+  SELECT created_at < now() FROM member
+- boolean | null
++ boolean
+
+  SELECT team.name FROM member LEFT JOIN team ON team.id = member.team_id
+- string | null
++ string
+
+  SELECT team.name FROM member LEFT JOIN team ON team.id = mentor_id
+  WHERE team.id IS NOT NULL
+- string | null
++ string
+
+  SELECT id FROM (VALUES (1), (2)) AS t (id)
+- number | null
++ number
+```
+
+- The first join always finds a team, since the foreign key can't be null. The second query drops the members without one.
+- A value you pass is nullable only when its TypeScript type is.
+- A materialized view keeps its old rows until you refresh it. Refresh it after a change that makes one of its columns non-null.
+- With the `nullAsOptional` option, only nullable columns are optional.
 
 ## Columns that are now nullable
 
-These columns can hold `null` at runtime, and SafeQL now types them as nullable:
+These columns could already be null at run time, and v5 missed it:
 
-- String functions over a nullable column, such as `lower(middle_name)`, and `first_name || NULL::text`.
-- `LIKE`, `SIMILAR TO`, `NOT`, `AND` and `OR` over a nullable operand.
-- Columns from the nullable side of an outer join when they are read through a nested join, a subquery, a `WITH` query or `*`.
-- `nullif(...)`, `lower()` and `upper()` of a range, and `->>` on a constant `jsonb` value whose key may be missing.
-- A scalar subquery around a set-returning function, such as `(SELECT generate_series(1, 2))`, and `unnest` of an array that holds `NULL`.
-- The elements of `jsonb_agg(m)` over a `LEFT JOIN`: `({ id: number; ... } | null)[]`.
-- Source columns in `MERGE ... RETURNING` under `WHEN NOT MATCHED BY SOURCE`.
-- Operators and functions that an extension, a domain or your own schema defines, since their handling of `null` is unknown. `uuid_generate_v1()` and `uuid_generate_v4()` of `uuid-ossp` stay non-null.
-- `NOT NULL` columns of foreign tables, since the foreign server doesn't enforce them, and a parent table's `NOT NULL` column when a child table dropped the constraint.
+```diff
+  SELECT lower(middle_name) FROM member
+- string
++ string | null
+
+  SELECT middle_name LIKE 'a%' FROM member
+- boolean
++ boolean | null
+
+  SELECT active AND true FROM member
+- boolean
++ boolean | null
+
+  SELECT '{}'::jsonb ->> 'name'
+- string
++ string | null
+
+  WITH x AS (SELECT team.* FROM member LEFT JOIN team ON team.id = mentor_id)
+  SELECT * FROM x
+- { id: number; name: string }
++ { id: number | null; name: string | null }
+
+  MERGE INTO team USING member ON team.id = team_id
+  WHEN NOT MATCHED BY SOURCE THEN DELETE
+  RETURNING member.first_name
+- string
++ string | null
+```
+
+Three more cases depend on your database:
+
+- **Operators from an extension or your own schema**, since SafeQL can't tell whether they return null.
+- **Columns of foreign tables**, since the other server doesn't enforce their constraints.
+- **Columns of a parent table**, when a child table dropped the not-null constraint.
 
 ## Types that changed
 
-SafeQL now types each value the way the database driver returns it:
+### Column types
 
-- `money` and `bit` are `string`. In v5 they were `number` and `boolean`.
-- `point` and the other geometric types, `xml`, `tsvector`, `tsquery`, ranges, multiranges, `reg*` types, `name`, `varbit` and the other types the driver returns as text are `string`. In v5 they were `unknown`.
-- `oid` is `number`.
-- A number or an array selected as it is, such as `` sql`SELECT ${id} AS id` ``, is `string`. The driver sends it without a type, so Postgres returns text. Write `${id}::int` to get a `number`.
-- A parameter whose type Postgres cannot tell, such as the ones in `` sql`SELECT jsonb_build_object('id', ${id})` `` and `` sql`... WHERE ${name} IS NULL` ``, is now an error, because the query fails at run time. Add a cast, such as `${id}::int`. Prisma's raw queries are not affected, since Prisma 6 and earlier send the type.
-- An array of anonymous records, such as `array_agg(ROW(id, first_name))`, is `string`, since the driver returns it as one string.
-- A declared array column, such as `int[]`, is typed with one level (`number[]`), although Postgres lets it hold nested arrays. Expressions that build nested arrays, such as `ARRAY[[1, 2], [3, 4]]`, get one level per dimension.
+v6 gives each column the type the database driver returns:
 
-A few types are more exact:
+| PostgreSQL type                                  | v5      | v6     |
+| ------------------------------------------------ | ------- | ------ |
+| money                                            | number  | string |
+| bit                                              | boolean | string |
+| varbit, xml, name, tsvector, tsquery             | unknown | string |
+| point, box, circle and the other geometric types | unknown | string |
+| ranges and multiranges                           | unknown | string |
+| regclass, regtype and the other reg types        | unknown | string |
+| oid                                              | unknown | number |
 
-- `nullif(first_name, 'x')` is `string | null`.
-- `UNION ALL` with a literal arm keeps the column's type: `SELECT first_name FROM member UNION ALL SELECT 'other'` is `string`.
-- A recursive `WITH` counter that starts at `0` is `number`.
-- `percentile_cont`, `string_agg` and `concat_ws` return their real types.
-- Column alias lists, such as `AS x (b, a)`, rename the columns they list.
+node-postgres parses `point`, `circle` and `interval` into objects, so set their types if you use it directly, as [node-postgres](/compatibility/node-postgres#types-node-postgres-parses) shows. The Kysely plugin does this for you when your project imports `PostgresDialect`.
 
-To keep a v5 type, set it in [`overrides.types`](/api/#connections-overrides-types-optional), for example `{ money: "number" }`. Every type listed above can be overridden.
+To keep a v5 type, set it in [`overrides.types`](/api/#connections-overrides-types-optional):
+
+```ts
+overrides: {
+  types: { money: "number" },
+}
+```
+
+### Values you select
+
+With most drivers, a parameter selected on its own comes back as text because the driver sends it without a type. SafeQL types the first example as `number` for Prisma, but its runtime value depends on how Prisma connects; see [Prisma](/compatibility/prisma#numbers-without-a-column). Add a cast to get the type you want:
+
+```diff
+  SELECT ${id}
+- number | null
++ string
+
+  SELECT ${id}::int
+- number | null
++ number
+```
+
+### Functions
+
+v5 had these wrong, or left them unknown:
+
+```diff
+  SELECT nullif(first_name, 'x') FROM member
+- boolean
++ string | null
+
+  SELECT string_agg(first_name, ',') FROM member
+- unknown | null
++ string | null
+
+  SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY id) FROM member
+- unknown | null
++ number | null
+
+  SELECT array_agg(ROW(id, first_name)) FROM member
+- unknown[] | null
++ string | null
+```
 
 ## JSON values
 
-Values inside `json` and `jsonb` are typed as the driver returns them:
+Inside JSON, the driver returns dates as strings and every number as a number. JSON built from a table row now lists its columns:
 
-- Dates and timestamps inside JSON are `string`: `jsonb_build_object('at', created_at)` is `{ at: string }`.
-- `bigint`, `numeric`, `real` and `double precision` values inside JSON are `number`, although Postgres writes `NaN`, `Infinity` and `-Infinity` as strings there.
-- JSON built in the query keeps its shape through subqueries, `WITH` queries and `*`, and a table row inside JSON is an object.
-- `coalesce(<json object that may be null>, '{}')` keeps the object's keys and makes each one optional: `{ id?: number }`.
-- A nullable `json` or `jsonb` column with no override is written `any`, since TypeScript reads `any | null` as `any`.
+```diff
+  SELECT jsonb_build_object('at', created_at) FROM member
+- { at: Date }
++ { at: string }
+
+  SELECT jsonb_build_object('price', price) FROM member
+- { price: string }
++ { price: number }
+
+  SELECT to_jsonb(team) FROM team
+- any | null
++ { id: number; name: string }
+
+  SELECT jsonb_agg(team) FROM member
+  LEFT JOIN team ON team.id = mentor_id GROUP BY role
+- { id: number | null; name: string | null }[] | null
++ ({ id: number; name: string } | null)[]
+
+  SELECT coalesce(
+    (SELECT jsonb_build_object('id', id) FROM team WHERE id = ${id}),
+    '{}'
+  )
+- { id: number }
++ { id?: number }
+```
+
+- PostgreSQL writes NaN and Infinity as strings inside JSON, although the type says number.
+- A nullable JSON column is written `any` instead of `any | null`. TypeScript treats both the same.
 
 ## Transforms and overrides
 
-- A pair in [`transform`](/api/#connections-targets-transform-optional) now matches a union as the error message prints it, such as `string | null`. v5 matched only a copy with the members sorted, such as `null | string`. Patterns written for that order keep working.
-- A template fills every `{type}` it holds. v5 filled only the first one.
-- Overrides for dates, `bigint` and `numeric` no longer apply to values inside JSON built in the query, since the driver returns those as plain strings and numbers.
-- An override for a built-in type, such as `int4`, no longer applies to a type of the same name in your own schema.
+- A [`transform`](/api/#connections-targets-transform-optional) pair matches a type as the error message prints it, such as `string | null`. Pairs written in v5's order, `null | string`, keep working.
+- A transform template fills every `{type}` in it. v5 filled only the first one.
+- Overrides for dates, bigint and numeric no longer apply inside JSON built in the query, since those values are plain strings and numbers there.
+- An override for a built-in type no longer applies to a type of the same name in your own schema.
+
+## Glob patterns
+
+SafeQL now matches the glob patterns in `tag`, `wrapper` and `overrides.types` itself. Two things work differently:
+
+- `*`, `?` and `**` also match `/`.
+- Ranges such as `{1..3}` and `{a..c}` are no longer expanded. They match only that exact text.
+
+Lists such as `{sql,query}` and groups such as `+(a|b)` work as before. A `tag` or `wrapper` that stops matching leaves its queries unchecked without an error, so look over your patterns:
+
+```diff
+- tag: "db{1..3}.sql"
++ tag: "db[1-3].sql"
+
+- tag: 'clients["eu/west"].sql'
++ tag: 'clients\\["eu/west"\\].sql'
+```
+
+Brackets are a character class, so escape the ones you mean as text. To keep `*` from matching `/`, write `*([!/])`. A `{ regex: "…" }` pattern matches as before.
 
 ## Libraries
 
-postgres.js, slonik and Kysely queries are found and checked as before. Upgrade their plugins with the rest of SafeQL. A slonik query that embeds a `sql.fragment` holding `sql.json()` was skipped in v5 and is now checked, so it may report errors v5 missed. Schemas in `sql.type()` are now checked against what Slonik returns, so `count(*)` is `z.bigint()` and a `timestamptz` is `z.number()`.
+Queries from postgres.js, Slonik and Kysely are found as before. Upgrade their plugins together with the rest of SafeQL.
 
-`@ts-safeql/generate` is no longer part of SafeQL and gets no more releases. The ESLint rule doesn't need it.
+**Slonik** may report errors that v5 missed, for two reasons:
+
+- v5 skipped a query that embeds a fragment holding a JSON value. v6 checks it.
+- Zod schemas are checked against what Slonik returns. A count is `z.bigint()`, and a timestamp is `z.number()`.
+
+**Kysely** fails when `migrationsDir` doesn't exist, as the built-in `.sql` runner does. v5 applied no migrations and went on.
+
+**`@ts-safeql/generate`** gets no more releases. The ESLint rule doesn't need it.
 
 ## Plugin authors
 
-Plugin hooks no longer receive the TypeScript checker, so a future TypeScript release needs no change to your plugin.
+Hooks no longer receive the TypeScript checker, because TypeScript 7 replaces its API. Four fields are gone from every hook: `checker`, `parser`, `tsNode` and `tsType`.
 
-- `checker`, `parser`, `tsNode` and `tsType` are gone from every hook context. Ask type questions through `context.types`, which takes ESLint nodes: `types.getTypeText(node)`, `types.isImportedFrom({ node: identifier, moduleName: "my-lib" })`, `types.resolveInitializer(identifier)` and so on. [The Plugin API](/guide/plugins#onexpression) lists them all.
-- `ExpressionContext.tsTypeText` is now `typeText`.
-- `resolveQuery` receives the query's `node` in place of `tsNode`, `tsType` and `tsTypeText`. Call `types.getTypeText(node)` for the type text.
-- If you still need the checker, read `context.unstable_typescript`. It holds `{ checker, tsNode }`, or `null` when SafeQL runs on anything but TypeScript 5 or 6. When it is `null`, return `undefined` from `onTarget` and `onExpression`, and `"skip"` from `resolveQuery`.
+Ask type questions through `context.types` instead. It takes ESLint nodes:
 
-Hook names, `definePlugin`, `PluginResolvedTarget` and `PluginTestDriver` are unchanged.
+```diff
+  // onExpression
+- context.tsTypeText
++ context.typeText
+
+  // resolveQuery
+- context.tsTypeText
++ context.types.getTypeText(context.node)
+```
+
+[The Plugin API](/guide/plugins#onexpression) lists every method.
+
+If you still need the checker, read `context.unstable_typescript`. It can change with any TypeScript release, and it is null where there is no checker. In that case, return:
+
+- `undefined` from `onTarget` and `onExpression`
+- `"skip"` from `resolveQuery`
+
+Hook names, `definePlugin` and `PluginTestDriver` are unchanged.

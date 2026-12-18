@@ -26,7 +26,7 @@ export interface IsImportedFromOptions {
   exportName?: string;
 }
 
-/** Answers a plugin's questions about types, using the TypeScript checker on TypeScript 5 and 6. */
+/** Answers a plugin's questions about types, the same way on every TypeScript version. */
 export interface PluginTypeFacts {
   getTypeText(node: TSESTree.Node): string;
   getApparentTypeText(node: TSESTree.Node): string;
@@ -52,7 +52,7 @@ export interface PluginProjectFacts {
   listImportedNames(moduleName: string): readonly string[];
 }
 
-/** Holds the TypeScript checker and node, which only hosts on TypeScript 5 or 6 provide. Other hosts pass `null`. */
+/** Holds the TypeScript checker and node, which can change with any TypeScript release. Hosts without a checker pass `null`. */
 export interface UnstableTypeScriptAccess {
   readonly checker: ts.TypeChecker;
   readonly tsNode: ts.Node;

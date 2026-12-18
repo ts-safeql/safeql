@@ -213,7 +213,7 @@ interface PluginTypeFacts {
 }
 ```
 
-Every hook that receives a node also receives `context.types`. Prefer it over `unstable_typescript`, which holds the checker only on TypeScript 5 and 6 and is `null` on other hosts. When it is `null`, return `undefined` from `onTarget` and `onExpression`, and `"skip"` from `resolveQuery`.
+Every hook that receives a node also receives `context.types`. Prefer it over `unstable_typescript`, which can change with any TypeScript release and is `null` where there is no checker. When it is `null`, return `undefined` from `onTarget` and `onExpression`, and `"skip"` from `resolveQuery`.
 
 **Example:** Handle library-specific helpers:
 
