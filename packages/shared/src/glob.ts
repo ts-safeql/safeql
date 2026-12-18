@@ -5,19 +5,23 @@ type GlobNode =
   | Readonly<{ kind: "class"; isMatch: (char: string) => boolean }>
   | Readonly<{ kind: "group"; quantifier: string; alternatives: readonly (readonly GlobNode[])[] }>;
 
-const parsed = new Map<string, readonly (readonly GlobNode[])[]>();
+type Delimiters = Readonly<{ separator: string; close: string }>;
+
+const parsed = new Map<string, readonly GlobNode[]>();
 
 export function isGlobMatch(glob: string, text: string): boolean {
   const [negations = ""] = /^!*/.exec(glob) ?? [];
   const pattern = glob.slice(negations.length);
-  const sequences = parsed.get(pattern) ?? parseGlob(pattern);
-  parsed.set(pattern, sequences);
-  const matcher = new GlobMatcher(text);
-  const isMatch = sequences.some((sequence) => matcher.isFullMatch(sequence));
-  return isMatch === (negations.length % 2 === 0);
+
+  const sequence =
+    parsed.get(pattern) ?? new GlobParser(pattern.match(TOKEN) ?? []).parseSequence(null);
+
+  parsed.set(pattern, sequence);
+  return new GlobMatcher(text).isFullMatch(sequence) === (negations.length % 2 === 0);
 }
 
-const GROUP_ENDS: ReadonlySet<string> = new Set(["|", ")"]);
+const GROUP: Delimiters = { separator: "|", close: ")" };
+const BRACES: Delimiters = { separator: ",", close: "}" };
 
 const TOKEN =
   /\\[^]|[?*+@!]\(|\*+(?!\()|\?|\[[!^]?(?:\]|\\[^]|\[:[a-z]+:\]|[^\]])(?:\\[^]|\[:[a-z]+:\]|[^\]])*\]|[^]/g;
@@ -38,68 +42,18 @@ const POSIX_CLASSES: Readonly<Record<string, RegExp>> = {
   xdigit: /[A-Fa-f0-9]/,
 };
 
-function parseGlob(pattern: string): readonly (readonly GlobNode[])[] {
-  return listBraceExpansions(pattern).map((expanded) => {
-    return new GlobParser(expanded.match(TOKEN) ?? []).parseSequence(false);
-  });
-}
-
-function listBraceExpansions(pattern: string): readonly string[] {
-  const start = pattern.search(/(?<!\\)\{/);
-  const group = start < 0 ? null : readBraceGroup(pattern, start);
-
-  if (group === null) {
-    return [pattern];
-  }
-
-  const before = pattern.slice(0, start);
-  const after = listBraceExpansions(pattern.slice(group.end + 1));
-
-  if (group.parts.length === 1) {
-    return listBraceExpansions(group.parts.join()).flatMap((part) => {
-      return after.map((rest) => `${before}{${part}}${rest}`);
-    });
-  }
-
-  return group.parts.flatMap(listBraceExpansions).flatMap((part) => {
-    return after.map((rest) => `${before}${part}${rest}`);
-  });
-}
-
-function readBraceGroup(text: string, start: number) {
-  const cuts = [start];
-  let depth = 0;
-
-  for (let index = start; index < text.length; index++) {
-    const char = text.charAt(index);
-
-    if (char === "\\") {
-      index++;
-    } else if (char === "{") {
-      depth++;
-    } else if (char === "," && depth === 1) {
-      cuts.push(index);
-    } else if (char === "}" && --depth === 0) {
-      const parts = cuts.map((cut, part) => text.slice(cut + 1, cuts[part + 1] ?? index));
-      return { end: index, parts };
-    }
-  }
-
-  return null;
-}
-
 class GlobParser {
   private position = 0;
 
   constructor(private readonly tokens: readonly string[]) {}
 
-  parseSequence(isNested: boolean): GlobNode[] {
+  parseSequence(delimiters: Delimiters | null): GlobNode[] {
     const nodes: GlobNode[] = [];
 
     while (this.position < this.tokens.length) {
       const token = this.tokens[this.position];
 
-      if (isNested && GROUP_ENDS.has(token)) {
+      if (token === delimiters?.separator || token === delimiters?.close) {
         break;
       }
 
@@ -119,6 +73,10 @@ class GlobParser {
       return this.parseGroup(token);
     }
 
+    if (token === "{") {
+      return this.parseBraces();
+    }
+
     if (token.startsWith("*")) {
       return [{ kind: "star" }];
     }
@@ -136,20 +94,48 @@ class GlobParser {
 
   private parseGroup(token: string): GlobNode[] {
     const start = this.position;
-    const alternatives = [this.parseSequence(true)];
+    const alternatives = this.parseAlternatives(GROUP);
 
-    while (this.tokens[this.position] === "|") {
-      this.position++;
-      alternatives.push(this.parseSequence(true));
-    }
-
-    if (this.tokens[this.position] !== ")") {
+    if (alternatives === null) {
       this.position = start;
       return [...this.parseToken(token.charAt(0)), { kind: "text", text: "(" }];
     }
 
-    this.position++;
     return [{ kind: "group", quantifier: token.charAt(0), alternatives }];
+  }
+
+  private parseBraces(): GlobNode[] {
+    const start = this.position;
+    const alternatives = this.parseAlternatives(BRACES);
+
+    if (alternatives === null) {
+      this.position = start;
+      return [{ kind: "text", text: "{" }];
+    }
+
+    const [first = [], ...others] = alternatives;
+
+    if (others.length === 0) {
+      return [{ kind: "text", text: "{" }, ...first, { kind: "text", text: "}" }];
+    }
+
+    return [{ kind: "group", quantifier: "@", alternatives }];
+  }
+
+  private parseAlternatives(delimiters: Delimiters): GlobNode[][] | null {
+    const alternatives = [this.parseSequence(delimiters)];
+
+    while (this.tokens[this.position] === delimiters.separator) {
+      this.position++;
+      alternatives.push(this.parseSequence(delimiters));
+    }
+
+    if (this.tokens[this.position] !== delimiters.close) {
+      return null;
+    }
+
+    this.position++;
+    return alternatives;
   }
 }
 

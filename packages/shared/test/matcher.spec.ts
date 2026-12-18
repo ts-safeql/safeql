@@ -71,6 +71,18 @@ describe("doesMatchPattern", () => {
     assert.equal(matched, false);
   });
 
+  it("should match a pattern with many brace groups quickly", { timeout: 1000 }, () => {
+    // ARRANGE
+    const pattern = "{a,b}".repeat(28);
+    const text = "ab".repeat(14);
+
+    // ACT
+    const matched = doesMatchPattern({ pattern, text });
+
+    // ASSERT
+    assert.equal(matched, true);
+  });
+
   it.each([
     ["!sql", "query", true],
     ["!sql", "sql", false],
