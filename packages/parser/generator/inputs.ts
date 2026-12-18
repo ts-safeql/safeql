@@ -149,7 +149,7 @@ export const PORTED_SOURCES: readonly PortedSource[] = [
 ];
 
 export const SYSTEM_CONSTANTS: ReadonlyMap<string, number> = new Map([
-  ["LONG_MAX", 2147483647],
+  ["LONG_MAX", Number(2n ** 63n - 1n)],
   ["PG_INT32_MAX", 2147483647],
   ["PG_INT16_MAX", 32767],
   ["TEXTOID", 25],
