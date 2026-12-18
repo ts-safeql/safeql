@@ -5,9 +5,9 @@ All public `@ts-safeql` packages are one fixed group in `.changeset/config.json`
 The Release workflow runs on every push to `main`:
 
 1. `changesets/action` opens the Version Packages PR, or, once it is merged, publishes the new version to npm.
-2. `scripts/github-release.ts` then checks that every package in the group is on npm at that version. It tags each package (`@ts-safeql/<name>@<version>`) and creates one GitHub release, `v<version>`. Every tag points at the commit that set the version. The release notes merge the packages' changelog entries for that version.
+2. When no changesets are pending, `scripts/github-release.ts` then checks that every package in the group is on npm at that version. It tags each package (`@ts-safeql/<name>@<version>`) and creates one GitHub release, `v<version>`. Every tag points at the commit that set the version. The release notes merge the packages' changelog entries for that version.
 
-The script changes nothing once a version is released, so running it again is safe.
+The script changes nothing once a version is released, so running it again is safe. It still stops if a tag of that version points at another commit.
 
 ## When a release fails
 

@@ -39,7 +39,7 @@ jobs:
           NPM_CONFIG_PROVENANCE: true
 
       - name: Tag and release the published version on GitHub
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.changesets.outputs.has-changesets == 'false' }}
         run: node scripts/github-release.ts
         env:
           GH_TOKEN: ${{ github.token }}

@@ -10,6 +10,8 @@ type NotesEntry = { entry: string; alsoIn: string[] };
 
 type NotesSection = { name: string; entries: NotesEntry[] };
 
+type GitObject = { sha: string; type: string };
+
 type ReleaseInput = { group: WorkspacePackage[]; tag: string; commit: string };
 
 type Release = {
@@ -43,6 +45,8 @@ async function syncGitHubRelease() {
   const tags = [...group.map((pkg) => `${pkg.name}@${version}`), releaseTag];
   const tagCommits = new Map(tags.map((tag) => [tag, getTagCommit(tag)]));
   const hasRelease = getRelease(releaseTag) !== null;
+  const versionCommit = findVersionCommit(anchor);
+  assertTagsAt(tagCommits, versionCommit);
 
   if (hasRelease && [...tagCommits.values()].every((commit) => commit !== null)) {
     console.log(`${releaseTag} is already released.`);
@@ -50,8 +54,6 @@ async function syncGitHubRelease() {
   }
 
   await waitForNpm(group, version);
-  const versionCommit = findVersionCommit(anchor);
-  assertTagsAt(tagCommits, versionCommit);
 
   for (const [tag, commit] of tagCommits) {
     if (commit === null) {
@@ -257,14 +259,18 @@ function getTagCommit(tag: string): string | null {
     return null;
   }
 
-  const ref: { object: { sha: string; type: string } } = JSON.parse(readGhOutput(result));
-  return ref.object.type === "tag" ? readTaggedCommit(ref.object.sha) : ref.object.sha;
+  const ref: { object: GitObject } = JSON.parse(readGhOutput(result));
+  return readCommitOf(ref.object);
 }
 
-function readTaggedCommit(tagObject: string): string {
-  const result = runGitHubApi([`repos/${repository}/git/tags/${tagObject}`]);
-  const tag: { object: { sha: string } } = JSON.parse(readGhOutput(result));
-  return tag.object.sha;
+function readCommitOf(object: GitObject): string {
+  if (object.type !== "tag") {
+    return object.sha;
+  }
+
+  const result = runGitHubApi([`repos/${repository}/git/tags/${object.sha}`]);
+  const tag: { object: GitObject } = JSON.parse(readGhOutput(result));
+  return readCommitOf(tag.object);
 }
 
 function createTag(tag: string, commit: string) {

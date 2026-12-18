@@ -99,12 +99,12 @@ class ReleaseRepository {
     this.writeState(state);
   }
 
-  addAnnotatedTag(tag: string, commit: string) {
+  addTagObject(target: string): string {
     const state = this.readState();
-    const tagObject = `tag-object-${tag}`;
-    state.tags[tag] = tagObject;
-    state.tagObjects[tagObject] = commit;
+    const tagObject = `tag-object-${Object.keys(state.tagObjects).length}`;
+    state.tagObjects[tagObject] = target;
     this.writeState(state);
+    return tagObject;
   }
 
   addRelease(tag: string) {
@@ -374,7 +374,7 @@ describe("github-release", () => {
     const repo = new ReleaseRepository();
     const versionCommit = repo.setVersion("6.0.0", ordinaryChangelogs);
     repo.addToNpm("6.0.0", ["@scope/core", "@scope/plugin"]);
-    repo.addAnnotatedTag("@scope/core@6.0.0", versionCommit);
+    repo.addTag("@scope/core@6.0.0", repo.addTagObject(versionCommit));
 
     // ACT
     const result = repo.run();
@@ -383,6 +383,38 @@ describe("github-release", () => {
     expect(result.stderr).toBe("");
     expect(result.status).toBe(0);
     expect(repo.readState().releases["v6.0.0"].target_commitish).toBe(versionCommit);
+  });
+
+  it("should follow an annotated tag of an annotated tag to its commit", () => {
+    // ARRANGE
+    const repo = new ReleaseRepository();
+    const versionCommit = repo.setVersion("6.0.0", ordinaryChangelogs);
+    repo.addToNpm("6.0.0", ["@scope/core", "@scope/plugin"]);
+    repo.addTag("@scope/core@6.0.0", repo.addTagObject(repo.addTagObject(versionCommit)));
+
+    // ACT
+    const result = repo.run();
+
+    // ASSERT
+    expect(result.stderr).toBe("");
+    expect(result.status).toBe(0);
+  });
+
+  it("should refuse a released version when one of its tags points at another commit", () => {
+    // ARRANGE
+    const repo = new ReleaseRepository();
+    repo.setVersion("6.0.0", ordinaryChangelogs);
+    const laterCommit = repo.addUnrelatedCommit();
+    repo.addToNpm("6.0.0", ["@scope/core", "@scope/plugin"]);
+    repo.run();
+    repo.addTag("@scope/core@6.0.0", laterCommit);
+
+    // ACT
+    const result = repo.run();
+
+    // ASSERT
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(`@scope/core@6.0.0 -> ${laterCommit}`);
   });
 
   it("should not make a release the latest when a newer version is released", () => {

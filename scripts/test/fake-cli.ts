@@ -56,9 +56,7 @@ function handleGitHubApi(args: string[]) {
   } else if (method === "POST" && route === "git/refs") {
     handleTagCreate(readField(args, "ref").replace("refs/tags/", ""), readField(args, "sha"));
   } else if (method === "GET" && route.startsWith("git/tags/")) {
-    writeResponse({
-      object: { sha: state.tagObjects[route.slice("git/tags/".length)], type: "commit" },
-    });
+    handleTagObjectRead(route.slice("git/tags/".length));
   } else if (method === "GET" && route === "releases/latest") {
     writeResponse(
       Object.values(state.releases).findLast((release) => release.make_latest === "true"),
@@ -79,6 +77,12 @@ function handleTagRead(tag: string) {
   const type = sha in state.tagObjects ? "tag" : "commit";
   const ref = { ref: `refs/tags/${tag}`, object: { sha, type } };
   writeResponse(sha === undefined ? undefined : ref);
+}
+
+function handleTagObjectRead(tagObject: string) {
+  const sha = state.tagObjects[tagObject];
+  const type = sha in state.tagObjects ? "tag" : "commit";
+  writeResponse({ object: { sha, type } });
 }
 
 function handleTagCreate(tag: string, sha: string) {
