@@ -26,8 +26,7 @@ pnpm --filter @ts-safeql/parser generate
 ```
 
 It downloads the files pinned in `generator/inputs.ts`, checks their checksums and runs Bison in a Docker
-container. To move to a new release, change the tag and checksums there, regenerate, then fix what the tests
-show.
+container. Moving to a new release follows the steps in `AGENTS.md`.
 
 ## Tests
 
