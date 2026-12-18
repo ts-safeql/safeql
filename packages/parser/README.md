@@ -34,15 +34,12 @@ container. Moving to a new release follows the steps in `AGENTS.md`.
 pnpm --filter @ts-safeql/parser test -- --run
 ```
 
-`test/libpg-query.spec.ts` parses the conformance corpus and PostgreSQL 18's regression statements with both
-this parser and libpg-query and compares the results. The first run downloads the regression files. Where
-PostgreSQL 19 builds a different tree than 18, `test/differences.ts` lists the difference and its reason.
-
 `test/postgres.spec.ts` asks a PostgreSQL 19 server to parse the conformance corpus and PostgreSQL 19's
 regression statements, and checks that this parser builds the same trees and the same syntax errors. It
 needs the `pg19` server from `compose.yaml`; set `PARSER_DATABASE_URL` to use another one. It reads
 PostgreSQL's notices straight from the connection, so the server must accept connections without TLS: a URL
-or `PGSSL` setting that asks for TLS is rejected before connecting.
+or `PGSSL` setting that asks for TLS is rejected before connecting. The first run downloads the regression
+files.
 
 ```sh
 docker compose up -d --wait pg19

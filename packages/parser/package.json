@@ -37,7 +37,6 @@
     "@types/node": "catalog:",
     "dedent": "catalog:",
     "eslint": "catalog:",
-    "libpg-query": "catalog:",
     "postgres": "catalog:",
     "typescript": "catalog:",
     "unbuild": "catalog:",

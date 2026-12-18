@@ -19,7 +19,7 @@ regenerates them and fails on any difference.
    header or helper the new grammar uses: add the header to `HEADERS`, or port the helper.
 7. Keep `BISON_IMAGE` and `BISON_PACKAGE` unless the new release needs a newer Bison. A new Bison version
    means reviewing `src/driver.ts` against Bison's `yacc.c` skeleton.
-8. Update libpg-query. In `test/libpg-query.spec.ts`, set `REGRESSION_TAG` to the newest release it supports,
-   and set `NEWER_THAN_LIBPG_QUERY` to the first major version it doesn't. Run the tests and list each tree the
-   new release builds differently in `test/differences.ts` with its reason.
-9. Replace the old major version in the header comments of `src/`, in `README.md` and in the tests.
+8. Start a server of the new release, point `PARSER_DATABASE_URL` at it and run
+   `pnpm --filter @ts-safeql/parser test:postgres`. Fix each difference it reports in the parser. In
+   `.github/workflows/ci.yml`, move the comparison to the new release's `conformance` job.
+9. Replace the old major version in the header comments of `src/`, in `README.md` and in the test titles.

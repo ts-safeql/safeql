@@ -30,7 +30,6 @@ catalog:
   "dedent": "^1.7.2"
   "eslint": "^10.16.0"
   "eslint-plugin-n": "^18.5.0"
-  "libpg-query": "^18.2.1"
   "postgres": "^3.4.9"
   "prettier": "^3.9.10"
   "publint": "^0.3.25"

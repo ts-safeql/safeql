@@ -65,6 +65,28 @@ describe("ServerParser.connect", () => {
     // ASSERT
     expect(error).toContain("ECONNREFUSED");
   });
+
+  it("should connect to the port PGPORT sets when the URL has none", async () => {
+    // ARRANGE
+    vi.stubEnv("PGPORT", "1");
+
+    // ACT
+    const error = await readConnectError("postgres://postgres:secret-password@127.0.0.1/postgres");
+
+    // ASSERT
+    expect(error).toContain("ECONNREFUSED 127.0.0.1:1");
+  });
+
+  it("should stop waiting for a server that does not answer after connect_timeout", async () => {
+    // ARRANGE
+    const url = "postgres://postgres:secret-password@10.255.255.1:5432/postgres?connect_timeout=1";
+
+    // ACT
+    const error = await readConnectError(url);
+
+    // ASSERT
+    expect(error).toContain("10.255.255.1:5432 did not answer in 1s");
+  }, 5_000);
 });
 
 async function readConnectError(url: string): Promise<string> {
