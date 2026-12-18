@@ -86,6 +86,18 @@ describe("doesMatchPattern", () => {
     assert.equal(matched, true);
   });
 
+  it("should give up quickly on a pattern with many unclosed groups", { timeout: 1000 }, () => {
+    // ARRANGE
+    const pattern = "{a@(b".repeat(30);
+    const text = "{a@(b".repeat(30);
+
+    // ACT
+    const matched = doesMatchPattern({ pattern, text });
+
+    // ASSERT
+    assert.equal(matched, true);
+  });
+
   it.each([
     ["!sql", "query", true],
     ["!sql", "sql", false],

@@ -44,6 +44,7 @@ const POSIX_CLASSES: Readonly<Record<string, RegExp>> = {
 
 class GlobParser {
   private position = 0;
+  private readonly unclosed = new Set<string>();
 
   constructor(private readonly tokens: readonly string[]) {}
 
@@ -123,6 +124,12 @@ class GlobParser {
   }
 
   private parseAlternatives(delimiters: Delimiters): GlobNode[][] | null {
+    const key = `${delimiters.close}${this.position}`;
+
+    if (this.unclosed.has(key)) {
+      return null;
+    }
+
     const alternatives = [this.parseSequence(delimiters)];
 
     while (this.tokens[this.position] === delimiters.separator) {
@@ -131,6 +138,7 @@ class GlobParser {
     }
 
     if (this.tokens[this.position] !== delimiters.close) {
+      this.unclosed.add(key);
       return null;
     }
 
