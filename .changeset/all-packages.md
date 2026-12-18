@@ -9,6 +9,4 @@
 "@ts-safeql/zod-annotator": major
 ---
 
-All `@ts-safeql` packages now share one version and are released together, starting at 6.0.0. They ship as ES modules only and need Node.js 22.12 or later. An `eslint.config.cjs` keeps working.
-
-Read the [SafeQL v6 release post](https://safeql.dev/blog/safeql-v6) for what's new, and the [migration guide](https://safeql.dev/guide/migrating-to-v6) to upgrade.
+SafeQL v6 checks your queries with a new engine. Read the [release post](https://safeql.dev/blog/safeql-v6) for what changed and how to upgrade.
