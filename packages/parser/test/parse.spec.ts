@@ -99,6 +99,19 @@ describe("parse", () => {
     });
   });
 
+  it("should count FETCH ALL as every row a 64-bit server can fetch", () => {
+    // ARRANGE
+    const sql = "fetch all from member_cursor";
+
+    // ACT
+    const tree = parse(sql);
+
+    // ASSERT
+    expect(tree).toMatchObject({
+      stmts: [{ stmt: { FetchStmt: { howMany: Number(2n ** 63n - 1n) } } }],
+    });
+  });
+
   it("should report a NULL path in JSON_TABLE at the path", () => {
     // ARRANGE
     const sql = "select * from json_table('{}', null columns (id int path '$'))";

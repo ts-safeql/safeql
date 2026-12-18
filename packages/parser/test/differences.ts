@@ -21,9 +21,16 @@ export const TREE_DIFFERENCES: readonly TreeDifference[] = [
     edit: (_, node) => node.lockStrength === "LCS_NONE" && deleteFields(node, ["lockStrength"]),
   },
   {
-    reason: "PostgreSQL 19 records the keywords a FETCH or MOVE used and where it starts",
+    reason: `PostgreSQL 19 records the keywords a FETCH or MOVE used and where it starts, and
+      libpg-query's WebAssembly build has a 32-bit long, so FETCH ALL counts fewer rows`,
     key: "FetchStmt",
-    edit: (_, node) => deleteFields(node, ["direction_keyword", "location"]),
+    edit: (_, node) => {
+      if (node.howMany === FETCH_ALL) {
+        node.howMany = WEB_ASSEMBLY_FETCH_ALL;
+      }
+
+      return deleteFields(node, ["direction_keyword", "location"]);
+    },
   },
   {
     reason: "PostgreSQL 19 names ALTER DOMAIN subcommands with an enum instead of a letter",
@@ -85,6 +92,9 @@ export function toLibpgQueryShape(tree: JsonValue, used: Set<string>): JsonValue
 
   return tree;
 }
+
+const FETCH_ALL = Number(2n ** 63n - 1n);
+const WEB_ASSEMBLY_FETCH_ALL = 2 ** 31 - 1;
 
 const ALTER_DOMAIN_LETTERS: Readonly<Record<string, string>> = {
   AD_AlterDefault: "T",
