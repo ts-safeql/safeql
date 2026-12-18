@@ -31,6 +31,8 @@ head:
 
 _December 15, 2026_
 
+<img src="/safeql-v6-hero.webp" width="1280" height="640" alt="SafeQL v6: A New Engine, next to the SafeQL shield with the PostgreSQL elephant">
+
 ::: tip TL;DR
 SafeQL v6 has a rebuilt inference engine. `eslint --fix` can update changed type annotations.
 
