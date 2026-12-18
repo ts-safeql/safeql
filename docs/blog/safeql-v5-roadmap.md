@@ -6,7 +6,6 @@ date: 2024-12-15
 sidebar: false
 next: false
 prev: false
-comments: true
 head:
   - - meta
     - property: og:type

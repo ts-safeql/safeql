@@ -6,7 +6,6 @@ date: 2026-12-15
 sidebar: false
 next: false
 prev: false
-comments: true
 head:
   - - meta
     - property: og:type
@@ -33,9 +32,9 @@ head:
 _December 15, 2026_
 
 ::: tip TL;DR
-SafeQL v6 has a rebuilt inference engine. Your SafeQL rule options stay the same, and `eslint --fix` handles most of the upgrade.
+SafeQL v6 has a rebuilt inference engine. `eslint --fix` can update changed type annotations.
 
-**Upgrading from v5?** Follow [Migrate from v5 to v6](/guide/migrating-to-v6). It includes a prompt for your AI agent.
+**Upgrading from v5?** Follow [Migrate from v5 to v6](/guide/migrating-to-v6).
 :::
 
 SafeQL v6 is out. You use SafeQL the same way, with better types and fewer bugs. It's a smaller release than the number suggests.
@@ -54,41 +53,19 @@ What you get from it:
 - **Too many bug fixes to count.**
 - **PostgreSQL 18 and 19 support.**
 - **Schema changes apply on the next lint run** when SafeQL connects with `databaseUrl`.
-- **Clearer errors** for a refused connection, a failed migration file and a plugin that couldn't connect.
 - **No prepared statements left on your connection** after a check.
 
 ## Upgrading
 
-v6 is a major version because of these changes:
+SafeQL v6 is a major release with breaking changes to Node.js support, inferred types, and the plugin API. Option names stay the same, but some [glob patterns](/guide/migrating-to-v6#glob-patterns) match differently.
 
-- **Node.js 22.12 or later, ES modules only.** `eslint.config.cjs` keeps working.
-- **Some inferred types changed**, so an existing annotation can fail the lint until you run `--fix`.
-- **Some queries are now reported as errors**, because PostgreSQL rejects them when they run. The usual one is `WHERE ${name} IS NULL`, where PostgreSQL can't tell the type. Write `${name}::text IS NULL`.
-- **Plugin API v2.** Plugins have to move to it. See [Plugin API v2](#plugin-api-v2) below.
-- **One version number** for all `@ts-safeql` packages, starting at 6.0.0.
-- **`libpg-query` is no longer needed.** SafeQL now has its own SQL parser, built from PostgreSQL's grammar.
-- **A column alias named `ignore` or `respect` needs `AS`**, because SafeQL reads SQL the way PostgreSQL 19 does. Write `SELECT 1 AS ignore`, not `SELECT 1 ignore`.
-
-Your rule options stay the same. [Migrate from v5 to v6](/guide/migrating-to-v6) has the full steps, the errors you may see and how to fix them, and a prompt to give to an AI agent. In short:
-
-1. Remove `libpg-query` from your own dependencies.
-2. Upgrade every `@ts-safeql` package you use, plugins included, to the same version.
-3. Run `eslint --fix` and review the changed annotations, especially those that gained `| null`.
-
-```sh
-npm uninstall libpg-query
-npm install -D @ts-safeql/eslint-plugin@6
-```
-
-On one production codebase of about 7,900 files, 68 annotations had to change, and linting took about as long as in v5.
-
-With `enforceType: "suggest"`, `--fix` leaves annotations alone and you apply each suggestion yourself.
+For the full upgrade steps and changes, see [Migrate from v5 to v6](/guide/migrating-to-v6).
 
 ## Plugin API v2
 
 If you only use SafeQL's own plugins, upgrade them with the rest and you're done. This part is for plugin authors.
 
-In v5, every hook received the TypeScript checker. In v6, hooks ask type questions through `context.types`, which takes the same syntax-tree nodes your hooks already receive. TypeScript 7 replaces the checker's API, and `context.types` stays the same across versions.
+In v5, some hooks received the TypeScript checker. In v6, hooks ask type questions through `context.types`, which takes the same syntax-tree nodes your hooks already receive. TypeScript 7 replaces the checker's API, and `context.types` stays the same across versions.
 
 ```ts
 // v5
@@ -122,3 +99,9 @@ Hook names, `definePlugin`, `PluginResolvedTarget` and `PluginTestDriver` are un
 ## Feedback
 
 If v6 infers a type you didn't expect, please [open an issue](https://github.com/ts-safeql/safeql/issues) with the query, the table definitions and the type you expected.
+
+---
+
+### A small note
+
+AI agents have come a long way in the past year. After much thought, I'm moving SafeQL to a fully agent-driven workflow for development and reviews. I want to take SafeQL further, and I'm excited about what this makes possible. Quality remains a priority, and I'm responsible for what gets merged. Our [AI policy](https://github.com/ts-safeql/safeql/blob/main/CONTRIBUTING.md#using-ai) is in the contributing guide.

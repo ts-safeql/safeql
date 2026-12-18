@@ -4,7 +4,7 @@ layout: doc
 
 # Migrate from v5 to v6
 
-SafeQL 6 infers types with a new engine. Most annotations stay valid, and `eslint --fix` rewrites the ones that changed. Your rule options stay the same.
+SafeQL 6 infers types with a new engine. Most annotations stay valid, and `eslint --fix` can rewrite the ones that changed. Rule option names stay the same, but some [glob patterns](#glob-patterns) match differently.
 
 Follow the [steps](#steps), then look up what is left under [Errors to fix by hand](#errors-to-fix-by-hand). The rest of the page shows what changed, so you can tell a correction from a bug in your query.
 
@@ -92,7 +92,7 @@ Add a cast to the value:
 + SELECT cardinality(${ids}::int[])
 ```
 
-Prisma's raw queries don't need this, since Prisma 6 and earlier send the type.
+Prisma 6 and earlier send each value's type, so their raw queries don't need this. Prisma 7 sends values through a driver adapter without a type, so add the casts there too. SafeQL doesn't report a missing cast in Prisma's raw queries.
 
 ### Aliases named `ignore` or `respect`
 
@@ -102,6 +102,22 @@ SafeQL reads SQL the way PostgreSQL 19 does, so these two need `AS`. Without it,
 - SELECT 1 ignore
 + SELECT 1 AS ignore
 ```
+
+### Two TypeScript versions
+
+When SafeQL and the ESLint parser load different TypeScript versions, linting stops with:
+
+```text
+SafeQL loads TypeScript 6.0.3, but the ESLint parser loads a different version. Install a single version. "npm ls typescript" lists the installed ones.
+```
+
+See which versions are installed and what pulls each one in. This only reads:
+
+```sh
+npm ls typescript   # or: pnpm why typescript, yarn why typescript
+```
+
+Keep one TypeScript 5 or 6 in your `devDependencies`. With npm, also run `npm dedupe`. If a package still installs its own copy, pin yours with `overrides` in `package.json` (`pnpm.overrides` with pnpm, `resolutions` with Yarn), then run the command above again.
 
 ### Plugins you wrote
 
@@ -203,6 +219,8 @@ v6 gives each column the type the database driver returns:
 | regclass, regtype and the other reg types        | unknown | string |
 | oid                                              | unknown | number |
 
+node-postgres parses `point`, `circle` and `interval` into objects, so set their types if you use it directly, as [node-postgres](/compatibility/node-postgres#types-node-postgres-parses) shows. The Kysely plugin does this for you when your project imports `PostgresDialect`.
+
 To keep a v5 type, set it in [`overrides.types`](/api/#connections-overrides-types-optional):
 
 ```ts
@@ -213,7 +231,7 @@ overrides: {
 
 ### Values you select
 
-A value you select on its own comes back as text, because the driver sends it without a type. Add a cast to get the type you want:
+With most drivers, a parameter selected on its own comes back as text because the driver sends it without a type. SafeQL types the first example as `number` for Prisma, but its runtime value depends on how Prisma connects; see [Prisma](/compatibility/prisma#numbers-without-a-column). Add a cast to get the type you want:
 
 ```diff
   SELECT ${id}
@@ -225,7 +243,7 @@ A value you select on its own comes back as text, because the driver sends it wi
 + number
 ```
 
-### Functions and unions
+### Functions
 
 v5 had these wrong, or left them unknown:
 
@@ -233,10 +251,6 @@ v5 had these wrong, or left them unknown:
   SELECT nullif(first_name, 'x') FROM member
 - boolean
 + string | null
-
-  SELECT first_name FROM member UNION ALL SELECT 'other'
-- 'other'
-+ string
 
   SELECT string_agg(first_name, ',') FROM member
 - unknown | null
@@ -291,6 +305,25 @@ Inside JSON, the driver returns dates as strings and every number as a number. J
 - Overrides for dates, bigint and numeric no longer apply inside JSON built in the query, since those values are plain strings and numbers there.
 - An override for a built-in type no longer applies to a type of the same name in your own schema.
 
+## Glob patterns
+
+SafeQL now matches the glob patterns in `tag`, `wrapper` and `overrides.types` itself. Two things work differently:
+
+- `*`, `?` and `**` also match `/`.
+- Ranges such as `{1..3}` and `{a..c}` are no longer expanded. They match only that exact text.
+
+Lists such as `{sql,query}` and groups such as `+(a|b)` work as before. A `tag` or `wrapper` that stops matching leaves its queries unchecked without an error, so look over your patterns:
+
+```diff
+- tag: "db{1..3}.sql"
++ tag: "db[1-3].sql"
+
+- tag: 'clients["eu/west"].sql'
++ tag: 'clients\\["eu/west"\\].sql'
+```
+
+Brackets are a character class, so escape the ones you mean as text. To keep `*` from matching `/`, write `*([!/])`. A `{ regex: "…" }` pattern matches as before.
+
 ## Libraries
 
 Queries from postgres.js, Slonik and Kysely are found as before. Upgrade their plugins together with the rest of SafeQL.
@@ -299,6 +332,8 @@ Queries from postgres.js, Slonik and Kysely are found as before. Upgrade their p
 
 - v5 skipped a query that embeds a fragment holding a JSON value. v6 checks it.
 - Zod schemas are checked against what Slonik returns. A count is `z.bigint()`, and a timestamp is `z.number()`.
+
+**Kysely** fails when `migrationsDir` doesn't exist, as the built-in `.sql` runner does. v5 applied no migrations and went on.
 
 **`@ts-safeql/generate`** gets no more releases. The ESLint rule doesn't need it.
 
