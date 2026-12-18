@@ -786,9 +786,6 @@ importers:
       '@ts-safeql/plugin-utils':
         specifier: workspace:*
         version: link:../plugin-utils
-      chokidar:
-        specifier: ^5.0.0
-        version: 5.0.0
       postgres:
         specifier: 'catalog:'
         version: 3.4.9

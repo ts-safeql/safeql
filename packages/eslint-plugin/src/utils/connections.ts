@@ -10,7 +10,6 @@ import {
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import chokidar from "chokidar";
 import postgres, { type Sql } from "postgres";
 
 export type Connection = Readonly<{
@@ -40,9 +39,13 @@ type Opening = Readonly<{ key: string; connect: () => Promise<Connection> }>;
 
 export class ConnectionOpener {
   private readonly plugins = new PluginManager();
-  private readonly watcher = new DirectoryWatcher();
+  private readonly watcher: DirectoryWatcher;
   private readonly connections = new Map<string, Promise<Connection>>();
   private readonly outdated = new Set<string>();
+
+  constructor(options?: Readonly<{ watchFolder?: typeof fs.watch }>) {
+    this.watcher = new DirectoryWatcher(options?.watchFolder ?? fs.watch);
+  }
 
   async open(request: WorkerRequest): Promise<Connection> {
     const { connection, projectDir } = request;
@@ -252,29 +255,110 @@ export class ConnectionOpener {
 
 type Watch = Readonly<{ key: string; directory: string; onChange: () => void }>;
 
+type WatcherStart = Readonly<{
+  key: string;
+  folders: readonly string[];
+  watchers: fs.FSWatcher[];
+  onChange: () => void;
+}>;
+
+type FolderWatch = Readonly<{
+  identity: string | null;
+  layout: string | null;
+  watchers: readonly fs.FSWatcher[];
+  isChanged: boolean;
+}>;
+
 class DirectoryWatcher {
-  private readonly watches = new Map<string, Watch>();
+  private readonly watches = new Map<string, FolderWatch>();
 
-  private readonly watcher = chokidar
-    .watch([], { ignoreInitial: true })
-    .on("all", (_, filePath) => this.handleChange(filePath));
+  constructor(private readonly watchFolder: typeof fs.watch) {}
 
-  watch(watch: Watch) {
-    if (this.watches.has(watch.key)) {
+  watch({ key, directory, onChange }: Watch) {
+    const current = this.watches.get(key);
+    const identity = readFolderIdentity(directory);
+
+    if (current?.identity === identity && !current.isChanged) {
       return;
     }
 
-    this.watches.set(watch.key, watch);
-    this.watcher.add(watch.directory);
+    const folders = identity === null ? [] : listWatchedFolders(directory);
+    const layout = folders.join("\n");
+
+    if (current?.identity === identity && current.layout === layout) {
+      this.watches.set(key, { ...current, isChanged: false });
+      return;
+    }
+
+    if (current !== undefined) {
+      current.watchers.forEach((watcher) => watcher.close());
+      onChange();
+    }
+
+    const watchers: fs.FSWatcher[] = [];
+    this.watches.set(key, { identity, layout, watchers, isChanged: false });
+    this.startWatchers({ key, folders, watchers, onChange });
   }
 
-  private handleChange(filePath: string) {
-    for (const { directory, onChange } of this.watches.values()) {
-      if (filePath.startsWith(directory)) {
+  private startWatchers({ key, folders, watchers, onChange }: WatcherStart) {
+    const recordChange = (changes: Partial<FolderWatch>) => {
+      const watch = this.watches.get(key);
+
+      if (watch?.watchers === watchers) {
+        this.watches.set(key, { ...watch, isChanged: true, ...changes });
         onChange();
       }
+    };
+
+    const stop = () => {
+      watchers.forEach((watcher) => watcher.close());
+      recordChange({ layout: null });
+    };
+
+    try {
+      for (const folder of folders) {
+        const watcher = this.watchFolder(folder, { recursive: true, persistent: false }, () => {
+          recordChange({});
+        });
+
+        watchers.push(watcher.on("error", stop));
+      }
+    } catch {
+      stop();
     }
   }
+}
+
+function readFolderIdentity(directory: string): string | null {
+  const stats = fs.statSync(directory, { throwIfNoEntry: false });
+  return stats?.isDirectory() ? `${stats.dev}:${stats.ino}` : null;
+}
+
+function listWatchedFolders(directory: string): string[] {
+  const folder = fs.realpathSync(directory);
+  return [folder, ...listLinkedFolders(folder, new Set([folder]))];
+}
+
+function listLinkedFolders(folder: string, seen: Set<string>): string[] {
+  return fs.readdirSync(folder, { withFileTypes: true }).flatMap((entry) => {
+    const entryPath = path.join(folder, entry.name);
+
+    if (entry.isDirectory()) {
+      return listLinkedFolders(entryPath, seen);
+    }
+
+    const isLinkedFolder =
+      entry.isSymbolicLink() && fs.statSync(entryPath, { throwIfNoEntry: false })?.isDirectory();
+
+    const target = isLinkedFolder ? fs.realpathSync(entryPath) : null;
+
+    if (target === null || seen.has(target)) {
+      return [];
+    }
+
+    seen.add(target);
+    return [target, ...listLinkedFolders(target, seen)];
+  });
 }
 
 export class FatalWorkerError extends Error {

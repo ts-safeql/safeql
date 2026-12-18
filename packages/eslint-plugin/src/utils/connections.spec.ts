@@ -1,3 +1,4 @@
+import type { PostgresDatabaseHost } from "@ts-safeql/engine";
 import { TestDatabaseProvisioner } from "@ts-safeql/test-utils";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -100,6 +101,79 @@ describe("ConnectionOpener", () => {
     // ASSERT
     expect(rebuilt).toHaveLength(2);
     await Promise.all(requests.map((request) => opener.close(request)));
+  });
+
+  it("should rebuild a database when a replaced migrations folder changes", async () => {
+    // ARRANGE
+    const migrationsDir = writeMigrations({ "1.sql": "SELECT 1" });
+    const directory = path.join(projectDir(), migrationsDir);
+    const request = buildWatchRequest(migrationsDir);
+    const opener = new ConnectionOpener();
+    await opener.open(request);
+    fs.rmSync(directory, { recursive: true });
+    fs.mkdirSync(directory);
+    const { host } = await opener.open(request);
+
+    // ACT
+    const rebuilt = await openAfterWrites({ opener, request, directory, host });
+
+    // ASSERT
+    expect(rebuilt).not.toBe(host);
+    await opener.close(request);
+  });
+
+  it("should rebuild a database when a folder linked into its migrations changes", async () => {
+    // ARRANGE
+    const linkedDir = writeMigrations({});
+    const nested = path.join(projectDir(), linkedDir, "nested");
+    fs.mkdirSync(nested);
+    const migrationsDir = writeMigrations({});
+
+    fs.symlinkSync(
+      path.join(projectDir(), linkedDir),
+      path.join(projectDir(), migrationsDir, "linked"),
+    );
+
+    const request = buildWatchRequest(migrationsDir);
+    const opener = new ConnectionOpener();
+    const { host } = await opener.open(request);
+
+    // ACT
+    const rebuilt = await openAfterWrites({ opener, request, directory: nested, host });
+
+    // ASSERT
+    expect(rebuilt).not.toBe(host);
+    await opener.close(request);
+  });
+
+  it("should keep watching when a linked folder vanishes while its watch starts", async () => {
+    // ARRANGE
+    const linkedDir = writeMigrations({});
+    const migrationsDir = writeMigrations({});
+    const directory = path.join(projectDir(), migrationsDir);
+    fs.symlinkSync(path.join(projectDir(), linkedDir), path.join(directory, "linked"));
+    let calls = 0;
+
+    const watchFolder = ((...args: Parameters<typeof fs.watch>) => {
+      calls++;
+
+      if (calls === 2) {
+        throw Object.assign(new Error("gone"), { code: "ENOENT" });
+      }
+
+      return fs.watch(...args);
+    }) as typeof fs.watch;
+
+    const request = buildWatchRequest(migrationsDir);
+    const opener = new ConnectionOpener({ watchFolder });
+
+    // ACT
+    const { host } = await opener.open(request);
+
+    // ASSERT
+    const rebuilt = await openAfterWrites({ opener, request, directory, host });
+    expect(rebuilt).not.toBe(host);
+    await opener.close(request);
   });
 
   it("should keep a database open for its request when a migration is saved", async () => {
@@ -206,6 +280,32 @@ describe("ConnectionOpener", () => {
     }
 
     return migrationsDir;
+  }
+
+  function buildWatchRequest(migrationsDir: string) {
+    const connection = { ...buildMigrationsConnection(migrationsDir), watchMode: true };
+    return buildWorkerRequest(projectDir(), connection);
+  }
+
+  function openAfterWrites(
+    params: Readonly<{
+      opener: ConnectionOpener;
+      request: ReturnType<typeof buildWatchRequest>;
+      directory: string;
+      host: PostgresDatabaseHost;
+    }>,
+  ) {
+    const { opener, request, directory, host } = params;
+
+    return vi.waitFor(
+      async () => {
+        fs.writeFileSync(path.join(directory, `${crypto.randomUUID()}.sql`), "SELECT 1");
+        const reopened = await opener.open(request);
+        expect(reopened.host).not.toBe(host);
+        return reopened.host;
+      },
+      { timeout: 10_000, interval: 300 },
+    );
   }
 
   function buildMigrationsConnection(migrationsDir: string) {
