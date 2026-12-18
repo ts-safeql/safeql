@@ -13,8 +13,16 @@ export type NodeText =
 
 export type NodeTextNode = Extract<NodeText, { readonly type: string }>;
 
-export function readNodeText(detail: Uint8Array, statement: string): NodeText {
-  return new NodeTextReader(unwrapNodeText(detail, statement)).read();
+export function readNodeTexts(detail: Uint8Array): NodeText[] {
+  const readings = unwrapNodeText(detail).map(readText);
+  const trees = readings.flatMap((reading) => ("tree" in reading ? [reading.tree] : []));
+  const [first] = readings;
+
+  if (trees.length === 0 && "error" in first) {
+    throw first.error;
+  }
+
+  return trees;
 }
 
 const KIND_WORD = /^[A-Z_]+$/;
@@ -120,4 +128,12 @@ function findTokenKind(token: string): NodeTextToken["kind"] {
 
 function removeBackslashes(token: string): string {
   return token.replace(/\\([^])/g, "$1");
+}
+
+function readText(text: string): { tree: NodeText } | { error: unknown } {
+  try {
+    return { tree: new NodeTextReader(text).read() };
+  } catch (error) {
+    return { error };
+  }
 }

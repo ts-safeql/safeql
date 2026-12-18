@@ -1,16 +1,12 @@
-export function unwrapNodeText(detail: Uint8Array, statement: string): string {
-  const texts = [statement, statement.replaceAll("''", "'")].map((text) => Buffer.from(text));
-  return new LineJoiner(Buffer.from(detail), texts).join();
+export function unwrapNodeText(detail: Uint8Array): string[] {
+  return new LineJoiner(Buffer.from(detail)).join();
 }
 
 const LINE_LENGTH = 78;
-const CONTEXT_LENGTH = 32;
+const MAX_READINGS = 4096;
 const NEWLINE = 0x0a;
 const SPACE = 0x20;
 const BACKSLASH = 0x5c;
-const ESCAPED_BYTES = new Set(Buffer.from(' \n\t(){}\\<"0123456789+-'));
-const TOKEN_ENDS = new Set(Buffer.from(' \n(){}"'));
-const FIELD_NAME = /^:\w+ /;
 
 type LineBreak = {
   readonly end: number;
@@ -29,27 +25,20 @@ type PrintedLine = {
   readonly next: number;
 };
 
-type BreakChoice = {
-  readonly start: number;
-  readonly newlinesBefore: readonly number[];
-  readonly end: number;
-};
-
 class LineJoiner {
   private readonly input: Buffer;
-  private readonly texts: readonly Buffer[];
   private readonly dump: Buffer;
   private readonly lines: Line[] = [];
+  private readonly readings = new Set<string>();
   private dumpLength = 0;
   private verified = 0;
 
-  constructor(input: Buffer, texts: readonly Buffer[]) {
+  constructor(input: Buffer) {
     this.input = input;
-    this.texts = texts;
     this.dump = Buffer.alloc(input.length);
   }
 
-  join(): string {
+  join(): string[] {
     this.openLine(0);
 
     for (let line = this.lines.at(-1); line !== undefined; line = this.lines.at(-1)) {
@@ -68,30 +57,29 @@ class LineJoiner {
       }
 
       if (finished) {
-        return this.dump.toString("utf8", 0, this.dumpLength);
+        this.addReading();
+      } else {
+        this.openLine(lineBreak.end + 1);
       }
-
-      this.openLine(lineBreak.end + 1);
     }
 
-    throw new Error("the node text cannot be unwrapped into what PostgreSQL printed");
+    if (this.readings.size === 0) {
+      throw new Error("the node text cannot be unwrapped into what PostgreSQL printed");
+    }
+
+    return [...this.readings];
+  }
+
+  private addReading(): void {
+    this.readings.add(this.dump.toString("utf8", 0, this.dumpLength));
+
+    if (this.readings.size > MAX_READINGS) {
+      throw new Error(`the node text unwraps into more than ${MAX_READINGS} readings`);
+    }
   }
 
   private openLine(start: number): void {
-    const newlines = this.findNewlines(start);
-
-    const breaks = newlines
-      .map((end, index) => ({
-        end,
-        matches: this.countStatementMatches({
-          start,
-          newlinesBefore: newlines.slice(0, index),
-          end,
-        }),
-      }))
-      .sort((first, second) => second.matches - first.matches || second.end - first.end)
-      .flatMap(({ end }) => this.listBreaks(start, end));
-
+    const breaks = this.findNewlines(start).flatMap((end) => this.listBreaks(start, end));
     this.lines.push({ start, dumpStart: this.dumpLength, breaks, choice: -1 });
   }
 
@@ -123,45 +111,10 @@ class LineJoiner {
       return [{ end, dropsSpace: true }];
     }
 
-    const dropsSpace = this.isSpaceLikelyDropped(start, end);
-
     return [
-      { end, dropsSpace },
-      { end, dropsSpace: !dropsSpace },
+      { end, dropsSpace: true },
+      { end, dropsSpace: false },
     ];
-  }
-
-  private countStatementMatches({ start, newlinesBefore, end }: BreakChoice): number {
-    const kept = newlinesBefore.map((at) => this.compareWithStatement(at, "\n"));
-    const broken = this.isEscaped(start, end) ? this.compareWithStatement(end, " ") : 0;
-    return kept.reduce((sum, matches) => sum + matches, broken);
-  }
-
-  private compareWithStatement(at: number, joint: string): number {
-    const fits = this.isInStatement(at, joint);
-    return fits === this.isInStatement(at, joint === " " ? "\n" : " ") ? 0 : fits ? 1 : -1;
-  }
-
-  private isInStatement(at: number, joint: string): boolean {
-    const before = readTextBefore(this.input, at - 1);
-    const after = readTextAfter(this.input, at + 1);
-
-    const text = Buffer.concat([before, Buffer.from(joint), after]);
-
-    return before.length + after.length > 0 && this.texts.some((part) => part.includes(text));
-  }
-
-  private isSpaceLikelyDropped(start: number, end: number): boolean {
-    if (this.input.subarray(start + 1, end).includes(SPACE)) {
-      return true;
-    }
-
-    const next = this.input.subarray(end + 1, end + 1 + LINE_LENGTH);
-    const [first] = next;
-
-    return this.isEscaped(start, end)
-      ? !ESCAPED_BYTES.has(first)
-      : FIELD_NAME.test(next.toString("latin1"));
   }
 
   private isEscaped(start: number, end: number): boolean {
@@ -231,37 +184,4 @@ function countTrailingBackslashes(bytes: Buffer): number {
   let count = 0;
   while (bytes[bytes.length - 1 - count] === BACKSLASH) count++;
   return count;
-}
-
-function readTextBefore(bytes: Buffer, end: number): Buffer {
-  let start = end;
-
-  while (
-    end - start < CONTEXT_LENGTH &&
-    start > 0 &&
-    bytes[start - 1] !== NEWLINE &&
-    !(TOKEN_ENDS.has(bytes[start - 1]) && bytes[start - 2] !== BACKSLASH)
-  ) {
-    start--;
-  }
-
-  return removeBackslashes(bytes.subarray(start, end));
-}
-
-function readTextAfter(bytes: Buffer, start: number): Buffer {
-  let end = start;
-
-  while (end - start < CONTEXT_LENGTH && end < bytes.length && !TOKEN_ENDS.has(bytes[end])) {
-    if (bytes[end] === BACKSLASH && bytes[end + 1] === NEWLINE) {
-      break;
-    }
-
-    end += bytes[end] === BACKSLASH ? 2 : 1;
-  }
-
-  return removeBackslashes(bytes.subarray(start, Math.min(end, bytes.length)));
-}
-
-function removeBackslashes(bytes: Buffer): Buffer {
-  return Buffer.from(bytes.toString("latin1").replace(/\\([^])/g, "$1"), "latin1");
 }

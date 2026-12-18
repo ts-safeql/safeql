@@ -1,14 +1,14 @@
 import dedent from "dedent";
 import { describe, expect, it } from "vitest";
-import { type NodeText, readNodeText } from "./node-text";
+import { type NodeText, readNodeTexts } from "./node-text";
 
-describe("readNodeText", () => {
+describe("readNodeTexts", () => {
   it("should read a node with its fields, lists and null pointers", () => {
     // ARRANGE
     const detail = '{RESTARGET :name <> :indirection ("a") :val {A_CONST :location 7}}\n';
 
     // ACT
-    const tree = readNodeText(Buffer.from(detail), "select 1");
+    const tree = readTree(Buffer.from(detail));
 
     // ASSERT
     expect(tree).toEqual({
@@ -26,7 +26,7 @@ describe("readNodeText", () => {
     const detail = '(7 2147483648 1.5 true "a" b101 x1F word)\n';
 
     // ACT
-    const tree = readNodeText(Buffer.from(detail), "select 1");
+    const tree = readTree(Buffer.from(detail));
 
     // ASSERT
     expect(tree).toEqual([
@@ -46,7 +46,7 @@ describe("readNodeText", () => {
     const detail = String.raw`(\1a a\ \(b\) "a\ b" "")` + "\n";
 
     // ACT
-    const tree = readNodeText(Buffer.from(detail), "select 1");
+    const tree = readTree(Buffer.from(detail));
 
     // ASSERT
     expect(tree).toEqual([
@@ -62,7 +62,7 @@ describe("readNodeText", () => {
     const detail = '{A_EXPR IN :name ("=") :location 9}\n';
 
     // ACT
-    const tree = readNodeText(Buffer.from(detail), "select 1 in (1)");
+    const tree = readTree(Buffer.from(detail));
 
     // ASSERT
     expect(tree).toEqual({
@@ -80,7 +80,7 @@ describe("readNodeText", () => {
     const detail = "(i 1 2)\n";
 
     // ACT
-    const tree = readNodeText(Buffer.from(detail), "select 1");
+    const tree = readTree(Buffer.from(detail));
 
     // ASSERT
     expect(tree).toEqual([
@@ -101,7 +101,7 @@ describe("readNodeText", () => {
     `;
 
     // ACT
-    const tree = readNodeText(Buffer.from(`${detail}\n`), "select 1");
+    const tree = readTree(Buffer.from(`${detail}\n`));
 
     // ASSERT
     const statement = readFields(readFields(readItem(tree, 0)).stmt);
@@ -140,7 +140,7 @@ describe("readNodeText", () => {
     `;
 
     // ACT
-    const tree = readNodeText(Buffer.from(`${detail}\n`), "select 1234567890 as n");
+    const tree = readTree(Buffer.from(`${detail}\n`));
 
     // ASSERT
     const constant = readFields(readFields(readItem(tree, 0)).val);
@@ -153,7 +153,7 @@ describe("readNodeText", () => {
     const detail = Buffer.concat([dump.subarray(0, 78), NEWLINE, dump.subarray(78), NEWLINE]);
 
     // ACT
-    const tree = readNodeText(detail, "select 1");
+    const tree = readTree(detail);
 
     // ASSERT
     expect(tree).toEqual({ kind: "String", text: "Ü".repeat(50) });
@@ -164,32 +164,35 @@ describe("readNodeText", () => {
     const detail = '("\\\nbegin\\\nend")\n';
 
     // ACT
-    const tree = readNodeText(Buffer.from(detail), "do $$\nbegin\nend$$");
+    const tree = readTree(Buffer.from(detail));
 
     // ASSERT
     expect(tree).toEqual([{ kind: "String", text: "\nbegin\nend" }]);
   });
 
-  it("should read a newline before a space when the statement has them in that order", () => {
+  it("should read every text that PostgreSQL wraps into the same lines", () => {
     // ARRANGE
-    const body = `${"x".repeat(60)}\nab cdefghijklmn`;
+    const detail = `"${"x".repeat(60)}\\\nab\\\ncdefghijklmn"\n`;
 
     // ACT
-    const tree = readNodeText(Buffer.from(AMBIGUOUS_DETAIL), `do $$${body}$$`);
+    const trees = readNodeTexts(Buffer.from(detail));
 
     // ASSERT
-    expect(tree).toEqual({ kind: "String", text: body });
+    expect(trees).toEqual([
+      { kind: "String", text: `${"x".repeat(60)} ab\ncdefghijklmn` },
+      { kind: "String", text: `${"x".repeat(60)}\nab cdefghijklmn` },
+    ]);
   });
 
-  it("should read a space before a newline when the statement has them in that order", () => {
+  it("should reject a text that unwraps into too many readings to compare", () => {
     // ARRANGE
-    const body = `${"x".repeat(60)} ab\ncdefghijklmn`;
+    const lines = Array.from({ length: 14 }, () => "1".repeat(78));
 
     // ACT
-    const tree = readNodeText(Buffer.from(AMBIGUOUS_DETAIL), `do $$${body}$$`);
+    const error = readError(Buffer.from(`${lines.join("\n")}\n`));
 
     // ASSERT
-    expect(tree).toEqual({ kind: "String", text: body });
+    expect(error).toBe("the node text unwraps into more than 4096 readings");
   });
 
   it("should reject text PostgreSQL would not print", () => {
@@ -209,7 +212,6 @@ describe("readNodeText", () => {
 });
 
 const NEWLINE = Buffer.from("\n");
-const AMBIGUOUS_DETAIL = `"${"x".repeat(60)}\\\nab\\\ncdefghijklmn"\n`;
 
 function readItem(text: NodeText, index: number): NodeText {
   if (!Array.isArray(text)) {
@@ -227,9 +229,19 @@ function readFields(text: NodeText): Readonly<Record<string, NodeText>> {
   return text.fields;
 }
 
+function readTree(detail: Uint8Array): NodeText {
+  const [tree, ...others] = readNodeTexts(detail);
+
+  if (others.length > 0) {
+    throw new Error(`expected one reading, got ${others.length + 1}`);
+  }
+
+  return tree;
+}
+
 function readError(detail: Buffer): string | undefined {
   try {
-    readNodeText(detail, "select 1");
+    readNodeTexts(detail);
     return undefined;
   } catch (error) {
     return (error as Error).message;
