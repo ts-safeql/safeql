@@ -77,7 +77,7 @@ class ServerConnection {
         debug_pretty_print: "off",
         client_min_messages: "log",
       },
-      socket: () => this.openSocket(new URL(url)),
+      socket: (resolved: postgres.ParsedOptions) => this.openSocket(resolved),
     };
 
     this.sql = postgres(url, options);
@@ -129,9 +129,23 @@ class ServerConnection {
     }
   }
 
-  private async openSocket(url: URL): Promise<net.Socket> {
-    const socket = net.connect(Number(url.port || 5432), url.hostname);
-    await once(socket, "connect");
+  private async openSocket(options: postgres.ParsedOptions): Promise<net.Socket> {
+    const [host] = options.host;
+    const [port] = options.port;
+    const socket = net.connect(port, host);
+    try {
+      await once(socket, "connect", {
+        signal: AbortSignal.timeout(options.connect_timeout * 1000),
+      });
+    } catch (error) {
+      socket.destroy();
+      if (error instanceof Error && error.name === "AbortError") {
+        throw new Error(`${host}:${port} did not answer in ${options.connect_timeout}s`, {
+          cause: error,
+        });
+      }
+      throw error;
+    }
     const reader = new MessageReader((message) => this.readNotice(message));
     socket.on("data", (chunk: Buffer) => reader.read(chunk));
     return socket;
