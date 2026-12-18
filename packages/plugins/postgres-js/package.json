@@ -1,6 +1,6 @@
 {
   "name": "@ts-safeql/plugin-postgres-js",
-  "version": "4.3.2",
+  "version": "6.0.0",
   "license": "MIT",
   "repository": {
     "type": "git",
