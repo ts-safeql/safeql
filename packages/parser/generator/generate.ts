@@ -13,6 +13,7 @@ import {
   type Input,
   KEYWORD_LIST,
   LIBPG_QUERY_TREE_SHAPE,
+  PORTED_SOURCES,
   POSTGRES_TAG,
   SYSTEM_CONSTANTS,
 } from "./inputs.ts";
@@ -53,6 +54,7 @@ const LICENSE = `/*
 main();
 
 function main(): void {
+  checkPortedSources();
   const grammar = loadInput(GRAMMAR);
   const prologue = getPrologue(grammar);
   const headers = readHeaders([...HEADERS.map(loadInput), prologue], SYSTEM_CONSTANTS);
@@ -87,7 +89,21 @@ function renderConstants(headers: Headers, grammarConstants: readonly string[]):
   return `\n${lines.join("\n")}\n`;
 }
 
-function loadInput(input: Input): string {
+function checkPortedSources(): void {
+  const changed = PORTED_SOURCES.map((source) => ({ source, hash: hashText(readInput(source)) }))
+    .filter(({ source, hash }) => hash !== source.sha256)
+    .map(
+      ({ source, hash }) => `  ${source.path} (sha256 ${hash}) is followed by ${source.followedBy}`,
+    );
+
+  if (changed.length > 0) {
+    throw new Error(
+      `These files changed in ${POSTGRES_TAG}. Bring the changes into the file that follows each one, then update its sha256 in generator/inputs.ts:\n${changed.join("\n")}`,
+    );
+  }
+}
+
+function readInput(input: Input): string {
   const file = path.join(CACHE, input.path);
 
   if (!existsSync(file)) {
@@ -97,8 +113,16 @@ function loadInput(input: Input): string {
     writeFileSync(file, body);
   }
 
-  const text = readFileSync(file, "utf8");
-  const hash = createHash("sha256").update(text).digest("hex");
+  return readFileSync(file, "utf8");
+}
+
+function hashText(text: string): string {
+  return createHash("sha256").update(text).digest("hex");
+}
+
+function loadInput(input: Input): string {
+  const text = readInput(input);
+  const hash = hashText(text);
 
   if (hash !== input.sha256) {
     throw new Error(`${input.path} has sha256 ${hash}, expected ${input.sha256}`);

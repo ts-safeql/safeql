@@ -99,6 +99,55 @@ export const HEADERS: readonly Input[] = [
   },
 ];
 
+export interface PortedSource {
+  readonly path: string;
+  readonly sha256: string;
+  readonly followedBy: string;
+}
+
+export const PORTED_SOURCES: readonly PortedSource[] = [
+  {
+    path: "src/backend/parser/scan.l",
+    sha256: "9488b21637cfc01666aba4966d779e0014440a63378f9a1ee266c4cb4310bbad",
+    followedBy: "src/scanner.ts",
+  },
+  {
+    path: "src/backend/parser/scansup.c",
+    sha256: "93a91344257d5ca2cee6350656051add07613b79924caeb2a8a7ea1f10b306d0",
+    followedBy: "src/scanner.ts",
+  },
+  {
+    path: "src/backend/parser/parser.c",
+    sha256: "6456c41096afcae3af42ca2d376fbcecae2367c9d6eee80d959bf5fc4e5ee316",
+    followedBy: "src/token-reader.ts",
+  },
+  {
+    path: "src/backend/nodes/makefuncs.c",
+    sha256: "68ab2955304c3eb42c5ce98ef6874b79d04d2866cc6d17b64b262da20a805d38",
+    followedBy: "src/makefuncs.ts",
+  },
+  {
+    path: "src/backend/nodes/nodeFuncs.c",
+    sha256: "4ba5a9a76cf4561a06c00a3941debafacc813e4d9ae69760ea860b4e8253e4dd",
+    followedBy: "src/expr-location.ts",
+  },
+  {
+    path: "src/backend/nodes/value.c",
+    sha256: "f7a8cc8f4ff05e1bb80054c327af56237d528c81523fd1b5c953179a743d57e5",
+    followedBy: "src/nodes.ts",
+  },
+  {
+    path: "src/backend/utils/error/elog.c",
+    sha256: "8f4478a6eff6d51a5513c1c9cfe465101cf01a159d601adf5fd4904aef9e09a5",
+    followedBy: "src/report.ts",
+  },
+  {
+    path: "src/backend/commands/define.c",
+    sha256: "3823ca117808d5448799fd4db08ca077c8b9acaa8623b26f184752ab008678d8",
+    followedBy: "src/report.ts",
+  },
+];
+
 export const SYSTEM_CONSTANTS: ReadonlyMap<string, number> = new Map([
   ["LONG_MAX", 2147483647],
   ["PG_INT32_MAX", 2147483647],
