@@ -23,7 +23,7 @@ export class ServerParser {
 
     if (version !== MAJOR_VERSION) {
       await Promise.all(connections.map((connection) => connection.close()));
-      throw new Error(`${url} runs PostgreSQL ${version}, not ${MAJOR_VERSION}`);
+      throw new Error(`The server runs PostgreSQL ${version}, not ${MAJOR_VERSION}`);
     }
 
     return new ServerParser(connections);
