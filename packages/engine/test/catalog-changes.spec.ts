@@ -1,5 +1,5 @@
 import postgres, { type Sql } from "postgres";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, onTestFinished } from "vitest";
 import {
   PostgresDatabaseHost,
   ResultCache,
@@ -134,6 +134,33 @@ describe("a batch after the catalog changes", () => {
     // ASSERT
     expect(before.kind).toBe("ok");
     expect(renderColumns(after)).toEqual([["mood", "'calm'"]]);
+  });
+
+  it("should see a table once its role is granted its schema", async () => {
+    // ARRANGE
+    await database().sql.unsafe(`
+      CREATE SCHEMA granted;
+      CREATE TABLE granted.profile (bio text NOT NULL);
+      DO $$ BEGIN
+        CREATE ROLE safeql_granted_reader LOGIN PASSWORD 'reader';
+      EXCEPTION WHEN duplicate_object THEN NULL;
+      END $$;
+    `);
+
+    const readerUrl = new URL(database().databaseUrl);
+    readerUrl.username = "safeql_granted_reader";
+    readerUrl.password = "reader";
+    const readerHost = connectDatabaseHost({ databaseUrl: readerUrl.href, checkUnions: false });
+    onTestFinished(() => readerHost.close());
+    const denied = await check(readerHost, "SELECT bio FROM granted.profile");
+
+    // ACT
+    await database().sql.unsafe("GRANT USAGE ON SCHEMA granted TO safeql_granted_reader");
+    const granted = await check(readerHost, "SELECT bio FROM granted.profile");
+
+    // ASSERT
+    expect(denied.kind).toBe("diagnostics");
+    expect(renderColumns(granted)).toEqual([["bio", "string"]]);
   });
 
   it("should not scan the catalog again while no transaction ran", async () => {

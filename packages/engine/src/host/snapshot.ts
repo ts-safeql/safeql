@@ -97,7 +97,16 @@ export async function readCatalogWithVersion(
   const relations = rows.map((row) => ({ ...row, kind: RELATION_KINDS[row.kind] ?? "table" }));
 
   const snapshot: CatalogSnapshot = {
-    fingerprint: hashRows([server, types, rows, checks, functions, operators, casts]),
+    fingerprint: hashRows([
+      version.checksum,
+      server,
+      types,
+      rows,
+      checks,
+      functions,
+      operators,
+      casts,
+    ]),
     serverVersion: Number(server.serverVersion),
     searchPath: toSearchPath(server.searchPath),
     relations: new Map(relations.map((relation) => [relation.oid, relation])),
