@@ -1,12 +1,13 @@
 import { once } from "node:events";
 import net from "node:net";
 import postgres from "postgres";
+import { PG_VERSION_NUM } from "../src/generated/constants";
 
 export type ServerReading =
   { readonly tree: Buffer } | { readonly error: string; readonly position: number | null };
 
 const CONNECTIONS = 4;
-const POSTGRES_19 = 19;
+const MAJOR_VERSION = Math.floor(PG_VERSION_NUM / 10_000);
 
 export class ServerParser {
   private readonly connections: readonly ServerConnection[];
@@ -20,9 +21,9 @@ export class ServerParser {
     const [first] = connections;
     const version = await first.readMajorVersion();
 
-    if (version !== POSTGRES_19) {
+    if (version !== MAJOR_VERSION) {
       await Promise.all(connections.map((connection) => connection.close()));
-      throw new Error(`${url} runs PostgreSQL ${version}, not ${POSTGRES_19}`);
+      throw new Error(`${url} runs PostgreSQL ${version}, not ${MAJOR_VERSION}`);
     }
 
     return new ServerParser(connections);

@@ -1,7 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { readHeaders } from "../generator/headers.ts";
-import { HEADERS, SYSTEM_CONSTANTS } from "../generator/inputs.ts";
+import { HEADERS, POSTGRES_TAG, SYSTEM_CONSTANTS } from "../generator/inputs.ts";
 import { readCheckedInput } from "../generator/sources.ts";
+import { PG_VERSION_NUM } from "../src/generated/constants";
 import { ParseError, parse } from "../src/index";
 import { NodeJsonWriter } from "./node-json";
 import { readNodeText } from "./node-text";
@@ -33,17 +34,14 @@ type ParserReading =
 const SERVER_URL =
   process.env.PARSER_DATABASE_URL ?? "postgres://postgres:postgres@localhost:55419/postgres";
 
-const REGRESSION_TAG = "REL_19_0";
-const SERVER_VERSION = 190_000;
-
 describe("parse compared with PostgreSQL 19", () => {
   let server: ServerParser;
   let comparisons: Comparison[] = [];
 
   beforeAll(async () => {
     const texts = [
-      ...readCorpusTexts(SERVER_VERSION),
-      ...(await readRegressionTexts(REGRESSION_TAG)),
+      ...readCorpusTexts(PG_VERSION_NUM),
+      ...(await readRegressionTexts(POSTGRES_TAG)),
     ];
 
     const writer = new NodeJsonWriter(readHeaders(HEADERS.map(readCheckedInput), SYSTEM_CONSTANTS));
