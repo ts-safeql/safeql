@@ -49,6 +49,9 @@ describe("doesMatchPattern", () => {
     ["string[]", "string[]", true],
     ["sql[[:digit:]]", "sql1", true],
     ["sql[![:digit:]]", "sql1", false],
+    ["sql[[:print:]]", "sqlX", true],
+    ["sql[![:graph:]]", "sqlX", false],
+    ["sql[[:ascii:]]", "sql𝒜", false],
     ["sql[[:alpha:]]", "sql𝒜", true],
     ["sql[𝒜b]", "sql𝒜", true],
     ["sql[a\\-z]", "sql-", true],
@@ -93,6 +96,17 @@ describe("doesMatchPattern", () => {
 
     // ACT
     const matched = doesMatchPattern({ pattern, text });
+
+    // ASSERT
+    assert.equal(matched, true);
+  });
+
+  it("should give up quickly on nested repeated groups", { timeout: 1000 }, () => {
+    // ARRANGE
+    const pattern = "sql" + "*(".repeat(32) + "x" + ")".repeat(32);
+
+    // ACT
+    const matched = doesMatchPattern({ pattern, text: "sql" });
 
     // ASSERT
     assert.equal(matched, true);

@@ -31,11 +31,14 @@ const CLASS_MEMBER = /\[:([a-z]+):\]|(\\[^]|[^\\])-(\\[^]|[^\\])|\\([^])|([^])/g
 
 const POSIX_CLASSES: Readonly<Record<string, RegExp>> = {
   alnum: /[\p{L}\p{Nl}\p{Nd}]/u,
+  ascii: /[\0-\x7F]/,
   alpha: /[\p{L}\p{Nl}]/u,
   blank: /[\p{Zs}\t]/u,
   cntrl: /\p{Cc}/u,
   digit: /\p{Nd}/u,
+  graph: /[^\p{Z}\p{C}]/u,
   lower: /\p{Ll}/u,
+  print: /[^\p{C}]/u,
   punct: /\p{P}/u,
   space: /[\p{Z}\t\r\n\v\f]/u,
   upper: /\p{Lu}/u,
@@ -315,13 +318,14 @@ class GlobMatcher {
 
   private findRepeatedEnds(node: GroupNode, step: Step): Set<number> {
     const ends = new Set<number>();
+    const expanded = new Set<number>();
     let frontier: ReadonlySet<number> = step.starts;
 
     while (frontier.size > 0) {
+      frontier.forEach((start) => expanded.add(start));
       const found = this.findAlternativeEnds(node, { ...step, starts: frontier });
-      const next = [...found].filter((end) => !ends.has(end));
-      next.forEach((end) => ends.add(end));
-      frontier = new Set(next);
+      found.forEach((end) => ends.add(end));
+      frontier = new Set([...found].filter((end) => !expanded.has(end)));
     }
 
     return ends;
