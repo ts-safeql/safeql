@@ -23,7 +23,7 @@ describe("readNodeTexts", () => {
 
   it("should read each kind of token as PostgreSQL's nodeRead() does", () => {
     // ARRANGE
-    const detail = '(7 2147483648 1.5 true "a" b101 x1F word)\n';
+    const detail = '(7 2147483648 -2147483648 -2147483649 1.5 true "a" b101 x1F word)\n';
 
     // ACT
     const tree = readTree(Buffer.from(detail));
@@ -32,6 +32,8 @@ describe("readNodeTexts", () => {
     expect(tree).toEqual([
       { kind: "Integer", text: "7" },
       { kind: "Float", text: "2147483648" },
+      { kind: "Integer", text: "-2147483648" },
+      { kind: "Float", text: "-2147483649" },
       { kind: "Float", text: "1.5" },
       { kind: "Boolean", text: "true" },
       { kind: "String", text: "a" },

@@ -27,6 +27,7 @@ export function readNodeTexts(detail: Uint8Array): NodeText[] {
 
 const KIND_WORD = /^[A-Z_]+$/;
 const LIST_MARKERS = new Set(["i", "o", "x", "b"]);
+const INT32_MIN = -(2 ** 31);
 const INT32_MAX = 2 ** 31 - 1;
 
 const TOKEN_KINDS: ReadonlyArray<{ kind: NodeTextToken["kind"]; pattern: RegExp }> = [
@@ -123,7 +124,8 @@ function readToken(token: string): NodeTextToken {
 
 function findTokenKind(token: string): NodeTextToken["kind"] {
   const kind = TOKEN_KINDS.find(({ pattern }) => pattern.test(token))?.kind ?? "Word";
-  return kind === "Integer" && Math.abs(Number(token)) > INT32_MAX ? "Float" : kind;
+  const value = Number(token);
+  return kind === "Integer" && (value < INT32_MIN || value > INT32_MAX) ? "Float" : kind;
 }
 
 function removeBackslashes(token: string): string {
