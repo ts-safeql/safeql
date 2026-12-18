@@ -4,6 +4,7 @@ export function unwrapNodeText(detail: Uint8Array): string[] {
 
 const LINE_LENGTH = 78;
 const MAX_READINGS = 4096;
+const UNWRAP_ERROR = "the node text cannot be unwrapped into what PostgreSQL printed";
 const NEWLINE = 0x0a;
 const SPACE = 0x20;
 const BACKSLASH = 0x5c;
@@ -39,6 +40,12 @@ class LineJoiner {
   }
 
   join(): string[] {
+    const lines = this.input.toString("latin1").split("\n");
+
+    if (lines.some((line) => line.length > LINE_LENGTH)) {
+      throw new Error(UNWRAP_ERROR);
+    }
+
     this.openLine(0);
 
     for (let line = this.lines.at(-1); line !== undefined; line = this.lines.at(-1)) {
@@ -64,7 +71,7 @@ class LineJoiner {
     }
 
     if (this.readings.size === 0) {
-      throw new Error("the node text cannot be unwrapped into what PostgreSQL printed");
+      throw new Error(UNWRAP_ERROR);
     }
 
     return [...this.readings];

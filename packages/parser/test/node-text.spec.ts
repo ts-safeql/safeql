@@ -195,6 +195,17 @@ describe("readNodeTexts", () => {
     expect(error).toBe("the node text unwraps into more than 4096 readings");
   });
 
+  it("should reject a line longer than PostgreSQL prints before trying each wrap", () => {
+    // ARRANGE
+    const lines = [...Array.from({ length: 25 }, () => "a".repeat(78)), "a".repeat(79)];
+
+    // ACT
+    const error = readError(Buffer.from(`${lines.join("\n")}\n`));
+
+    // ASSERT
+    expect(error).toBe("the node text cannot be unwrapped into what PostgreSQL printed");
+  });
+
   it("should reject text PostgreSQL would not print", () => {
     // ARRANGE
     const details = ["{A_CONST :val 1\n", `${"x".repeat(100)}\n`, "(1))\n"];
