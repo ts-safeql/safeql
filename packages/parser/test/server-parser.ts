@@ -17,6 +17,14 @@ export class ServerParser {
   }
 
   static async connect(url: string): Promise<ServerParser> {
+    const tlsMode = readTlsMode(new URL(url));
+
+    if (tlsMode !== null) {
+      throw new Error(
+        `The database URL asks for TLS (${tlsMode}), but the comparison reads PostgreSQL's notices from an unencrypted connection. Use a local PostgreSQL ${MAJOR_VERSION} server without TLS.`,
+      );
+    }
+
     const connections = Array.from({ length: CONNECTIONS }, () => new ServerConnection(url));
     const [first] = connections;
     const version = await first.readMajorVersion();
@@ -167,4 +175,15 @@ function readFields(body: Buffer): Map<number, Buffer> {
   }
 
   return fields;
+}
+
+const PLAIN_MODES = new Set(["disable", "false"]);
+
+function readTlsMode({ searchParams }: URL): string | null {
+  const mode =
+    searchParams.get("sslrootcert") === "system"
+      ? "verify-full"
+      : (searchParams.get("sslmode") ?? searchParams.get("ssl"));
+
+  return mode === null || PLAIN_MODES.has(mode) ? null : mode;
 }

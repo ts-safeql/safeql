@@ -40,7 +40,9 @@ PostgreSQL 19 builds a different tree than 18, `test/differences.ts` lists the d
 
 `test/postgres.spec.ts` asks a PostgreSQL 19 server to parse the conformance corpus and PostgreSQL 19's
 regression statements, and checks that this parser builds the same trees and the same syntax errors. It
-needs the `pg19` server from `compose.yaml`; set `PARSER_DATABASE_URL` to use another one.
+needs the `pg19` server from `compose.yaml`; set `PARSER_DATABASE_URL` to use another one. It reads
+PostgreSQL's notices straight from the connection, so the server must accept connections without TLS: a URL
+that asks for TLS is rejected before connecting.
 
 ```sh
 docker compose up -d --wait pg19
