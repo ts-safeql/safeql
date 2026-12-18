@@ -1083,10 +1083,6 @@ importers:
         version: 4.6.7
 
   packages/shared:
-    dependencies:
-      minimatch:
-        specifier: 11.0.10
-        version: 11.0.10
     devDependencies:
       '@types/node':
         specifier: 'catalog:'
