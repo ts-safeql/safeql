@@ -52,6 +52,7 @@ jobs:
         env:
           SAFEQL_TEST_DATABASE_URL: postgres://postgres:postgres@localhost:554${{ matrix.postgres-version }}/postgres
           CONFORMANCE_DATABASE_URL: postgres://postgres:postgres@localhost:554${{ matrix.postgres-version }}/postgres
+      - run: pnpm test:scripts
 
   parser-tables:
     name: parser tables
