@@ -27,6 +27,8 @@ describe("doesMatchPattern", () => {
     ["?(client.)sql", "pool.sql", false],
     ["db.!(raw)", "db.sql", true],
     ["db.!(raw)", "db.raw", false],
+    ["db.@(!(raw)).sql", "db.rawQuery.sql", true],
+    ["db.@(!(raw)).sql", "db.raw.sql", false],
     ["@(db|tx).*(sql)", "tx.", true],
   ])("should match the group in %s against %s", (pattern, text, expected) => {
     // ACT
@@ -41,12 +43,26 @@ describe("doesMatchPattern", () => {
     ["sql[12]", "sql3", false],
     ["sql[!12]", "sql3", true],
     ["string[]", "string[]", true],
+    ["sql[[:digit:]]", "sql1", true],
+    ["sql[![:digit:]]", "sql1", false],
   ])("should match the brackets in %s against %s", (pattern, text, expected) => {
     // ACT
     const matched = doesMatchPattern({ pattern, text });
 
     // ASSERT
     assert.equal(matched, expected);
+  });
+
+  it("should give up quickly on a pattern with many wildcards", { timeout: 1000 }, () => {
+    // ARRANGE
+    const pattern = "*a".repeat(12) + "*b";
+    const text = "a".repeat(60) + "c";
+
+    // ACT
+    const matched = doesMatchPattern({ pattern, text });
+
+    // ASSERT
+    assert.equal(matched, false);
   });
 
   it.each([
