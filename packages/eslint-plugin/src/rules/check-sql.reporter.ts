@@ -225,6 +225,8 @@ export class CheckSqlReporter {
 
         return;
       }
+      default:
+        return comparison satisfies never;
     }
   }
 
