@@ -2,7 +2,7 @@ type GlobNode =
   | Readonly<{ kind: "text"; text: string }>
   | Readonly<{ kind: "any" }>
   | Readonly<{ kind: "star" }>
-  | Readonly<{ kind: "class"; regex: RegExp }>
+  | Readonly<{ kind: "class"; isMatch: (char: string) => boolean }>
   | Readonly<{ kind: "group"; quantifier: string; alternatives: readonly (readonly GlobNode[])[] }>;
 
 const parsed = new Map<string, readonly (readonly GlobNode[])[]>();
@@ -20,20 +20,22 @@ export function isGlobMatch(glob: string, text: string): boolean {
 const GROUP_ENDS: ReadonlySet<string> = new Set(["|", ")"]);
 
 const TOKEN =
-  /\\[^]|[?*+@!]\(|\*+(?!\()|\?|\[[!^]?(?:\]|\[:[a-z]+:\]|[^\]])(?:\[:[a-z]+:\]|[^\]])*\]|[^]/g;
+  /\\[^]|[?*+@!]\(|\*+(?!\()|\?|\[[!^]?(?:\]|\\[^]|\[:[a-z]+:\]|[^\]])(?:\\[^]|\[:[a-z]+:\]|[^\]])*\]|[^]/g;
 
-const POSIX_CLASSES: Readonly<Record<string, string>> = {
-  alnum: "\\p{L}\\p{Nl}\\p{Nd}",
-  alpha: "\\p{L}\\p{Nl}",
-  blank: "\\p{Zs}\\t",
-  cntrl: "\\p{Cc}",
-  digit: "\\p{Nd}",
-  lower: "\\p{Ll}",
-  punct: "\\p{P}",
-  space: "\\p{Z}\\t\\r\\n\\v\\f",
-  upper: "\\p{Lu}",
-  word: "\\p{L}\\p{Nl}\\p{Nd}\\p{Pc}",
-  xdigit: "A-Fa-f0-9",
+const CLASS_MEMBER = /\[:([a-z]+):\]|(\\[^]|[^\\])-(\\[^]|[^\\])|\\([^])|([^])/g;
+
+const POSIX_CLASSES: Readonly<Record<string, RegExp>> = {
+  alnum: /[\p{L}\p{Nl}\p{Nd}]/u,
+  alpha: /[\p{L}\p{Nl}]/u,
+  blank: /[\p{Zs}\t]/u,
+  cntrl: /\p{Cc}/u,
+  digit: /\p{Nd}/u,
+  lower: /\p{Ll}/u,
+  punct: /\p{P}/u,
+  space: /[\p{Z}\t\r\n\v\f]/u,
+  upper: /\p{Lu}/u,
+  word: /[\p{L}\p{Nl}\p{Nd}\p{Pc}]/u,
+  xdigit: /[A-Fa-f0-9]/,
 };
 
 function parseGlob(pattern: string): readonly (readonly GlobNode[])[] {
@@ -54,7 +56,9 @@ function listBraceExpansions(pattern: string): readonly string[] {
   const after = listBraceExpansions(pattern.slice(group.end + 1));
 
   if (group.parts.length === 1) {
-    return after.map((rest) => `${before}{${group.parts.join()}}${rest}`);
+    return listBraceExpansions(group.parts.join()).flatMap((part) => {
+      return after.map((rest) => `${before}{${part}}${rest}`);
+    });
   }
 
   return group.parts.flatMap(listBraceExpansions).flatMap((part) => {
@@ -107,7 +111,7 @@ class GlobParser {
   }
 
   private parseToken(token: string): GlobNode[] {
-    if (token.startsWith("\\")) {
+    if (token.length === 2 && token.startsWith("\\")) {
       return [{ kind: "text", text: token.slice(1) }];
     }
 
@@ -124,7 +128,7 @@ class GlobParser {
     }
 
     if (token.length > 1) {
-      return [{ kind: "class", regex: toCharacterClass(token) }];
+      return [{ kind: "class", isMatch: toCharacterClass(token) }];
     }
 
     return [{ kind: "text", text: token }];
@@ -149,16 +153,29 @@ class GlobParser {
   }
 }
 
-function toCharacterClass(token: string): RegExp {
+function toCharacterClass(token: string): (char: string) => boolean {
   const body = token.slice(1, -1);
   const isNegated = /^[!^]/.test(body);
+  const members = [...(isNegated ? body.slice(1) : body).matchAll(CLASS_MEMBER)];
 
-  const members = (isNegated ? body.slice(1) : body).split(/(\[:[a-z]+:\])/).map((part) => {
-    const [, name] = /^\[:([a-z]+):\]$/.exec(part) ?? [];
-    return name === undefined ? part.replaceAll(/[\\\]^[]/g, "\\$&") : POSIX_CLASSES[name];
+  const tests = members.map(([, posix, from, to, escaped, literal]) => {
+    if (posix !== undefined) {
+      return (char: string) => POSIX_CLASSES[posix]?.test(char) ?? false;
+    }
+
+    if (from !== undefined && to !== undefined) {
+      const [first, last] = [toChar(from), toChar(to)];
+      return (char: string) => first <= char && char <= last;
+    }
+
+    return (char: string) => char === (escaped ?? literal);
   });
 
-  return new RegExp(`^[${isNegated ? "^" : ""}${members.join("")}]$`, "su");
+  return (char) => tests.some((test) => test(char)) !== isNegated;
+}
+
+function toChar(member: string): string {
+  return member.length === 2 ? member.charAt(1) : member;
 }
 
 class GlobMatcher {
@@ -191,7 +208,9 @@ class GlobMatcher {
         return this.findEnds(starts, (start) => (start < this.text.length ? start + 1 : null));
       case "class":
         return this.findEnds(starts, (start) => {
-          return node.regex.test(this.text.charAt(start)) ? start + 1 : null;
+          return start < this.text.length && node.isMatch(this.text.charAt(start))
+            ? start + 1
+            : null;
         });
       case "star":
         return this.listEndsFrom(Math.min(...starts));

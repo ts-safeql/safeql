@@ -45,6 +45,9 @@ describe("doesMatchPattern", () => {
     ["string[]", "string[]", true],
     ["sql[[:digit:]]", "sql1", true],
     ["sql[![:digit:]]", "sql1", false],
+    ["sql[a\\-z]", "sql-", true],
+    ["sql[a\\-z]", "sqlq", false],
+    ["sql[\\]]", "sql]", true],
   ])("should match the brackets in %s against %s", (pattern, text, expected) => {
     // ACT
     const matched = doesMatchPattern({ pattern, text });
@@ -69,6 +72,7 @@ describe("doesMatchPattern", () => {
     ["!sql", "query", true],
     ["!sql", "sql", false],
     ["{sql}", "{sql}", true],
+    ["{ value: {Foo,Bar}; }", "{ value: Bar; }", true],
     ["db.*", "db.a/b", true],
     ["Parameter<*>", "Parameter<\n  string\n>", true],
   ])("should match %s against %s as %s", (pattern, text, expected) => {
