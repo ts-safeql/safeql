@@ -86,7 +86,17 @@ function renderConstants(headers: Headers, grammarConstants: readonly string[]):
     (name) => `export const ${name} = ${JSON.stringify(headers.constants.get(name))};`,
   );
 
-  return `\n${lines.join("\n")}\n`;
+  return `\nexport const PG_VERSION_NUM = ${readVersionNumber(POSTGRES_TAG)};\n${lines.join("\n")}\n`;
+}
+
+function readVersionNumber(tag: string): number {
+  const version = /^REL_(?<major>\d+)_(?<minor>\d+)$/.exec(tag)?.groups;
+
+  if (version === undefined) {
+    throw new Error(`${tag} is not a PostgreSQL release tag such as REL_19_0`);
+  }
+
+  return Number(version.major) * 10000 + Number(version.minor);
 }
 
 function checkPortedSources(): void {
