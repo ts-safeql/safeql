@@ -360,4 +360,11 @@ If you still need the checker, read `context.unstable_typescript`. It can change
 - `undefined` from `onTarget` and `onExpression`
 - `"skip"` from `resolveQuery`
 
+Other changes in `@ts-safeql/plugin-utils`:
+
+- `isImportedFrom` takes one object: `isImportedFrom({ node, moduleName, exportName })`.
+- `unwrap`, `isImportedFrom`, `isSymbolImportedFrom`, `getStaticValue`, `findInitializer` and `resolveAliasedSymbol` in `ast` are now methods of `ast.TypeScriptSymbolResolver`, which you build from a type checker. They take their arguments directly instead of one object.
+- `getRootIdentifier`, `getBindingInitializer`, `getMethodName`, `getStringLiterals`, `getPropertyName`, `getMemberNames` and `getSymbolCandidates` are removed from `ast`. `ast.estree` is unchanged.
+- `QuerySourceMapEntry` no longer has an `offset`.
+
 Hook names, `definePlugin` and `PluginTestDriver` are unchanged.
