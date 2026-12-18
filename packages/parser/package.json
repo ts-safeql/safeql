@@ -27,6 +27,7 @@
     "dev": "unbuild --stub",
     "generate": "node generator/generate.ts",
     "test": "vitest",
+    "test:postgres": "vitest run --config vitest.postgres.ts",
     "lint": "eslint src test generator",
     "lint!": "eslint src test generator --fix",
     "typecheck": "tsc --noEmit",
@@ -37,6 +38,7 @@
     "dedent": "catalog:",
     "eslint": "catalog:",
     "libpg-query": "catalog:",
+    "postgres": "catalog:",
     "typescript": "catalog:",
     "unbuild": "catalog:",
     "vitest": "catalog:"

@@ -91,6 +91,10 @@ jobs:
       - run: pnpm --filter @ts-safeql/conformance conformance
         env:
           CONFORMANCE_DATABASE_URL: postgres://postgres:postgres@localhost:554${{ matrix.postgres-version }}/postgres
+      - if: matrix.postgres-version == 19
+        run: pnpm --filter @ts-safeql/parser test:postgres
+        env:
+          PARSER_DATABASE_URL: postgres://postgres:postgres@localhost:554${{ matrix.postgres-version }}/postgres
       - if: matrix.postgres-version == 18
         run: pnpm --filter @ts-safeql/engine test -- --run
         env:

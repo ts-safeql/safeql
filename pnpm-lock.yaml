@@ -857,6 +857,9 @@ importers:
       libpg-query:
         specifier: 'catalog:'
         version: 18.2.1
+      postgres:
+        specifier: 'catalog:'
+        version: 3.4.9
       typescript:
         specifier: 'catalog:'
         version: 6.0.3
