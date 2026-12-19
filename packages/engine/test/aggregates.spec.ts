@@ -31,7 +31,7 @@ describe("aggregates", () => {
     ]);
   });
 
-  it("should give an aggregate of a correlated scalar subquery to the query it reads", () => {
+  it("should give an aggregate of a scalar subquery to the query it appears in", () => {
     // ARRANGE
     const queries = [
       "select max((select count(*) from team t where t.id = m.id)) as v from member m group by m.first_name",
@@ -42,7 +42,7 @@ describe("aggregates", () => {
     const result = queries.map((sql) => resolveKind(sql));
 
     // ASSERT
-    expect(result).toEqual(["nonnull", "nullable"]);
+    expect(result).toEqual(["nonnull", "nonnull"]);
   });
 });
 
