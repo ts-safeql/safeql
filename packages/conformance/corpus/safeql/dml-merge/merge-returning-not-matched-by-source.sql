@@ -23,8 +23,20 @@ create table item_stock_count (
   primary key (item_id, team)
 );
 
+create table price_update (
+  update_sku text primary key,
+  new_price numeric(10, 2) not null
+);
+
+create table item_note (
+  note_sku text primary key,
+  note text not null
+);
+
 insert into item values (-1, 'Z-1', 'Lamp', 10, null);
 insert into item_import values ('Y-1', 'Desk', 20, true);
+insert into price_update values ('Z-1', 12);
+insert into item_note values ('Y-1', 'sale');
 
 --# when MERGE has a NOT MATCHED BY SOURCE action
 --# then source columns are nullable after a BY SOURCE DELETE
@@ -92,3 +104,26 @@ when matched then update set price = s.price
 when not matched by source and p.discontinued_at is null then update set discontinued_at = now()
 returning *
 --> !! duplicate-columns: Duplicate columns: item_import.sku, item_import.title, item_import.price, item.sku, item.title, item.price
+
+--# when MERGE RETURNING * reads a source with its own column names
+--# then the source's columns come first, then the target's
+merge into item p
+using price_update u on p.sku = u.update_sku
+when matched then update set price = u.new_price
+returning *
+--> { update_sku: string; new_price: string; id: number; sku: string; title: string; price: string; discontinued_at: Date | null }
+
+--# then the source's columns are nullable after a BY SOURCE DELETE
+merge into item p
+using price_update u on p.sku = u.update_sku
+when matched then update set price = u.new_price
+when not matched by source then delete
+returning *
+--> { update_sku: string | null; new_price: string | null; id: number; sku: string; title: string; price: string; discontinued_at: Date | null }
+
+--# then a left-joined table in the source keeps its nullable columns
+merge into item p
+using price_update u left join item_note n on n.note_sku = u.update_sku on p.sku = u.update_sku
+when matched then update set price = u.new_price
+returning *
+--> { update_sku: string; new_price: string; note_sku: string | null; note: string | null; id: number; sku: string; title: string; price: string; discontinued_at: Date | null }

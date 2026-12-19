@@ -89,3 +89,14 @@ SELECT e.name, w.day
 FROM item e
 LEFT JOIN windows w ON w.item_id = e.id
 --> { name: string; day: Date | null }
+
+--# when a user function returning a composite is called in FROM
+--# then SELECT * gives one column per field
+SELECT * FROM price_of(1)
+--> { amount: string | null; currency: string | null }
+--~ amount is never null: price_of() returns 10 and 'EUR'
+--~ currency is never null: price_of() returns 10 and 'EUR'
+
+--# then ARRAY() of its rows is an array of the composite
+SELECT ARRAY(SELECT p FROM price_of(e.id) AS p) AS prices FROM item e
+--> { prices: (string | null)[] }

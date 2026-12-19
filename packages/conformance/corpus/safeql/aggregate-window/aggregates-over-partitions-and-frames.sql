@@ -18,6 +18,8 @@ create table member_log (
   hours numeric(4, 1) not null
 );
 
+insert into member_log values ('2026-01-31', 3), ('2026-03-01', 2), ('2026-03-31', 4);
+
 --# when an aggregate runs over a window frame
 --# then a running sum() of salary comes back as a string
 select id, sum(salary) over (order by hired_on) as running from member
@@ -46,6 +48,24 @@ select worked_on, max(hours) over (order by worked_on range between interval '6 
 --# then sum() over a GROUPS frame comes back as a string
 select worked_on, sum(hours) over (order by worked_on groups between 1 preceding and 1 following) as around from member_log
 --> { worked_on: Date; around: string }
+
+--# when a RANGE frame's interval offset mixes signs
+--# then max() and sum() are nullable, since the frame can leave out the row
+select
+  worked_on,
+  max(hours) over (order by worked_on range between interval '1 month -30 days' preceding and current row) as month_max,
+  sum(hours) over (order by worked_on range between current row and interval '1 month -30 days' following) as month_sum
+from member_log
+--> { worked_on: Date; month_max: string | null; month_sum: string | null }
+
+--# when a RANGE frame's offset is a number or a same-sign interval
+--# then max() is non-null, since the frame always holds the current row
+select
+  worked_on,
+  max(hours) over (order by worked_on range between interval '1 month 2 days' preceding and current row) as month_max,
+  max(hours) over (order by hours range between 2 preceding and 1 following) as near_max
+from member_log
+--> { worked_on: Date; month_max: string; near_max: string }
 
 --# when a FILTER, array or boolean aggregate runs over a partition
 --# then a filtered count() is a string and a filtered sum() is nullable

@@ -12,6 +12,11 @@ create table member (
   salary salary not null
 );
 
+create table team (
+  id int primary key,
+  name text not null
+);
+
 --# when ROLLUP or CUBE groups the rows
 --# then ROLLUP makes the level key nullable
 select level, count(*) as n, sum(salary) as payroll from member group by rollup (level)
@@ -53,3 +58,27 @@ select level, hired_on, count(*) as n from member group by grouping sets (cube (
 --# then level and level::text are both nullable
 select level, level::text as label, count(*) as n from member group by grouping sets ((level), ())
 --> { level: 'junior' | 'mid' | 'senior' | 'principal' | null; label: string | null; n: string }
+
+--# when a ROW(...) is grouped as one item
+--# then ROLLUP makes the row nullable
+select row(level, hired_on) as started, count(*) as n from member group by rollup (row(level, hired_on))
+--> { started: string | null; n: string }
+
+--# then a row in every grouping set stays non-null
+select row(level, hired_on) as started, count(*) as n from member group by grouping sets ((row(level, hired_on)), (row(level, hired_on), title))
+--> { started: string; n: string }
+
+--# when a subquery rolls up a column of the outer query
+--# then the outer column is nullable in the subquery's rows
+select t.id, s.team_name, s.n
+from team t
+cross join lateral (select t.name as team_name, count(*) as n from member m where m.team_id = t.id group by rollup (t.name)) s
+--> { id: number; team_name: string | null; n: string }
+
+--# then the outer column grouped by position is nullable
+select t.id, s.team_name from team t cross join lateral (select t.name as team_name group by rollup (1)) s
+--> { id: number; team_name: string | null }
+
+--# then the outer column grouped by its output name is nullable
+select t.id, s.team_name from team t cross join lateral (select t.name as team_name group by rollup (team_name)) s
+--> { id: number; team_name: string | null }
