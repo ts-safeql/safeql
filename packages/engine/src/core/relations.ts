@@ -392,7 +392,13 @@ class ExpressionScopeBuilder {
   }
 
   private buildValuesColumns(scope: ExpressionScope, lists: readonly Node[]): Output {
-    const rows = lists.map((row) => ast.unwrap(row, "List")?.items ?? []);
+    const rows = lists.map((row) => {
+      return this.listRowValues(scope, ast.unwrap(row, "List")?.items ?? []);
+    });
+
+    if (!rows.every((row) => row !== null)) {
+      return { columns: [], complete: false };
+    }
 
     const [first = []] = rows;
 
@@ -420,12 +426,16 @@ class ExpressionScopeBuilder {
     for (const target of targets) {
       const starred = scopes.findStarredItems(scope, ast.unwrap(target?.val, "ColumnRef"));
 
-      if (starred?.some((item) => !item.complete)) {
+      const fields = ast.isFieldStar(target?.val)
+        ? this.listStarFields(scope, target?.val)
+        : [target];
+
+      if (fields === null || starred?.some((item) => !item.complete)) {
         return { columns, complete: false };
       }
 
-      if (starred === null) {
-        columns.push(this.buildTargetColumn({ scope, target, index: columns.length }));
+      for (const field of starred === null ? fields : []) {
+        columns.push(this.buildTargetColumn({ scope, target: field, index: columns.length }));
       }
 
       for (const slot of (starred ?? []).flatMap((item) => item.slots)) {
@@ -434,6 +444,36 @@ class ExpressionScopeBuilder {
     }
 
     return { columns, complete: true };
+  }
+
+  private listRowValues(scope: ExpressionScope, items: readonly Node[]) {
+    const expanded = items.map((item) => {
+      return ast.isFieldStar(item) ? this.listStarFields(scope, item) : [{ val: item }];
+    });
+
+    return expanded.every((fields) => fields !== null)
+      ? expanded.flat().flatMap((field) => field.val ?? [])
+      : null;
+  }
+
+  private listStarFields(
+    scope: ExpressionScope,
+    node: Node | undefined,
+  ): readonly ResTarget[] | null {
+    const { arg, indirection = [] } = ast.unwrap(node, "A_Indirection") ?? {};
+    const path = indirection.slice(0, -1);
+    const composite = path.length === 0 ? arg : { A_Indirection: { arg, indirection: path } };
+    const type = scope.builtins.resolveType(scope, composite);
+    const relation = isType(type) ? scope.catalog.findBaseType(type).relation : 0;
+
+    const fields = scope.snapshot.relations.get(relation)?.columns.map(({ name }) => {
+      return {
+        name,
+        val: { A_Indirection: { arg, indirection: [...path, { String: { sval: name } }] } },
+      };
+    });
+
+    return fields ?? null;
   }
 
   private buildTargetColumn({ scope, target, index }: BuildTargetColumnOptions) {
@@ -492,34 +532,29 @@ class ExpressionScopeBuilder {
 
   private buildNamespace({ walk, statement, inner }: WalkedStatement) {
     const [kind, body] = statement;
-    const namespace: NamespaceItem[] = [];
     const trees: JoinTree[] = [];
     const inserted = this.createSourceLookup({ walk, statement, inner });
     const writes = buildStatementWrites({ catalog: walk.level.catalog, kind, body });
     const target = { ...TOP, writes, inserted };
+    const modifies = MODIFIES_RELATION.has(kind);
 
-    if (MODIFIES_RELATION.has(kind)) {
-      namespace.push(
-        this.buildRangeVarItem({
-          walk,
-          rangeVar: body.relation,
-          place: target,
-          kind,
-        }),
-      );
-    }
+    const modified = modifies
+      ? [this.buildRangeVarItem({ walk, rangeVar: body.relation, place: target, kind })]
+      : [];
+
+    const sources: NamespaceItem[] = [];
 
     for (const node of this.listFromItems(kind, body)) {
-      const placed = this.buildFromItem({ walk, node, place: { ...TOP, left: [...namespace] } });
-      namespace.push(placed.item, ...placed.members);
+      const left = [...modified, ...sources];
+      const placed = this.buildFromItem({ walk, node, place: { ...TOP, left } });
+      sources.push(placed.item, ...placed.members);
       trees.push(placed.tree);
     }
 
-    if (MODIFIES_RELATION.has(kind)) {
-      namespace.push(...this.buildReturningRows({ walk, kind, body, taken: namespace }));
-    }
-
-    return { namespace, trees };
+    const merges = body.mergeWhenClauses !== undefined;
+    const taken = merges ? [...sources, ...modified] : [...modified, ...sources];
+    const returning = modifies ? this.buildReturningRows({ walk, kind, body, taken }) : [];
+    return { namespace: [...taken, ...returning], trees };
   }
 
   private createSourceLookup({ walk, statement: [kind, body], inner }: WalkedStatement) {
@@ -553,11 +588,14 @@ class ExpressionScopeBuilder {
   }
 
   private applyNullRejections({ scope, trees, kind }: ApplyNullRejectionsOptions) {
-    const listKeysRejectedBy = (condition: Node | undefined) => {
-      return callRules.listNullRejected(scope, condition);
+    const listKeysRejectedBy = (
+      condition: Node | undefined,
+      namespace: readonly NamespaceItem[],
+    ) => {
+      return callRules.listNullRejected({ ...scope, namespace }, condition);
     };
 
-    const where = listKeysRejectedBy(scope.query.whereClause);
+    const where = callRules.listNullRejected(scope, scope.query.whereClause);
     const joinTypes = joins.tightenJoinTypes({ trees, where, rejectedBy: listKeysRejectedBy });
 
     const reduced = {
@@ -778,12 +816,13 @@ class ExpressionScopeBuilder {
     const quals = join.quals;
     const sides = [leftSide.item, rightSide.item];
     const subtrees = { left: leftSide.tree, right: rightSide.tree };
-    const tree = { kind: "join", join, type, quals, sides, ...subtrees } as const;
+    const namespace = [...leftItems, rightSide.item, ...rightSide.members];
+    const tree = { kind: "join", join, type, quals, sides, namespace, ...subtrees } as const;
     const item = joins.buildJoinedItem(walk.level, tree);
     const usingAlias = this.getAliasName(join.join_using_alias);
     const merged = item.slots.slice(0, ast.listNames(join.usingClause).length);
     const named = usingAlias === null ? [] : [{ ...item, name: usingAlias, slots: merged }];
-    const visible = [...leftItems, rightSide.item, ...rightSide.members, ...named];
+    const visible = [...namespace, ...named];
     const hidden = join.alias === undefined ? visible : [];
     const members = hidden.map((member) => ({ ...member, columnsVisible: false }));
     return { item, members, tree };
@@ -1116,8 +1155,12 @@ class ExpressionScopeBuilder {
 
     if (source?.kind === "elements" && !isJson) {
       const type = scope.builtins.resolveType(scope, source.array);
-      const fields = isType(type) ? this.listElementFields(scope, type) : null;
-      return type === null ? null : (fields ?? [[name, source]]);
+
+      const element = isType(type)
+        ? scope.catalog.findElementType(scope.catalog.findBaseType(type))
+        : null;
+
+      return type === null ? null : (this.listCompositeFields(scope, element) ?? [[name, source]]);
     }
 
     if (source !== null) {
@@ -1127,14 +1170,16 @@ class ExpressionScopeBuilder {
     const scalar =
       SINGLE_ROW.has(callee) && typeof callRules.resolvePlainFunctionRule(scope, call) !== "string";
 
-    return scalar || isArrayValued(scope, { FuncCall: call })
-      ? [[name, { kind: "expression", scope, node: { FuncCall: call } }]]
-      : null;
+    if (scalar || isArrayValued(scope, { FuncCall: call })) {
+      return [[name, { kind: "expression", scope, node: { FuncCall: call } }]];
+    }
+
+    const result = scope.builtins.resolveType(scope, { FuncCall: call });
+    return this.listCompositeFields(scope, isType(result) ? result : null);
   }
 
-  private listElementFields({ catalog, snapshot }: ExpressionScope, array: CatalogType) {
-    const element = catalog.findElementType(catalog.findBaseType(array));
-    const { relation = 0 } = element === null ? {} : catalog.findBaseType(element);
+  private listCompositeFields({ catalog, snapshot }: ExpressionScope, type: CatalogType | null) {
+    const { relation = 0 } = type === null ? {} : catalog.findBaseType(type);
     const columns = snapshot.relations.get(relation)?.columns;
     return columns?.map((field) => [field.name, null, field] as const) ?? null;
   }
@@ -1292,6 +1337,8 @@ function resolveExpressionName(node: Node | undefined): FiguredName {
       return resolveCaseName(body);
     case "SubLink":
       return resolveSublinkName(body);
+    case "SQLValueFunction":
+      return body.op === undefined ? null : [body.op.replace(/^SVFOP_|_N$/g, "").toLowerCase(), 2];
     case undefined:
       return null;
     default:

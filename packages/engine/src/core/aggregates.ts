@@ -11,11 +11,12 @@ import {
   listBuiltins,
 } from "./rules";
 import type { FuncCall, Node, SelectStmt, SubLink, WindowDef } from "@pgsql/types";
-import { type ExpressionScope, scopes } from "./scope";
+import { type ExpressionScope, isType, scopes } from "./scope";
 import { ast, type Query } from "./ast";
 import { callRules } from "./calls";
 import { expressionNullability } from "./expr";
 import { scopeBuilder } from "./relations";
+import { intervals } from "./intervals";
 
 interface ResolveWindowValueOptions {
   readonly scope: ExpressionScope;
@@ -30,10 +31,16 @@ interface IsFollowingArgsOptions {
   readonly over: WindowDef;
 }
 
-interface ResolveFrameOptionsOptions {
+interface FindFrameOptions {
   readonly windows: ReadonlyMap<string | undefined, WindowDef | undefined>;
   readonly definition: WindowDef | undefined;
   readonly reference: string | undefined;
+}
+
+interface FrameOffsetOptions {
+  readonly scope: ExpressionScope;
+  readonly offset: Node;
+  readonly orderKey: Node | undefined;
 }
 
 interface ResolveEmptyInputAggregateOptions {
@@ -153,10 +160,10 @@ class AggregateNullabilityResolver {
   }
 
   listRowSources(scope: ExpressionScope, targets: object | undefined): readonly FuncCall[] {
-    const { sortClause, distinctClause, windowClause } = scope.query;
+    const { groupClause, sortClause, distinctClause, windowClause } = scope.query;
     const selected = this.listSetReturningCalls(scope, targets);
     const shapes = selected.map((call) => scopes.toShape(scope, { FuncCall: call }));
-    const clauses = [sortClause, distinctClause, windowClause];
+    const clauses = [groupClause, sortClause, distinctClause, windowClause];
 
     const added = this.listSetReturningCalls(scope, clauses).filter((call) => {
       return !shapes.includes(scopes.toShape(scope, { FuncCall: call }));
@@ -365,26 +372,22 @@ class AggregateNullabilityResolver {
     return FRAME_VALUE.has(rule.name) && this.isCurrentRowInFrame(scope, over);
   }
 
-  private resolveFrameOptions({
-    windows,
-    definition,
-    reference,
-  }: ResolveFrameOptionsOptions): number | null {
+  private findFrame({ windows, definition, reference }: FindFrameOptions): WindowDef | undefined {
     const options = definition?.frameOptions ?? 0;
 
     if ((options & FRAME_OPTION.nonDefault) !== 0 || reference === undefined) {
-      return options;
+      return definition;
     }
 
     const named = windows.get(reference);
 
     if (named === undefined) {
-      return null;
+      return undefined;
     }
 
     const rest = new Map([...windows].filter(([name]) => name !== reference));
 
-    return this.resolveFrameOptions({
+    return this.findFrame({
       windows: rest,
       definition: named,
       reference: named?.refname,
@@ -398,15 +401,63 @@ class AggregateNullabilityResolver {
 
     const windows = new Map(definitions.map((definition) => [definition?.name, definition]));
 
-    const options = this.resolveFrameOptions({
+    const frame = this.findFrame({
       windows,
       definition: over,
       reference: over.name ?? over.refname,
     });
 
-    const has = (flags: number) => options !== null && (options & flags) !== 0;
+    const orderKey = this.findOrderKey({
+      windows,
+      definition: over,
+      reference: over.name ?? over.refname,
+    });
+
+    const has = (flags: number) => ((frame?.frameOptions ?? 0) & flags) !== 0;
     const { start, end } = CURRENT_ROW_BOUNDS;
-    return has(start) && has(end) && !has(EXCLUDES_CURRENT_ROW);
+    const offsets = has(FRAME_OPTION.range) ? [frame?.startOffset, frame?.endOffset] : [];
+
+    const reachesCurrentRow = offsets.every((offset) => {
+      return offset === undefined || !this.canSkipCurrentRow({ scope, offset, orderKey });
+    });
+
+    return has(start) && has(end) && !has(EXCLUDES_CURRENT_ROW) && reachesCurrentRow;
+  }
+
+  private findOrderKey({ windows, definition, reference }: FindFrameOptions): Node | undefined {
+    const [first] = definition?.orderClause ?? [];
+
+    if (first !== undefined || reference === undefined) {
+      return ast.unwrap(first, "SortBy")?.node;
+    }
+
+    const named = windows.get(reference);
+    const rest = new Map([...windows].filter(([name]) => name !== reference));
+
+    return this.findOrderKey({ windows: rest, definition: named, reference: named?.refname });
+  }
+
+  private canSkipCurrentRow(options: FrameOffsetOptions): boolean {
+    const { offset } = options;
+    const text = ast.getStringConstant(ast.unwrap(offset, "TypeCast")?.arg ?? offset);
+
+    return this.isIntervalOffset(options) && (text === null || !intervals.hasOneSign(text));
+  }
+
+  private isIntervalOffset({ scope, offset, orderKey }: FrameOffsetOptions): boolean {
+    const offsetType = this.findBaseTypeName(scope, offset);
+
+    if (offsetType !== null && offsetType !== "unknown") {
+      return offsetType === "interval";
+    }
+
+    const keyType = this.findBaseTypeName(scope, orderKey);
+    return keyType === null || INTERVAL_OFFSET_KEYS.has(keyType);
+  }
+
+  private findBaseTypeName(scope: ExpressionScope, node: Node | undefined): string | null {
+    const type = scope.builtins.resolveType(scope, node);
+    return isType(type) ? scope.catalog.findBaseType(type).name : null;
   }
 
   private findAggregateRule(scope: ExpressionScope, call: FuncCall): FunctionRule | undefined {
@@ -540,10 +591,14 @@ class AggregateNullabilityResolver {
       return false;
     }
 
-    return (
-      this.hasOwnedAggregate({ owner: scope, written: scope, node: scope.query.targetList }) ||
-      this.isUnfiltered(scope.query)
-    );
+    return this.isAggregated(scope) || this.isUnfiltered(scope.query);
+  }
+
+  private isAggregated(scope: ExpressionScope): boolean {
+    const { targetList, sortClause, distinctClause, windowClause } = scope.query;
+    const node = [targetList, sortClause, distinctClause, windowClause];
+
+    return this.hasOwnedAggregate({ owner: scope, written: scope, node });
   }
 }
 
@@ -573,6 +628,7 @@ const FRAME_VALUE = new Set(["first_value", "last_value"]);
 
 const FRAME_OPTION = {
   nonDefault: 0x1,
+  range: 0x2,
   startUnboundedPreceding: 0x20,
   endUnboundedFollowing: 0x100,
   startCurrentRow: 0x200,
@@ -593,6 +649,8 @@ const CURRENT_ROW_BOUNDS = {
     FRAME_OPTION.endCurrentRow |
     FRAME_OPTION.endOffsetFollowing,
 };
+
+const INTERVAL_OFFSET_KEYS = new Set(["date", "time", "timetz", "timestamp", "timestamptz"]);
 
 const EXCLUDES_CURRENT_ROW = FRAME_OPTION.excludeCurrentRow | FRAME_OPTION.excludeGroup;
 

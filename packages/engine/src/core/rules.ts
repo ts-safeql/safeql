@@ -111,6 +111,21 @@ export const USER_CAST = buildNotBuiltin("cast");
 const ASSUMED_ELEMENTS: Nullability = { kind: "assumed", policy: "array-elements" };
 const UNPROVEN_ELEMENTS = buildNullable("array-elements-can-be-null");
 
+export const CASTS_OF_INFINITY_TO_NULL: ReadonlySet<string> = new Set([
+  "timestamp time",
+  "timestamptz time",
+  "timestamptz timetz",
+]);
+
+export const FINITE_TIMESTAMP_FUNCTIONS: ReadonlySet<string> = new Set([
+  "now",
+  "clock_timestamp",
+  "statement_timestamp",
+  "transaction_timestamp",
+]);
+
+export const INFINITY_KEEPING_FUNCTIONS: ReadonlySet<string> = new Set(["date_trunc"]);
+
 export const SET_RETURNING: ReadonlySet<string> = new Set([
   "generate_series",
   "generate_subscripts",
@@ -229,6 +244,12 @@ export const operatorRules: readonly OperatorRule[] = [
     id: "comparison-nonnull-with-nonnull-args",
     names: "= <> < > <= >=",
     result: "all-args",
+  }),
+  buildOperatorRule({
+    id: "path-concat-can-be-null",
+    names: "+",
+    result: "maybe-null",
+    types: "path",
   }),
   buildOperatorRule({
     id: "arithmetic-nonnull-with-nonnull-args",

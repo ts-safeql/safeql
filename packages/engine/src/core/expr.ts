@@ -33,6 +33,8 @@ import {
   listBuiltins,
   buildNullable,
   buildNotBuiltin,
+  FINITE_TIMESTAMP_FUNCTIONS,
+  INFINITY_KEEPING_FUNCTIONS,
 } from "./rules";
 import type { SqlType } from "../render/render";
 
@@ -80,7 +82,10 @@ export function listTargetExpressions(body: Query): readonly (Node | undefined)[
     return ast.unwrap(target, "ResTarget")?.val;
   });
 
-  const firstStar = values.findIndex((value) => ast.hasStar(ast.unwrap(value, "ColumnRef")));
+  const firstStar = values.findIndex((value) => {
+    return ast.hasStar(ast.unwrap(value, "ColumnRef")) || ast.isFieldStar(value);
+  });
+
   return firstStar === -1 ? values : values.slice(0, firstStar);
 }
 
@@ -310,11 +315,44 @@ class ExpressionNullabilityResolver {
       return buildNotBuiltin(target ?? "cast");
     }
 
+    const source = scope.builtins.resolveType(scope, arg);
+    const casted = scope.catalog.findCastType(typeName);
+
+    if (scope.builtins.canCastInfinityToNull(source, casted) && this.canBeInfinite(scope, arg)) {
+      return this.applyRule("time-of-infinite-timestamp-can-be-null", []);
+    }
+
     return this.applyCitedRule({
       rule: "cast-nonnull-with-nonnull-input",
       inputs: [input],
       builtins: scope.builtins.listCastBuiltins(scope, cast),
     });
+  }
+
+  private canBeInfinite(scope: ExpressionScope, node: Node | undefined): boolean {
+    const call = ast.unwrap(node, "FuncCall");
+    const cast = ast.unwrap(node, "TypeCast");
+    const text = ast.getStringConstant(node);
+
+    if (cast !== undefined) {
+      return this.canBeInfinite(scope, cast.arg);
+    }
+
+    if (ast.unwrap(node, "A_Const") !== undefined) {
+      return text !== null && /infinity/i.test(text);
+    }
+
+    if (call === undefined || !scope.builtins.isBuiltinCall(scope, call)) {
+      return ast.unwrap(node, "SQLValueFunction") === undefined;
+    }
+
+    const name = ast.getBuiltinName(call.funcname) ?? "";
+
+    return (
+      !FINITE_TIMESTAMP_FUNCTIONS.has(name) &&
+      (!INFINITY_KEEPING_FUNCTIONS.has(name) ||
+        (call.args ?? []).some((arg) => this.canBeInfinite(scope, arg)))
+    );
   }
 
   private evaluateAnyAll(scope: ExpressionScope, expression: A_Expr): Nullability {
