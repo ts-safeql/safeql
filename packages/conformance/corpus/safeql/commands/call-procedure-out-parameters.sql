@@ -24,3 +24,10 @@ call restock(1, 5, null)
 --# then a procedure with no OUT parameters has no result columns
 call touch_item(1)
 --> none
+
+--# when CALL passes parameters
+--# then the parameters bind and the OUT columns come back nullable
+call restock($1, $2, null)
+--> { added: number | null; total: number | null }
+--~ added is never null: restock() sets both from coalesce(added, 0)
+--~ total is never null: restock() sets both from coalesce(added, 0)

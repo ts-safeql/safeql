@@ -1,0 +1,36 @@
+--# setup
+CREATE TABLE team (
+  id integer PRIMARY KEY,
+  name text NOT NULL,
+  motto text,
+  slogan text
+);
+
+CREATE TYPE team_start AS (id integer, name text);
+
+--# when one parameter fills a NOT NULL and a nullable column
+--# then motto returns as non-null, since the parameter can't be NULL
+INSERT INTO team (id, name, motto) VALUES ($1, $2, $2) RETURNING name, motto
+--> { name: string; motto: string }
+
+--# then a multi-row INSERT returns motto as non-null
+INSERT INTO team (id, name, motto) VALUES ($1, $2, $2), ($1 + 1, $3, $2) RETURNING motto
+--> { motto: string }
+
+--# then UPDATE returns motto as non-null too
+UPDATE team SET name = $1, motto = $1 WHERE id = $2 RETURNING name, motto
+--> { name: string; motto: string }
+
+--# when a row expanded with .* fills the columns before the parameter
+--# then the parameter fills motto and slogan, so both are nullable
+INSERT INTO team VALUES ((ROW($1, 'core')::team_start).*, $2, $2) RETURNING motto, slogan
+--> { motto: string | null; slogan: string | null }
+
+--# then a row-value UPDATE leaves slogan nullable too
+UPDATE team SET (id, name, motto) = ROW((ROW($1, 'core')::team_start).*, $2), slogan = $2 WHERE id = $1 RETURNING motto, slogan
+--> { motto: string | null; slogan: string | null }
+
+--# when one parameter fills two nullable columns
+--# then both columns return as nullable
+INSERT INTO team (id, name, motto) VALUES ($1, 'core', $2) RETURNING motto, upper(motto) AS loud
+--> { motto: string | null; loud: string | null }

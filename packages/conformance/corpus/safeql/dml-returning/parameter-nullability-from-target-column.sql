@@ -29,3 +29,25 @@ UPDATE team SET motto = $1 WHERE id = $2 RETURNING id, motto
 --# then an UPDATE of the domain and CHECK columns returns both as non-null
 UPDATE team SET code = $1, slogan = $2 WHERE id = $3 RETURNING code, slogan
 --> { code: string; slogan: string }
+
+--# when parameters fill several rows or an upsert
+--# then a multi-row INSERT returns the domain and CHECK columns as non-null
+INSERT INTO team (id, name, code, slogan) VALUES ($1, $2, $3, $4), ($1 + 1, $5, $6, $7) RETURNING code, slogan
+--> { code: string; slogan: string }
+
+--# then ON CONFLICT DO UPDATE of the CHECK column returns slogan as non-null
+INSERT INTO team (id, name, code, slogan) VALUES ($1, $2, $3, $4) ON CONFLICT (id) DO UPDATE SET slogan = $5 RETURNING slogan
+--> { slogan: string }
+
+--# when parameters fill columns through a row-value assignment
+--# then the domain and CHECK columns come back non-null
+UPDATE team SET (code, slogan) = ($1, $2) WHERE id = $3 RETURNING code, slogan
+--> { code: string; slogan: string }
+
+--# then each column keeps its own NULL rule, so only motto may be NULL
+UPDATE team SET (motto, code) = ($1, $2) WHERE id = $3 RETURNING motto, code
+--> { motto: string | null; code: string }
+
+--# then a sub-select filling the domain column returns it as nullable
+UPDATE team SET (code, motto) = (SELECT t.code, t.motto FROM team t WHERE t.name = 'archive') WHERE id = $1 RETURNING code
+--> { code: string | null }

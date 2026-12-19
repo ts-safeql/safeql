@@ -22,3 +22,8 @@ do $$ begin perform 1; end $$
 --# then CREATE TABLE AS has no result columns
 create table item_copy as select id, sku from item
 --> none
+
+--# when a utility command holds a parameter
+--# then CREATE TABLE AS binds it and has no result columns
+create table item_copy as select id, sku from item where sku = $1
+--> none

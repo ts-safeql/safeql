@@ -214,3 +214,43 @@ LEFT JOIN by_member bm ON bm.member_id = m.id
 WHERE m.joined_on > DATE '2000-01-01'
 ORDER BY m.team_id NULLS LAST, salary_rank, m.id
 --> { id: number; first_name: string; last_name: string; nickname: string | null; team_name: string | null; motto: string | null; tasks: { id: number; title: string; state: 'open' | 'doing' | 'done'; doneAt: string | null }[] | null; busy: boolean; parent_team: string | null; colleagues: string; top_salary: string | null; salary_rank: string; first_joiner: string; status: 'idle' | 'busy' | 'between tasks'; team_card: { id: number; name: string } | null; has_open_work: boolean; all_titles: string[] }
+
+--# when a statement nests derived tables four levels deep
+--# then each level reads its columns by name, alias, star and whole row
+SELECT l4.team_name, l4.first_name, l4.nickname, l4.tasks, l4.doc
+FROM (
+  SELECT l3.*, jsonb_build_object('name', l3.first_name, 'nick', nickname) AS doc
+  FROM (
+    SELECT team_name, l2.first_name, l2.nickname, tasks
+    FROM (
+      SELECT
+        l1.team_name,
+        m.first_name,
+        m.nickname,
+        (SELECT count(*) FROM request r WHERE r.member_id = m.id) AS tasks
+      FROM (
+        SELECT t.id AS team_id, t.name AS team_name FROM team t
+      ) AS l1
+      LEFT JOIN member m ON m.team_id = l1.team_id
+    ) AS l2
+  ) AS l3
+) AS l4
+--> { team_name: string; first_name: string | null; nickname: string | null; tasks: string; doc: { name: string | null; nick: string | null } }
+
+--# then a WHERE at an inner level narrows the column for every level above it
+SELECT l4.first_name, l4.doc
+FROM (
+  SELECT l3.first_name, to_jsonb(l3) AS doc
+  FROM (
+    SELECT l2.first_name, l2.team_name
+    FROM (
+      SELECT m.first_name, l1.team_name
+      FROM (
+        SELECT t.id AS team_id, t.name AS team_name FROM team t
+      ) AS l1
+      LEFT JOIN member m ON m.team_id = l1.team_id
+    ) AS l2
+    WHERE l2.first_name IS NOT NULL
+  ) AS l3
+) AS l4
+--> { first_name: string; doc: { first_name: string; team_name: string } }

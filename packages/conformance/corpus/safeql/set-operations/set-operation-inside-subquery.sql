@@ -46,3 +46,32 @@ SELECT p.sku,
   (SELECT max(n) FROM (SELECT quantity AS n FROM request_item WHERE item_id = p.id UNION ALL SELECT 0) q) AS most
 FROM item p
 --> { sku: string; most: number }
+
+--# when set operations sit in other parts of the statement
+--# then a column read from a table in the outer query stays non-null
+SELECT c.email
+FROM member c
+WHERE c.id IN (
+  SELECT member_id FROM request
+  UNION
+  SELECT o.member_id FROM request_change r JOIN request o ON o.id = r.request_id
+  EXCEPT
+  SELECT 0
+)
+--> { email: string }
+
+--# then a column joined beside set operations in WITH queries stays non-null
+WITH bought AS (
+  SELECT item_id AS id FROM request_item
+  INTERSECT
+  SELECT id FROM item
+),
+seen AS (
+  SELECT id FROM item
+  UNION ALL
+  SELECT id FROM request
+)
+SELECT p.sku, (SELECT count(*) FROM seen) AS seen_count
+FROM item p
+JOIN bought b ON b.id = p.id
+--> { sku: string; seen_count: string }

@@ -35,8 +35,12 @@ CREATE TABLE item_audit (
   marker "char",
   code char(2),
   happened_at timetz,
-  duration interval
+  duration interval,
+  related oid[],
+  details jsonb NOT NULL
 );
+
+INSERT INTO item_audit (target, object_id, details) VALUES ('item', 1, 'null');
 
 --# when columns returned as text are wrapped in an array
 --# then inet, bit, name and range elements come back as strings
@@ -68,9 +72,31 @@ JOIN item r ON r.id = b.item_id
 --# then oid, reg*, pg_lsn, char, time and interval columns of a row are strings
 SELECT to_jsonb(a) AS row, jsonb_build_object('target', a.target, 'id', a.object_id, 'lsn', a.position) AS j
 FROM item_audit a
---> { row: { id: number; target: string; kind: string | null; handler: string | null; handler_signature: string | null; op: string | null; op_signature: string | null; space: string | null; actor: string | null; config: string | null; dictionary: string | null; collation_ref: string | null; object_id: string; position: string | null; marker: string | null; code: string | null; happened_at: string | null; duration: string | null }; j: { target: string; id: string; lsn: string | null } }
+--> { row: { id: number; target: string; kind: string | null; handler: string | null; handler_signature: string | null; op: string | null; op_signature: string | null; space: string | null; actor: string | null; config: string | null; dictionary: string | null; collation_ref: string | null; object_id: string; position: string | null; marker: string | null; code: string | null; happened_at: string | null; duration: string | null; related: string[] | null; details: any }; j: { target: string; id: string; lsn: string | null } }
 
 --# then a bytea value comes back as a string
 SELECT jsonb_build_object('digest', sha256(convert_to(r.name::text, 'UTF8'))) AS j
 FROM item r
 --> { j: { digest: string } }
+
+--# when an oid is put inside JSON
+--# then to_jsonb() of an oid is a string
+SELECT to_jsonb(a.object_id) AS id FROM item_audit a
+--> { id: string }
+
+--# then oid arrays and aggregated oids are arrays of strings
+SELECT jsonb_build_object('related', a.related) AS j, json_agg(a.object_id) OVER () AS ids FROM item_audit a
+--> { j: { related: string[] | null }; ids: string[] }
+
+--# when a jsonb column under NOT NULL holds a JSON null
+--# then the column inside built JSON is any JSON value
+SELECT jsonb_build_object('details', a.details) AS j FROM item_audit a
+--> { j: { details: any } }
+
+--# then its text through #>> is nullable
+SELECT a.details #>> '{}' AS raw FROM item_audit a
+--> { raw: string | null }
+
+--# then jsonb_typeof() of it is a non-null string
+SELECT jsonb_typeof(a.details) AS kind FROM item_audit a
+--> { kind: string }

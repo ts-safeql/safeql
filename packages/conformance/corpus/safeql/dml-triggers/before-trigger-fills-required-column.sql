@@ -41,7 +41,25 @@ $$;
 create trigger member_slug_fill before insert or update on member_slug
   for each row execute function member_slug_fill();
 
+create table post (
+  id int not null,
+  region text not null,
+  title text not null,
+  subtitle text
+) partition by list (region);
+create table post_eu partition of post for values in ('eu');
+create table post_us partition of post for values in ('us');
+create function post_fill_title() returns trigger language plpgsql as $$
+begin
+  new.title := coalesce(new.title, 'untitled');
+  return new;
+end
+$$;
+create trigger post_us_fill_title before insert on post_us
+  for each row execute function post_fill_title();
+
 insert into member values (-1, 'ann', null);
+insert into post values (1, 'eu', 'Hello', null);
 
 --# when a BEFORE INSERT trigger fills an omitted NOT NULL column
 --# then INSERT returns the omitted slug as a string
@@ -70,3 +88,8 @@ insert into member_slug (member_id, slug, updated_at) values (1, null, null) ret
 --# then UPDATE setting slug to null returns slug as non-null
 update member_slug set slug = null where member_id = $1 returning slug, updated_at
 --> { slug: string; updated_at: Date }
+
+--# when an UPDATE moves a row into a partition with a BEFORE INSERT trigger
+--# then subtitle is nullable though the same parameter fills title
+update post set region = 'us', title = $1, subtitle = $1 where region = 'eu' returning title, subtitle
+--> { title: string; subtitle: string | null }

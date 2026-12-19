@@ -88,3 +88,36 @@ LEFT JOIN LATERAL (
   FROM LATERAL (SELECT price FROM request WHERE item_id = r.id) inner_l
 ) outer_l ON true
 --> { name: string; max_price: string | null }
+
+--# when a LATERAL subquery reads a NOT NULL column of its own table
+--# then the column read through a derived table stays non-null
+SELECT r.name, b.during
+FROM item r
+CROSS JOIN LATERAL (
+  SELECT d.during FROM (SELECT item_id, during FROM request) AS d WHERE d.item_id = r.id LIMIT 1
+) b
+--> { name: string; during: string }
+
+--# then the column beside a set operation in WHERE stays non-null
+SELECT r.name, b.during
+FROM item r
+CROSS JOIN LATERAL (
+  SELECT during FROM request WHERE item_id = r.id AND member_id IN (SELECT 1 UNION SELECT 2)
+) b
+--> { name: string; during: string }
+
+--# then a UNION ALL of two NOT NULL columns stays non-null
+SELECT r.name, b.size
+FROM item r
+CROSS JOIN LATERAL (
+  SELECT id AS size FROM request WHERE item_id = r.id UNION ALL SELECT r.capacity
+) b
+--> { name: string; size: number }
+
+--# then the column of a LEFT JOIN LATERAL is nullable
+SELECT r.name, b.during
+FROM item r
+LEFT JOIN LATERAL (
+  SELECT d.during FROM (SELECT item_id, during FROM request) AS d WHERE d.item_id = r.id LIMIT 1
+) b ON true
+--> { name: string; during: string | null }
