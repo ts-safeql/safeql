@@ -1,0 +1,95 @@
+--# setup
+CREATE TABLE member (
+  id integer PRIMARY KEY,
+  first_name text NOT NULL
+);
+
+CREATE FUNCTION plpgsql_members()
+RETURNS SETOF member
+LANGUAGE plpgsql STABLE AS $$ BEGIN RETURN QUERY SELECT * FROM member; END $$;
+
+CREATE FUNCTION one_member(p_id integer)
+RETURNS member
+LANGUAGE sql STABLE AS $$ SELECT * FROM member WHERE id = p_id $$;
+
+CREATE FUNCTION counted_members()
+RETURNS SETOF member
+LANGUAGE sql AS $$ SELECT count(*) FROM member; SELECT * FROM member $$;
+
+CREATE FUNCTION members_from(p_id integer)
+RETURNS SETOF member
+LANGUAGE sql STABLE AS $$
+  SELECT * FROM member WHERE id = p_id
+  UNION ALL
+  SELECT * FROM members_from(p_id + 1) WHERE p_id < 2
+$$;
+
+CREATE FUNCTION member_greetings(p_greeting text)
+RETURNS TABLE (first_name text, greeting text)
+LANGUAGE sql STABLE
+BEGIN ATOMIC
+  SELECT member_greetings.first_name, p_greeting FROM member member_greetings;
+END;
+
+CREATE FUNCTION atomic_members()
+RETURNS SETOF member
+LANGUAGE sql STABLE
+BEGIN ATOMIC
+  SELECT * FROM member;
+END;
+
+SET check_function_bodies = off;
+
+CREATE FUNCTION gone_members()
+RETURNS SETOF member
+LANGUAGE sql STABLE AS $$ SELECT * FROM gone $$;
+
+RESET check_function_bodies;
+
+INSERT INTO member VALUES (1, 'Ada'), (2, 'Alan');
+
+--# when a function's body is PL/pgSQL
+--# then the table's not-null columns are nullable
+SELECT * FROM plpgsql_members()
+--> { id: number | null; first_name: string | null }
+--~ id is never null: plpgsql_members() returns member rows, where the column is not null
+--~ first_name is never null: plpgsql_members() returns member rows, where the column is not null
+
+--# when a SQL function returns one row
+--# then a call that finds no row gives nullable columns
+SELECT m.id AS member_id, o.first_name AS next_name
+FROM member m
+CROSS JOIN LATERAL one_member(m.id + 1) AS o
+--> { member_id: number; next_name: string | null }
+
+--# when a SQL function's body has several statements
+--# then the columns are nullable
+SELECT * FROM counted_members()
+--> { id: number | null; first_name: string | null }
+--~ id is never null: counted_members() returns member rows, where the column is not null
+--~ first_name is never null: counted_members() returns member rows, where the column is not null
+
+--# when a SQL function calls itself
+--# then the columns are nullable
+SELECT * FROM members_from(1)
+--> { id: number | null; first_name: string | null }
+--~ id is never null: members_from() returns member rows, where the column is not null
+--~ first_name is never null: members_from() returns member rows, where the column is not null
+
+--# when a SQL function's body reads a table that doesn't exist
+--# then the columns are nullable
+SELECT * FROM gone_members()
+--> { id: number | null; first_name: string | null }
+--~ runtime error: relation "gone" does not exist (42P01)
+
+--# when a BEGIN ATOMIC body aliases a table with the function's own name
+--# then the columns are nullable, since arguments print like the alias's columns
+SELECT * FROM member_greetings('hi')
+--> { first_name: string | null; greeting: string | null }
+--~ first_name is never null: the body reads member's not-null first_name
+--~ greeting is never null: the body returns the argument 'hi'
+
+--# then another BEGIN ATOMIC function in the statement is still read
+SELECT g.greeting, a.first_name FROM member_greetings('hi') AS g, atomic_members() AS a
+--> { greeting: string | null; first_name: string }
+--~ greeting is never null: the body returns the argument 'hi'

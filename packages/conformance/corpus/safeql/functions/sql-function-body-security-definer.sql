@@ -1,0 +1,44 @@
+--# setup
+DO $$
+BEGIN
+  CREATE ROLE note_owner;
+EXCEPTION WHEN duplicate_object THEN
+  NULL;
+END
+$$;
+
+CREATE SCHEMA note_owner AUTHORIZATION note_owner;
+
+CREATE TABLE note (
+  id integer PRIMARY KEY,
+  body text NOT NULL
+);
+
+CREATE TABLE note_owner.note (
+  id integer,
+  body text
+);
+
+ALTER TABLE note_owner.note OWNER TO note_owner;
+
+CREATE FUNCTION note_owner.owned_note_bodies()
+RETURNS TABLE (body text)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = "$user", public AS $$ SELECT body FROM note $$;
+
+ALTER FUNCTION note_owner.owned_note_bodies() OWNER TO note_owner;
+
+CREATE FUNCTION caller_note_bodies()
+RETURNS TABLE (body text)
+LANGUAGE sql STABLE SET search_path = "$user", public AS $$ SELECT body FROM note $$;
+
+INSERT INTO note VALUES (1, 'kept');
+INSERT INTO note_owner.note VALUES (1, NULL);
+
+--# when a SQL function's search_path starts with "$user"
+--# then a SECURITY DEFINER function reads its owner's nullable table
+SELECT body FROM note_owner.owned_note_bodies()
+--> { body: string | null }
+
+--# then a function run as the caller reads the caller's path
+SELECT body FROM caller_note_bodies()
+--> { body: string }

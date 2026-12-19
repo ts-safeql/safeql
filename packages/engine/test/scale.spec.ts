@@ -7,6 +7,7 @@ import {
   buildColumn,
   buildComputedColumn,
   buildDescribedReply,
+  buildFunctionRow,
   buildRelation,
 } from "../src/core/testing/catalog-fixture";
 import { createEngine, type DescribedColumn } from "../src";
@@ -68,6 +69,15 @@ describe("analysis work", () => {
 
     // ASSERT
     expect(large).toBeLessThanOrEqual(2 * small);
+  });
+
+  it("should scale linearly with SQL functions that each call the one below twice", () => {
+    // ACT
+    const small = countFunctionReads(10);
+    const large = countFunctionReads(20);
+
+    // ASSERT
+    expect(large).toBeLessThanOrEqual(2.1 * small);
   });
 
   it("should keep one copy of a literal that each WITH query reads twice", () => {
@@ -181,6 +191,59 @@ function countTableReads(depth: number) {
   expect(analysis.columns).toHaveLength(1);
   expect(reads).toBeGreaterThan(0);
   return reads;
+}
+
+function countFunctionReads(depth: number) {
+  const id = buildColumn({ number: 1, name: "id", typeOid: OID.int4 });
+  let reads = 0;
+
+  const table = Object.defineProperty(
+    buildRelation({ oid: 72_000, name: "layer_member", columns: [id] }),
+    "columns",
+    {
+      get() {
+        reads++;
+        return [id];
+      },
+    },
+  );
+
+  const analysis = resolveAnalysis({
+    sql: `SELECT x FROM layer_${depth}(1)`,
+    main: buildDescribedReply(buildComputedColumn("x", OID.int4)),
+    settings: { snapshot: buildCatalog({ relations: [table], functions: buildLayers(depth) }) },
+  });
+
+  expect(analysis.columns).toMatchObject([{ nullability: { kind: "nonnull" } }]);
+  return reads;
+}
+
+function buildLayers(depth: number) {
+  return Array.from({ length: depth + 1 }, (_, index) => {
+    const below = `layer_${index - 1}`;
+    const read = `SELECT a.x FROM ${below}(p) a, ${below}(p) b`;
+
+    return {
+      ...buildFunctionRow({
+        name: `layer_${index}`,
+        schema: "public",
+        oid: 72_001 + index,
+        args: [OID.int4],
+        result: OID.int4,
+      }),
+      returnsSet: true,
+      body: {
+        sql: index === 0 ? "SELECT id AS x FROM layer_member WHERE id > p" : read,
+        atomic: false,
+        strict: false,
+        argNames: ["p"],
+        argDefaults: null,
+        resultColumns: ["x"],
+        resultTypes: [OID.int4],
+        searchPath: null,
+      },
+    };
+  });
 }
 
 function buildNestedObject(depth: number): string {

@@ -553,6 +553,25 @@ describe("snapshot", () => {
     // ASSERT
     expect(snapshot.searchPath).toEqual(["Snapshot, Schema", "public", "pg_catalog"]);
   });
+
+  it("should read a function's search_path setting as a list of names", async () => {
+    // ARRANGE
+    await database().sql.begin((sql) => {
+      return sql.unsafe(`
+        SELECT pg_catalog.set_config('search_path', 'Snapshot_Path, "Snapshot, ""Quoted""", "$user"', true);
+        CREATE FUNCTION public.snapshot_path_names() RETURNS SETOF int LANGUAGE sql STABLE SET search_path FROM CURRENT AS 'SELECT 1';
+      `);
+    });
+
+    const [{ user }] = await database().sql<{ user: string }[]>`SELECT current_user AS user`;
+
+    // ACT
+    const snapshot = await loadFreshSnapshot(false);
+
+    // ASSERT
+    const [row] = toCatalogAccessor(snapshot).findFunctionRows("snapshot_path_names");
+    expect(row?.body?.searchPath).toEqual(["snapshot_path", 'Snapshot, "Quoted"', user]);
+  });
 });
 
 describe("fingerprint on a host kept open", () => {
