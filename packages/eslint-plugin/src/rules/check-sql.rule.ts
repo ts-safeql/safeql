@@ -684,7 +684,6 @@ type CheckCallTypesOptions = {
   tag: TSESTree.CallExpression;
   facts: TsTypeFactsResolver;
   output: ComparableType | null;
-  comparer: AnnotationComparer;
   getComparableString: GetComparableString;
 };
 
@@ -793,7 +792,7 @@ class QueryOutcomeChecker {
       facts &&
       !facts.canCalleeTakeTypeArgument(facts.createRef(tag))
     ) {
-      return this.checkCallTypes({ site, tag, facts, output, comparer, getComparableString });
+      return this.checkCallTypes({ site, tag, facts, output, getComparableString });
     }
 
     const expected = this.resolveExpectedRowType(site, typeParameter?.params ?? []);
@@ -825,10 +824,10 @@ class QueryOutcomeChecker {
     tag,
     facts,
     output,
-    comparer,
     getComparableString,
   }: CheckCallTypesOptions): CheckSqlFinding[] {
     const { connection, annotations } = site;
+    const comparer = new AnnotationComparer(toCompareOptions(connection));
 
     const results = site.query?.typeCheck?.({
       terminal: tag,
@@ -853,8 +852,8 @@ class QueryOutcomeChecker {
         return { kind: "base-error", error: { message }, tag };
       }
 
-      const comparison = comparer.compareTargets(result);
-      const { typeParameter } = result;
+      const { expected, actual, typeParameter } = result;
+      const comparison = comparer.compare({ expected, actual, hasAnnotation: true });
       return { kind: "comparison", comparison, tag, baseNode: tag, typeParameter, enforceType };
     });
   }

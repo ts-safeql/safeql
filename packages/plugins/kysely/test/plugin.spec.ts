@@ -511,6 +511,17 @@ db.selectFrom("person").select(sql\`\${sql.ref(col)}\`.as("x")).execute();`,
         errors: [{ messageId: "incorrectTypeAnnotations", line: 4, column: 36 }],
       },
       {
+        name: "a nullable field follows nullAsOptional like any other annotation",
+        options: withBuilderConnection({ nullAsOptional: true }),
+        code: toKyselyBuilderSource(
+          `db.selectFrom("person").select(sql<{ bio: string | null }>\`json_build_object('bio', bio)\`.as("x")).execute();`,
+        ),
+        output: toKyselyBuilderSource(
+          `db.selectFrom("person").select(sql<{ bio?: string | null }>\`json_build_object('bio', bio)\`.as("x")).execute();`,
+        ),
+        errors: [{ messageId: "incorrectTypeAnnotations" }],
+      },
+      {
         name: "wrong type in embedded sql where is detected",
         options: withBuilderConnection(),
         code: toKyselyBuilderSource(

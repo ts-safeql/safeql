@@ -39,11 +39,6 @@ interface CompareParams {
   readonly hasAnnotation: boolean;
 }
 
-interface TargetParams {
-  readonly expected: ComparableType;
-  readonly actual: ComparableType;
-}
-
 type Replacer = string | readonly [string, string];
 
 type TypeTransform = string | readonly Replacer[];
@@ -112,18 +107,6 @@ export class AnnotationComparer {
       actualText: actual === null ? "No result columns" : fixText,
       fixText,
     };
-  }
-
-  compareTargets({ expected, actual }: TargetParams): Comparison {
-    const compact = new TypeTextFormatter(this.options, "compact");
-
-    if (matchTypes(compact.parseType(expected), compact.parseType(actual))) {
-      return EQUAL;
-    }
-
-    const expectedText = compact.format(expected);
-    const fixText = compact.format(actual);
-    return { kind: "different", expectedText, actualText: fixText, fixText };
   }
 
   toComparableText(target: ComparableType): string {
