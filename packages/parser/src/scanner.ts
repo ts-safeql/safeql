@@ -881,7 +881,9 @@ function isIdentifierStart(char: string): boolean {
 }
 
 function toAsciiLower(text: string): string {
-  return /[A-Z]/.test(text) ? text.replace(/[A-Z]+/g, (upper) => upper.toLowerCase()) : text;
+  return /[\u0080-\uffff]/.test(text)
+    ? text.replace(/[A-Z]+/g, (upper) => upper.toLowerCase())
+    : text.toLowerCase();
 }
 
 export function getTruncatedIdentifier(identifier: string): string {

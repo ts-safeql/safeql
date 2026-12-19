@@ -147,6 +147,30 @@ describe("parse", () => {
     });
   });
 
+  it("should lowercase only the ASCII letters of an unquoted name", () => {
+    // ARRANGE
+    const sql = "SELECT ÉCOLE FROM MEMBER";
+
+    // ACT
+    const tree = parse(sql);
+
+    // ASSERT
+    expect(tree).toMatchObject({
+      stmts: [
+        {
+          stmt: {
+            SelectStmt: {
+              targetList: [
+                { ResTarget: { val: { ColumnRef: { fields: [{ String: { sval: "École" } }] } } } },
+              ],
+              fromClause: [{ RangeVar: { relname: "member" } }],
+            },
+          },
+        },
+      ],
+    });
+  });
+
   it("should read a list longer than a JavaScript call can take", () => {
     // ARRANGE
     const types = Array.from({ length: 150_000 }, () => "int");
