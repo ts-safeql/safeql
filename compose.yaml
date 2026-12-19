@@ -4,7 +4,21 @@ x-postgres: &postgres
   environment:
     POSTGRES_PASSWORD: postgres
   command:
-    ["postgres", "-c", "fsync=off", "-c", "full_page_writes=off", "-c", "max_connections=300"]
+    [
+      "postgres",
+      "-c",
+      "fsync=off",
+      "-c",
+      "full_page_writes=off",
+      "-c",
+      "max_connections=300",
+      "-c",
+      "log_checkpoints=off",
+    ]
+  logging:
+    options:
+      max-size: 10m
+      max-file: "2"
   tmpfs:
     - /var/lib/postgresql/data
   healthcheck:
