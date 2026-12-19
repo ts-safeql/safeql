@@ -1,7 +1,7 @@
 import type { TSESTree } from "@typescript-eslint/utils";
 import {
   ast,
-  type IncorrectTypeAnnotationReport,
+  type TypeAnnotationCheck,
   type PluginResolvedTarget,
   type ResolvedQueryTypeCheckContext,
   typescript,
@@ -27,18 +27,18 @@ export class BuilderFragmentTypeChecker {
     this.checker = checker;
   }
 
-  check(ctx: ResolvedQueryTypeCheckContext): IncorrectTypeAnnotationReport[] | undefined {
-    const reports = this.fragments
+  check(ctx: ResolvedQueryTypeCheckContext): TypeAnnotationCheck[] | undefined {
+    const checks = this.fragments
       .map((fragment) => this.checkFragment(fragment, ctx))
-      .filter((report): report is IncorrectTypeAnnotationReport => report !== undefined);
+      .filter((check): check is TypeAnnotationCheck => check !== undefined);
 
-    return reports.length > 0 ? reports : undefined;
+    return checks.length > 0 ? checks : undefined;
   }
 
   private checkFragment(
     fragment: TypedBuilderFragment,
     ctx: ResolvedQueryTypeCheckContext,
-  ): IncorrectTypeAnnotationReport | undefined {
+  ): TypeAnnotationCheck | undefined {
     const tag = this.findTaggedTemplate(ctx.terminal, fragment.tag);
 
     if (tag === undefined) {
@@ -64,19 +64,7 @@ export class BuilderFragmentTypeChecker {
       return undefined;
     }
 
-    const expectedText = ctx.getComparableString(expected);
-    const actualText = ctx.getComparableString(actual);
-
-    if (expectedText === actualText) {
-      return undefined;
-    }
-
-    return {
-      kind: "incorrect-type-annotation",
-      typeParameter,
-      expected: expectedText,
-      actual: actualText,
-    };
+    return { kind: "type-annotation", typeParameter, expected, actual };
   }
 
   private findTaggedTemplate(
