@@ -47,7 +47,7 @@ describe("check-sql", () => {
             messageId: "incorrectTypeAnnotations",
             suggestions: [
               {
-                messageId: "incorrectTypeAnnotations",
+                messageId: "replaceTypeAnnotation",
                 output: "sql<{ id: number }>`select id from member`",
               },
             ],

@@ -484,6 +484,13 @@ db.selectFrom("person").select(sql\`\${sql.ref(col)}\`.as("x")).execute();`,
         ),
       },
       {
+        name: "an any field in an embedded sql annotation matches like any other annotation",
+        options: withBuilderConnection(),
+        code: toKyselyBuilderSource(
+          `db.selectFrom("person").select(sql<{ a: any; b: number }>\`json_build_object('a', name, 'b', id)\`.as("x")).execute();`,
+        ),
+      },
+      {
         name: "dynamic select callback is skipped",
         options: withBuilderConnection(),
         code: toKyselyBuilderSource(
@@ -502,6 +509,17 @@ db.selectFrom("person").select(sql\`\${sql.ref(col)}\`.as("x")).execute();`,
           `db.selectFrom("person").select(sql<string>\`name || ' — ' || coalesce(bio, 'uncredited')\`.as("credit_line")).execute();`,
         ),
         errors: [{ messageId: "incorrectTypeAnnotations", line: 4, column: 36 }],
+      },
+      {
+        name: "a nullable field follows nullAsOptional like any other annotation",
+        options: withBuilderConnection({ nullAsOptional: true }),
+        code: toKyselyBuilderSource(
+          `db.selectFrom("person").select(sql<{ bio: string | null }>\`json_build_object('bio', bio)\`.as("x")).execute();`,
+        ),
+        output: toKyselyBuilderSource(
+          `db.selectFrom("person").select(sql<{ bio?: string | null }>\`json_build_object('bio', bio)\`.as("x")).execute();`,
+        ),
+        errors: [{ messageId: "incorrectTypeAnnotations" }],
       },
       {
         name: "wrong type in embedded sql where is detected",

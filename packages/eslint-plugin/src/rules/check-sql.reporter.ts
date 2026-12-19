@@ -1,9 +1,5 @@
-import type { Comparison, Diagnostic } from "@ts-safeql/engine";
-import type {
-  IncorrectTypeAnnotationReport,
-  QuerySourceMapEntry,
-  ResolvedQueryTypeCheckResult,
-} from "@ts-safeql/plugin-utils";
+import { AnnotationDiffer, type Comparison, type Diagnostic } from "@ts-safeql/engine";
+import type { QuerySourceMapEntry, TypeCheckReport } from "@ts-safeql/plugin-utils";
 import type { TSESLint, TSESTree } from "@typescript-eslint/utils";
 import type { RuleFixer, SourceCode } from "@typescript-eslint/utils/ts-eslint";
 import { EnforceTypeOption, RuleOptions } from "./RuleOptions";
@@ -13,7 +9,8 @@ export const messages = {
   error: "{{error}}",
   invalidQuery: "Invalid Query: {{error}}",
   missingTypeAnnotations: "Query is missing type annotation\n\tFix with: {{fix}}",
-  incorrectTypeAnnotations: `Query has incorrect type annotation.\n\tExpected: {{expected}}\n\t  Actual: {{actual}}`,
+  incorrectTypeAnnotations: "{{diff}}",
+  replaceTypeAnnotation: "Replace the type annotation with the query's type",
   invalidTypeAnnotations: `Query has invalid type annotation (SafeQL does not support it. If you think it should, please open an issue)`,
   pluginError: `{{error}}`,
   pluginSuggestion: "Apply suggested plugin fix",
@@ -55,7 +52,7 @@ interface InvalidConfigParams {
 
 interface IncorrectTypeAnnotationsParams {
   readonly typeParameter: TSESTree.TSTypeParameterInstantiation;
-  readonly expected: string | null;
+  readonly expected: string;
   readonly actual: string | null;
   readonly enforceType: EnforceTypeOption | undefined;
 }
@@ -69,7 +66,7 @@ type DiagnosticsFinding = {
 
 type TypeCheckFinding = {
   kind: "type-check";
-  result: ResolvedQueryTypeCheckResult;
+  result: TypeCheckReport;
   defaultNode: TSESTree.Node;
   enforceType: EnforceTypeOption | undefined;
 };
@@ -170,11 +167,6 @@ export class CheckSqlReporter {
 
   private reportTypeCheckResult(params: TypeCheckFinding) {
     const { result, enforceType } = params;
-
-    if (isIncorrectTypeAnnotationReport(result)) {
-      return this.reportIncorrectTypeAnnotations({ ...result, enforceType });
-    }
-
     const { fix } = result;
 
     this.reportFixable({
@@ -250,12 +242,13 @@ export class CheckSqlReporter {
     const { typeParameter, actual } = params;
     const newValue = actual === null ? "" : `<${actual}>`;
     const [annotation] = typeParameter.params;
+    const diff = new AnnotationDiffer().render({ annotation: params.expected, query: actual });
 
     this.reportFixable({
       node: annotation,
       messageId: "incorrectTypeAnnotations",
-      suggestionId: "incorrectTypeAnnotations",
-      data: { expected: params.expected, actual: actual ?? "No result columns" },
+      suggestionId: "replaceTypeAnnotation",
+      data: { diff },
       fix: (fixer) => fixer.replaceText(typeParameter, newValue),
       enforceType: params.enforceType,
     });
@@ -275,12 +268,6 @@ export class CheckSqlReporter {
 
 function formatError(message: string, hint: string | null): string {
   return [message, hint && `Hint: ${hint}`].filter(Boolean).join("\n");
-}
-
-function isIncorrectTypeAnnotationReport(
-  result: ResolvedQueryTypeCheckResult,
-): result is IncorrectTypeAnnotationReport {
-  return "kind" in result && result.kind === "incorrect-type-annotation";
 }
 
 function getNodeStartOffset(node: TSESTree.Node) {

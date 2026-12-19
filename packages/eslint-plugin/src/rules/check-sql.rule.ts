@@ -827,6 +827,7 @@ class QueryOutcomeChecker {
     getComparableString,
   }: CheckCallTypesOptions): CheckSqlFinding[] {
     const { connection, annotations } = site;
+    const comparer = new AnnotationComparer(toCompareOptions(connection));
 
     const results = site.query?.typeCheck?.({
       terminal: tag,
@@ -839,8 +840,21 @@ class QueryOutcomeChecker {
       },
     });
 
-    return (results ?? []).map((result) => {
-      return { kind: "type-check", result, defaultNode: tag, enforceType: connection.enforceType };
+    return (results ?? []).map((result): CheckSqlFinding => {
+      const { enforceType } = connection;
+
+      if (!("kind" in result)) {
+        return { kind: "type-check", result, defaultNode: tag, enforceType };
+      }
+
+      if (result.kind !== "type-annotation") {
+        const message = `A plugin returned a type check result SafeQL does not support. Annotation checks now return { kind: "type-annotation" } with both types, in place of "incorrect-type-annotation".`;
+        return { kind: "base-error", error: { message }, tag };
+      }
+
+      const { expected, actual, typeParameter } = result;
+      const comparison = comparer.compare({ expected, actual, hasAnnotation: true });
+      return { kind: "comparison", comparison, tag, baseNode: tag, typeParameter, enforceType };
     });
   }
 

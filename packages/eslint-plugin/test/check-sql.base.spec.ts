@@ -1,3 +1,4 @@
+import dedent from "dedent";
 import { normalizeIndent } from "@ts-safeql/shared";
 import {
   checkSqlRule,
@@ -505,8 +506,14 @@ describe("check-sql", () => {
           {
             messageId: "incorrectTypeAnnotations",
             data: {
-              expected: "{ name: string }",
-              actual: "{ id: number }",
+              diff: dedent`
+                Type annotation doesn't match the query (- annotation, + query):
+
+                  {
+                -   name: string;
+                +   id: number;
+                  }
+              `,
             },
             line: 4,
             column: 43,
@@ -523,10 +530,7 @@ describe("check-sql", () => {
         errors: [
           {
             messageId: "incorrectTypeAnnotations",
-            data: {
-              expected: "{ }",
-              actual: "No result columns",
-            },
+            data: { diff: "The query returns no columns, so it needs no type annotation." },
             line: 1,
             column: 12,
             endLine: 1,
