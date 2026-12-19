@@ -27,9 +27,10 @@ export class PredicateMatcher {
   }
 
   canProve({ predicate, condition }: CanProveOptions): boolean {
-    const given = listConjuncts(condition).map((node) => this.describeConjunct(node));
+    const given = ast.listConjuncts(condition).map((node) => this.describeConjunct(node));
 
-    return listConjuncts(predicate)
+    return ast
+      .listConjuncts(predicate)
       .map((node) => this.describeConjunct(node))
       .every(({ columns, equality }) => {
         return (
@@ -96,11 +97,6 @@ function canProvePart(given: Conjunct, part: Conjunct): boolean {
   }
 
   return known.values.every((value) => needed.values.includes(value));
-}
-
-function listConjuncts(node: Node | undefined): readonly Node[] {
-  const { boolop, args = [] } = ast.unwrap(node, "BoolExpr") ?? {};
-  return boolop === "AND_EXPR" ? args.flatMap(listConjuncts) : node === undefined ? [] : [node];
 }
 
 function listComparedValues(

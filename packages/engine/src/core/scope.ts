@@ -10,6 +10,7 @@ import {
 } from "./catalog";
 import { type JoinTypes, joins } from "./joins";
 import { resolveTargetName } from "./relations";
+import { aggregates } from "./aggregates";
 import type { CatalogBuiltinResolver } from "./builtins";
 import type { Oid, ParameterTypeFacts, StatementKind } from "./types";
 import type { ColumnOrigin } from "../render/render";
@@ -24,6 +25,7 @@ import {
   buildNonnull,
   buildNullable,
   removeBuiltins,
+  aggregateRules,
 } from "./rules";
 import type { DerivedSource } from "./derived";
 import type {
@@ -116,6 +118,12 @@ interface AddNarrowedKeysOptions {
   readonly scope: ExpressionScope;
   readonly keys: readonly RejectedKey[];
   readonly by: NarrowedBy;
+}
+
+interface ToArgumentsKeyOptions {
+  readonly scope: ExpressionScope;
+  readonly head: string;
+  readonly args: readonly Node[];
 }
 
 interface AddGroupedKeysOptions {
@@ -325,11 +333,15 @@ class ScopeReferenceResolver {
   }
 
   resolveRowNullability({ scope, owner, entry }: ResolveRowNullabilityOptions): Nullability {
-    if (entry === null || this.hasGroupingSets(owner.query)) {
+    if (entry === null || this.canBeScalarValue(entry) || this.hasGroupingSets(owner.query)) {
       return UNPROVEN;
     }
 
     return this.findOuterJoinNullability({ scope, entry, joinTypes: owner.joinTypes }) ?? WHOLE_ROW;
+  }
+
+  private canBeScalarValue({ body, relation, columns: [only, ...rest] }: RangeEntry): boolean {
+    return body === null && relation === null && rest.length === 0 && only?.source === null;
   }
 
   resolveSourceNullability(scope: ExpressionScope, source: ColumnSource | null): Nullability {
@@ -424,6 +436,13 @@ class ScopeReferenceResolver {
     return { ...scope, grouped: new Set([...scope.grouped, ...keys]) };
   }
 
+  findNarrowed(scope: ExpressionScope, key: string): Nullability | undefined {
+    const narrowed = scope.narrowed.get(key);
+    const proof = narrowed?.kind === "nonnull" ? narrowed.proof : null;
+    const filtersInput = proof?.kind === "narrowed" && INPUT_FILTERS.has(proof.by);
+    return filtersInput && aggregates.isRowKeptWithoutInput(scope) ? undefined : narrowed;
+  }
+
   findNarrowedExpression(scope: ExpressionScope, node: Node | undefined) {
     const expression = scope.narrowed.size === 0 ? null : this.toExpressionKey(scope, node);
 
@@ -431,7 +450,7 @@ class ScopeReferenceResolver {
       return undefined;
     }
 
-    const narrowed = scope.narrowed.get(expression.key);
+    const narrowed = this.findNarrowed(scope, expression.key);
 
     if (narrowed?.kind !== "nonnull" || narrowed.proof.kind !== "narrowed") {
       return narrowed;
@@ -462,8 +481,35 @@ class ScopeReferenceResolver {
       return this.toOperationKey(scope, body);
     }
 
+    if (kind === "FuncCall") {
+      return this.toAggregateKey(scope, body) ?? this.toCallKey(scope, body);
+    }
+
+    if (kind === "CoalesceExpr") {
+      return this.toArgumentsKey({ scope, head: "coalesce", args: body.args ?? [] });
+    }
+
     const reference = kind === "ColumnRef" ? this.resolveReference(scope, body) : null;
     return reference?.kind === "column" ? { key: reference.key, builtins: [] } : null;
+  }
+
+  private toAggregateKey(scope: ExpressionScope, call: FuncCall): RejectedKey | null {
+    const name = ast.getBuiltinName(call.funcname) ?? "";
+    const isAggregate = call.over === undefined && AGGREGATE_NAMES.has(name);
+    const inputs = [call.args, call.agg_order, call.agg_filter];
+    const calls = ast.collectNodes(inputs, "FuncCall");
+    const operations = ast.collectNodes(inputs, "A_Expr");
+
+    const isRepeatable =
+      calls.every((input) => scope.builtins.isNonVolatileCall(input)) &&
+      operations.every((input) => scope.builtins.isNonVolatileOperation(input));
+
+    if (!isAggregate || !isRepeatable || !scope.builtins.isBuiltinCall(scope, call)) {
+      return null;
+    }
+
+    const shape = this.toShape(scope, { FuncCall: call });
+    return shape === undefined ? null : { key: shape, builtins: [] };
   }
 
   resolveArgType(scope: ExpressionScope, node: Node | undefined): ArgType {
@@ -748,13 +794,8 @@ class ScopeReferenceResolver {
   }
 
   private findPresentRow(scope: ExpressionScope, entry: RangeEntry) {
-    for (const [key, proof] of scope.narrowed) {
-      if (key.startsWith(`${entry.id}:`)) {
-        return proof;
-      }
-    }
-
-    return undefined;
+    const keys = [...scope.narrowed.keys()].filter((key) => key.startsWith(`${entry.id}:`));
+    return keys.map((key) => this.findNarrowed(scope, key)).find((proof) => proof !== undefined);
   }
 
   private resolveTargetNullability(
@@ -769,7 +810,7 @@ class ScopeReferenceResolver {
 
     const joinNulled = this.findOuterJoinNullability({ scope, entry, joinTypes: scope.joinTypes });
 
-    const known = scope.narrowed.get(key) ?? joinNulled;
+    const known = this.findNarrowed(scope, key) ?? joinNulled;
 
     const resolved = known ?? this.resolveColumnSourceNullability(scope, column);
 
@@ -819,22 +860,44 @@ class ScopeReferenceResolver {
       return null;
     }
 
-    const operands = [expression.lexpr, expression.rexpr]
-      .filter((operand) => operand !== undefined)
-      .map((operand) => this.toExpressionKey(scope, operand));
+    const operands = [expression.lexpr, expression.rexpr].filter((operand) => {
+      return operand !== undefined;
+    });
 
-    const operator = this.toLiteralKey(expression.name);
+    const head = this.toLiteralKey(expression.name);
+    const key = this.toArgumentsKey({ scope, head, args: operands });
 
-    if (!operands.every((operand) => operand !== null)) {
+    if (key === null) {
       return null;
     }
 
     return {
-      key: `(${operator} ${operands.map((operand) => operand.key).join(" ")})`,
-      builtins: [
-        ...scope.builtins.listOperationBuiltins(scope, expression),
-        ...operands.flatMap((operand) => operand.builtins),
-      ],
+      key: key.key,
+      builtins: [...scope.builtins.listOperationBuiltins(scope, expression), ...key.builtins],
+    };
+  }
+
+  private toCallKey(scope: ExpressionScope, call: FuncCall): RejectedKey | null {
+    const special = ast.hasAggregateSyntax(call) || call.func_variadic !== undefined;
+
+    if (special || !scope.builtins.isNonVolatileCall(call)) {
+      return null;
+    }
+
+    const head = `call ${this.toLiteralKey(call.funcname)}`;
+    return this.toArgumentsKey({ scope, head, args: call.args ?? [] });
+  }
+
+  private toArgumentsKey({ scope, head, args }: ToArgumentsKeyOptions): RejectedKey | null {
+    const keys = args.map((arg) => this.toExpressionKey(scope, arg));
+
+    if (!keys.every((key) => key !== null)) {
+      return null;
+    }
+
+    return {
+      key: `(${[head, ...keys.map(({ key }) => key)].join(" ")})`,
+      builtins: keys.flatMap(({ builtins }) => builtins),
     };
   }
 
@@ -880,6 +943,7 @@ const UNKNOWN_ITEM: NamespaceItem = {
   columnsVisible: false,
 };
 
+const AGGREGATE_NAMES = new Set(aggregateRules.map((rule) => rule.name));
 const SYSTEM_COLUMNS = ["ctid", "xmin", "cmin", "xmax", "cmax", "tableoid"];
 const SYSTEM_COLUMN_KINDS = new Set(["table", "partitioned", "materialized-view"]);
 
@@ -889,6 +953,8 @@ const SYSTEM_VALUE = {
 } as const;
 
 const UNRESOLVED: Reference = { kind: "unresolved" };
+const INPUT_FILTERS: ReadonlySet<NarrowedBy> = new Set(["where", "join-on"]);
+
 const ROW: Reference = { kind: "row", nullability: UNPROVEN };
 
 export const GROUPING_SET_NULLED = buildNullable("grouping-sets-can-be-null");

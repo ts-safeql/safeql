@@ -257,6 +257,7 @@ export function buildFunctionRow(options: BuildFunctionRowOptions): FunctionRow 
     variadicType: variadic,
     defaultCount: 0,
     returnsSet: false,
+    volatile: false,
     extension: null,
     body: null,
   };
@@ -273,7 +274,15 @@ interface BuildOperatorRowOptions {
 
 export function buildOperatorRow(options: BuildOperatorRowOptions): OperatorRow {
   const { name, schema, oid, left, right, result } = options;
-  return { name, schema, oid, leftType: left, rightType: right, resultType: result };
+  return {
+    name,
+    schema,
+    oid,
+    leftType: left,
+    rightType: right,
+    resultType: result,
+    volatile: false,
+  };
 }
 
 interface BuildCastRowOptions {

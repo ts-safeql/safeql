@@ -102,6 +102,16 @@ class ParseTreeAccessor {
     return UNCOMPARED.test(field) ? undefined : removeCastsAndConstants(value);
   }
 
+  listConjuncts(node: Node | undefined): readonly Node[] {
+    const { boolop, args = [] } = this.unwrap(node, "BoolExpr") ?? {};
+
+    if (boolop === "AND_EXPR") {
+      return args.flatMap((arg) => this.listConjuncts(arg));
+    }
+
+    return node === undefined ? [] : [node];
+  }
+
   listConstants(value: object | undefined): readonly string[] {
     return this.collectNodes(value, "A_Const").map(getConstantText);
   }

@@ -91,6 +91,7 @@ export interface FunctionRow {
   readonly variadicType: Oid;
   readonly defaultCount: number;
   readonly returnsSet: boolean;
+  readonly volatile: boolean;
   readonly extension: string | null;
   readonly body: FunctionBody | null;
 }
@@ -102,6 +103,7 @@ export interface OperatorRow {
   readonly leftType: Oid;
   readonly rightType: Oid;
   readonly resultType: Oid;
+  readonly volatile: boolean;
 }
 
 export interface CastRow {

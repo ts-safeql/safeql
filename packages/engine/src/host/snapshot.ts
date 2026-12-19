@@ -100,6 +100,7 @@ interface FunctionArgumentsRow {
   readonly variadicType: Oid;
   readonly defaultCount: number;
   readonly returnsSet: boolean;
+  readonly volatile: boolean;
   readonly extension: string | null;
   readonly body: FunctionBodyRow | null;
 }
@@ -685,6 +686,7 @@ SELECT
   p.provariadic AS "variadicType",
   p.pronargdefaults AS "defaultCount",
   p.proretset AS "returnsSet",
+  p.provolatile = 'v' AS volatile,
   e.extname AS extension,
   CASE WHEN p.proretset AND l.lanname = 'sql' AND n.nspname NOT IN ('pg_catalog', 'information_schema')
     AND (p.proconfig IS NULL OR (p.proconfig[1] = path.setting AND p.proconfig[2] IS NULL))
@@ -736,9 +738,11 @@ SELECT
   o.oid,
   o.oprleft AS "leftType",
   o.oprright AS "rightType",
-  o.oprresult AS "resultType"
+  o.oprresult AS "resultType",
+  COALESCE(p.provolatile = 'v', false) AS volatile
 FROM pg_operator o
 JOIN pg_namespace n ON n.oid = o.oprnamespace
+LEFT JOIN pg_proc p ON p.oid = o.oprcode
 ORDER BY o.oid`;
 
 const CASTS_STATEMENT = `
