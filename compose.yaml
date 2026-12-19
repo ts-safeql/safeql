@@ -16,6 +16,7 @@ x-postgres: &postgres
       "log_checkpoints=off",
     ]
   logging:
+    driver: json-file
     options:
       max-size: 10m
       max-file: "2"
