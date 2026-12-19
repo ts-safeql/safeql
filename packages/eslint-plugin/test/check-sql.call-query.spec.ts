@@ -24,6 +24,11 @@ const callTypeCheckPlugin = {
   config: {},
 };
 
+const callLegacyTypeCheckPlugin = {
+  package: path.resolve(__dirname, "../src/rules/ts-fixture/call-legacy-type-check-plugin.js"),
+  config: {},
+};
+
 describe("check-sql", () => {
   ruleTester.run("call expression plugin query", checkSqlRule, {
     valid: [
@@ -366,6 +371,33 @@ describe("check-sql", () => {
         db.run(sql<{ one: number }>\`1\`);
       `,
         errors: [{ messageId: "incorrectTypeAnnotations" }],
+      },
+    ],
+  });
+
+  ruleTester.run("call expression plugin written for the removed result kind", checkSqlRule, {
+    valid: [],
+    invalid: [
+      {
+        name: "reports the removed result kind instead of ignoring it",
+        options: buildOptions({ plugins: [callLegacyTypeCheckPlugin] }),
+        code: normalizeIndent`
+        declare function sql<T>(strings: TemplateStringsArray): T;
+
+        declare const db: {
+          run(fragment: unknown): unknown;
+        };
+
+        db.run(sql<{ one: string }>\`1\`);
+      `,
+        errors: [
+          {
+            messageId: "error",
+            data: {
+              error: `A plugin returned a type check result SafeQL does not support. Annotation checks now return { kind: "type-annotation" } with both types, in place of "incorrect-type-annotation".`,
+            },
+          },
+        ],
       },
     ],
   });
