@@ -1,4 +1,4 @@
-import type { Comparison, Diagnostic } from "@ts-safeql/engine";
+import { AnnotationDiffer, type Comparison, type Diagnostic } from "@ts-safeql/engine";
 import type {
   IncorrectTypeAnnotationReport,
   QuerySourceMapEntry,
@@ -13,7 +13,8 @@ export const messages = {
   error: "{{error}}",
   invalidQuery: "Invalid Query: {{error}}",
   missingTypeAnnotations: "Query is missing type annotation\n\tFix with: {{fix}}",
-  incorrectTypeAnnotations: `Query has incorrect type annotation.\n\tExpected: {{expected}}\n\t  Actual: {{actual}}`,
+  incorrectTypeAnnotations: "{{diff}}",
+  replaceTypeAnnotation: "Replace the type annotation with the query's type",
   invalidTypeAnnotations: `Query has invalid type annotation (SafeQL does not support it. If you think it should, please open an issue)`,
   pluginError: `{{error}}`,
   pluginSuggestion: "Apply suggested plugin fix",
@@ -250,12 +251,13 @@ export class CheckSqlReporter {
     const { typeParameter, actual } = params;
     const newValue = actual === null ? "" : `<${actual}>`;
     const [annotation] = typeParameter.params;
+    const diff = new AnnotationDiffer().render({ annotation: params.expected, query: actual });
 
     this.reportFixable({
       node: annotation,
       messageId: "incorrectTypeAnnotations",
-      suggestionId: "incorrectTypeAnnotations",
-      data: { expected: params.expected, actual: actual ?? "No result columns" },
+      suggestionId: "replaceTypeAnnotation",
+      data: { diff },
       fix: (fixer) => fixer.replaceText(typeParameter, newValue),
       enforceType: params.enforceType,
     });

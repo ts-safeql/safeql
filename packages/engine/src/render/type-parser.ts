@@ -1,12 +1,17 @@
+export interface Field {
+  type: Type;
+  optional: boolean;
+}
+
+export type Fields = Map<string, Field>;
+
 export type Type =
   | string
-  | { kind: "object"; fields: Map<string, { type: Type; optional: boolean }> }
+  | { kind: "object"; fields: Fields }
   | { kind: "array"; element: Type }
   | { kind: "union"; members: Type[] };
 
 type Shape = Extract<Type, { kind: "object" | "array" }>;
-
-export type Fields = Extract<Type, { kind: "object" }>["fields"];
 
 export function matchTypes(first: Type | null, second: Type | null) {
   if (
@@ -18,6 +23,10 @@ export function matchTypes(first: Type | null, second: Type | null) {
   }
 
   return new TypeMatcher().isEqual(first, second);
+}
+
+export function matchFields(first: Field, second: Field) {
+  return new TypeMatcher().isSameField(first, second);
 }
 
 function isUnion(type: Type): type is Extract<Type, { kind: "union" }> {
@@ -89,16 +98,20 @@ class TypeMatcher {
     for (const [key, field] of first) {
       const other = second.get(key);
 
-      if (!other || !this.isEqual(field.type, other.type)) {
-        return false;
-      }
-
-      if (field.optional !== other.optional && field.type !== "any" && other.type !== "any") {
+      if (!other || !this.isSameField(field, other)) {
         return false;
       }
     }
 
     return true;
+  }
+
+  isSameField(first: Field, second: Field) {
+    if (!this.isEqual(first.type, second.type)) {
+      return false;
+    }
+
+    return first.optional === second.optional || first.type === "any" || second.type === "any";
   }
 
   private hasSameMembers(left: Type[], right: Type[]) {
