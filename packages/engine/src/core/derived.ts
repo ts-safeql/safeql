@@ -35,6 +35,8 @@ import {
 import type { ArrayElementPolicy, Oid } from "./types";
 import type { CatalogType } from "./catalog";
 import type { SqlType } from "../render/render";
+import type { CheckedTypeResolver } from "./checks";
+import type { StoredColumn } from "./catalog";
 
 export type DerivedSource =
   | {
@@ -96,6 +98,11 @@ interface MergeElementsOptions {
 
 type Constants = readonly Constant[] | null;
 
+interface DerivedNullabilityResolverOptions {
+  readonly policy: ArrayElementPolicy;
+  readonly checked: CheckedTypeResolver;
+}
+
 interface ArmColumn {
   readonly nullability: Nullability;
   readonly literals: readonly SqlType[] | null;
@@ -106,11 +113,13 @@ export class DerivedNullabilityResolver implements DerivedNullability {
   private readonly solved = new WeakMap<object, readonly RecursiveColumn[]>();
   private readonly sourceConstants = new SourceCache<Constants>();
   private readonly sourceElements = new SourceCache<Nullability>();
+  private readonly checked: CheckedTypeResolver;
   private readonly declared: Nullability;
   private readonly depths: ArrayDepthResolver;
   private readonly elements: ElementRules;
 
-  constructor(policy: ArrayElementPolicy) {
+  constructor({ policy, checked }: DerivedNullabilityResolverOptions) {
+    this.checked = checked;
     this.declared = toElementNullability(policy);
     this.depths = new ArrayDepthResolver((source) => this.resolveRecursiveColumns(source));
     this.elements = this.buildElementRules();
@@ -385,7 +394,9 @@ export class DerivedNullabilityResolver implements DerivedNullability {
         ? resolveNodeNullability(arm, expression)
         : scopes.resolveSourceNullability(arm, source);
 
-    return { ...UNKNOWN_ARM, nullability };
+    const stored = findStoredColumn(source);
+    const narrowed = stored === null ? type : this.checked.resolveStored(stored, type);
+    return { nullability, literals: listLiterals(narrowed) };
   }
 
   private resolveElements(scope: ExpressionScope, node: Node | undefined): Nullability {
@@ -808,6 +819,26 @@ const NULL_CLASS: Readonly<Record<string, NullClass>> = {
   SETOP_INTERSECT: "any-arg",
   SETOP_EXCEPT: "first-arg",
 };
+
+function findStoredColumn(source: ColumnSource | null | undefined): StoredColumn | null {
+  if (source?.kind !== "expression") {
+    return null;
+  }
+
+  const origin = scopes.resolveReferenceOrigin(source.scope, ast.unwrap(source.node, "ColumnRef"));
+  return source.scope.catalog.findStoredColumn(typeof origin === "object" ? origin : null);
+}
+
+function listLiterals(type: SqlType): readonly SqlType[] | null {
+  switch (type.kind) {
+    case "literal":
+      return [type];
+    case "union":
+      return type.members;
+    default:
+      return null;
+  }
+}
 
 const UNKNOWN_ARM: ArmColumn = { nullability: UNPROVEN, literals: null };
 

@@ -1,4 +1,4 @@
-import type { A_Expr, CaseExpr, FuncCall, Node, SubLink } from "@pgsql/types";
+import type { A_Expr, CaseExpr, CaseWhen, FuncCall, Node, SubLink } from "@pgsql/types";
 import { ast } from "./ast";
 import { scopeBuilder } from "./relations";
 import { isArrayType, type CatalogType } from "./catalog";
@@ -168,7 +168,7 @@ class CallRuleResolver {
 
     const arms = (caseExpr.args ?? []).map((arm) => {
       const when = ast.unwrap(arm, "CaseWhen");
-      const condition = caseExpr.arg === undefined ? when?.expr : undefined;
+      const condition = toCaseCondition(caseExpr.arg, when);
 
       const narrowed = scopes.addNarrowedKeys({
         scope,
@@ -583,3 +583,18 @@ function buildArrayCall({ lexpr, rexpr, location }: A_Expr, name: string): FuncC
   const funcname = ast.buildNames(["pg_catalog", name]);
   return { funcname, args: [lexpr, rexpr].filter((side) => side !== undefined), location };
 }
+
+function toCaseCondition(arg: Node | undefined, when: CaseWhen | undefined): Node | undefined {
+  if (arg === undefined) {
+    return when?.expr;
+  }
+
+  if (ast.unwrap(arg, "RowExpr") !== undefined) {
+    return undefined;
+  }
+
+  const { expr, location } = when ?? {};
+  return { A_Expr: { kind: "AEXPR_OP", name: EQUALS, lexpr: arg, rexpr: expr, location } };
+}
+
+const EQUALS = [{ String: { sval: "=" } }];

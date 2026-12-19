@@ -321,6 +321,7 @@ export const functionRules: readonly FunctionRule[] = [
     names: `concat num_nulls num_nonnulls quote_nullable json_build_object jsonb_build_object json_build_array jsonb_build_array`,
   }),
   buildFunctionRule({ name: "concat_ws", result: "first-arg", strict: false }),
+  buildFunctionRule({ name: "nextval", result: "all-args", strict: true }),
   buildFunctionRule({
     name: "lower",
     result: "all-args",
