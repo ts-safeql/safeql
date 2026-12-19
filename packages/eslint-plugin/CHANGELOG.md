@@ -1,5 +1,16 @@
 # @ts-safeql/eslint-plugin
 
+## 6.1.0
+
+### Minor Changes
+
+- 4ba0889: The incorrect type annotation error now shows only what differs, as a diff of the annotation (`-`) and the query's type (`+`). Matching columns collapse to a count, and nested objects show only their changed fields.
+
+### Patch Changes
+
+- Updated dependencies [4ba0889]
+  - @ts-safeql/plugin-utils@6.1.0
+
 ## 6.0.0
 
 ### Major Changes
