@@ -24,6 +24,11 @@ const callTypeCheckPlugin = {
   config: {},
 };
 
+const callTypeCheckNoColumnsPlugin = {
+  package: path.resolve(__dirname, "../src/rules/ts-fixture/call-type-check-plugin.ts"),
+  config: { text: "SELECT" },
+};
+
 const callLegacyTypeCheckPlugin = {
   package: path.resolve(__dirname, "../src/rules/ts-fixture/call-legacy-type-check-plugin.js"),
   config: {},
@@ -371,6 +376,34 @@ describe("check-sql", () => {
         db.run(sql<{ one: number }>\`1\`);
       `,
         errors: [{ messageId: "incorrectTypeAnnotations" }],
+      },
+      {
+        name: "says when the query returns no columns",
+        options: buildOptions({ plugins: [callTypeCheckNoColumnsPlugin] }),
+        code: normalizeIndent`
+        declare function sql<T>(strings: TemplateStringsArray): T;
+
+        declare const db: {
+          run(fragment: unknown): unknown;
+        };
+
+        db.run(sql<{ one: number }>\`1\`);
+      `,
+        output: normalizeIndent`
+        declare function sql<T>(strings: TemplateStringsArray): T;
+
+        declare const db: {
+          run(fragment: unknown): unknown;
+        };
+
+        db.run(sql\`1\`);
+      `,
+        errors: [
+          {
+            messageId: "incorrectTypeAnnotations",
+            data: { diff: "The query returns no columns, so it needs no type annotation." },
+          },
+        ],
       },
     ],
   });

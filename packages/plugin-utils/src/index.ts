@@ -136,13 +136,14 @@ export interface ResolvedQueryTypeCheckContext {
 /**
  * A `<T>` annotation for SafeQL to check. SafeQL compares `expected` with `actual` the same way
  * it checks any other annotation, and on a mismatch reports the standard message plus an
- * autofix that rewrites the type parameter to `actual`.
+ * autofix that rewrites the type parameter to `actual`. `actual` is `null` when the query
+ * returns no columns; the autofix then removes the type parameter.
  */
 export interface TypeAnnotationCheck {
   kind: "type-annotation";
   typeParameter: TSESTree.TSTypeParameterInstantiation;
   expected: PluginResolvedTarget;
-  actual: PluginResolvedTarget;
+  actual: PluginResolvedTarget | null;
 }
 
 export type ResolvedQueryTypeCheckResult = TypeCheckReport | TypeAnnotationCheck;

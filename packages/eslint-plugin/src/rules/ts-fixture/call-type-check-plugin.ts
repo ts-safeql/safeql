@@ -3,11 +3,13 @@ import { definePlugin, type ResolvedQueryTypeCheckContext } from "@ts-safeql/plu
 export default definePlugin({
   name: "call-type-check-plugin",
   package: "./src/rules/ts-fixture/call-type-check-plugin.ts",
-  setup() {
+  setup(config: { text?: string }) {
+    const text = config.text ?? "SELECT 1 AS one";
+
     return {
       queryNodeKinds: [{ kind: "CallExpression", callee: { property: { nameIn: ["run"] } } }],
       resolveQuery() {
-        return { kind: "sql", text: "SELECT 1 AS one", sourcemaps: [], typeCheck: checkFragment };
+        return { kind: "sql", text, sourcemaps: [], typeCheck: checkFragment };
       },
     };
   },
@@ -16,7 +18,7 @@ export default definePlugin({
 function checkFragment(ctx: ResolvedQueryTypeCheckContext) {
   const [fragment] = ctx.terminal.arguments;
 
-  if (fragment.type !== "TaggedTemplateExpression" || !fragment.typeArguments || !ctx.output) {
+  if (fragment.type !== "TaggedTemplateExpression" || !fragment.typeArguments) {
     return undefined;
   }
 
