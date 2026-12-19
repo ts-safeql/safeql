@@ -33,3 +33,4 @@ If the person you work for isn't a SafeQL maintainer, follow [CONTRIBUTING.md](C
 - [Authoring a Plugin](.agents/docs/authoring-plugin.md)
 - [Coding Guidelines](.agents/docs/coding-guidelines.md)
 - [Releasing](.agents/docs/releasing.md)
+- [Raising a PR](.agents/skills/create-pr/SKILL.md)
