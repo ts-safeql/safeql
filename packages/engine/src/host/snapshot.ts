@@ -9,6 +9,8 @@ import {
   type CatalogRelationColumn,
   type CatalogSnapshot,
   type CatalogType,
+  type FunctionBody,
+  type FunctionRow,
   type OperatorRow,
 } from "../core/catalog";
 import { quoteLiteral } from "../core/sql-text";
@@ -78,6 +80,18 @@ interface ForeignKeyRow {
   readonly referencedColumn: number;
 }
 
+interface FunctionBodyRow {
+  readonly sql: string;
+  readonly atomic: boolean;
+  readonly strict: boolean;
+  readonly argNames: readonly string[];
+  readonly argDefaults: string | null;
+  readonly resultColumns: readonly (string | null)[] | null;
+  readonly resultTypes: readonly Oid[];
+  readonly searchPath: string | null;
+  readonly definer: string | null;
+}
+
 interface FunctionArgumentsRow {
   readonly name: string;
   readonly schema: string;
@@ -88,6 +102,7 @@ interface FunctionArgumentsRow {
   readonly defaultCount: number;
   readonly returnsSet: boolean;
   readonly extension: string | null;
+  readonly body: FunctionBodyRow | null;
 }
 
 interface ServerRow {
@@ -215,7 +230,7 @@ function buildSnapshot(options: BuildSnapshotOptions): CatalogSnapshot {
     ),
     types: new Map(types.map((row) => [row.oid, toCatalogType(row, labels.get(row.oid) ?? [])])),
     checks: [...checks],
-    functions: functions.map((row) => ({ ...row, argTypes: toNumbers(row.argTypes) })),
+    functions: functions.map((row) => toFunctionRow(row, server.user)),
     operators: [...operators],
     casts: [...casts],
   };
@@ -314,6 +329,53 @@ function toSearchPath(schemas: string | string[]): string[] {
   return [...schemas.slice(1, -1).matchAll(/"((?:[^"\\]|\\.)*)"|[^,]+/g)].map(
     ([element, quoted]) => quoted?.replaceAll(/\\(.)/g, "$1") ?? element,
   );
+}
+
+function toFunctionRow(row: FunctionArgumentsRow, user: string): FunctionRow {
+  return { ...row, argTypes: toNumbers(row.argTypes), body: toFunctionBody(row.body, user) };
+}
+
+function toFunctionBody(row: FunctionBodyRow | null, user: string): FunctionBody | null {
+  if (row === null) {
+    return null;
+  }
+
+  const { definer, ...body } = row;
+
+  if (body.searchPath === null) {
+    return { ...body, searchPath: null };
+  }
+
+  const schemas = splitIdentifierList(body.searchPath);
+
+  if (schemas === null) {
+    return null;
+  }
+
+  const role = definer ?? user;
+  return { ...body, searchPath: schemas.map((name) => (name === "$user" ? role : name)) };
+}
+
+function splitIdentifierList(text: string): string[] | null {
+  if (text.trim() === "") {
+    return [];
+  }
+
+  const pattern =
+    /\s*(?:"(?<quoted>(?:[^"]|"")*)"|(?<unquoted>[^\s,"][^\s,]*))\s*(?<separator>,|$)/gy;
+
+  const names = [...text.matchAll(pattern)].map(({ groups = {} }) => groups);
+
+  if (names.at(-1)?.separator !== "") {
+    return null;
+  }
+
+  return names.map(({ quoted, unquoted = "" }) => {
+    return (
+      quoted?.replaceAll('""', '"') ??
+      unquoted.replaceAll(/[A-Z]+/g, (letters) => letters.toLowerCase())
+    );
+  });
 }
 
 function toCatalogType(row: TypeRow, enumLabels: readonly string[]): CatalogType {
@@ -566,9 +628,47 @@ SELECT
   p.provariadic AS "variadicType",
   p.pronargdefaults AS "defaultCount",
   p.proretset AS "returnsSet",
-  e.extname AS extension
+  e.extname AS extension,
+  CASE WHEN p.proretset AND l.lanname = 'sql' AND n.nspname NOT IN ('pg_catalog', 'information_schema')
+    AND (p.prosqlbody IS NOT NULL OR p.proconfig IS NULL OR (p.proconfig[1] = path.setting AND p.proconfig[2] IS NULL))
+  THEN pg_catalog.json_build_object(
+    'sql', CASE WHEN p.prosqlbody IS NULL THEN p.prosrc
+      ELSE regexp_replace(pg_get_function_sqlbody(p.oid), '^BEGIN ATOMIC(.*)END$', '\\1') END,
+    'atomic', p.prosqlbody IS NOT NULL,
+    'strict', p.proisstrict,
+    'argNames', COALESCE((
+      SELECT pg_catalog.json_agg(COALESCE(a.name, '') ORDER BY a.number)
+      FROM ROWS FROM (pg_catalog.unnest(p.proargnames), pg_catalog.unnest(p.proargmodes)) WITH ORDINALITY AS a (name, mode, number)
+      WHERE COALESCE(a.mode, 'i') IN ('i', 'b', 'v')
+    ), '[]'::json),
+    'argDefaults', pg_get_expr(p.proargdefaults, oid '0'),
+    'resultColumns', COALESCE(
+      (SELECT pg_catalog.json_agg(a.name ORDER BY a.number)
+        FROM ROWS FROM (pg_catalog.unnest(p.proargnames), pg_catalog.unnest(p.proargmodes)) WITH ORDINALITY AS a (name, mode, number)
+        WHERE a.mode IN ('o', 'b', 't')),
+      (SELECT pg_catalog.json_agg(a.attname ORDER BY a.attnum)
+        FROM pg_type t JOIN pg_attribute a ON a.attrelid = t.typrelid
+        WHERE t.oid = p.prorettype AND a.attnum > int2 '0' AND NOT a.attisdropped)
+    ),
+    'resultTypes', COALESCE(
+      (SELECT pg_catalog.json_agg(a.type::int8 ORDER BY a.number)
+        FROM ROWS FROM (pg_catalog.unnest(p.proallargtypes), pg_catalog.unnest(p.proargmodes)) WITH ORDINALITY AS a (type, mode, number)
+        WHERE a.mode IN ('o', 'b', 't')),
+      (SELECT pg_catalog.json_agg(a.atttypid::int8 ORDER BY a.attnum)
+        FROM pg_type t JOIN pg_attribute a ON a.attrelid = t.typrelid
+        WHERE t.oid = p.prorettype AND a.attnum > int2 '0' AND NOT a.attisdropped),
+      pg_catalog.json_build_array(p.prorettype::int8)
+    ),
+    'searchPath', substr(path.setting, 13),
+    'definer', CASE WHEN p.prosecdef THEN pg_catalog.pg_get_userbyid(p.proowner) END
+  ) END AS body
 FROM pg_proc p
 JOIN pg_namespace n ON n.oid = p.pronamespace
+JOIN pg_language l ON l.oid = p.prolang
+LEFT JOIN LATERAL (
+  SELECT c.setting FROM pg_catalog.unnest(p.proconfig) c (setting)
+  WHERE c.setting LIKE 'search\\_path=%'
+) path ON true
 LEFT JOIN pg_depend d
   ON d.classid = 'pg_catalog.pg_proc'::regclass::oid AND d.objid = p.oid AND d.deptype = 'e'
 LEFT JOIN pg_extension e ON e.oid = d.refobjid

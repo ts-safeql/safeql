@@ -70,6 +70,17 @@ export type CatalogCheck = Readonly<{
   definition: string;
 }>;
 
+export interface FunctionBody {
+  readonly sql: string;
+  readonly atomic: boolean;
+  readonly strict: boolean;
+  readonly argNames: readonly string[];
+  readonly argDefaults: string | null;
+  readonly resultColumns: readonly (string | null)[] | null;
+  readonly resultTypes: readonly Oid[];
+  readonly searchPath: readonly string[] | null;
+}
+
 export interface FunctionRow {
   readonly name: string;
   readonly schema: string;
@@ -80,6 +91,7 @@ export interface FunctionRow {
   readonly defaultCount: number;
   readonly returnsSet: boolean;
   readonly extension: string | null;
+  readonly body: FunctionBody | null;
 }
 
 export interface OperatorRow {
@@ -157,6 +169,7 @@ export class CatalogSnapshotAccessor {
   private readonly userCastTypes: ReadonlySet<Oid>;
   private readonly builtinTypeNames: ReadonlySet<string>;
   private readonly typeSchemas: readonly string[];
+  private readonly pathed = new Map<string, CatalogSnapshotAccessor>();
 
   constructor(snapshot: CatalogSnapshot) {
     const types = [...snapshot.types.values()];
@@ -179,6 +192,20 @@ export class CatalogSnapshotAccessor {
     this.userCastTypes = new Set(userCasts.flatMap((cast) => [cast.sourceType, cast.targetType]));
     this.builtinTypeNames = new Set(types.filter(isBuiltinType).map((type) => type.name));
     this.typeSchemas = toTypeSearchPath(snapshot.searchPath);
+  }
+
+  toSearchPath(searchPath: readonly string[]): CatalogSnapshotAccessor {
+    const full = toTypeSearchPath(searchPath);
+    const key = full.join("\0");
+
+    if (key === this.snapshot.searchPath.join("\0")) {
+      return this;
+    }
+
+    const snapshot = { ...this.snapshot, searchPath: full };
+    const known = this.pathed.get(key) ?? new CatalogSnapshotAccessor(snapshot);
+    this.pathed.set(key, known);
+    return known;
   }
 
   findFunctionRows(name: string): readonly FunctionRow[] {

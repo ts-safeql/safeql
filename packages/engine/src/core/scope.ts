@@ -65,6 +65,8 @@ export interface ExpressionScope {
   readonly joinTypes: JoinTypes;
   readonly aggregateInputOf: Query | null;
   readonly countedGroup: Query | null;
+  readonly enclosingFunctions: readonly Oid[];
+  readonly searchPath: readonly string[];
 }
 
 export type ColumnSource =
@@ -179,6 +181,10 @@ class ScopeReferenceResolver {
     const [qualifier] = fields;
     const named = scope.namespace.find((item) => item.name === ast.getSval(qualifier));
     return [fields.length === 2 ? (named ?? UNKNOWN_ITEM) : UNKNOWN_ITEM];
+  }
+
+  toArgumentRef(number: number): ColumnRef {
+    return { fields: ast.buildNames([ARGUMENTS, `$${number}`]) };
   }
 
   findLocated(scope: ExpressionScope, columnRef: ColumnRef | undefined): Located | null {
@@ -497,7 +503,17 @@ class ScopeReferenceResolver {
 
   private buildSystemSlot(entry: RangeEntry, name: string): Slot {
     const attnum = -1 - SYSTEM_COLUMNS.indexOf(name);
-    const column = { name, attnum, origin: null, stored: null, source: SYSTEM_VALUE };
+
+    const column = {
+      name,
+      attnum,
+      origin: null,
+      stored: null,
+      source: SYSTEM_VALUE,
+      fromFunctionBody: false,
+      rowField: false,
+    };
+
     return { name, target: { entry, column } };
   }
 
@@ -590,7 +606,8 @@ class ScopeReferenceResolver {
   private findScalarFunctionSlot({ entry, slots: [only, ...rest] }: NamespaceItem): Slot | null {
     const functionLike = rest.length === 0 && entry?.body === null && entry.relation === null;
     const column = functionLike ? only?.target?.column : undefined;
-    return column?.origin === "computed" && column.source !== null ? (only ?? null) : null;
+    const scalar = column?.origin === "computed" && column.source !== null && !column.rowField;
+    return scalar ? (only ?? null) : null;
   }
 
   private getLocatedOrigin(located: Located | null): Origin {
@@ -775,10 +792,11 @@ class ScopeReferenceResolver {
 
   private resolveColumnSourceNullability(
     scope: ExpressionScope,
-    { stored, source }: RangeColumn,
+    { stored, source, fromFunctionBody }: RangeColumn,
   ): Nullability | null {
     const sourced = source === null ? null : this.resolveSourceNullability(scope, source);
-    return sourced === null || stored === null ? sourced : removeBuiltins(sourced);
+    const elsewhere = stored !== null || fromFunctionBody;
+    return sourced === null || !elsewhere ? sourced : removeBuiltins(sourced);
   }
 
   private toColumnShape(scope: ExpressionScope, columnRef: ColumnRef | undefined): string {
@@ -872,6 +890,7 @@ const UNRESOLVED: Reference = { kind: "unresolved" };
 const ROW: Reference = { kind: "row", nullability: UNPROVEN };
 
 export const GROUPING_SET_NULLED = buildNullable("grouping-sets-can-be-null");
+export const ARGUMENTS = "$";
 
 function listRowMembers(item: Node): readonly Node[] {
   const row = ast.unwrap(item, "RowExpr");

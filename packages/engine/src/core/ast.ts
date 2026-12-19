@@ -121,6 +121,21 @@ class ParseTreeAccessor {
     });
   }
 
+  listRangeNames(value: object | undefined): readonly string[] {
+    const tables = this.collectNodes(value, "RangeVar").map((range) => range.relname);
+    const ctes = this.collectNodes(value, "CommonTableExpr").map((cte) => cte.ctename);
+
+    const aliases = [
+      ...this.collectNodes(value, "RangeVar"),
+      ...this.collectNodes(value, "RangeSubselect"),
+      ...this.collectNodes(value, "RangeFunction"),
+      ...this.collectNodes(value, "RangeTableFunc"),
+      ...this.collectNodes(value, "JoinExpr"),
+    ].map((range) => range.alias?.aliasname);
+
+    return [...tables, ...ctes, ...aliases].flatMap((name) => name ?? []);
+  }
+
   collectOutsideSubqueries(value: object | undefined): readonly OutsideSubqueryNode[] {
     return collectOutside(value);
   }

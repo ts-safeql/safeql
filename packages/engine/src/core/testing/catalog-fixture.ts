@@ -255,6 +255,7 @@ export function buildFunctionRow(options: BuildFunctionRowOptions): FunctionRow 
     defaultCount: 0,
     returnsSet: false,
     extension: null,
+    body: null,
   };
 }
 
