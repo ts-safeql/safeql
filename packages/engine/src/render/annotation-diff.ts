@@ -76,9 +76,15 @@ export class AnnotationDiffer {
     const before = toType(annotation);
     const after = toType(query);
 
-    return this.formatLines(
-      this.compareTypes({ head: "", end: "", depth: 0, before, after, noun: COLUMN }),
-    );
+    const lines = this.compareTypes({ head: "", end: "", depth: 0, before, after, noun: COLUMN });
+
+    if (lines.length === 0) {
+      return this.formatLines(
+        buildPair({ depth: 0, before: formatType(before), after: formatType(after) }),
+      );
+    }
+
+    return this.formatLines(lines);
   }
 
   private compareTypes({ head, end, depth, before, after, noun }: Pair<Type>): Line[] {
@@ -108,6 +114,10 @@ export class AnnotationDiffer {
     const same = isSameWrapper(before, after);
     const beforeEnd = `${formatSuffix(before)}${end}`;
     const afterEnd = `${formatSuffix(after)}${end}`;
+
+    if (!changed && same) {
+      return [];
+    }
 
     if (!changed) {
       return buildPair({

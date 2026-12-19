@@ -1,3 +1,4 @@
+import dedent from "dedent";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { PluginTestDriver, type ToSQLResult } from "@ts-safeql/plugin-utils/testing";
 import plugin from "../src/index";
@@ -502,6 +503,29 @@ db.selectFrom("person").select(sql\`\${sql.ref(col)}\`.as("x")).execute();`,
           `db.selectFrom("person").select(sql<string>\`name || ' — ' || coalesce(bio, 'uncredited')\`.as("credit_line")).execute();`,
         ),
         errors: [{ messageId: "incorrectTypeAnnotations", line: 4, column: 36 }],
+      },
+      {
+        name: "an any field that the plugin reports shows both types in full",
+        options: withBuilderConnection(),
+        code: toKyselyBuilderSource(
+          `db.selectFrom("person").select(sql<{ a: any; b: number }>\`json_build_object('a', name, 'b', id)\`.as("x")).execute();`,
+        ),
+        output: toKyselyBuilderSource(
+          `db.selectFrom("person").select(sql<{ a: string;b: number }>\`json_build_object('a', name, 'b', id)\`.as("x")).execute();`,
+        ),
+        errors: [
+          {
+            messageId: "incorrectTypeAnnotations",
+            data: {
+              diff: dedent`
+                Type annotation doesn't match the query (- annotation, + query):
+
+                - { a: any; b: number }
+                + { a: string; b: number }
+              `,
+            },
+          },
+        ],
       },
       {
         name: "wrong type in embedded sql where is detected",
