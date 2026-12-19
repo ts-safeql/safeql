@@ -134,17 +134,18 @@ export interface ResolvedQueryTypeCheckContext {
 }
 
 /**
- * A wrong `<T>` annotation. Reported like any other incorrect annotation: the standard
- * message plus an autofix that rewrites the type parameter to `actual`.
+ * A `<T>` annotation for SafeQL to check. SafeQL compares `expected` with `actual` the same way
+ * it checks any other annotation, and on a mismatch reports the standard message plus an
+ * autofix that rewrites the type parameter to `actual`.
  */
-export interface IncorrectTypeAnnotationReport {
-  kind: "incorrect-type-annotation";
+export interface TypeAnnotationCheck {
+  kind: "type-annotation";
   typeParameter: TSESTree.TSTypeParameterInstantiation;
-  expected: string | null;
-  actual: string | null;
+  expected: PluginResolvedTarget;
+  actual: PluginResolvedTarget;
 }
 
-export type ResolvedQueryTypeCheckResult = TypeCheckReport | IncorrectTypeAnnotationReport;
+export type ResolvedQueryTypeCheckResult = TypeCheckReport | TypeAnnotationCheck;
 
 export interface ResolvedQuery {
   kind: "sql";

@@ -21,14 +21,12 @@ function checkFragment(ctx: ResolvedQueryTypeCheckContext) {
   }
 
   const [annotation] = fragment.typeArguments.params;
-  const target = ctx.resolveExpectedType(annotation);
-  const expected = target && ctx.getComparableString(target);
-  const actual = ctx.getComparableString(ctx.output);
+  const expected = ctx.resolveExpectedType(annotation);
 
-  if (expected === actual) {
+  if (expected === null) {
     return undefined;
   }
 
-  const kind = "incorrect-type-annotation" as const;
-  return [{ kind, typeParameter: fragment.typeArguments, expected, actual }];
+  const kind = "type-annotation" as const;
+  return [{ kind, typeParameter: fragment.typeArguments, expected, actual: ctx.output }];
 }
