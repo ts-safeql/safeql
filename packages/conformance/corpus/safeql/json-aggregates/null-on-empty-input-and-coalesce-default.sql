@@ -53,3 +53,15 @@ SELECT o.state, jsonb_agg(o.id) AS ids
 FROM request o
 GROUP BY ROLLUP (o.state)
 --> { state: 'cart' | 'paid' | 'shipped' | 'cancelled' | null; ids: number[] | null }
+
+--# when a _strict or _unique object aggregate is read as text
+--# then each group's object is non-null, even when its values are NULL
+SELECT r.item_id, jsonb_object_agg_strict(r.id, r.body)::text AS bodies, json_object_agg_unique(r.id, r.body)::text AS by_id
+FROM note r
+GROUP BY r.item_id
+--> { item_id: number; bodies: string; by_id: string }
+
+--# then without GROUP BY the object is nullable, since no rows give NULL
+SELECT jsonb_object_agg_strict(r.id, r.body)::text AS bodies, jsonb_object_agg_unique_strict(r.id, r.body)::text AS by_id
+FROM note r
+--> { bodies: string | null; by_id: string | null }

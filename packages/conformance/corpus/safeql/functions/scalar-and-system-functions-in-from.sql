@@ -1,8 +1,15 @@
 --# setup
 
 CREATE TABLE item (
-  name text NOT NULL
+  id integer PRIMARY KEY,
+  name text NOT NULL,
+  label text
 );
+
+CREATE FUNCTION label_of(p_id integer) RETURNS text
+  LANGUAGE sql STABLE AS $$ SELECT label FROM item WHERE id = p_id $$;
+
+INSERT INTO item VALUES (1, 'Lamp', NULL);
 
 --# when a string function returns rows in FROM
 --# then regexp_matches() gives a nullable text array per match
@@ -22,6 +29,16 @@ SELECT piece FROM string_to_table('a,,b', ',', '') AS piece
 --# then the lower() column is named lower
 SELECT * FROM lower('ABC')
 --> { lower: string }
+
+--# when an SQL value function is called in FROM
+--# then the column is that function's non-null value
+SELECT d, t, u FROM current_date AS d, localtimestamp AS t, current_user AS u
+--> { d: Date; t: Date; u: string }
+
+--# when a scalar user function in FROM has WITH ORDINALITY
+--# then the value is nullable, and the ordinal counts its one row
+SELECT l.label, l.n FROM item e, label_of(e.id) WITH ORDINALITY AS l (label, n)
+--> { label: string | null; n: string }
 
 --# when a system function is called in FROM
 --# then the ts_stat() word column is nullable

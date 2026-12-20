@@ -192,7 +192,7 @@ class ExpressionNullabilityResolver {
     }
 
     const reference = scopes.resolveReference(scope, columnRef);
-    return reference.kind === "column" ? reference.nullability : null;
+    return reference.kind === "unresolved" ? null : reference.nullability;
   }
 
   private mergeAllArgs(inputs: readonly Nullability[], buildProof: BuildProof): Nullability {

@@ -32,14 +32,12 @@ SELECT
 --# when array_replace() or array_fill() is given a NULL value
 --# then the elements of the array it returns are nullable
 SELECT array_replace(ARRAY[1], 1, NULL) AS replaced, array_fill(NULL::int, ARRAY[2]) AS filled
---> { replaced: (number | null)[] | null; filled: (number | null)[] }
---~ replaced is never null: the array is not null
+--> { replaced: (number | null)[]; filled: (number | null)[] }
 
 --# when array_replace() or array_fill() is given a non-null value
 --# then the elements of the array it returns cannot be NULL
 SELECT array_replace(ARRAY[1], 1, 2) AS replaced, array_fill(1, ARRAY[2]) AS filled
---> { replaced: number[] | null; filled: number[] }
---~ replaced is never null: the array is not null
+--> { replaced: number[]; filled: number[] }
 
 --# when a regular expression group matches nothing
 --# then regexp_match() and regexp_matches() give nullable elements
@@ -68,10 +66,9 @@ SELECT
   xpath('/a/text()', '<a>x</a>') AS nodes,
   pg_blocking_pids(pg_backend_pid()) AS blockers,
   pg_safe_snapshot_blocking_pids(pg_backend_pid()) AS waiting_on
---> { parts: string[] | null; words: string[]; places: number[] | null; moods: ('calm' | 'busy')[] | null; schemas: string[]; names: string[] | null; lexemes: string[] | null; lexized: string[] | null; nodes: string[] | null; blockers: number[] | null; waiting_on: number[] | null }
+--> { parts: string[] | null; words: string[]; places: number[] | null; moods: ('calm' | 'busy')[]; schemas: string[]; names: string[] | null; lexemes: string[] | null; lexized: string[] | null; nodes: string[] | null; blockers: number[] | null; waiting_on: number[] | null }
 --~ parts is never null: the function is strict and its arguments are not null
 --~ places is never null: the function is strict and its arguments are not null
---~ moods is never null: the function is strict and its arguments are not null
 --~ names is never null: the function is strict and its arguments are not null
 --~ lexemes is never null: the function is strict and its arguments are not null
 --~ lexized is never null: the dictionary knows the word

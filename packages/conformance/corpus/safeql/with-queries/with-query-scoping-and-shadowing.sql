@@ -105,7 +105,6 @@ WITH member AS (SELECT 1 AS id) UPDATE member SET nickname = 'n' WHERE id IN (SE
 --> { id: number; nickname: string | null; team_id: number | null }
 --~ nickname is never null: the statement sets nickname to 'n'
 
---# then DELETE RETURNING returns the table columns with a nullable motto
+--# then DELETE RETURNING narrows motto by the IN subquery over the WITH query
 WITH team AS (SELECT 'gone'::text AS motto) DELETE FROM team WHERE motto IN (SELECT motto FROM team) RETURNING name, motto
---> { name: string; motto: string | null }
---~ motto is never null: WHERE keeps only the rows whose motto is 'gone'
+--> { name: string; motto: string }

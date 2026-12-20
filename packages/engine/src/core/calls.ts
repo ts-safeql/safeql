@@ -146,16 +146,24 @@ class CallRuleResolver {
       return (bool.args ?? []).flatMap((arg) => this.listNullRejected(scope, arg));
     }
 
+    if (bool?.boolop === "OR_EXPR") {
+      return this.listRejectedByEvery(scope, bool.args ?? []);
+    }
+
     const sublink = ast.unwrap(condition, "SubLink");
 
     if (sublink?.subLinkType === "EXISTS_SUBLINK") {
       return this.listExistsRejected(scope, sublink);
     }
 
+    if (sublink?.subLinkType === "ANY_SUBLINK") {
+      return this.listAnyRejected(scope, sublink);
+    }
+
     const test = ast.unwrap(condition, "NullTest");
 
     if (test?.nulltesttype === "IS_NOT_NULL") {
-      return this.listNullTestedKeys(scope, test.arg);
+      return this.listStrictKeys(scope, test.arg);
     }
 
     return this.listOperationRejected(scope, condition);
@@ -207,7 +215,7 @@ class CallRuleResolver {
       return [];
     }
 
-    return this.listNullTestedKeys(scope, test.arg);
+    return this.listStrictKeys(scope, test.arg);
   }
 
   private canAcceptArg(parameter: string, arg: ArgType): boolean {
@@ -306,6 +314,21 @@ class CallRuleResolver {
     return unexcluded.length < rules.length ? unexcluded : [];
   }
 
+  private isRowEquality(expression: A_Expr): boolean {
+    const sides = [expression.lexpr, expression.rexpr].map((side) => {
+      return ast.unwrap(side, "RowExpr")?.args?.length ?? 0;
+    });
+
+    const [left, right] = sides;
+
+    return (
+      expression.kind === "AEXPR_OP" &&
+      ast.getOperatorName(expression) === "=" &&
+      left > 0 &&
+      left === right
+    );
+  }
+
   private isRowValue(scope: ExpressionScope, node: Node | undefined): boolean {
     if (ast.unwrap(node, "RowExpr") !== undefined) {
       return true;
@@ -320,23 +343,22 @@ class CallRuleResolver {
     return reference.kind === "column" && reference.type?.kind === "composite";
   }
 
-  private listStrictColumns(
-    scope: ExpressionScope,
-    node: Node | undefined,
-  ): readonly RejectedKey[] {
+  private listStrictKeys(scope: ExpressionScope, node: Node | undefined): readonly RejectedKey[] {
+    const own = scopes.toExpressionKey(scope, node);
+    const inputs = this.listStrictInputs(scope, node);
+    return own === null ? inputs : [own, ...inputs];
+  }
+
+  private listStrictInputs(scope: ExpressionScope, node: Node | undefined): readonly RejectedKey[] {
     const [kind, body] = ast.getEntry(node);
 
     switch (kind) {
-      case "ColumnRef": {
-        const reference = scopes.resolveReference(scope, body);
-        return reference.kind === "column" ? [{ key: reference.key, builtins: [] }] : [];
-      }
       case "CollateClause":
-        return this.listStrictColumns(scope, body.arg);
+        return this.listStrictKeys(scope, body.arg);
       case "TypeCast":
         return scope.builtins.isBuiltinCast(scope, body)
           ? addBuiltins(
-              this.listStrictColumns(scope, body.arg),
+              this.listStrictKeys(scope, body.arg),
               scope.builtins.listCastBuiltins(scope, body),
             )
           : [];
@@ -347,7 +369,7 @@ class CallRuleResolver {
           return [];
         }
 
-        const keys = (body.args ?? []).flatMap((arg) => this.listStrictColumns(scope, arg));
+        const keys = (body.args ?? []).flatMap((arg) => this.listStrictKeys(scope, arg));
         return addBuiltins(keys, scope.builtins.listCallBuiltins(scope, body));
       }
       case "A_Expr":
@@ -356,7 +378,7 @@ class CallRuleResolver {
           this.findOperatorRule(scope, body)?.strict &&
           scope.builtins.isBuiltinOperation(scope, body)
         ) {
-          const keys = ast.listOperands(body).flatMap((arg) => this.listStrictColumns(scope, arg));
+          const keys = ast.listOperands(body).flatMap((arg) => this.listStrictKeys(scope, arg));
           return addBuiltins(keys, scope.builtins.listOperationBuiltins(scope, body));
         }
 
@@ -379,6 +401,61 @@ class CallRuleResolver {
     return keys.filter(({ key }) => key.startsWith(`${scope.depth}:`));
   }
 
+  private listAnyRejected(scope: ExpressionScope, sublink: SubLink): readonly RejectedKey[] {
+    const { select, inner } = scopeBuilder.getSubqueryTarget(scope, sublink);
+    const tested = ast.unwrap(sublink.testexpr, "RowExpr")?.args ?? [sublink.testexpr];
+    const values = (select?.targetList ?? []).map((target) => ast.unwrap(target, "ResTarget")?.val);
+    const isEquality = ["", "="].includes(ast.listNames(sublink.operName).join("."));
+
+    if (!isEquality) {
+      return [];
+    }
+
+    const valueScope = inner();
+
+    const isStrict = tested.every((field, index) => {
+      const types = [
+        scope.builtins.resolveType(scope, field),
+        scope.builtins.resolveType(valueScope, values[index]),
+      ];
+
+      return scope.builtins.isBuiltinEquality(types);
+    });
+
+    return isStrict ? tested.flatMap((field) => this.listStrictKeys(scope, field)) : [];
+  }
+
+  private listRejectedByEvery(
+    scope: ExpressionScope,
+    branches: readonly Node[],
+  ): readonly RejectedKey[] {
+    const [first = [], ...rest] = branches.map((branch) => this.listNullRejected(scope, branch));
+
+    return first.flatMap(({ key, builtins }) => {
+      const matches = rest.map((keys) => keys.filter((each) => each.key === key));
+
+      if (matches.some((match) => match.length === 0)) {
+        return [];
+      }
+
+      return [{ key, builtins: [...builtins, ...matches.flat().flatMap((each) => each.builtins)] }];
+    });
+  }
+
+  private listRowEqualityRejected(
+    scope: ExpressionScope,
+    expression: A_Expr,
+  ): readonly RejectedKey[] {
+    const [left, right] = [expression.lexpr, expression.rexpr].map((side) => {
+      return ast.unwrap(side, "RowExpr")?.args ?? [];
+    });
+
+    return left.flatMap((field, index) => {
+      const pair = { ...expression, lexpr: field, rexpr: right[index] };
+      return this.listStrictKeys(scope, { A_Expr: pair });
+    });
+  }
+
   private listOperationRejected(
     scope: ExpressionScope,
     condition: Node | undefined,
@@ -386,11 +463,15 @@ class CallRuleResolver {
     const expression = ast.unwrap(condition, "A_Expr");
     const kind = String(expression?.kind);
 
+    if (expression !== undefined && this.isRowEquality(expression)) {
+      return this.listRowEqualityRejected(scope, expression);
+    }
+
     const leftOnly = NULL_REJECTING_LEFT.has(kind);
     const everyOperand = NULL_REJECTING_EVERY_OPERAND.has(kind);
 
     if (expression === undefined || (!leftOnly && !everyOperand)) {
-      return this.listStrictColumns(scope, condition);
+      return this.listStrictKeys(scope, condition);
     }
 
     if (!scope.builtins.isBuiltinOperation(scope, expression)) {
@@ -398,7 +479,7 @@ class CallRuleResolver {
     }
 
     const operands = leftOnly ? [expression.lexpr] : ast.listOperands(expression);
-    const keys = operands.flatMap((operand) => this.listStrictColumns(scope, operand));
+    const keys = operands.flatMap((operand) => this.listStrictKeys(scope, operand));
     return addBuiltins(keys, scope.builtins.listOperationBuiltins(scope, expression));
   }
 
@@ -415,21 +496,7 @@ class CallRuleResolver {
       return [];
     }
 
-    return this.listNullTestedKeys(scope, test.arg);
-  }
-
-  private listNullTestedKeys(
-    scope: ExpressionScope,
-    tested: Node | undefined,
-  ): readonly RejectedKey[] {
-    const expression = scopes.toExpressionKey(scope, tested);
-    const columns = this.listStrictColumns(scope, tested);
-
-    if (expression === null || ast.unwrap(tested, "ColumnRef") !== undefined) {
-      return columns;
-    }
-
-    return [...columns, expression];
+    return this.listStrictKeys(scope, test.arg);
   }
 
   private listGroupedKeys(scope: ExpressionScope, condition: Node | undefined): readonly string[] {

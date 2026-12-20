@@ -32,6 +32,16 @@ create operator === (
   function = code_eq
 );
 
+create function always_above(a bigint, b numeric) returns boolean
+  language sql immutable
+  as 'select true';
+
+create operator > (
+  leftarg = bigint,
+  rightarg = numeric,
+  function = always_above
+);
+
 --# when a user-defined operator appears in an aggregate query
 --# then max() over the <-> operator is nullable
 select max(a.weight <-> b.weight) as widest_gap from item a cross join item b
@@ -49,3 +59,12 @@ select count(*) filter (where w.code === 'main') as mains from team w
 select d.same from (select a.code === b.code as same from team a join team b on b.id <> a.id) as d
 --> { same: boolean | null }
 --~ same is never null: code_eq() compares two not-null codes
+
+--# when HAVING compares count(*) to require rows in the group
+--# then the built-in > proves a row, so max() of a not-null column is non-null
+select max(code) as top from team having count(*) > 0
+--> { top: string }
+
+--# then a user's > over bigint and numeric proves nothing, so max() is nullable
+select max(code) as top from team having count(*) > 0.5
+--> { top: string | null }

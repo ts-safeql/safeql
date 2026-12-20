@@ -34,10 +34,9 @@ select member_id, count(*) as n from request group by member_id having count(*) 
 --> { member_id: number; n: string }
 
 --# when HAVING is used without GROUP BY
---# then sum() over the single group is nullable
+--# then sum() is non-null, since HAVING count(*) > 0 keeps only a group with rows
 select sum(quantity) as units from request_item having count(*) > 0
---> { units: string | null }
---~ units is never null: HAVING keeps the group only when it has rows, and quantity is not null
+--> { units: string }
 
 --# when rows are grouped by an expression or a nullable key
 --# then the date_trunc() key comes back as a non-null Date

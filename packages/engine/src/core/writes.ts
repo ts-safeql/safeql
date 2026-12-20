@@ -79,6 +79,44 @@ export function buildStatementWrites({ catalog, kind, body }: BuildStatementWrit
   };
 }
 
+export type Unchanged = (column: CatalogRelationColumn) => boolean;
+
+export function buildUnchangedColumns({
+  catalog,
+  kind,
+  body,
+}: BuildStatementWritesOptions): Unchanged {
+  if (kind === "delete") {
+    return () => true;
+  }
+
+  const relations = catalog.listWrittenRelations(body.relation, true);
+  const inPlace = relations.every((relation) => PLAIN_TABLES.has(relation.kind));
+  const triggered = relations.some(canTriggerChange);
+
+  if (kind !== "update" || !inPlace || triggered) {
+    return () => false;
+  }
+
+  const set = (body.targetList ?? []).map((target) => ast.unwrap(target, "ResTarget")?.name);
+  return (column) => column.generation === null && !set.includes(column.name);
+}
+
+const PLAIN_TABLES = new Set<CatalogRelation["kind"]>(["table", "partitioned"]);
+
+export function isEveryRowInserted(catalog: CatalogSnapshotAccessor, insert: Query): boolean {
+  const relation = catalog.findRangeRelation(insert.relation);
+  const written = catalog.listWrittenRelations(insert.relation, true);
+
+  return (
+    relation !== null &&
+    written.every((each) => PLAIN_TABLES.has(each.kind)) &&
+    !relation.beforeInsertRowTrigger &&
+    !relation.insteadOf.includes("insert") &&
+    insert.onConflictClause === undefined
+  );
+}
+
 function canTriggerChange(relation: CatalogRelation): boolean {
   const moves = relation.kind === "partitioned" && relation.beforeInsertRowTrigger;
   return relation.beforeUpdateRowTrigger || moves;
