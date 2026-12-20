@@ -644,10 +644,15 @@ SELECT CASE WHEN NOT pg_catalog.pg_is_in_recovery() THEN pg_catalog.textcat(
   pg_catalog.textin(pg_catalog.txid_snapshot_out(pg_catalog.txid_current_snapshot()))
 ) END AS transactions`;
 
+const ROLES_CHECKSUM_STATEMENT = `
+SELECT pg_catalog.md5(pg_catalog.string_agg(pg_catalog.concat(rolname, rolsuper, rolinherit), ',' ORDER BY oid))
+FROM pg_catalog.pg_roles`;
+
 const CHECKSUM_STATEMENT = `
-SELECT pg_catalog.textcat(
-  pg_catalog.textin(pg_catalog.int8out(pg_catalog.count(*))),
-  pg_catalog.textin(pg_catalog.numeric_out(pg_catalog.sum(pg_catalog.int8in(pg_catalog.xidout(xmin)))))
+SELECT pg_catalog.concat(
+  pg_catalog.count(*),
+  pg_catalog.sum(pg_catalog.int8in(pg_catalog.xidout(xmin))),
+  (${ROLES_CHECKSUM_STATEMENT})
 ) AS checksum
 FROM (
   SELECT xmin FROM pg_catalog.pg_type
