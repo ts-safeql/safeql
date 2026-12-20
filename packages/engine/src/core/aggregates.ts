@@ -676,15 +676,17 @@ class AggregateNullabilityResolver {
   private hasField(scope: ExpressionScope, { row, name }: FieldSelection): boolean {
     const reference = ast.unwrap(row, "ColumnRef");
 
-    if (reference !== undefined) {
-      const fields = [...(reference.fields ?? []), ...ast.buildNames([name])];
-      return scopes.resolveReference(scope, { ...reference, fields }).kind !== "unresolved";
+    const fields = [...(reference?.fields ?? []), ...ast.buildNames([name])];
+    const column = reference && scopes.resolveReference(scope, { ...reference, fields });
+    const type = scope.builtins.resolveType(scope, row);
+
+    if ((column !== undefined && column.kind !== "unresolved") || !isType(type)) {
+      return true;
     }
 
-    const type = scope.builtins.resolveType(scope, row);
-    const base = isType(type) ? scope.catalog.findBaseType(type) : null;
-    const relation = scope.catalog.snapshot.relations.get(base?.relation ?? 0);
-    return relation === undefined || relation.columns.some((column) => column.name === name);
+    const { relation: oid } = scope.catalog.findBaseType(type);
+    const relation = scope.catalog.snapshot.relations.get(oid);
+    return relation?.columns.some((each) => each.name === name) ?? false;
   }
 
   private isEveryRowKept(select: SelectStmt | undefined): boolean {

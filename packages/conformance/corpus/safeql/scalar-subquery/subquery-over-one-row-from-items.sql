@@ -49,6 +49,14 @@ CREATE TABLE team_log (
 
 CREATE FOREIGN TABLE team_log_old PARTITION OF team_log FOR VALUES FROM (0) TO (100) SERVER archive_server;
 
+CREATE TYPE tally AS (count integer, label text);
+
+CREATE TABLE score (
+  id integer PRIMARY KEY,
+  tally tally NOT NULL
+);
+
+INSERT INTO score VALUES (1, ROW(3, 'win'));
 INSERT INTO member VALUES (1, NULL), (2, 'al');
 INSERT INTO team VALUES (1, 'Core');
 
@@ -69,6 +77,10 @@ SELECT (SELECT id FROM added) AS team_id
 --# then a WHERE keeps the value nullable
 SELECT m.id, (SELECT v.x FROM (VALUES (1)) AS v (x) WHERE v.x = m.id) AS one FROM member m
 --> { id: number; one: number | null }
+
+--# then a composite field named count is not count(), so no match gives NULL
+SELECT (SELECT 1 FROM score s WHERE s.id = v.x ORDER BY (s.tally).count) AS one FROM (VALUES (1), (-1)) AS v (x)
+--> { one: number | null }
 
 --# when the inserted row can be skipped
 --# then ON CONFLICT DO NOTHING keeps the value nullable

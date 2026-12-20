@@ -41,6 +41,10 @@ $$;
 
 create trigger member_card_update instead of update on member_card for each row execute function forget_card_name();
 
+create function found_at(p_id int, p_spot tid) returns text language sql stable as $$
+  select 'found' from member where id = p_id and ctid = p_spot
+$$;
+
 insert into member values (1, 'ada@example.com', 'Ada'), (2, 'alan@example.com', null);
 insert into guest values (1, 'ada@example.com', 'Ada');
 insert into visitor values (1, 'ada@example.com', 'Ada');
@@ -58,6 +62,10 @@ update member set email = lower(email) where display_name is not null returning 
 --# then a column the SET changes stays nullable
 update member set display_name = nullif(display_name, 'Ada') where display_name is not null returning display_name
 --> { display_name: string | null }
+
+--# then a value read from ctid stays nullable, as the updated row moves
+update member set email = lower(email) where found_at(id, ctid) is not null returning found_at(id, ctid) as found
+--> { found: string | null }
 
 --# then a BEFORE trigger on the table keeps the column nullable
 update guest set email = lower(email) where display_name is not null returning display_name

@@ -950,7 +950,7 @@ const UNKNOWN_ITEM: NamespaceItem = {
 };
 
 const AGGREGATE_NAMES = new Set(aggregateRules.map((rule) => rule.name));
-const SYSTEM_COLUMNS = ["ctid", "xmin", "cmin", "xmax", "cmax", "tableoid"];
+export const SYSTEM_COLUMNS = ["ctid", "xmin", "cmin", "xmax", "cmax", "tableoid"];
 const SYSTEM_COLUMN_KINDS = new Set(["table", "partitioned", "materialized-view"]);
 
 const SYSTEM_VALUE = {

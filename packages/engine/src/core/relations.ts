@@ -30,6 +30,7 @@ import {
 import { type JoinNode, type JoinTree, type Nulling, joins } from "./joins";
 import {
   ARGUMENTS,
+  SYSTEM_COLUMNS,
   type ArgType,
   type ColumnSource,
   type DerivedNullability,
@@ -710,7 +711,8 @@ class ExpressionScopeBuilder {
       return isUnchanged(slot) ? slot : { ...slot, target: null };
     });
 
-    return { ...scope, namespace: [{ ...target, slots }, ...rest] };
+    const system = SYSTEM_COLUMNS.map((name) => ({ name, target: null }));
+    return { ...scope, namespace: [{ ...target, slots: [...slots, ...system] }, ...rest] };
   }
 
   private buildWithQueries(withClause: WithClause | undefined, base: Base) {
