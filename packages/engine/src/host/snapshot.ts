@@ -664,6 +664,7 @@ FROM (
   UNION ALL SELECT xmin FROM pg_catalog.pg_proc
   UNION ALL SELECT xmin FROM pg_catalog.pg_operator
   UNION ALL SELECT xmin FROM pg_catalog.pg_cast
+  UNION ALL SELECT xmin FROM pg_catalog.pg_auth_members
 ) catalog`;
 
 const FUNCTIONS_STATEMENT = `
