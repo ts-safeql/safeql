@@ -27,7 +27,7 @@ import {
   type FunctionBody,
   type FunctionRow,
 } from "./catalog";
-import { type JoinTree, type Nulling, joins } from "./joins";
+import { type JoinNode, type JoinTree, type Nulling, joins } from "./joins";
 import {
   ARGUMENTS,
   type ArgType,
@@ -656,11 +656,9 @@ class ExpressionScopeBuilder {
   }
 
   private applyNullRejections({ scope, trees, kind }: ApplyNullRejectionsOptions) {
-    const listKeysRejectedBy = (
-      condition: Node | undefined,
-      namespace: readonly NamespaceItem[],
-    ) => {
-      return callRules.listNullRejected({ ...scope, namespace }, condition);
+    const listKeysRejectedBy = (join: JoinNode) => {
+      const on = { ...scope, namespace: join.namespace };
+      return [...callRules.listNullRejected(on, join.quals), ...joins.listUsingRejected(on, join)];
     };
 
     const where = callRules.listNullRejected(scope, scope.query.whereClause);
