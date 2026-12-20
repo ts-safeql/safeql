@@ -961,7 +961,12 @@ class ExpressionScopeBuilder {
 
   private findViewOutput(level: ExpressionScope, relation: CatalogRelation): Output | null {
     const built = VIEW_OUTPUTS.get(level.derived) ?? new Map<string, Output | null>();
-    const key = JSON.stringify([relation.oid, level.searchPath]);
+    const key = JSON.stringify([
+      relation.oid,
+      level.searchPath,
+      level.searchPathSetting,
+      level.user,
+    ]);
     VIEW_OUTPUTS.set(level.derived, built);
 
     if (!built.has(key)) {

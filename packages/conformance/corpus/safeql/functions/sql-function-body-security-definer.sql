@@ -43,6 +43,20 @@ LANGUAGE sql STABLE SECURITY DEFINER AS $$ SELECT body FROM note $$;
 
 ALTER FUNCTION inherited_note_bodies() OWNER TO note_owner;
 
+CREATE VIEW caller_note_list AS SELECT body FROM public.caller_note_bodies();
+
+GRANT SELECT ON caller_note_list TO note_owner;
+
+CREATE FUNCTION listed_note_bodies()
+RETURNS TABLE (body text)
+LANGUAGE sql STABLE SET search_path = public AS $$ SELECT body FROM caller_note_list $$;
+
+CREATE FUNCTION owned_listed_note_bodies()
+RETURNS TABLE (body text)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS $$ SELECT body FROM caller_note_list $$;
+
+ALTER FUNCTION owned_listed_note_bodies() OWNER TO note_owner;
+
 INSERT INTO note VALUES (1, 'kept');
 INSERT INTO note_owner.note VALUES (1, NULL);
 
@@ -63,3 +77,8 @@ SELECT body FROM wrapped_note_bodies()
 --# then "$user" in the session's path is the owner, so body is nullable
 SELECT body FROM inherited_note_bodies()
 --> { body: string | null }
+
+--# when two functions read one view, and only one is SECURITY DEFINER
+--# then the view's function reads each caller's path, so only owned is nullable
+SELECT listed.body AS listed, owned.body AS owned FROM listed_note_bodies() AS listed, owned_listed_note_bodies() AS owned
+--> { listed: string; owned: string | null }
