@@ -4,8 +4,10 @@ CREATE TABLE member (
   last_name text
 );
 CREATE TABLE team (
-  name text NOT NULL
+  name text NOT NULL,
+  loud_name text GENERATED ALWAYS AS (pg_catalog.upper(name)) STORED
 );
+CREATE VIEW loud_member AS SELECT pg_catalog.upper(first_name) AS loud_name FROM member;
 CREATE SCHEMA shadow;
 CREATE FUNCTION shadow.upper(t text) RETURNS text LANGUAGE sql IMMUTABLE AS $$ SELECT NULL::text $$;
 CREATE FUNCTION shadow.length(t text) RETURNS integer LANGUAGE sql IMMUTABLE AS $$ SELECT NULL::integer $$;
@@ -31,6 +33,14 @@ SELECT pg_catalog.upper(first_name) AS u FROM member
 --# then an unshadowed lower() is the built-in and non-null
 SELECT lower(first_name) AS l FROM member
 --> { l: string }
+
+--# then a view that calls pg_catalog.upper() returns a non-null column
+SELECT loud_name FROM loud_member
+--> { loud_name: string }
+
+--# then a generated column that calls pg_catalog.upper() is non-null
+SELECT loud_name FROM team
+--> { loud_name: string }
 
 --# when a schema ahead of pg_catalog shadows the || operator
 --# then || resolves to the shadow operator and is nullable

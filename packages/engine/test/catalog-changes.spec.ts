@@ -53,6 +53,26 @@ describe("a batch after the catalog changes", () => {
     expect(renderColumns(after)).toEqual([["bio", "string"]]);
   });
 
+  it("should see a column turned NOT NULL beside a user's cast from xid to text", async () => {
+    // ARRANGE
+    await database().sql.unsafe(`
+      CREATE FUNCTION xid_as_zero(xid) RETURNS text LANGUAGE sql IMMUTABLE AS 'SELECT ''0''';
+      CREATE CAST (xid AS text) WITH FUNCTION xid_as_zero(xid);
+      CREATE TABLE cast_profile (bio text);
+    `);
+
+    const before = await check(host, "SELECT bio FROM cast_profile");
+
+    // ACT
+    await database().sql.unsafe("ALTER TABLE cast_profile ALTER COLUMN bio SET NOT NULL");
+    const after = await check(host, "SELECT bio FROM cast_profile");
+    await database().sql.unsafe("DROP CAST (xid AS text)");
+
+    // ASSERT
+    expect(renderColumns(before)).toEqual([["bio", "string | null"]]);
+    expect(renderColumns(after)).toEqual([["bio", "string"]]);
+  });
+
   it("should read a replaced view's new query", async () => {
     // ARRANGE
     await database().sql.unsafe(`
