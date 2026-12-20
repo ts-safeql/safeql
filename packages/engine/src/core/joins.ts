@@ -41,10 +41,9 @@ export type JoinTree =
 
 type RejectedKeys = readonly RejectedKey[];
 
-type RejectedBy = (
-  condition: Node | undefined,
-  namespace: readonly NamespaceItem[],
-) => RejectedKeys;
+export type JoinNode = Extract<JoinTree, { readonly kind: "join" }>;
+
+type RejectedBy = (join: JoinNode) => RejectedKeys;
 
 interface TightenJoinTypesOptions {
   readonly trees: readonly JoinTree[];
@@ -57,8 +56,6 @@ interface CollectInnerJoinRejectedOptions {
   readonly joinTypes: JoinTypes;
   readonly rejectedBy: RejectedBy;
 }
-
-type JoinNode = Extract<JoinTree, { readonly kind: "join" }>;
 
 interface ResolvePassedDownKeysOptions {
   readonly type: string;
@@ -149,7 +146,7 @@ class JoinNullingResolver {
 
       const kept = joinTypes.get(tree.join)?.builtins ?? [];
 
-      const local = rejectedBy(tree.quals, tree.namespace).map(({ key, builtins }) => ({
+      const local = rejectedBy(tree).map(({ key, builtins }) => ({
         key,
         builtins: [...new Set([...kept, ...builtins])],
       }));
@@ -208,6 +205,24 @@ class JoinNullingResolver {
       complete: merged !== null && tree.sides.every((side) => side.complete),
       columnsVisible: true,
     };
+  }
+
+  listUsingRejected(scope: ExpressionScope, tree: JoinNode): RejectedKeys {
+    const names = this.resolveMergedNames(tree.join, tree.sides) ?? [];
+
+    return names.flatMap((name) => {
+      const found = tree.sides.map((side) => side.slots.filter((slot) => slot.name === name));
+      const keys = found.flatMap((slots) => (slots.length === 1 ? slots : []));
+      const types = keys.map((key) => this.findKeyType(scope, key));
+
+      if (keys.length !== tree.sides.length || !scope.builtins.isBuiltinEquality(types)) {
+        return [];
+      }
+
+      return keys.flatMap(({ target }) => {
+        return target === null ? [] : [{ key: scopes.toTargetKey(target), builtins: [] }];
+      });
+    });
   }
 
   isEitherSidePresent(scope: ExpressionScope, args: readonly Node[]): boolean {
@@ -272,7 +287,7 @@ class JoinNullingResolver {
           ];
 
     reduced.set(tree.join, { type, builtins });
-    const local = type === FULL ? [] : rejectedBy(tree.quals, tree.namespace);
+    const local = type === FULL ? [] : rejectedBy(tree);
     const [left, right] = this.resolvePassedDownKeys({ type, upper, local });
     this.tightenTree({ tree: tree.left, upper: left, rejectedBy, reduced });
     this.tightenTree({ tree: tree.right, upper: right, rejectedBy, reduced });

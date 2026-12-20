@@ -636,7 +636,11 @@ export class CatalogBuiltinResolver {
   }
 
   private canReachSafely(type: ArgType, target: CatalogType | null): boolean {
-    if (!isType(type)) {
+    if (type === null) {
+      return !this.catalog.snapshot.casts.some(isImplicitUserCast);
+    }
+
+    if (type === "unknown-literal") {
       return true;
     }
 
@@ -859,4 +863,8 @@ function isDistinctTest(expression: A_Expr): boolean {
     default:
       return false;
   }
+}
+
+function isImplicitUserCast(cast: CastRow): boolean {
+  return isUserCast(cast) && cast.context === "i";
 }
