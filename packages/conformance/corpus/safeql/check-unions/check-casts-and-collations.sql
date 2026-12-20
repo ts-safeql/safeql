@@ -3,6 +3,8 @@
 --# setup
 CREATE COLLATION ignores_case (provider = icu, locale = 'und-u-ks-level2', deterministic = false);
 CREATE DOMAIN level_name AS text COLLATE ignores_case CHECK (VALUE IN ('junior', 'senior'));
+CREATE DOMAIN loose_name AS text COLLATE ignores_case;
+CREATE DOMAIN rank_name AS loose_name CHECK (VALUE IN ('junior', 'senior'));
 
 CREATE TABLE plan (
   id integer PRIMARY KEY,
@@ -12,10 +14,11 @@ CREATE TABLE plan (
   size varchar(5) NOT NULL CHECK (size::text = 'small'::varchar),
   labels text NOT NULL CHECK ((labels::text[])::text = '{a}'),
   region text COLLATE ignores_case NOT NULL CHECK (region IN ('north', 'south')),
-  level level_name NOT NULL
+  level level_name NOT NULL,
+  rank rank_name NOT NULL
 );
 
-INSERT INTO plan VALUES (1, 'abc', 'a  ', 'a', 'small', '{ a }', 'NORTH', 'junior');
+INSERT INTO plan VALUES (1, 'abc', 'a  ', 'a', 'small', '{ a }', 'NORTH', 'junior', 'SENIOR');
 
 --# when a CHECK compares a column through a cast that cuts or pads it
 --# then the column is a string, as longer strings pass the CHECK
@@ -46,3 +49,8 @@ SELECT region FROM plan
 --# then the column is the listed strings, as the domain compares them exactly
 SELECT level FROM plan
 --> { level: 'junior' | 'senior' }
+
+--# when a domain with a CHECK list is built on a domain that ignores case
+--# then the column is a string, as other spellings pass the CHECK
+SELECT rank FROM plan
+--> { rank: string }

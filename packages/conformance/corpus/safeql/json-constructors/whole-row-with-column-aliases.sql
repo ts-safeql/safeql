@@ -41,3 +41,21 @@ SELECT to_jsonb(s) AS doc FROM unnest(ARRAY[ROW(NULL, NULL)::size]) AS s (w, u)
 --# then a row number next to the fields brings the new names back
 SELECT to_jsonb(s) AS doc FROM unnest(ARRAY[ROW(NULL, NULL)::size]) WITH ORDINALITY AS s (w, u, n)
 --> { doc: { w: any; u: any; n: number } }
+
+--# when a function in FROM returns a value that is not a row
+--# then the JSON of its whole row is the function's value
+SELECT to_jsonb(g) AS doc FROM generate_series(1, 3) AS g
+--> { doc: number }
+
+--# then a column alias on the function leaves the value as it is
+SELECT to_jsonb(g) AS doc FROM generate_series(1, 3) AS g (n)
+--> { doc: number }
+
+--# then json_agg() of its whole row is an array of its values
+SELECT json_agg(t) AS docs FROM unnest(ARRAY['a', NULL]) AS t
+--> { docs: ('a' | null)[] | null }
+--~ docs is never null: unnest() gives two rows
+
+--# then its whole row as an object leaf is the function's value
+SELECT jsonb_build_object('n', g) AS doc FROM generate_series(1, 3) AS g
+--> { doc: { n: number } }

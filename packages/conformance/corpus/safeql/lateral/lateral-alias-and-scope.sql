@@ -50,3 +50,16 @@ SELECT r.name, b.total
 FROM item r
 CROSS JOIN LATERAL (SELECT sum(price) AS total FROM request WHERE item_id = r.missing) b
 --> !! postgres-error: column r.missing does not exist
+
+--# when a subquery that is not LATERAL uses a name an item beside it has
+--# then the name in the subquery is the subquery's own row
+SELECT x.doc FROM item request, (SELECT to_jsonb(request) AS doc FROM request) AS x
+--> { doc: { item_id: number; member_id: number | null; price: number | null } }
+
+--# then the name in a WITH query is the WITH query's own row
+WITH x AS (SELECT to_jsonb(request) AS doc FROM request) SELECT x.doc FROM item request, x
+--> { doc: { item_id: number; member_id: number | null; price: number | null } }
+
+--# then a LATERAL subquery with no FROM reads the item beside it
+SELECT x.doc FROM item request, LATERAL (SELECT to_jsonb(request) AS doc) AS x
+--> { doc: { id: number; name: string; floor: number | null } }

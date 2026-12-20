@@ -31,3 +31,12 @@ SELECT * FROM team t LEFT JOIN (SELECT team_id, first_name, nickname FROM member
 --# then a table left joined to a derived table gives a nullable first_name
 SELECT member.first_name FROM (SELECT 1 AS id) AS d LEFT JOIN member ON member.team_id = d.id
 --> { first_name: string | null }
+
+--# when WHERE tests a column of a left joined derived table
+--# then a strict test rejects the null-extended rows, so first_name is non-null
+SELECT t.name, d.first_name FROM team t LEFT JOIN (SELECT team_id, first_name FROM member) AS d ON d.team_id = t.id WHERE d.team_id > 0
+--> { name: string; first_name: string }
+
+--# then a test through coalesce() keeps first_name nullable
+SELECT t.name, d.first_name FROM team t LEFT JOIN (SELECT team_id, first_name FROM member) AS d ON d.team_id = t.id WHERE coalesce(d.team_id, 0) >= 0
+--> { name: string; first_name: string | null }

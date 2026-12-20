@@ -115,11 +115,7 @@ describe("JSON shapes", () => {
     const result = queries.map((sql) => resolveShape({ sql }));
 
     // ASSERT
-    expect(result).toEqual([
-      "string | { nick: string }",
-      "{ nick: string }",
-      "{ nick: string | null }",
-    ]);
+    expect(result).toEqual(["string | { nick: string }", "{ nick: string }", "{ nick: string }"]);
   });
 
   it("should prove an outer-joined row non-null when a CASE arm proves one column", () => {

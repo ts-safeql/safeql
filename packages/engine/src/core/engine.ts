@@ -205,11 +205,11 @@ function resolveColumns(analysis: Analysis, described: readonly DescribedColumn[
   const expressions = listTargetExpressions(body);
   const catalogApplies = !hasNullingClause(tree);
   const shown = ast.isSingleSettingShown(first) ? SHOWN_SETTING : null;
-  const derived = new DerivedNullabilityResolver(options.arrayElements);
+  const checked = new CheckedTypeResolver({ catalog, options, parser });
+  const derived = new DerivedNullabilityResolver({ policy: options.arrayElements, checked });
   const context = { snapshot, catalog, params, builtins, derived, parser };
   const scope = scopeBuilder.buildExpressionScope({ statement, context });
   const sources = derived.listOutputSources(scope);
-  const checked = new CheckedTypeResolver({ catalog, options, parser });
   const shapes = new JsonShapeBuilder({ policy: options.arrayElements });
 
   return described.map((column, index) => {

@@ -424,6 +424,10 @@ export class CatalogSnapshotAccessor {
   }
 
   private isNullRefused(column: CatalogRelationColumn, write: ColumnWrite) {
+    if (write === "non-null-value") {
+      return true;
+    }
+
     const domains = this.listDomainChain(column.typeOid);
 
     if (write === "value" && domains.some((domain) => domain.domainNotNull)) {

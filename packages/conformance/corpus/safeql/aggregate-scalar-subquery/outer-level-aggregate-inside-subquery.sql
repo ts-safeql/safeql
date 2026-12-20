@@ -20,6 +20,8 @@ create table tag (
   id int primary key
 );
 
+insert into member values (1, 'ann', 0);
+
 --# when an aggregate in a subquery takes only outer columns
 --# then count() of an outer column over an inner table is nullable
 select (select count(a.id) from tag) as n from member a
@@ -83,3 +85,54 @@ select (select count(*) filter (where a.karma > 0)) as n from member a
 --# then the query fails because a.id is not in GROUP BY
 select a.id, (select count(*) filter (where a.karma > 0) from item p where p.member_id = a.id) as n from member a
 --> !! postgres-error: column "a.id" must appear in the GROUP BY clause or be used in an aggregate function
+
+--# when a scalar subquery reads only outer columns
+--# then a subquery with a FROM of its own is nullable
+select (select a.handle from tag limit 1) as handle from member a
+--> { handle: string | null }
+
+--# then a subquery without FROM is non-null
+select (select a.handle) as handle from member a
+--> { handle: string }
+
+--# when a bare column name in an aggregate inside a subquery is resolved
+--# then a name the inner FROM has is counted there as a non-null string
+select (select count(id) from tag) as n from member
+--> { n: string }
+
+--# then a name only the outer FROM has is counted there and is nullable
+select (select count(karma) from tag) as n from member
+--> { n: string | null }
+
+--# when an outer column reaches a subquery's aggregate another way
+--# then a derived table's column counted over an inner table is nullable
+select (select count(d.k) from tag) as n from (select karma as k from member) d
+--> { n: string | null }
+
+--# then a derived table's column counted without FROM is non-null
+select (select count(d.k)) as n from (select karma as k from member) d
+--> { n: string }
+
+--# then an outer column inside a function call counted over tag is nullable
+select (select count(lower(a.handle)) from tag) as n from member a
+--> { n: string | null }
+
+--# then a function of outer and inner columns is counted inside, as non-null
+select (select count(coalesce(a.handle, t.id::text)) from tag t) as n from member a
+--> { n: string }
+
+--# then a USING column counted over an inner table is nullable
+select (select count(member_id) from tag) as n from item p join item q using (member_id)
+--> { n: string | null }
+
+--# then a USING column counted without FROM is non-null
+select (select count(member_id)) as n from item p join item q using (member_id)
+--> { n: string }
+
+--# then a WITH query's column counted over an inner table is nullable
+with m as (select id from member) select (select count(m.id) from tag) as n from m
+--> { n: string | null }
+
+--# then a WITH query's column counted without FROM is non-null
+with m as (select id from member) select (select count(m.id)) as n from m
+--> { n: string }

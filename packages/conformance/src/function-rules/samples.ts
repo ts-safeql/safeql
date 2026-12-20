@@ -1,3 +1,5 @@
+export const SAMPLE_SEQUENCE = "rule_sample_sequence";
+
 export function toNullLiteral(type: string): string | null {
   return type === "record" ? null : `NULL::${NULL_TYPES[type] ?? type}`;
 }
@@ -131,6 +133,7 @@ const FUNCTION_SAMPLES: Readonly<Record<string, Readonly<Record<number, Argument
   json_array_elements: { 0: ["'[]'", "'[1]'", "'[null]'"] },
   jsonb_array_elements: { 0: ["'[]'", "'[1]'", "'[null]'"] },
   current_setting: { 0: ["'search_path'", "'no.such_setting'"] },
+  nextval: { 0: [`'${SAMPLE_SEQUENCE}'`] },
   int4range: RANGE_BOUNDS,
   int8range: RANGE_BOUNDS,
   numrange: RANGE_BOUNDS,

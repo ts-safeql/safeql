@@ -13,6 +13,20 @@ interface CheckedTypeResolverOptions {
 
 type Allowed = readonly string[] | null;
 
+type CheckTest = "=" | "<@";
+
+interface ResolveAllowedValuesOptions {
+  readonly definition: string;
+  readonly column: string;
+  readonly test: CheckTest;
+}
+
+interface ExtractAllowedValuesOptions {
+  readonly node: Node;
+  readonly column: string;
+  readonly test: CheckTest;
+}
+
 export class CheckedTypeResolver {
   private readonly catalog: CatalogSnapshotAccessor;
   private readonly options: EngineOptions;
@@ -33,34 +47,27 @@ export class CheckedTypeResolver {
       policy: options.arrayElements,
     });
 
-    const builtinEquality = options.checkUnions && !catalog.hasUserOperator("=");
-
-    if (
-      !builtinEquality ||
-      stored === null ||
-      type.kind !== "scalar" ||
-      !NARROWABLE.has(type.name)
-    ) {
-      return type;
-    }
-
-    const sets = this.listAllowedSets(stored).filter(
-      (set): set is readonly string[] => set !== null,
-    );
-
-    const [first, ...rest] = sets;
-    const allowed = [...new Set(first)].filter((value) => rest.every((set) => set.includes(value)));
-
-    if (allowed.length === 0) {
-      return type;
-    }
-
-    const members = allowed.map((value): SqlType => ({ kind: "literal", value, base: type }));
-    const [only] = members;
-    return members.length === 1 ? only : { kind: "union", members };
+    return stored === null ? type : this.resolveStored(stored, type);
   }
 
-  private listAllowedSets({ relation, column }: StoredColumn) {
+  resolveStored(stored: StoredColumn, type: SqlType): SqlType {
+    const { catalog, options } = this;
+
+    if (!options.checkUnions) {
+      return type;
+    }
+
+    if (type.kind === "array") {
+      const builtinContainment = !catalog.hasUserOperator("<@");
+      const sets = builtinContainment ? this.listAllowedSets(stored, CONTAINED) : [];
+      return { ...type, element: toAllowedType(type.element, sets) };
+    }
+
+    const builtinEquality = !catalog.hasUserOperator("=");
+    return toAllowedType(type, builtinEquality ? this.listAllowedSets(stored, "=") : []);
+  }
+
+  private listAllowedSets({ relation, column }: StoredColumn, test: CheckTest) {
     const domains = this.catalog.listDomainChain(column.typeOid).map((domain) => domain.oid);
 
     return this.catalog.snapshot.checks.flatMap((check) => {
@@ -70,30 +77,36 @@ export class CheckedTypeResolver {
         return [];
       }
 
-      return [this.resolveAllowedValues(check.definition, own ? column.name : DOMAIN_VALUE)];
+      const allowed = this.resolveAllowedValues({
+        definition: check.definition,
+        column: own ? column.name : DOMAIN_VALUE,
+        test,
+      });
+
+      return allowed === null ? [] : [allowed];
     });
   }
 
-  private resolveAllowedValues(definition: string, column: string): Allowed {
+  private resolveAllowedValues({ definition, column, test }: ResolveAllowedValuesOptions): Allowed {
     const known = allowedByDefinition.get(this.catalog.snapshot) ?? new Map<string, Allowed>();
     allowedByDefinition.set(this.catalog.snapshot, known);
-    const key = `${column}\u0000${definition}`;
+    const key = `${test}\u0000${column}\u0000${definition}`;
 
     if (known.has(key)) {
       return known.get(key) ?? null;
     }
 
     const parsed = this.parser.parse(`SELECT 1 WHERE ${definition.replace(/^CHECK /, "")}`);
-
     const [, statement] = parsed.ok ? ast.getFirstStatement(parsed.tree) : [];
-    const condition = statement?.whereClause;
-    const allowed = condition === undefined ? null : extractAllowedValues(condition, column);
+    const node = statement?.whereClause;
+    const allowed = node === undefined ? null : extractAllowedValues({ node, column, test });
     known.set(key, allowed);
     return allowed;
   }
 }
 
 const NARROWABLE = new Set(["text", "varchar"]);
+const CONTAINED = "<@";
 const DOMAIN_VALUE = "value";
 const allowedByDefinition = new WeakMap<CatalogSnapshot, Map<string, Allowed>>();
 
@@ -131,12 +144,25 @@ function isAllStrings(values: readonly (string | null)[]): values is readonly st
   return values.length > 0 && values.every((value) => value !== null);
 }
 
-function extractAllowedValues(node: Node, column: string): Allowed {
+function toAllowedType(type: SqlType, sets: readonly (readonly string[])[]): SqlType {
+  const [first, ...rest] = sets;
+  const allowed = [...new Set(first)].filter((value) => rest.every((set) => set.includes(value)));
+
+  if (type.kind !== "scalar" || !NARROWABLE.has(type.name) || allowed.length === 0) {
+    return type;
+  }
+
+  const members = allowed.map((value): SqlType => ({ kind: "literal", value, base: type }));
+  const [only] = members;
+  return members.length === 1 ? only : { kind: "union", members };
+}
+
+function extractAllowedValues({ node, column, test }: ExtractAllowedValuesOptions): Allowed {
   const [key, body] = ast.getEntry(node);
 
   if (key === "BoolExpr" && body.boolop === "OR_EXPR") {
     const arms = (body.args ?? []).map((arm) => {
-      return extractAllowedValues(arm, column);
+      return extractAllowedValues({ node: arm, column, test });
     });
 
     return arms.every((arm) => arm !== null) ? arms.flatMap((arm) => arm ?? []) : null;
@@ -144,7 +170,7 @@ function extractAllowedValues(node: Node, column: string): Allowed {
 
   if (
     key !== "A_Expr" ||
-    ast.getOperatorName(body) !== "=" ||
+    ast.getOperatorName(body) !== test ||
     getColumnName(body.lexpr) !== column
   ) {
     return null;
@@ -160,10 +186,16 @@ function listComparedItems(expression: A_Expr): readonly (Node | undefined)[] {
 
   switch (expression.kind) {
     case "AEXPR_OP":
-      return [unwrapStringCast(rexpr)];
+      return ast.getOperatorName(expression) === CONTAINED
+        ? listArrayItems(rexpr)
+        : [unwrapStringCast(rexpr)];
     case "AEXPR_OP_ANY":
-      return ast.unwrap(unwrapCast(rexpr, isStringListCast), "A_ArrayExpr")?.elements ?? [];
+      return listArrayItems(rexpr);
     default:
       return [];
   }
+}
+
+function listArrayItems(node: Node | undefined): readonly (Node | undefined)[] {
+  return ast.unwrap(unwrapCast(node, isStringListCast), "A_ArrayExpr")?.elements ?? [];
 }

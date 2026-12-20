@@ -116,3 +116,24 @@ LEFT JOIN LATERAL (
   SELECT title FROM item WHERE item.member_id = a.id ORDER BY views DESC LIMIT 1
 ) top ON true
 --> { handle: string; title: string | null }
+
+--# when one WITH query is read twice and an outer join nulls one reading
+--# then only the reading on the nullable side is nullable
+WITH writer AS (
+  SELECT m.id, m.handle FROM member m
+)
+SELECT a.handle AS author, b.handle AS reviewer
+FROM item i
+JOIN writer a ON a.id = i.member_id
+LEFT JOIN note n ON n.item_id = i.id
+LEFT JOIN writer b ON b.id = n.member_id
+--> { author: string; reviewer: string | null }
+
+--# then a WITH query left joined to itself is nullable only on the right
+WITH writer AS (
+  SELECT m.id, m.handle FROM member m
+)
+SELECT a.handle AS first_handle, b.handle AS second_handle
+FROM writer a
+LEFT JOIN writer b ON b.id = a.id + 1
+--> { first_handle: string; second_handle: string | null }

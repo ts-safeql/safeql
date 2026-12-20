@@ -34,6 +34,18 @@ create view named_member as
 create view member_count as
   select count(*) as total from member;
 
+create table team (
+  id int primary key,
+  name text not null,
+  motto text
+);
+create view team_with_motto as
+  select id, name, motto from team where motto is not null;
+create view team_names as
+  select id, name, motto from team;
+
+insert into team values (1, 'core', null), (2, 'web', 'ship it');
+
 --# when a view has an update trigger and no insert trigger
 --# then every column from UPDATE RETURNING is nullable
 update member_directory set first_name = 'Ann' where id = 1 returning id, first_name, slug
@@ -63,3 +75,25 @@ insert into member_count (total) values (1)
 --# then DELETE RETURNING * returns no columns
 delete from named_member where id = $1 returning *
 --> none
+
+--# when DELETE goes through a view that filters on a column
+--# then DELETE RETURNING gives the non-null motto the view held
+delete from team_with_motto where id = $1 returning id, motto
+--> { id: number; motto: string }
+
+--# then a SELECT through the view reads motto as non-null
+select id, motto from team_with_motto
+--> { id: number; motto: string }
+
+--# then JSON built from the deleted row has a non-null motto
+with gone as (delete from team_with_motto where id = $1 returning *) select json_build_object('motto', motto) as gone from gone
+--> { gone: { motto: string } }
+
+--# then the row of the deleted view row as JSON has a non-null motto
+delete from team_with_motto where id = $1 returning to_jsonb(team_with_motto) as gone
+--> { gone: { id: number; name: string; motto: string } }
+
+--# when DELETE goes through a view with no filter
+--# then DELETE RETURNING gives a nullable motto
+delete from team_names where id = $1 returning id, motto
+--> { id: number; motto: string | null }

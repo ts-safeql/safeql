@@ -1,6 +1,6 @@
 import type { Sql } from "postgres";
 import type { FunctionRule, NullClass, OperatorRule } from "@ts-safeql/engine";
-import { toNullLiteral, resolveArgumentSamples } from "./samples.ts";
+import { SAMPLE_SEQUENCE, toNullLiteral, resolveArgumentSamples } from "./samples.ts";
 
 interface CheckFunctionRulesOptions {
   readonly sql: Sql;
@@ -40,6 +40,7 @@ export async function checkFunctionRules({
   operatorRules,
 }: CheckFunctionRulesOptions): Promise<FunctionRulesReport> {
   await sql.unsafe("set statement_timeout = '2s'");
+  await sql.unsafe(`create temporary sequence if not exists ${SAMPLE_SEQUENCE}`);
   const [server] = await sql.unsafe<{ major: number }[]>(MAJOR_VERSION_STATEMENT);
   const present = functionRules.filter(({ since = 0 }) => since <= server.major);
   const names = [...new Set(present.map((rule) => rule.name))];
