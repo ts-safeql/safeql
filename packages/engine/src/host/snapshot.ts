@@ -647,9 +647,9 @@ SELECT CASE WHEN NOT pg_catalog.pg_is_in_recovery() THEN pg_catalog.textcat(
 const ROLES_CHECKSUM_STATEMENT = `
 SELECT pg_catalog.md5(pg_catalog.string_agg(pg_catalog.concat(r.rolname, r.rolsuper, r.rolinherit), ',' ORDER BY r.oid))
 FROM pg_catalog.pg_roles r
-WHERE pg_catalog.nameeq(r.rolname, current_user) OR EXISTS (
-  SELECT FROM pg_catalog.pg_proc p WHERE p.prosecdef AND pg_catalog.oideq(p.proowner, r.oid)
-)`;
+LEFT JOIN (SELECT DISTINCT p.proowner FROM pg_catalog.pg_proc p WHERE p.prosecdef) definer
+  ON pg_catalog.oideq(definer.proowner, r.oid)
+WHERE definer.proowner IS NOT NULL OR pg_catalog.nameeq(r.rolname, current_user)`;
 
 const CHECKSUM_STATEMENT = `
 SELECT pg_catalog.concat(
