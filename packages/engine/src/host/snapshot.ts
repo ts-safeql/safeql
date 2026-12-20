@@ -85,7 +85,6 @@ interface FunctionBodyRow {
   readonly atomic: boolean;
   readonly strict: boolean;
   readonly argNames: readonly string[];
-  readonly argDefaults: string | null;
   readonly resultColumns: readonly (string | null)[] | null;
   readonly resultTypes: readonly Oid[];
   readonly searchPath: string | null;
@@ -114,6 +113,21 @@ interface ServerRow {
 interface PrintedParts {
   readonly viewDefinitions: readonly OwnedValue<string>[];
   readonly generations: readonly GenerationRow[];
+  readonly atomicBodies: readonly OwnedValue<string>[];
+  readonly argDefaults: readonly OwnedValue<string>[];
+}
+
+interface ToFunctionBodyOptions {
+  readonly row: FunctionBodyRow;
+  readonly sql: string;
+  readonly argDefaults: string | null;
+  readonly user: string;
+}
+
+interface BuildFunctionsOptions {
+  readonly rows: readonly FunctionArgumentsRow[];
+  readonly printed: PrintedParts;
+  readonly user: string;
 }
 
 interface RelationParts {
@@ -151,6 +165,8 @@ type CatalogRows = [
   server: [ServerRow],
   viewDefinitions: OwnedValue<string>[],
   generations: GenerationRow[],
+  atomicBodies: OwnedValue<string>[],
+  argDefaults: OwnedValue<string>[],
   searchPath: unknown[],
   version: [CatalogVersion],
   ...parts: CatalogParts,
@@ -177,6 +193,8 @@ export async function readCatalogWithVersion(
     SERVER_STATEMENT,
     VIEW_DEFINITIONS_STATEMENT,
     GENERATIONS_STATEMENT,
+    ATOMIC_BODIES_STATEMENT,
+    ARG_DEFAULTS_STATEMENT,
     CATALOG_SEARCH_PATH_STATEMENT,
     buildVersionStatement(null),
     TYPES_STATEMENT,
@@ -195,9 +213,9 @@ export async function readCatalogWithVersion(
   ];
 
   const rows = await sql.unsafe<CatalogRows>(statements.join(";\n")).simple();
-  const [, [server], viewDefinitions, generations, , [version]] = rows;
-  const printed = { viewDefinitions, generations };
-  const parts = rows.slice(6) as CatalogParts;
+  const [, [server], viewDefinitions, generations, atomicBodies, argDefaults, , [version]] = rows;
+  const printed = { viewDefinitions, generations, atomicBodies, argDefaults };
+  const parts = rows.slice(8) as CatalogParts;
 
   return { snapshot: buildSnapshot({ server, version, printed, parts }), version };
 }
@@ -230,7 +248,7 @@ function buildSnapshot(options: BuildSnapshotOptions): CatalogSnapshot {
     ),
     types: new Map(types.map((row) => [row.oid, toCatalogType(row, labels.get(row.oid) ?? [])])),
     checks: [...checks],
-    functions: functions.map((row) => toFunctionRow(row, server.user)),
+    functions: buildFunctions({ rows: functions, printed, user: server.user }),
     operators: [...operators],
     casts: [...casts],
   };
@@ -243,9 +261,7 @@ function buildRelations(parts: RelationParts): CatalogRelation[] {
 
   const { printed } = parts;
 
-  const viewDefinitions = new Map(
-    printed.viewDefinitions.map(({ owner, value }) => [owner, value]),
-  );
+  const viewDefinitions = toValuesByOwner(printed.viewDefinitions);
 
   const generations = new Map(
     printed.generations.map(({ owner, column, value }) => [`${owner}:${column}`, value]),
@@ -331,16 +347,36 @@ function toSearchPath(schemas: string | string[]): string[] {
   );
 }
 
-function toFunctionRow(row: FunctionArgumentsRow, user: string): FunctionRow {
-  return { ...row, argTypes: toNumbers(row.argTypes), body: toFunctionBody(row.body, user) };
+function buildFunctions({ rows, printed, user }: BuildFunctionsOptions): FunctionRow[] {
+  const atomicBodies = toValuesByOwner(printed.atomicBodies);
+  const argDefaults = toValuesByOwner(printed.argDefaults);
+
+  return rows.map((row) => {
+    const body = row.body && {
+      row: row.body,
+      sql: atomicBodies.get(row.oid)?.replace(ATOMIC_WRAPPER, "$1") ?? row.body.sql,
+      argDefaults: argDefaults.get(row.oid) ?? null,
+      user,
+    };
+
+    return { ...row, argTypes: toNumbers(row.argTypes), body: body && toFunctionBody(body) };
+  });
 }
 
-function toFunctionBody(row: FunctionBodyRow | null, user: string): FunctionBody | null {
-  if (row === null) {
-    return null;
-  }
+const ATOMIC_WRAPPER = /^BEGIN ATOMIC(.*)END$/s;
 
-  const { definer, ...body } = row;
+function toValuesByOwner<Value>(values: readonly OwnedValue<Value>[]): Map<Oid, Value> {
+  return new Map(values.map(({ owner, value }) => [owner, value]));
+}
+
+function toFunctionBody({
+  row,
+  sql,
+  argDefaults,
+  user,
+}: ToFunctionBodyOptions): FunctionBody | null {
+  const { definer, ...rest } = row;
+  const body = { ...rest, sql, argDefaults };
 
   if (body.searchPath === null) {
     return { ...body, searchPath: null };
@@ -434,6 +470,18 @@ JOIN pg_catalog.pg_attribute a
   ON pg_catalog.oideq(a.attrelid, d.adrelid) AND pg_catalog.int2eq(a.attnum, d.adnum)
 WHERE pg_catalog.charne(a.attgenerated, ''::pg_catalog."char")
 ORDER BY d.adrelid, d.adnum`;
+
+const ATOMIC_BODIES_STATEMENT = `
+SELECT p.oid AS owner, pg_catalog.pg_get_function_sqlbody(p.oid) AS value
+FROM pg_catalog.pg_proc p
+WHERE p.proretset AND p.prosqlbody IS NOT NULL
+ORDER BY p.oid`;
+
+const ARG_DEFAULTS_STATEMENT = `
+SELECT p.oid AS owner, pg_catalog.pg_get_expr(p.proargdefaults, '0'::pg_catalog.oid) AS value
+FROM pg_catalog.pg_proc p
+WHERE p.proretset AND p.proargdefaults IS NOT NULL
+ORDER BY p.oid`;
 
 const CATALOG_SEARCH_PATH_STATEMENT = `
 SELECT pg_catalog.set_config(
@@ -632,8 +680,7 @@ SELECT
   CASE WHEN p.proretset AND l.lanname = 'sql' AND n.nspname NOT IN ('pg_catalog', 'information_schema')
     AND (p.prosqlbody IS NOT NULL OR p.proconfig IS NULL OR (p.proconfig[1] = path.setting AND p.proconfig[2] IS NULL))
   THEN pg_catalog.json_build_object(
-    'sql', CASE WHEN p.prosqlbody IS NULL THEN p.prosrc
-      ELSE regexp_replace(pg_get_function_sqlbody(p.oid), '^BEGIN ATOMIC(.*)END$', '\\1') END,
+    'sql', p.prosrc,
     'atomic', p.prosqlbody IS NOT NULL,
     'strict', p.proisstrict,
     'argNames', COALESCE((
@@ -641,7 +688,6 @@ SELECT
       FROM ROWS FROM (pg_catalog.unnest(p.proargnames), pg_catalog.unnest(p.proargmodes)) WITH ORDINALITY AS a (name, mode, number)
       WHERE COALESCE(a.mode, 'i') IN ('i', 'b', 'v')
     ), '[]'::json),
-    'argDefaults', pg_get_expr(p.proargdefaults, oid '0'),
     'resultColumns', COALESCE(
       (SELECT pg_catalog.json_agg(a.name ORDER BY a.number)
         FROM ROWS FROM (pg_catalog.unnest(p.proargnames), pg_catalog.unnest(p.proargmodes)) WITH ORDINALITY AS a (name, mode, number)
