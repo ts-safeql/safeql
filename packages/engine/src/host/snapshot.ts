@@ -35,7 +35,6 @@ interface RelationRow {
   readonly kind: string;
   readonly beforeInsertRowTrigger: boolean;
   readonly beforeUpdateRowTrigger: boolean;
-  readonly viewDefinition: string | null;
   readonly cascadedCheckOption: boolean;
 }
 
@@ -64,7 +63,12 @@ interface ColumnRow {
   readonly default: CatalogRelationColumn["default"];
   readonly identity: CatalogRelationColumn["identity"];
   readonly generated: CatalogRelationColumn["generated"];
-  readonly generation: string | null;
+}
+
+interface GenerationRow {
+  readonly owner: Oid;
+  readonly column: number;
+  readonly value: string;
 }
 
 interface ForeignKeyRow {
@@ -92,7 +96,13 @@ interface ServerRow {
   user: string;
 }
 
+interface PrintedParts {
+  readonly viewDefinitions: readonly OwnedValue<string>[];
+  readonly generations: readonly GenerationRow[];
+}
+
 interface RelationParts {
+  readonly printed: PrintedParts;
   readonly relations: readonly RelationRow[];
   readonly inheritors: readonly OwnedValue<Oid>[];
   readonly insteadOf: readonly OwnedValue<StatementKind>[];
@@ -124,6 +134,8 @@ type CatalogVersionRow = Readonly<{ transactions: string | null; checksum: strin
 type CatalogRows = [
   setTransaction: never[],
   server: [ServerRow],
+  viewDefinitions: OwnedValue<string>[],
+  generations: GenerationRow[],
   searchPath: unknown[],
   version: [CatalogVersion],
   ...parts: CatalogParts,
@@ -132,6 +144,7 @@ type CatalogRows = [
 interface BuildSnapshotOptions {
   readonly server: ServerRow;
   readonly version: CatalogVersion;
+  readonly printed: PrintedParts;
   readonly parts: CatalogParts;
 }
 
@@ -147,6 +160,8 @@ export async function readCatalogWithVersion(
   const statements = [
     ONE_SNAPSHOT_STATEMENT,
     SERVER_STATEMENT,
+    VIEW_DEFINITIONS_STATEMENT,
+    GENERATIONS_STATEMENT,
     CATALOG_SEARCH_PATH_STATEMENT,
     buildVersionStatement(null),
     TYPES_STATEMENT,
@@ -165,19 +180,22 @@ export async function readCatalogWithVersion(
   ];
 
   const rows = await sql.unsafe<CatalogRows>(statements.join(";\n")).simple();
-  const [, [server], , [version]] = rows;
-  const parts = rows.slice(4) as CatalogParts;
+  const [, [server], viewDefinitions, generations, , [version]] = rows;
+  const printed = { viewDefinitions, generations };
+  const parts = rows.slice(6) as CatalogParts;
 
-  return { snapshot: buildSnapshot({ server, version, parts }), version };
+  return { snapshot: buildSnapshot({ server, version, printed, parts }), version };
 }
 
-function buildSnapshot({ server, version, parts }: BuildSnapshotOptions): CatalogSnapshot {
+function buildSnapshot(options: BuildSnapshotOptions): CatalogSnapshot {
+  const { server, version, printed, parts } = options;
   const [types, enumLabels, relationRows, inheritors, insteadOf, insertRules] = parts;
   const [, , , , , , columns, keyIndexes, foreignKeys, functions, operators, casts] = parts;
   const [, , , , , , , , , , , , checks = []] = parts;
   const labels = groupByOwner(enumLabels);
 
   const relations = buildRelations({
+    printed,
     relations: relationRows,
     inheritors,
     insteadOf,
@@ -188,7 +206,7 @@ function buildSnapshot({ server, version, parts }: BuildSnapshotOptions): Catalo
   });
 
   return {
-    fingerprint: hashRows([version.checksum, server, parts]),
+    fingerprint: hashRows([version.checksum, server, printed, parts]),
     serverVersion: Number(server.serverVersion),
     searchPath: toSearchPath(server.searchPath),
     relations: new Map(relations.map((relation) => [relation.oid, relation])),
@@ -208,7 +226,22 @@ function buildRelations(parts: RelationParts): CatalogRelation[] {
   const insteadOf = groupByOwner(parts.insteadOf);
   const insertRules = groupByOwner(parts.insertRules);
 
-  const columns = groupByOwner(parts.columns.map(({ owner, ...value }) => ({ owner, value })));
+  const { printed } = parts;
+
+  const viewDefinitions = new Map(
+    printed.viewDefinitions.map(({ owner, value }) => [owner, value]),
+  );
+
+  const generations = new Map(
+    printed.generations.map(({ owner, column, value }) => [`${owner}:${column}`, value]),
+  );
+
+  const columns = groupByOwner(
+    parts.columns.map(({ owner, ...column }) => {
+      const generation = generations.get(`${owner}:${column.number}`) ?? null;
+      return { owner, value: { ...column, generation } };
+    }),
+  );
 
   const keyIndexes = groupByOwner(
     parts.keyIndexes.map(({ owner, keys, keyCount, ...index }) => {
@@ -224,6 +257,7 @@ function buildRelations(parts: RelationParts): CatalogRelation[] {
     return {
       ...row,
       kind: RELATION_KINDS[row.kind] ?? "table",
+      viewDefinition: viewDefinitions.get(row.oid) ?? null,
       inheritors: inheritors.get(row.oid) ?? [],
       insteadOf: insteadOf.get(row.oid) ?? [],
       insertRules: insertRules.get(row.oid) ?? [],
@@ -319,6 +353,26 @@ SELECT
   pg_catalog.current_schemas(true) AS "searchPath",
   current_user AS "user"`;
 
+const VIEW_DEFINITIONS_STATEMENT = `
+SELECT c.oid AS owner, pg_catalog.pg_get_viewdef(c.oid) AS value
+FROM pg_catalog.pg_class c
+JOIN pg_catalog.pg_namespace n ON pg_catalog.oideq(n.oid, c.relnamespace)
+WHERE (
+    pg_catalog.chareq(c.relkind, 'v'::pg_catalog."char")
+    OR pg_catalog.chareq(c.relkind, 'm'::pg_catalog."char")
+  )
+  AND pg_catalog.namene(n.nspname, 'pg_catalog'::pg_catalog.name)
+  AND pg_catalog.namene(n.nspname, 'information_schema'::pg_catalog.name)
+ORDER BY c.oid`;
+
+const GENERATIONS_STATEMENT = `
+SELECT d.adrelid AS owner, d.adnum AS column, pg_catalog.pg_get_expr(d.adbin, d.adrelid) AS value
+FROM pg_catalog.pg_attrdef d
+JOIN pg_catalog.pg_attribute a
+  ON pg_catalog.oideq(a.attrelid, d.adrelid) AND pg_catalog.int2eq(a.attnum, d.adnum)
+WHERE pg_catalog.charne(a.attgenerated, ''::pg_catalog."char")
+ORDER BY d.adrelid, d.adnum`;
+
 const CATALOG_SEARCH_PATH_STATEMENT = `
 SELECT pg_catalog.set_config(
   'search_path',
@@ -364,8 +418,6 @@ SELECT
     SELECT 1 FROM pg_trigger tg
     WHERE tg.tgrelid = c.oid AND NOT tg.tgisinternal AND tg.tgenabled <> 'D' AND (tg.tgtype & int2 '19') = int2 '19'
   ) AS "beforeUpdateRowTrigger",
-  CASE WHEN c.relkind IN ('v', 'm') AND n.nspname NOT IN ('pg_catalog', 'information_schema')
-    THEN pg_get_viewdef(c.oid) END AS "viewDefinition",
   'check_option=cascaded' = ANY(COALESCE(c.reloptions, '{}')) AS "cascadedCheckOption"
 FROM pg_class c
 JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -420,8 +472,7 @@ SELECT
   CASE WHEN NOT a.atthasdef THEN 'none'
     WHEN pg_get_expr(d.adbin, d.adrelid) ~ '^NULL::[^()]*(\\([0-9,]+\\)[^()]*)?$' THEN 'null' ELSE 'expression' END AS default,
   a.attidentity::text AS identity,
-  a.attgenerated::text AS generated,
-  CASE WHEN a.attgenerated <> '' THEN pg_get_expr(d.adbin, d.adrelid) END AS generation
+  a.attgenerated::text AS generated
 FROM pg_attribute a
 JOIN pg_class c ON c.oid = a.attrelid
 LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
