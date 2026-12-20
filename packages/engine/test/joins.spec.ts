@@ -118,7 +118,7 @@ describe("join nullability", () => {
     expect(result).toEqual([["nonnull"], ["nonnull"], ["nullable"], ["nullable"]]);
   });
 
-  it("should leave the merged USING column nullable under a user-defined = operator", () => {
+  it("should leave the USING columns nullable under a user-defined = operator", () => {
     // ARRANGE
     const equals = buildOperatorRow({
       name: "=",
@@ -131,15 +131,16 @@ describe("join nullability", () => {
 
     const snapshot = buildCatalog({ operators: [equals] });
 
+    const queries = [
+      `${MERGED} select n from a join b using (n)`,
+      "select a.nickname from member a join member b using (nickname)",
+    ];
+
     // ACT
-    const result = resolveNullabilities({
-      sql: `${MERGED} select n from a join b using (n)`,
-      names: ["n"],
-      snapshot,
-    });
+    const result = queries.map((sql) => resolveNullabilities({ sql, names: ["n"], snapshot }));
 
     // ASSERT
-    expect(result).toEqual(["nullable"]);
+    expect(result).toEqual([["nullable"], ["nullable"]]);
   });
 
   it("should scan none of the referenced rows through ONLY a partitioned table", () => {
