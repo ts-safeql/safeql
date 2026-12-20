@@ -42,7 +42,7 @@ UPDATE team SET (id, name, motto) = ROW((ROW($1, 'core')::team_start).*, $2), sl
 --> { motto: string | null; slogan: string | null }
 
 --# then a row-value UPDATE from s.* leaves slogan nullable too
-UPDATE team SET (id, name, motto) = ROW(s.*, $1), slogan = $1 FROM (VALUES (1, 'core'::text)) AS s(id, name) RETURNING slogan
+UPDATE team SET (id, name, motto) = ROW(s.*, $1), slogan = $1 FROM (SELECT id, name FROM team) AS s WHERE team.id = s.id RETURNING slogan
 --> { slogan: string | null }
 
 --# when a cast gives the parameter a type other than the column's
