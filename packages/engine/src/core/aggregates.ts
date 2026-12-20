@@ -627,11 +627,20 @@ class AggregateNullabilityResolver {
     });
   }
 
-  private hasOwnedQueryAggregate({ owner, written, node }: HasOwnedQueryAggregateOptions) {
+  private hasOwnedQueryAggregate({ owner, written, node }: HasOwnedQueryAggregateOptions): boolean {
     const select = ast.unwrap(node, "SelectStmt");
 
     if (select === undefined) {
       return this.hasOwnedAggregate({ owner, written, node });
+    }
+
+    if (ast.isSetOperation(select)) {
+      const arms = [select.larg, select.rarg].map((arm) => arm && { SelectStmt: arm });
+
+      return (
+        this.hasOwnedAggregate({ owner, written, node: select.withClause }) ||
+        arms.some((arm) => this.hasOwnedQueryAggregate({ owner, written, node: arm }))
+      );
     }
 
     const nested = scopeBuilder.buildExpressionScope({

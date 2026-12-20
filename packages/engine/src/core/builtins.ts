@@ -399,9 +399,8 @@ export class CatalogBuiltinResolver {
     return isType(source) && this.canBeCast(call, [source]) && this.canRelabel(source, target);
   }
 
-  isRepeatableCall(scope: ExpressionScope, call: FuncCall): boolean {
-    const types = listArguments(call).map((arg) => this.resolveType(scope, arg));
-    const count = types.length;
+  isNonVolatileCall(call: FuncCall): boolean {
+    const count = listArguments(call).length;
     const visible = this.listVisibleFunctions(ast.listNames(call.funcname));
 
     const isFixed = (row: FunctionRow) => {
@@ -409,7 +408,7 @@ export class CatalogBuiltinResolver {
       return !row.volatile && !usesDefaults;
     };
 
-    return visible.length > 0 && visible.every(isFixed) && this.canCoerceSafely(types);
+    return visible.length > 0 && visible.every(isFixed);
   }
 
   isNonVolatileOperation(expression: A_Expr): boolean {

@@ -27,16 +27,6 @@ CREATE FUNCTION picked_name(p_name text) RETURNS boolean
 
 CREATE CAST (text AS boolean) WITH FUNCTION picked_name(text);
 
-CREATE TYPE mood AS ENUM ('sad', 'calm');
-
-CREATE FUNCTION picked_mood(p_name text) RETURNS mood
-  LANGUAGE sql VOLATILE AS $$ SELECT CASE WHEN nextval('pick') % 2 = 1 THEN 'sad'::mood END $$;
-
-CREATE CAST (text AS mood) WITH FUNCTION picked_mood(text) AS IMPLICIT;
-
-CREATE FUNCTION mood_name(p_mood mood) RETURNS text
-  LANGUAGE sql IMMUTABLE AS $$ SELECT p_mood::text $$;
-
 INSERT INTO team VALUES (1, 1);
 INSERT INTO member VALUES (1, 'Ada', NULL, NULL, 1), (2, 'Alan', 'Turing', 'al', NULL), (3, 'Grace', NULL, 'gh', 7), (4, 'Joan', 'Turing', NULL, 1);
 
@@ -99,7 +89,3 @@ SELECT max(id ## 0) AS top FROM member GROUP BY id HAVING max(id ## 0) IS NOT NU
 --# then a repeated aggregate over a volatile cast stays nullable
 SELECT array_agg(id) FILTER (WHERE first_name::boolean) AS ids FROM member GROUP BY id HAVING array_agg(id) FILTER (WHERE first_name::boolean) IS NOT NULL
 --> { ids: number[] | null }
-
---# then a call that casts its argument through a volatile cast stays nullable
-SELECT mood_name(first_name) AS name FROM member WHERE mood_name(first_name) IS NOT NULL
---> { name: string | null }

@@ -466,6 +466,10 @@ class ScopeReferenceResolver {
       return { key: this.toLiteralKey(body), builtins: [] };
     }
 
+    if (kind !== "ColumnRef" && scope.catalog.hasVolatileImplicitCast) {
+      return null;
+    }
+
     if (kind === "TypeCast" && scope.builtins.isBuiltinCast(scope, body)) {
       const arg = this.toExpressionKey(scope, body.arg);
 
@@ -502,7 +506,7 @@ class ScopeReferenceResolver {
     const casts = ast.collectNodes(inputs, "TypeCast");
 
     const isRepeatable =
-      calls.every((input) => scope.builtins.isRepeatableCall(scope, input)) &&
+      calls.every((input) => scope.builtins.isNonVolatileCall(input)) &&
       operations.every((input) => scope.builtins.isNonVolatileOperation(input)) &&
       casts.every((input) => scope.builtins.isBuiltinCast(scope, input));
 
@@ -882,7 +886,7 @@ class ScopeReferenceResolver {
   private toCallKey(scope: ExpressionScope, call: FuncCall): RejectedKey | null {
     const special = ast.hasAggregateSyntax(call) || call.func_variadic !== undefined;
 
-    if (special || !scope.builtins.isRepeatableCall(scope, call)) {
+    if (special || !scope.builtins.isNonVolatileCall(call)) {
       return null;
     }
 
