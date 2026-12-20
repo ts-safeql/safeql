@@ -4,6 +4,8 @@ CREATE TABLE route (
   way path NOT NULL
 );
 
+CREATE DOMAIN detour AS path;
+
 INSERT INTO route VALUES (1, '[(0,0),(1,1)]'), (2, '((0,0),(1,1),(1,0))');
 
 --# when two paths are added with +
@@ -16,6 +18,10 @@ SELECT
 --# then a path column that can be closed gives a nullable sum
 SELECT id, way + '[(5,5)]'::path AS extended FROM route
 --> { id: number; extended: string | null }
+
+--# then two paths of a domain over path give a nullable sum too
+SELECT id, way::detour + way::detour AS doubled FROM route
+--> { id: number; doubled: string | null }
 
 --# when a point is added to a path
 --# then the moved path is non-null

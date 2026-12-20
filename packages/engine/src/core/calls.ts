@@ -113,7 +113,7 @@ class CallRuleResolver {
 
     const types = ast
       .listOperands(expression)
-      .map((operand) => scopes.resolveArgType(scope, operand));
+      .map((operand) => this.resolveBaseType(scope, scopes.resolveArgType(scope, operand)));
 
     const arrays = types.filter(
       (type) => typeof type === "object" && type !== null && isArrayType(type),

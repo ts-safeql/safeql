@@ -58,6 +58,12 @@ select
 from member_log
 --> { worked_on: Date; month_max: string | null; month_sum: string | null }
 
+--# then sum() is nullable when a fraction of a month turns into negative days
+select
+  sum(hours) over (order by worked_on range between current row and interval '1 year -11.99 months' following) as year_sum
+from member_log
+--> { year_sum: string | null }
+
 --# when a RANGE frame's offset is a number or a same-sign interval
 --# then max() is non-null, since the frame always holds the current row
 select

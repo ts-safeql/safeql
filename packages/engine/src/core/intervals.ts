@@ -59,6 +59,11 @@ class IntervalReader {
       }
 
       const [part, size] = unit;
+
+      if (part !== "time" && !Number.isInteger(token.value)) {
+        return null;
+      }
+
       totals[part] += token.value * size;
       index++;
     }

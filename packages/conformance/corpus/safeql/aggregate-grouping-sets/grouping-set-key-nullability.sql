@@ -82,3 +82,7 @@ select t.id, s.team_name from team t cross join lateral (select t.name as team_n
 --# then the outer column grouped by its output name is nullable
 select t.id, s.team_name from team t cross join lateral (select t.name as team_name group by rollup (team_name)) s
 --> { id: number; team_name: string | null }
+
+--# then an output name is the grouped key even when an outer column shares it
+select s.name from team t cross join lateral (select t.id as name group by rollup (name)) s
+--> { name: number | null }

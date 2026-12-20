@@ -676,6 +676,11 @@ class ScopeReferenceResolver {
     };
   }
 
+  private isInputColumn(scope: ExpressionScope, columnRef: ColumnRef): boolean {
+    const isLocal = this.findLocated(scope, columnRef)?.scope === scope;
+    return isLocal && this.findColumnTarget(scope, columnRef) !== null;
+  }
+
   private findColumnTarget(scope: ExpressionScope, columnRef: ColumnRef | undefined) {
     const slot = this.findLocated(scope, columnRef)?.slot;
     return slot === "row" ? null : (slot?.target ?? null);
@@ -696,11 +701,7 @@ class ScopeReferenceResolver {
     const columnRef = ast.unwrap(member, "ColumnRef");
     const [name, ...qualified] = ast.listNames(columnRef?.fields);
 
-    if (
-      columnRef === undefined ||
-      qualified.length > 0 ||
-      this.findColumnTarget(scope, columnRef) !== null
-    ) {
+    if (columnRef === undefined || qualified.length > 0 || this.isInputColumn(scope, columnRef)) {
       return member;
     }
 
