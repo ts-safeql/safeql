@@ -2,11 +2,6 @@
 "@ts-safeql/eslint-plugin": minor
 ---
 
-Columns of a set-returning `LANGUAGE sql` function in `FROM` take their nullability from the function's body, the same way view columns do.
+`SELECT * FROM my_function()` no longer types every column as nullable. For a set-returning `LANGUAGE sql` function, SafeQL reads the function's body, as it does for a view, so a function that returns `SETOF member` keeps the `NOT NULL` columns of `member` non-null.
 
-- A function that returns `SETOF member` keeps the `NOT NULL` columns of `member` non-null.
-- `RETURNS TABLE`, OUT parameters and column definition lists.
-- Text and `BEGIN ATOMIC` bodies.
-- Arguments, defaults, `VARIADIC`, overloads and `STRICT`.
-- The function's own `search_path`, with `"$user"` read as the owner of a `SECURITY DEFINER` function.
-- Columns stay nullable when the body can't be read, such as another language or more than one statement.
+This covers `RETURNS SETOF`, `RETURNS TABLE`, OUT parameters and column definition lists, with text or `BEGIN ATOMIC` bodies. Columns stay nullable when the body can't be read, such as another language or more than one statement.
