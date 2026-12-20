@@ -1,8 +1,8 @@
 import type { ParseResult } from "@pgsql/types";
-import { ast } from "./ast";
+import { ast, type Query } from "./ast";
 import type { CatalogSnapshotAccessor } from "./catalog";
 import { countCharacters, isConstrained, type Diagnostic } from "./diagnostics";
-import type { ParameterTypeFacts } from "./types";
+import type { ParameterTypeFacts, StatementKind, TypeScriptNullable } from "./types";
 import { listNullRefusals, type NullRefusal } from "./writes";
 
 interface NullParameterCheckerOptions {
@@ -28,16 +28,24 @@ export class NullParameterChecker {
   listDiagnostics(): Diagnostic[] {
     const [kind, body] = ast.getFirstStatement(this.tree);
 
-    return listNullRefusals({ catalog: this.catalog, kind, body }).flatMap((refusal) => {
-      const { param } = refusal;
-      const message = this.formatMessage(refusal);
-      const nullable = this.params.find(({ index }) => index === param.number)?.nullable;
+    if (this.canSkipEveryRow(kind, body)) {
+      return [];
+    }
 
-      if (message === null || nullable !== "yes") {
+    const refusals = listNullRefusals({ catalog: this.catalog, kind, body }).filter((refusal) => {
+      const nullable = this.findNullable(refusal.param.number);
+      return nullable === "yes" && this.hasNotNullConstraint(refusal);
+    });
+
+    return refusals.flatMap((refusal) => {
+      const { location } = refusal.param;
+
+      if (location === undefined) {
         return [];
       }
 
-      const position = countCharacters(this.sql, param.location ?? 0) + 1;
+      const message = this.formatMessage(refusal);
+      const position = countCharacters(this.sql, location) + 1;
 
       const hint =
         "PostgreSQL prepares this statement but refuses it when this value is null (23502).";
@@ -46,18 +54,29 @@ export class NullParameterChecker {
     });
   }
 
-  private formatMessage({ relation, column }: NullRefusal): string | null {
-    const type = this.catalog.snapshot.types.get(column.typeOid);
+  private canSkipEveryRow(kind: StatementKind, body: Query): boolean {
+    const choosing = [body.whereClause, body.fromClause, body.withClause];
+    const params = ast.collectNodes(choosing, "ParamRef");
+    return kind === "update" && params.some(({ number }) => this.findNullable(number) !== "no");
+  }
+
+  private findNullable(index: number | undefined): TypeScriptNullable {
+    return this.params.find((param) => param.index === index)?.nullable ?? "unknown";
+  }
+
+  private hasNotNullConstraint({ column }: NullRefusal): boolean {
     const domains = this.catalog.listDomainChain(column.typeOid);
+    return isConstrained(column.notNull) || domains.some((domain) => domain.domainNotNull);
+  }
+
+  private formatMessage({ relation, column }: NullRefusal): string {
+    const domains = this.catalog.listDomainChain(column.typeOid);
+    const [type] = domains;
 
     if (type !== undefined && domains.some((domain) => domain.domainNotNull)) {
       return `domain ${this.catalog.toTypeName(type)} does not allow null values`;
     }
 
-    if (isConstrained(column.notNull)) {
-      return `null value in column "${column.name}" of relation "${relation.name}" violates not-null constraint`;
-    }
-
-    return null;
+    return `null value in column "${column.name}" of relation "${relation.name}" violates not-null constraint`;
   }
 }

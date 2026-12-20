@@ -47,6 +47,15 @@ describe("check-sql", () => {
           }
         `,
       },
+      {
+        name: "should accept an UPDATE whose WHERE matches no row when the value is null",
+        options: withConnection(connections.withTag),
+        code: normalizeIndent`
+          function run(name: string | null, id: number) {
+            return sql\`UPDATE member SET first_name = \${name} WHERE id = \${id} AND \${name}::text IS NOT NULL\`;
+          }
+        `,
+      },
     ],
     invalid: [
       {
@@ -74,6 +83,45 @@ describe("check-sql", () => {
           columns: [45, 52],
         }),
         name: "should report a value that can be null in an UPDATE",
+      },
+      {
+        ...invalidQueryAt({
+          code: normalizeIndent`
+            function run(first: string, second: string | null) {
+              return sql\`INSERT INTO team (name) VALUES (\${first}), (\${second})\`;
+            }
+          `,
+          error: buildError("name", "team"),
+          line: 2,
+          columns: [58, 67],
+        }),
+        name: "should report a value that can be null in any row of a multi-row INSERT",
+      },
+      {
+        ...invalidQueryAt({
+          code: normalizeIndent`
+            function run(name: string | null) {
+              return sql\`INSERT INTO team (name) VALUES (\${name}) ON CONFLICT DO NOTHING\`;
+            }
+          `,
+          error: buildError("name", "team"),
+          line: 2,
+          columns: [46, 53],
+        }),
+        name: "should report a value that can be null in an INSERT that skips conflicts",
+      },
+      {
+        ...invalidQueryAt({
+          code: normalizeIndent`
+            function run(body: string | null) {
+              return sql\`INSERT INTO note (body) VALUES (\${body})\`;
+            }
+          `,
+          error: addHint("domain note_body does not allow null values"),
+          line: 2,
+          columns: [46, 53],
+        }),
+        name: "should report a value that can be null in a column of a NOT NULL domain",
       },
       {
         ...invalidQueryAt({
@@ -135,6 +183,12 @@ describe("check-sql", () => {
 });
 
 function buildError(column: string, relation: string) {
+  return addHint(
+    `null value in column "${column}" of relation "${relation}" violates not-null constraint`,
+  );
+}
+
+function addHint(message: string) {
   const hint = "PostgreSQL prepares this statement but refuses it when this value is null (23502).";
-  return `null value in column "${column}" of relation "${relation}" violates not-null constraint\nHint: ${hint}`;
+  return `${message}\nHint: ${hint}`;
 }
