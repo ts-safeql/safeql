@@ -961,12 +961,8 @@ class ExpressionScopeBuilder {
 
   private findViewOutput(level: ExpressionScope, relation: CatalogRelation): Output | null {
     const built = VIEW_OUTPUTS.get(level.derived) ?? new Map<string, Output | null>();
-    const key = JSON.stringify([
-      relation.oid,
-      level.searchPath,
-      level.searchPathSetting,
-      level.user,
-    ]);
+    const { searchPath, searchPathSetting, user } = level;
+    const key = JSON.stringify([relation.oid, searchPath, searchPathSetting, user]);
     VIEW_OUTPUTS.set(level.derived, built);
 
     if (!built.has(key)) {
@@ -1370,10 +1366,13 @@ class ExpressionScopeBuilder {
     const user = body.definer ?? scope.user;
     const searchPathSetting = body.searchPath ?? scope.searchPathSetting;
     const inherits = body.searchPath === null && user === scope.user;
+    const hidden = scope.snapshot.hiddenSchemas.get(user) ?? [];
 
     const searchPath = inherits
       ? scope.searchPath
-      : searchPathSetting.map((name) => (name === "$user" ? user : name));
+      : searchPathSetting
+          .map((name) => (name === "$user" ? user : name))
+          .filter((name) => !hidden.includes(name));
 
     const readPath = body.atomic ? scope.snapshot.searchPath : searchPath;
     const catalog = scope.catalog.toSearchPath(readPath);

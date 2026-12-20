@@ -57,6 +57,19 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS $$ SELECT body 
 
 ALTER FUNCTION owned_listed_note_bodies() OWNER TO note_owner;
 
+CREATE SCHEMA vault;
+
+CREATE TABLE vault.note (
+  id integer PRIMARY KEY,
+  body text NOT NULL
+);
+
+CREATE FUNCTION vault_note_bodies()
+RETURNS TABLE (body text)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = vault, note_owner AS $$ SELECT body FROM note $$;
+
+ALTER FUNCTION vault_note_bodies() OWNER TO note_owner;
+
 INSERT INTO note VALUES (1, 'kept');
 INSERT INTO note_owner.note VALUES (1, NULL);
 
@@ -82,3 +95,8 @@ SELECT body FROM inherited_note_bodies()
 --# then the view's function reads each caller's path, so only owned is nullable
 SELECT listed.body AS listed, owned.body AS owned FROM listed_note_bodies() AS listed, owned_listed_note_bodies() AS owned
 --> { listed: string; owned: string | null }
+
+--# when a function's search_path starts with a schema its role may not use
+--# then the body reads the next schema's table, so body is nullable
+SELECT body FROM vault_note_bodies()
+--> { body: string | null }

@@ -59,3 +59,8 @@ INSERT INTO ticket (id, seat) OVERRIDING USER VALUE VALUES ($1, $1) RETURNING se
 --# then both columns return as nullable
 INSERT INTO team (id, name, motto) VALUES ($1, 'core', $2) RETURNING motto, upper(motto) AS loud
 --> { motto: string | null; loud: string | null }
+
+--# when a subquery and its column are named like a parameter
+--# then the parameter is still nullable
+SELECT $1::int AS value FROM (SELECT 1 AS "$1") AS "$"
+--> { value: number | null }

@@ -119,6 +119,7 @@ export interface CatalogSnapshot {
   readonly searchPath: readonly string[];
   readonly searchPathSetting: readonly string[];
   readonly user: string;
+  readonly hiddenSchemas: ReadonlyMap<string, readonly string[]>;
   readonly relations: ReadonlyMap<Oid, CatalogRelation>;
   readonly relationsByName: ReadonlyMap<string, Oid>;
   readonly types: ReadonlyMap<Oid, CatalogType>;

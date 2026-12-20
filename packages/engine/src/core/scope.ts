@@ -892,7 +892,7 @@ const UNRESOLVED: Reference = { kind: "unresolved" };
 const ROW: Reference = { kind: "row", nullability: UNPROVEN };
 
 export const GROUPING_SET_NULLED = buildNullable("grouping-sets-can-be-null");
-export const ARGUMENTS = "$";
+export const ARGUMENTS = "";
 
 function listRowMembers(item: Node): readonly Node[] {
   const row = ast.unwrap(item, "RowExpr");

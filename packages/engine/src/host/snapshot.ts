@@ -104,6 +104,11 @@ interface FunctionArgumentsRow {
   readonly body: FunctionBodyRow | null;
 }
 
+interface HiddenSchemaRow {
+  readonly role: string;
+  readonly schema: string;
+}
+
 interface ServerRow {
   serverVersion: string;
   searchPath: string | string[];
@@ -153,6 +158,7 @@ type CatalogParts = [
   functions: FunctionArgumentsRow[],
   operators: OperatorRow[],
   casts: CastRow[],
+  hiddenSchemas: HiddenSchemaRow[],
   checks?: CatalogCheck[],
 ];
 
@@ -208,6 +214,7 @@ export async function readCatalogWithVersion(
     FUNCTIONS_STATEMENT,
     OPERATORS_STATEMENT,
     CASTS_STATEMENT,
+    HIDDEN_SCHEMAS_STATEMENT,
     ...(options.checkUnions ? [CHECKS_STATEMENT] : []),
   ];
 
@@ -223,7 +230,8 @@ function buildSnapshot(options: BuildSnapshotOptions): CatalogSnapshot {
   const { server, version, printed, parts } = options;
   const [types, enumLabels, relationRows, inheritors, insteadOf, insertRules] = parts;
   const [, , , , , , columns, keyIndexes, foreignKeys, functions, operators, casts] = parts;
-  const [, , , , , , , , , , , , checks = []] = parts;
+  const [, , , , , , , , , , , , hiddenSchemas, checks = []] = parts;
+  const hiddenByRole = Map.groupBy(hiddenSchemas, ({ role }) => role);
   const labels = groupByOwner(enumLabels);
 
   const relations = buildRelations({
@@ -243,6 +251,9 @@ function buildSnapshot(options: BuildSnapshotOptions): CatalogSnapshot {
     searchPath: toSearchPath(server.searchPath),
     searchPathSetting: splitIdentifierList(server.searchPathSetting) ?? [],
     user: server.user,
+    hiddenSchemas: new Map(
+      [...hiddenByRole].map(([role, rows]) => [role, rows.map(({ schema }) => schema)]),
+    ),
     relations: new Map(relations.map((relation) => [relation.oid, relation])),
     relationsByName: new Map(
       relations.map(({ schema, name, oid }) => [buildRelationKey(schema, name), oid]),
@@ -731,3 +742,10 @@ SELECT
   c.castfunc AS "functionOid"
 FROM pg_cast c
 ORDER BY c.castsource, c.casttarget`;
+
+const HIDDEN_SCHEMAS_STATEMENT = `
+SELECT r.rolname AS role, s.nspname AS schema
+FROM pg_roles r CROSS JOIN pg_namespace s
+WHERE (r.rolname = current_user OR r.oid IN (SELECT p.proowner FROM pg_proc p WHERE p.prosecdef))
+  AND NOT has_schema_privilege(r.oid, s.oid, 'USAGE')
+ORDER BY r.rolname, s.nspname`;

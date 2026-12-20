@@ -185,6 +185,7 @@ export const SNAPSHOT: CatalogSnapshot = {
   searchPath: ["public"],
   searchPathSetting: ["public"],
   user: "postgres",
+  hiddenSchemas: new Map(),
   relations: new Map(RELATIONS.map((entry) => [entry.oid, entry])),
   relationsByName: new Map(
     RELATIONS.map((entry) => [buildRelationKey("public", entry.name), entry.oid]),
