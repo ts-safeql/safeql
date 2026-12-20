@@ -13,7 +13,7 @@ const MEMBER = buildRelation({
   oid: OID.member,
   name: "member",
   columns: [
-    buildColumn({ number: 1, name: "id", typeOid: OID.int4 }),
+    buildColumn({ number: 1, name: "id", typeOid: OID.int4, overrides: { identity: "d" } }),
     buildColumn({ number: 2, name: "first_name", typeOid: OID.text }),
     buildColumn({ number: 3, name: "nickname", typeOid: OID.text, notNull: "none" }),
   ],
@@ -53,37 +53,54 @@ describe("a parameter that can be null written into a NOT NULL column", () => {
 
   it.each([
     [
-      "a BEFORE INSERT row trigger can fill it",
+      "a BEFORE INSERT row trigger",
       { beforeInsertRowTrigger: true },
+      "insert into member (id, first_name) values (1, $1)",
       "insert into member (id, first_name) values (1, $1)",
     ],
     [
-      "a BEFORE UPDATE row trigger can fill it",
+      "a BEFORE UPDATE row trigger",
       { beforeUpdateRowTrigger: true },
+      "update member set first_name = $1",
       "update member set first_name = $1",
     ],
     [
-      "an INSTEAD rule takes the row",
+      "an INSTEAD rule",
       { insteadOf: ["insert"] },
       "insert into member (id, first_name) values (1, $1)",
-    ],
-    [
-      "the target is a view",
-      { kind: "view" },
       "insert into member (id, first_name) values (1, $1)",
     ],
     [
-      "OVERRIDING USER VALUE ignores it in an identity column",
-      {
-        columns: [
-          buildColumn({ number: 1, name: "id", typeOid: OID.int4, overrides: { identity: "d" } }),
-        ],
-      },
-      "insert into member (id) overriding user value values ($1)",
+      "a view as the target",
+      { kind: "view" },
+      "insert into member (id, first_name) values (1, $1)",
+      "insert into member (id, first_name) values (1, $1)",
     ],
-  ] as const)("should not report when %s", (_, overrides, sql) => {
+    [
+      "OVERRIDING USER VALUE on an identity column",
+      {},
+      "insert into member (id, first_name) overriding user value values ($1, 'a')",
+      "insert into member (id, first_name) values ($1, 'a')",
+    ],
+  ] as const)("should report only without %s", (_, overrides, rescued, written) => {
     // ARRANGE
     const member = { ...MEMBER, ...overrides };
+
+    // ACT
+    const rescuedDiagnostics = listDiagnostics({ sql: rescued, member });
+    const writtenDiagnostics = listDiagnostics({ sql: written });
+
+    // ASSERT
+    expect([rescuedDiagnostics.length, writtenDiagnostics.length]).toEqual([0, 1]);
+  });
+
+  it("should not report a column refused only by a CHECK constraint", () => {
+    // ARRANGE
+    const sql = "update member set first_name = $1";
+    const firstName = buildColumn({ number: 2, name: "first_name", typeOid: OID.text });
+    const checked = { ...firstName, notNull: "checked" } as const;
+    const [id] = MEMBER.columns;
+    const member = { ...MEMBER, columns: [id, checked] };
 
     // ACT
     const diagnostics = listDiagnostics({ sql, member });
@@ -92,24 +109,30 @@ describe("a parameter that can be null written into a NOT NULL column", () => {
     expect(diagnostics).toEqual([]);
   });
 
-  it("should not look through a cast when the database has a user-defined cast", () => {
+  it("should report a cast parameter when user-defined casts target other types", () => {
     // ARRANGE
     const sql = "update member set first_name = $1::text";
-
-    const cast = buildCastRow({
-      source: OID.bool,
-      target: OID.text,
-      context: "a",
-      method: "f",
-      oid: 90_000,
-      functionOid: 90_001,
-    });
+    const cast = buildUserCast({ target: OID.int8, strict: false });
 
     // ACT
     const diagnostics = listDiagnostics({ sql, casts: [cast] });
 
     // ASSERT
-    expect(diagnostics).toEqual([]);
+    expect(diagnostics).toHaveLength(1);
+  });
+
+  it("should not report when a non-strict user-defined cast targets the column's type", () => {
+    // ARRANGE
+    const sql = "update member set first_name = $1::int4";
+    const loose = buildUserCast({ target: OID.text, strict: false });
+    const strict = buildUserCast({ target: OID.text, strict: true });
+
+    // ACT
+    const looseDiagnostics = listDiagnostics({ sql, casts: [loose] });
+    const strictDiagnostics = listDiagnostics({ sql, casts: [strict] });
+
+    // ASSERT
+    expect([looseDiagnostics.length, strictDiagnostics.length]).toEqual([0, 1]);
   });
 });
 
@@ -124,4 +147,21 @@ function listDiagnostics({ sql, member = MEMBER, casts = [] }: ListDiagnosticsOp
   const main = { kind: "described", params: [OID.text], columns: null } as const;
   const params = [{ index: 1, nullable: "yes" }] as const;
   return resolveAnalysis({ sql, main, settings: { snapshot, params } }).diagnostics;
+}
+
+interface BuildUserCastOptions {
+  readonly target: number;
+  readonly strict: boolean;
+}
+
+function buildUserCast({ target, strict }: BuildUserCastOptions) {
+  return buildCastRow({
+    source: OID.int4,
+    target,
+    context: "a",
+    method: "f",
+    oid: 90_000,
+    functionOid: 90_001,
+    strict,
+  });
 }
