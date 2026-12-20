@@ -234,6 +234,8 @@ export class CatalogBuiltinResolver {
         const element = typeof array === "object" ? array?.element : undefined;
         return this.catalog.snapshot.types.get(element ?? 0) ?? null;
       }
+      case "stored":
+        return this.catalog.snapshot.types.get(source.column.typeOid) ?? null;
       case "known":
         return this.catalog.snapshot.types.get(source.typeOid ?? 0) ?? null;
       default:
