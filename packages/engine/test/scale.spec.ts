@@ -241,6 +241,7 @@ function buildLayers(depth: number) {
         resultColumns: ["x"],
         resultTypes: [OID.int4],
         searchPath: null,
+        definer: null,
       },
     };
   });

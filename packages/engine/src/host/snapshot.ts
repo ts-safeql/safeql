@@ -107,6 +107,7 @@ interface FunctionArgumentsRow {
 interface ServerRow {
   serverVersion: string;
   searchPath: string | string[];
+  searchPathSetting: string;
   user: string;
 }
 
@@ -121,13 +122,11 @@ interface ToFunctionBodyOptions {
   readonly row: FunctionBodyRow;
   readonly sql: string;
   readonly argDefaults: string | null;
-  readonly user: string;
 }
 
 interface BuildFunctionsOptions {
   readonly rows: readonly FunctionArgumentsRow[];
   readonly printed: PrintedParts;
-  readonly user: string;
 }
 
 interface RelationParts {
@@ -242,13 +241,15 @@ function buildSnapshot(options: BuildSnapshotOptions): CatalogSnapshot {
     fingerprint: hashRows([version.checksum, server, printed, parts]),
     serverVersion: Number(server.serverVersion),
     searchPath: toSearchPath(server.searchPath),
+    searchPathSetting: splitIdentifierList(server.searchPathSetting) ?? [],
+    user: server.user,
     relations: new Map(relations.map((relation) => [relation.oid, relation])),
     relationsByName: new Map(
       relations.map(({ schema, name, oid }) => [buildRelationKey(schema, name), oid]),
     ),
     types: new Map(types.map((row) => [row.oid, toCatalogType(row, labels.get(row.oid) ?? [])])),
     checks: [...checks],
-    functions: buildFunctions({ rows: functions, printed, user: server.user }),
+    functions: buildFunctions({ rows: functions, printed }),
     operators: [...operators],
     casts: [...casts],
   };
@@ -347,7 +348,7 @@ function toSearchPath(schemas: string | string[]): string[] {
   );
 }
 
-function buildFunctions({ rows, printed, user }: BuildFunctionsOptions): FunctionRow[] {
+function buildFunctions({ rows, printed }: BuildFunctionsOptions): FunctionRow[] {
   const atomicBodies = toValuesByOwner(printed.atomicBodies);
   const argDefaults = toValuesByOwner(printed.argDefaults);
 
@@ -356,7 +357,6 @@ function buildFunctions({ rows, printed, user }: BuildFunctionsOptions): Functio
       row: row.body,
       sql: atomicBodies.get(row.oid)?.replace(ATOMIC_WRAPPER, "$1") ?? row.body.sql,
       argDefaults: argDefaults.get(row.oid) ?? null,
-      user,
     };
 
     return { ...row, argTypes: toNumbers(row.argTypes), body: body && toFunctionBody(body) };
@@ -369,27 +369,15 @@ function toValuesByOwner<Value>(values: readonly OwnedValue<Value>[]): Map<Oid, 
   return new Map(values.map(({ owner, value }) => [owner, value]));
 }
 
-function toFunctionBody({
-  row,
-  sql,
-  argDefaults,
-  user,
-}: ToFunctionBodyOptions): FunctionBody | null {
-  const { definer, ...rest } = row;
-  const body = { ...rest, sql, argDefaults };
+function toFunctionBody({ row, sql, argDefaults }: ToFunctionBodyOptions): FunctionBody | null {
+  const body = { ...row, sql, argDefaults };
 
   if (body.searchPath === null) {
     return { ...body, searchPath: null };
   }
 
-  const schemas = splitIdentifierList(body.searchPath);
-
-  if (schemas === null) {
-    return null;
-  }
-
-  const role = definer ?? user;
-  return { ...body, searchPath: schemas.map((name) => (name === "$user" ? role : name)) };
+  const searchPath = splitIdentifierList(body.searchPath);
+  return searchPath && { ...body, searchPath };
 }
 
 function splitIdentifierList(text: string): string[] | null {
@@ -449,6 +437,7 @@ const SERVER_STATEMENT = `
 SELECT
   pg_catalog.current_setting('server_version_num') AS "serverVersion",
   pg_catalog.current_schemas(true) AS "searchPath",
+  pg_catalog.current_setting('search_path') AS "searchPathSetting",
   current_user AS "user"`;
 
 const VIEW_DEFINITIONS_STATEMENT = `
@@ -678,7 +667,7 @@ SELECT
   p.proretset AS "returnsSet",
   e.extname AS extension,
   CASE WHEN p.proretset AND l.lanname = 'sql' AND n.nspname NOT IN ('pg_catalog', 'information_schema')
-    AND (p.prosqlbody IS NOT NULL OR p.proconfig IS NULL OR (p.proconfig[1] = path.setting AND p.proconfig[2] IS NULL))
+    AND (p.proconfig IS NULL OR (p.proconfig[1] = path.setting AND p.proconfig[2] IS NULL))
   THEN pg_catalog.json_build_object(
     'sql', p.prosrc,
     'atomic', p.prosqlbody IS NOT NULL,

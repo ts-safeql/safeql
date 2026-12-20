@@ -67,6 +67,8 @@ export interface ExpressionScope {
   readonly countedGroup: Query | null;
   readonly enclosingFunctions: readonly Oid[];
   readonly searchPath: readonly string[];
+  readonly searchPathSetting: readonly string[];
+  readonly user: string;
 }
 
 export type ColumnSource =

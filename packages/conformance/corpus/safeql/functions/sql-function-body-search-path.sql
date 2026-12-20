@@ -90,6 +90,17 @@ LANGUAGE sql STABLE SET transform_null_equals = on AS $$
   SELECT last_name FROM member WHERE last_name = NULL
 $$;
 
+CREATE FUNCTION members_with_null_name()
+RETURNS TABLE (last_name text)
+LANGUAGE sql STABLE AS $$ SELECT last_name FROM member WHERE last_name = NULL $$;
+
+CREATE FUNCTION atomic_members_without_last_name()
+RETURNS TABLE (last_name text)
+LANGUAGE sql STABLE SET transform_null_equals = on
+BEGIN ATOMIC
+  SELECT last_name FROM public.members_with_null_name();
+END;
+
 CREATE FUNCTION first_names()
 RETURNS TABLE (first_name text)
 LANGUAGE sql STABLE AS $$ SELECT first_name FROM member $$;
@@ -164,4 +175,8 @@ SELECT * FROM atomic_called_note_bodies()
 --# when a SQL function sets another setting
 --# then the columns are nullable, since the setting can change the body
 SELECT * FROM members_without_last_name()
+--> { last_name: string | null }
+
+--# then a BEGIN ATOMIC function is nullable too, as the functions it calls see it
+SELECT * FROM atomic_members_without_last_name()
 --> { last_name: string | null }

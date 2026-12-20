@@ -563,14 +563,12 @@ describe("snapshot", () => {
       `);
     });
 
-    const [{ user }] = await database().sql<{ user: string }[]>`SELECT current_user AS user`;
-
     // ACT
     const snapshot = await loadFreshSnapshot(false);
 
     // ASSERT
     const [row] = toCatalogAccessor(snapshot).findFunctionRows("snapshot_path_names");
-    expect(row?.body?.searchPath).toEqual(["snapshot_path", 'Snapshot, "Quoted"', user]);
+    expect(row?.body?.searchPath).toEqual(["snapshot_path", 'Snapshot, "Quoted"', "$user"]);
   });
 });
 

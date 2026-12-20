@@ -31,6 +31,18 @@ CREATE FUNCTION caller_note_bodies()
 RETURNS TABLE (body text)
 LANGUAGE sql STABLE SET search_path = "$user", public AS $$ SELECT body FROM note $$;
 
+CREATE FUNCTION wrapped_note_bodies()
+RETURNS TABLE (body text)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS $$ SELECT body FROM caller_note_bodies() $$;
+
+ALTER FUNCTION wrapped_note_bodies() OWNER TO note_owner;
+
+CREATE FUNCTION inherited_note_bodies()
+RETURNS TABLE (body text)
+LANGUAGE sql STABLE SECURITY DEFINER AS $$ SELECT body FROM note $$;
+
+ALTER FUNCTION inherited_note_bodies() OWNER TO note_owner;
+
 INSERT INTO note VALUES (1, 'kept');
 INSERT INTO note_owner.note VALUES (1, NULL);
 
@@ -42,3 +54,12 @@ SELECT body FROM note_owner.owned_note_bodies()
 --# then a function run as the caller reads the caller's path
 SELECT body FROM caller_note_bodies()
 --> { body: string }
+
+--# then a function called by a SECURITY DEFINER function reads the owner's path
+SELECT body FROM wrapped_note_bodies()
+--> { body: string | null }
+
+--# when a SECURITY DEFINER function has no search_path of its own
+--# then "$user" in the session's path is the owner, so body is nullable
+SELECT body FROM inherited_note_bodies()
+--> { body: string | null }

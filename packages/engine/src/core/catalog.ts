@@ -79,6 +79,7 @@ export interface FunctionBody {
   readonly resultColumns: readonly (string | null)[] | null;
   readonly resultTypes: readonly Oid[];
   readonly searchPath: readonly string[] | null;
+  readonly definer: string | null;
 }
 
 export interface FunctionRow {
@@ -116,6 +117,8 @@ export interface CatalogSnapshot {
   readonly fingerprint: string;
   readonly serverVersion: number;
   readonly searchPath: readonly string[];
+  readonly searchPathSetting: readonly string[];
+  readonly user: string;
   readonly relations: ReadonlyMap<Oid, CatalogRelation>;
   readonly relationsByName: ReadonlyMap<string, Oid>;
   readonly types: ReadonlyMap<Oid, CatalogType>;

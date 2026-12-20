@@ -141,6 +141,8 @@ interface Base {
   readonly countedGroup?: Query | null;
   readonly enclosingFunctions?: readonly Oid[];
   readonly searchPath?: readonly string[];
+  readonly searchPathSetting?: readonly string[];
+  readonly user?: string;
 }
 
 interface Walk {
@@ -578,6 +580,8 @@ class ExpressionScopeBuilder {
       countedGroup: base.countedGroup ?? null,
       enclosingFunctions: base.enclosingFunctions ?? [],
       searchPath: base.searchPath ?? base.snapshot.searchPath,
+      searchPathSetting: base.searchPathSetting ?? base.snapshot.searchPathSetting,
+      user: base.user ?? base.snapshot.user,
     };
 
     const walk: Walk = { level: { ...level, ...empty }, bodies: [...own.bodies], next: 0 };
@@ -1357,13 +1361,26 @@ class ExpressionScopeBuilder {
     return ambiguous ? null : this.listResultSources({ scope, row, body, tree, args });
   }
 
-  private listResultSources({ scope, row, body, tree, args }: ListResultSourcesOptions) {
-    const searchPath = body.searchPath ?? scope.searchPath;
+  private buildRunScope(scope: ExpressionScope, body: FunctionBody): ExpressionScope {
+    const user = body.definer ?? scope.user;
+    const searchPathSetting = body.searchPath ?? scope.searchPathSetting;
+    const inherits = body.searchPath === null && user === scope.user;
+
+    const searchPath = inherits
+      ? scope.searchPath
+      : searchPathSetting.map((name) => (name === "$user" ? user : name));
+
     const readPath = body.atomic ? scope.snapshot.searchPath : searchPath;
     const catalog = scope.catalog.toSearchPath(readPath);
     const builtins = new CatalogBuiltinResolver({ catalog, params: [] });
+    const run = { ...scope, catalog, builtins, searchPath, searchPathSetting, user };
+    return { ...run, params: [], outer: null, ctes: [] };
+  }
+
+  private listResultSources({ scope, row, body, tree, args }: ListResultSourcesOptions) {
+    const base = this.buildRunScope(scope, body);
+    const { builtins } = base;
     const enclosingFunctions = [...scope.enclosingFunctions, row.oid];
-    const base = { ...scope, catalog, builtins, searchPath, params: [], outer: null, ctes: [] };
     const inner = { ...base, enclosingFunctions, depth: base.depth + 1 };
     const outer = this.buildArgumentScope({ base: inner, row, body, args });
     const output = this.buildDefinedOutput({ ...inner, outer, depth: outer.depth + 1 }, tree);
