@@ -132,8 +132,9 @@ function isColumnNullRefused({
 }: IsColumnNullRefusedOptions): boolean {
   const relation = catalog.findRangeRelation(body.relation);
   const column = relation?.columns.find((found) => found.name === name);
+  const isIgnored = column?.identity !== "" && body.override === "OVERRIDING_USER_VALUE";
 
-  if (relation === null || column === undefined) {
+  if (relation === null || column === undefined || isIgnored) {
     return false;
   }
 

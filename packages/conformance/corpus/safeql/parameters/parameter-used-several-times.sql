@@ -8,6 +8,11 @@ CREATE TABLE team (
 
 CREATE TYPE team_start AS (id integer, name text);
 
+CREATE TABLE ticket (
+  id integer GENERATED ALWAYS AS IDENTITY,
+  seat integer
+);
+
 --# when one parameter fills a NOT NULL and a nullable column
 --# then motto returns as non-null, since the parameter can't be NULL
 INSERT INTO team (id, name, motto) VALUES ($1, $2, $2) RETURNING name, motto
@@ -29,6 +34,11 @@ INSERT INTO team VALUES ((ROW($1, 'core')::team_start).*, $2, $2) RETURNING mott
 --# then a row-value UPDATE leaves slogan nullable too
 UPDATE team SET (id, name, motto) = ROW((ROW($1, 'core')::team_start).*, $2), slogan = $2 WHERE id = $1 RETURNING motto, slogan
 --> { motto: string | null; slogan: string | null }
+
+--# when the parameter also fills an identity column under OVERRIDING USER VALUE
+--# then seat is nullable, since PostgreSQL ignores the identity value
+INSERT INTO ticket (id, seat) OVERRIDING USER VALUE VALUES ($1, $1) RETURNING seat
+--> { seat: number | null }
 
 --# when one parameter fills two nullable columns
 --# then both columns return as nullable
