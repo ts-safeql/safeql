@@ -106,10 +106,11 @@ const PLAIN_TABLES = new Set<CatalogRelation["kind"]>(["table", "partitioned"]);
 
 export function isEveryRowInserted(catalog: CatalogSnapshotAccessor, insert: Query): boolean {
   const relation = catalog.findRangeRelation(insert.relation);
+  const written = catalog.listWrittenRelations(insert.relation, true);
 
   return (
     relation !== null &&
-    PLAIN_TABLES.has(relation.kind) &&
+    written.every((each) => PLAIN_TABLES.has(each.kind)) &&
     !relation.beforeInsertRowTrigger &&
     !relation.insteadOf.includes("insert") &&
     insert.onConflictClause === undefined

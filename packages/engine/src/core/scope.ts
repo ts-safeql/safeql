@@ -502,7 +502,7 @@ class ScopeReferenceResolver {
     const casts = ast.collectNodes(inputs, "TypeCast");
 
     const isRepeatable =
-      calls.every((input) => scope.builtins.isNonVolatileCall(input)) &&
+      calls.every((input) => scope.builtins.isRepeatableCall(scope, input)) &&
       operations.every((input) => scope.builtins.isNonVolatileOperation(input)) &&
       casts.every((input) => scope.builtins.isBuiltinCast(scope, input));
 
@@ -882,7 +882,7 @@ class ScopeReferenceResolver {
   private toCallKey(scope: ExpressionScope, call: FuncCall): RejectedKey | null {
     const special = ast.hasAggregateSyntax(call) || call.func_variadic !== undefined;
 
-    if (special || !scope.builtins.isNonVolatileCall(call)) {
+    if (special || !scope.builtins.isRepeatableCall(scope, call)) {
       return null;
     }
 

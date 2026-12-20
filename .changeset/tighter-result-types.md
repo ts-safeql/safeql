@@ -2,7 +2,7 @@
 "@ts-safeql/eslint-plugin": minor
 ---
 
-More columns that can never be NULL lose their `| null`. Annotations written with the looser type are reported until `eslint --fix` updates them.
+More columns that can never be NULL lose their `| null`. Annotations written with the looser type are reported until `eslint --fix` updates them, or until you apply each suggestion when `enforceType` is `"suggest"`.
 
 - `DELETE` and `UPDATE` `RETURNING` columns are narrowed by `WHERE`, like `SELECT`.
 - Whole-row references such as `SELECT m FROM member m`.

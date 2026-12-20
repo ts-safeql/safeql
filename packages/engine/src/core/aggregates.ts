@@ -69,10 +69,10 @@ interface HasOwnedAggregateOptions {
   readonly node: object | undefined;
 }
 
-interface HasOwnedSubqueryAggregateOptions {
+interface HasOwnedQueryAggregateOptions {
   readonly owner: ExpressionScope;
   readonly written: ExpressionScope;
-  readonly node: SubLink;
+  readonly node: Node | undefined;
 }
 
 class AggregateNullabilityResolver {
@@ -602,7 +602,14 @@ class AggregateNullabilityResolver {
             this.hasOwnedAggregate({ owner, written, node: value })
           );
         case "SubLink":
-          return this.hasOwnedSubqueryAggregate({ owner, written, node: value });
+          return (
+            this.hasOwnedAggregate({ owner, written, node: value.testexpr }) ||
+            this.hasOwnedQueryAggregate({ owner, written, node: value.subselect })
+          );
+        case "RangeSubselect":
+          return this.hasOwnedQueryAggregate({ owner, written, node: value.subquery });
+        case "CommonTableExpr":
+          return this.hasOwnedQueryAggregate({ owner, written, node: value.ctequery });
         case "JsonArrayAgg":
         case "JsonObjectAgg":
           return (
@@ -620,8 +627,8 @@ class AggregateNullabilityResolver {
     });
   }
 
-  private hasOwnedSubqueryAggregate({ owner, written, node }: HasOwnedSubqueryAggregateOptions) {
-    const select = ast.unwrap(node.subselect, "SelectStmt");
+  private hasOwnedQueryAggregate({ owner, written, node }: HasOwnedQueryAggregateOptions) {
+    const select = ast.unwrap(node, "SelectStmt");
 
     if (select === undefined) {
       return this.hasOwnedAggregate({ owner, written, node });
@@ -633,10 +640,7 @@ class AggregateNullabilityResolver {
       outer: written,
     });
 
-    return (
-      this.hasOwnedAggregate({ owner, written, node: node.testexpr }) ||
-      this.hasOwnedAggregate({ owner, written: nested, node: select })
-    );
+    return this.hasOwnedAggregate({ owner, written: nested, node: select });
   }
 
   private findJsonAggregateLevel(

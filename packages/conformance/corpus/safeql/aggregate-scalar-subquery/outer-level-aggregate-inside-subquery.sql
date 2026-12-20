@@ -136,3 +136,12 @@ with m as (select id from member) select (select count(m.id) from tag) as n from
 --# then a WITH query's column counted without FROM is non-null
 with m as (select id from member) select (select count(m.id)) as n from m
 --> { n: string }
+
+--# when a derived table inside a subquery reuses the alias of the outer query
+--# then its max() stays inside, so a WHERE with no match gives NULL
+select (select (select 1 from (select max(a.id) as top from member a) as d) from member a where a.id = v.x) as one from (values (1), (-1)) as v (x)
+--> { one: number | null }
+
+--# then the same holds for a WITH query
+select (select (with d as (select max(a.id) as top from member a) select 1 from d) from member a where a.id = v.x) as one from (values (1), (-1)) as v (x)
+--> { one: number | null }

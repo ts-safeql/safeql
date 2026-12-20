@@ -39,6 +39,16 @@ CREATE RULE team_draft_insert AS ON INSERT TO team_draft DO INSTEAD
   INSERT INTO team_request SELECT new.id, new.name WHERE new.name <> ''
   RETURNING team_request.id, team_request.name;
 
+CREATE FOREIGN DATA WRAPPER archive_wrapper;
+CREATE SERVER archive_server FOREIGN DATA WRAPPER archive_wrapper;
+
+CREATE TABLE team_log (
+  id bigint NOT NULL,
+  name text NOT NULL
+) PARTITION BY RANGE (id);
+
+CREATE FOREIGN TABLE team_log_old PARTITION OF team_log FOR VALUES FROM (0) TO (100) SERVER archive_server;
+
 INSERT INTO member VALUES (1, NULL), (2, 'al');
 INSERT INTO team VALUES (1, 'Core');
 
@@ -75,3 +85,9 @@ SELECT (SELECT id FROM added) AS team_id
 WITH added AS (INSERT INTO team_draft VALUES (1, '') RETURNING id)
 SELECT (SELECT id FROM added) AS team_id
 --> { team_id: string | null }
+
+--# then a foreign partition keeps the value nullable
+WITH added AS (INSERT INTO team_log VALUES (1, 'Core') RETURNING id)
+SELECT (SELECT 1 FROM added) AS one
+--> { one: number | null }
+--~ runtime error: foreign-data wrapper "archive_wrapper" has no handler (55000)
