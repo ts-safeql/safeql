@@ -499,10 +499,12 @@ class ScopeReferenceResolver {
     const inputs = [call.args, call.agg_order, call.agg_filter];
     const calls = ast.collectNodes(inputs, "FuncCall");
     const operations = ast.collectNodes(inputs, "A_Expr");
+    const casts = ast.collectNodes(inputs, "TypeCast");
 
     const isRepeatable =
       calls.every((input) => scope.builtins.isNonVolatileCall(input)) &&
-      operations.every((input) => scope.builtins.isNonVolatileOperation(input));
+      operations.every((input) => scope.builtins.isNonVolatileOperation(input)) &&
+      casts.every((input) => scope.builtins.isBuiltinCast(scope, input));
 
     if (!isAggregate || !isRepeatable || !scope.builtins.isBuiltinCall(scope, call)) {
       return null;

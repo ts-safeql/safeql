@@ -22,6 +22,11 @@ CREATE FUNCTION picked(p_value integer, p_unused integer) RETURNS integer
 
 CREATE OPERATOR ## (FUNCTION = picked, LEFTARG = integer, RIGHTARG = integer);
 
+CREATE FUNCTION picked_name(p_name text) RETURNS boolean
+  LANGUAGE sql VOLATILE AS $$ SELECT nextval('pick') % 3 <> 0 $$;
+
+CREATE CAST (text AS boolean) WITH FUNCTION picked_name(text);
+
 INSERT INTO team VALUES (1, 1);
 INSERT INTO member VALUES (1, 'Ada', NULL, NULL, 1), (2, 'Alan', 'Turing', 'al', NULL), (3, 'Grace', NULL, 'gh', 7), (4, 'Joan', 'Turing', NULL, 1);
 
@@ -80,3 +85,7 @@ SELECT array_agg(id) FILTER (WHERE nextval('pick') % 3 <> 0) AS ids FROM member 
 --# then a repeated aggregate over a volatile operator stays nullable
 SELECT max(id ## 0) AS top FROM member GROUP BY id HAVING max(id ## 0) IS NOT NULL
 --> { top: number | null }
+
+--# then a repeated aggregate over a volatile cast stays nullable
+SELECT array_agg(id) FILTER (WHERE first_name::boolean) AS ids FROM member GROUP BY id HAVING array_agg(id) FILTER (WHERE first_name::boolean) IS NOT NULL
+--> { ids: number[] | null }
