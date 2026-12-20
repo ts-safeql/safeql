@@ -522,6 +522,10 @@ WHERE k.contype = 'c' AND k.convalidated AND NOT k.connoinherit
     SELECT 1 FROM pg_attribute a JOIN pg_collation l ON l.oid = a.attcollation
     WHERE a.attrelid = k.conrelid AND a.attnum = k.conkey[1] AND NOT l.collisdeterministic
   )
+  AND NOT EXISTS (
+    SELECT 1 FROM pg_type d JOIN pg_type b ON b.oid = d.typbasetype JOIN pg_collation l ON l.oid = b.typcollation
+    WHERE d.oid = k.contypid AND NOT l.collisdeterministic
+  )
 ORDER BY k.conrelid, k.contypid, k.conkey[1], k.conname`;
 
 const TRANSACTIONS_STATEMENT = `
