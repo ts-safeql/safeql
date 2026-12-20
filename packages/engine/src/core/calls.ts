@@ -124,7 +124,10 @@ class CallRuleResolver {
         return arrays.length > 0;
       }
 
-      return types.every((type) => allowed.some((parameter) => this.canAcceptArg(parameter, type)));
+      return (
+        types.some((type) => type !== "unknown-literal") &&
+        types.every((type) => allowed.some((parameter) => this.canAcceptArg(parameter, type)))
+      );
     };
 
     return operatorRules.find(({ names, operandTypes }) => {

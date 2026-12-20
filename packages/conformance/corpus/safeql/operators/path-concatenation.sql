@@ -23,6 +23,11 @@ SELECT id, way + '[(5,5)]'::path AS extended FROM route
 SELECT id, way::detour + way::detour AS doubled FROM route
 --> { id: number; doubled: string | null }
 
+--# when + has one untyped literal and no path
+--# then the number is non-null
+SELECT + '5' AS five
+--> { five: number }
+
 --# when a point is added to a path
 --# then the moved path is non-null
 SELECT id, way + point(1, 1) AS moved FROM route
