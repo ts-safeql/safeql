@@ -2,14 +2,14 @@
 "@ts-safeql/eslint-plugin": patch
 ---
 
-Fix result types that PostgreSQL contradicts.
+Fix result types that said non-null where PostgreSQL returns NULL, or listed the wrong columns. Code that trusted them could fail at run time.
 
-- Keys under `ROLLUP`, `CUBE` and `GROUPING SETS` can be NULL inside `ROW(...)` items and in outer queries.
-- A join's `ON` clause no longer narrows a same-named table outside the join.
-- Casting a timestamp to `time` or `timetz` can be NULL, since infinite timestamps give NULL.
+- Keys under `ROLLUP`, `CUBE` and `GROUPING SETS`, inside `ROW(...)` and in outer queries.
+- A column of a table that shares its name with a table narrowed by a join's `ON` clause.
+- A timestamp cast to `time` or `timetz`, which is NULL for an infinite timestamp.
+- A window aggregate over a `RANGE` frame with an offset like `'1 month -29 days'`.
+- `path + path`.
+- A set-returning call in the select list beside a longer one in `GROUP BY`.
 - `MERGE ... RETURNING *` lists the source columns first.
-- A `RANGE` frame whose interval offset mixes signs, such as `'1 month -29 days'`, can be empty.
-- `path + path` can be NULL.
-- A set-returning call in the select list can be NULL when a longer one runs in `GROUP BY`.
-- `(value).*` on a composite expands to one column per field.
-- `ARRAY(SELECT f FROM my_function() f)` is no longer `unknown[]` when the function returns a composite.
+- `(value).*` on a composite gives one column per field.
+- `ARRAY(SELECT f FROM my_function() f)` is typed by the function's composite, not `unknown[]`.
