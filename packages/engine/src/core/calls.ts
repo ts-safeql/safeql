@@ -113,7 +113,7 @@ class CallRuleResolver {
 
     const types = ast
       .listOperands(expression)
-      .map((operand) => scopes.resolveArgType(scope, operand));
+      .map((operand) => this.resolveBaseType(scope, scopes.resolveArgType(scope, operand)));
 
     const arrays = types.filter(
       (type) => typeof type === "object" && type !== null && isArrayType(type),
@@ -124,7 +124,10 @@ class CallRuleResolver {
         return arrays.length > 0;
       }
 
-      return types.every((type) => allowed.some((parameter) => this.canAcceptArg(parameter, type)));
+      return (
+        types.some((type) => type !== "unknown-literal") &&
+        types.every((type) => allowed.some((parameter) => this.canAcceptArg(parameter, type)))
+      );
     };
 
     return operatorRules.find(({ names, operandTypes }) => {

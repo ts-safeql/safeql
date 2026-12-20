@@ -1,5 +1,5 @@
 import type { A_Expr, ColumnRef, FuncCall, Node } from "@pgsql/types";
-import { POSITION, ast, type Query } from "./ast";
+import { UNCOMPARED, ast, type Query } from "./ast";
 import {
   type CatalogRelation,
   type CatalogRelationColumn,
@@ -133,6 +133,12 @@ interface FindQualifiedOptions {
 
 type IsNamed = (member: Node) => boolean;
 
+interface IsNulledBelowOwnerOptions {
+  readonly scope: ExpressionScope | null;
+  readonly owner: ExpressionScope;
+  readonly key: string;
+}
+
 interface FindOuterJoinNullabilityOptions {
   readonly scope: ExpressionScope;
   readonly entry: RangeEntry;
@@ -214,7 +220,7 @@ class ScopeReferenceResolver {
         case "subselect":
           return this.toLiteralKey(value);
         default:
-          return POSITION.test(field) ? undefined : value;
+          return UNCOMPARED.test(field) ? undefined : value;
       }
     });
   }
@@ -375,8 +381,17 @@ class ScopeReferenceResolver {
       return UNRESOLVED;
     }
 
+    const key = this.toTargetKey(target);
     const type = this.findColumnType(scope.catalog, target.column);
-    return { kind: "column", key: this.toTargetKey(target), nullability, type };
+
+    return {
+      kind: "column",
+      key,
+      nullability: this.isNulledBelowOwner({ scope, owner: located.scope, key })
+        ? GROUPING_SET_NULLED
+        : nullability,
+      type,
+    };
   }
 
   addNarrowedKeys({ scope, keys, by }: AddNarrowedKeysOptions): ExpressionScope {
@@ -632,12 +647,43 @@ class ScopeReferenceResolver {
       return false;
     }
 
-    const isNamed: IsNamed = (member) => {
-      const slot = this.findLocated(scope, ast.unwrap(member, "ColumnRef"))?.slot;
-      return slot !== "row" && slot?.target != null && this.toTargetKey(slot.target) === key;
-    };
-
+    const isNamed = this.isNamedKey(scope, key);
     return !(scope.query.groupClause ?? []).some((item) => this.isAlwaysGrouped(item, isNamed));
+  }
+
+  private isNulledBelowOwner({ scope, owner, key }: IsNulledBelowOwnerOptions): boolean {
+    if (scope === null || scope === owner) {
+      return false;
+    }
+
+    const isNamed = this.isNamedKey(scope, key);
+
+    const isGrouped = (scope.query.groupClause ?? []).some((item) => {
+      return this.isEverGrouped(item, isNamed);
+    });
+
+    return (
+      (isGrouped && this.isNulledByGroupingSets(scope, key)) ||
+      this.isNulledBelowOwner({ scope: scope.outer, owner, key })
+    );
+  }
+
+  private isNamedKey(scope: ExpressionScope, key: string): IsNamed {
+    return (member) => {
+      const grouped = ast.unwrap(this.findGroupedExpression(scope, member), "ColumnRef");
+      const target = this.findColumnTarget(scope, grouped);
+      return target !== null && this.toTargetKey(target) === key;
+    };
+  }
+
+  private isInputColumn(scope: ExpressionScope, columnRef: ColumnRef): boolean {
+    const isLocal = this.findLocated(scope, columnRef)?.scope === scope;
+    return isLocal && this.findColumnTarget(scope, columnRef) !== null;
+  }
+
+  private findColumnTarget(scope: ExpressionScope, columnRef: ColumnRef | undefined) {
+    const slot = this.findLocated(scope, columnRef)?.slot;
+    return slot === "row" ? null : (slot?.target ?? null);
   }
 
   private findGroupedExpression(scope: ExpressionScope, member: Node): Node | undefined {
@@ -655,11 +701,7 @@ class ScopeReferenceResolver {
     const columnRef = ast.unwrap(member, "ColumnRef");
     const [name, ...qualified] = ast.listNames(columnRef?.fields);
 
-    if (
-      columnRef === undefined ||
-      qualified.length > 0 ||
-      this.resolveReference(scope, columnRef).kind === "column"
-    ) {
+    if (columnRef === undefined || qualified.length > 0 || this.isInputColumn(scope, columnRef)) {
       return member;
     }
 
@@ -746,7 +788,7 @@ class ScopeReferenceResolver {
 
   private toLiteralKey(node: object | undefined): string {
     return JSON.stringify(node, (field, value: unknown) => {
-      return POSITION.test(field) ? undefined : value;
+      return UNCOMPARED.test(field) ? undefined : value;
     });
   }
 
@@ -833,7 +875,7 @@ export const GROUPING_SET_NULLED = buildNullable("grouping-sets-can-be-null");
 
 function listRowMembers(item: Node): readonly Node[] {
   const row = ast.unwrap(item, "RowExpr");
-  return row === undefined ? [item] : (row.args ?? []);
+  return row?.row_format === "COERCE_IMPLICIT_CAST" ? (row.args ?? []) : [item];
 }
 
 const SETS = "GROUPING_SET_SETS";

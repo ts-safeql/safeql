@@ -99,7 +99,7 @@ class ParseTreeAccessor {
   }
 
   removeSpelling(field: string, value: unknown): unknown {
-    return POSITION.test(field) ? undefined : removeCastsAndConstants(value);
+    return UNCOMPARED.test(field) ? undefined : removeCastsAndConstants(value);
   }
 
   listConstants(value: object | undefined): readonly string[] {
@@ -215,6 +215,10 @@ class ParseTreeAccessor {
     return this.unwrap(field, "A_Star") !== undefined;
   }
 
+  isFieldStar(node: Node | undefined) {
+    return this.isStar(this.unwrap(node, "A_Indirection")?.indirection?.at(-1));
+  }
+
   hasStar(columnRef: ColumnRef | undefined) {
     return (columnRef?.fields ?? []).some((field) => this.isStar(field));
   }
@@ -300,7 +304,7 @@ export const ast = new ParseTreeAccessor();
 
 const NO_ENTRY = [undefined, undefined] as const;
 
-export const POSITION = /^(location|(rexpr_)?list_(start|end))$/;
+export const UNCOMPARED = /^(location|(rexpr_)?list_(start|end)|row_format)$/;
 
 const AGGREGATE_SYNTAX = [
   "over",

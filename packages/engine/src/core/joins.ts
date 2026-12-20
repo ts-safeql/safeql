@@ -34,13 +34,17 @@ export type JoinTree =
       readonly type: string;
       readonly quals: Node | undefined;
       readonly sides: readonly NamespaceItem[];
+      readonly namespace: readonly NamespaceItem[];
       readonly left: JoinTree;
       readonly right: JoinTree;
     };
 
 type RejectedKeys = readonly RejectedKey[];
 
-type RejectedBy = (condition: Node | undefined) => RejectedKeys;
+type RejectedBy = (
+  condition: Node | undefined,
+  namespace: readonly NamespaceItem[],
+) => RejectedKeys;
 
 interface TightenJoinTypesOptions {
   readonly trees: readonly JoinTree[];
@@ -145,7 +149,7 @@ class JoinNullingResolver {
 
       const kept = joinTypes.get(tree.join)?.builtins ?? [];
 
-      const local = rejectedBy(tree.quals).map(({ key, builtins }) => ({
+      const local = rejectedBy(tree.quals, tree.namespace).map(({ key, builtins }) => ({
         key,
         builtins: [...new Set([...kept, ...builtins])],
       }));
@@ -169,9 +173,11 @@ class JoinNullingResolver {
         return;
       }
 
-      if (this.isEveryRowMatched({ ...scope, joinTypes }, tree)) {
+      const on = { ...scope, joinTypes, namespace: tree.namespace };
+
+      if (this.isEveryRowMatched(on, tree)) {
         const equality = ast.unwrap(tree.quals, "A_Expr");
-        const builtins = equality ? scope.builtins.listOperationBuiltins(scope, equality) : [];
+        const builtins = equality ? scope.builtins.listOperationBuiltins(on, equality) : [];
         joinTypes.set(tree.join, { type: INNER, builtins });
       }
     };
@@ -266,7 +272,7 @@ class JoinNullingResolver {
           ];
 
     reduced.set(tree.join, { type, builtins });
-    const local = type === FULL ? [] : rejectedBy(tree.quals);
+    const local = type === FULL ? [] : rejectedBy(tree.quals, tree.namespace);
     const [left, right] = this.resolvePassedDownKeys({ type, upper, local });
     this.tightenTree({ tree: tree.left, upper: left, rejectedBy, reduced });
     this.tightenTree({ tree: tree.right, upper: right, rejectedBy, reduced });

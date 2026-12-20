@@ -33,6 +33,7 @@ import {
   buildCitedNonnull,
 } from "./rules";
 import type { ArrayElementPolicy, Oid } from "./types";
+import type { CatalogType } from "./catalog";
 import type { SqlType } from "../render/render";
 
 export type DerivedSource =
@@ -499,6 +500,10 @@ export class DerivedNullabilityResolver implements DerivedNullability {
         if (array === undefined) {
           if (canCastJsonNulls(scope, cast)) {
             return buildNullable("jsonb-scalar-cast-can-be-null");
+          }
+
+          if (canCastInfiniteElements(scope, cast)) {
+            return buildNullable("time-of-infinite-timestamp-can-be-null");
           }
 
           const built = scope.builtins.isBuiltinCast(scope, cast);
@@ -1026,10 +1031,19 @@ function canCastJsonNulls(scope: ExpressionScope, cast: TypeCast): boolean {
     return false;
   }
 
+  const element = findSourceElementType(scope, cast);
+  return element !== null && canHoldJsonb(scope, element);
+}
+
+function canCastInfiniteElements(scope: ExpressionScope, cast: TypeCast): boolean {
+  const target = scope.catalog.findCastType(buildElementTypeName(scope, cast.typeName));
+  return scope.builtins.canCastInfinityToNull(findSourceElementType(scope, cast), target);
+}
+
+function findSourceElementType(scope: ExpressionScope, cast: TypeCast): CatalogType | null {
   const source = scope.builtins.resolveType(scope, cast.arg);
   const base = isType(source) ? scope.catalog.findBaseType(source) : null;
-  const element = base === null ? null : scope.catalog.findElementType(base);
-  return element !== null && canHoldJsonb(scope, element);
+  return base === null ? null : scope.catalog.findElementType(base);
 }
 
 function buildElementTypeName(scope: ExpressionScope, typeName: TypeName | undefined): TypeName {

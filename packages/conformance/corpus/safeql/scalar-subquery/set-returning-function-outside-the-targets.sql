@@ -4,7 +4,7 @@ create table item (
   tags text[] not null
 );
 
-insert into item values (1, array['a']);
+insert into item values (1, array['a']), (2, array['a', 'b', 'c']);
 
 create function no_rows() returns setof int language sql as 'select 1 where false';
 
@@ -71,3 +71,16 @@ select unnest(array['a']) as v, public.two_rows() as n
 select unnest(array['a']) as v, next_rank() as rank from item order by random()
 --> { v: 'a'; rank: number | null }
 --~ rank is never null: a user function's body is not read
+
+--# when set-returning calls are grouped
+--# then a longer series in GROUP BY pads the grouped elements with a null
+select unnest(array['a']) as v, count(*) as n group by generate_series(1, 2), 1
+--> { v: 'a' | null; n: string }
+
+--# then two grouped calls of different lengths pad the shorter with a null
+select generate_series(1, 2) as n, unnest(i.tags) as tag from item i group by 1, 2
+--> { n: number | null; tag: string | null }
+
+--# then one grouped call keeps its elements non-null
+select unnest(array['a', 'b']) as v, count(*) as n group by 1
+--> { v: 'a' | 'b'; n: string }

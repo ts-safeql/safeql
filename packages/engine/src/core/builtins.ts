@@ -29,7 +29,7 @@ import {
   type CastRow,
   type FunctionRow,
 } from "./catalog";
-import type { BuiltinCall, Nullability } from "./rules";
+import { CASTS_OF_INFINITY_TO_NULL, type BuiltinCall, type Nullability } from "./rules";
 import type { Oid, ResolvedCall } from "./types";
 
 type Oids = readonly Oid[];
@@ -371,6 +371,18 @@ export class CatalogBuiltinResolver {
 
     const target = this.catalog.findCastType(cast.typeName);
     return this.canCastSafely(() => this.resolveType(scope, arg), target);
+  }
+
+  canCastInfinityToNull(source: ArgType, target: CatalogType | null): boolean {
+    if (!isType(source) || target === null) {
+      return false;
+    }
+
+    const [from, to] = [source, target].map((type) => {
+      return this.catalog.toTypeName(this.catalog.findBaseType(type));
+    });
+
+    return CASTS_OF_INFINITY_TO_NULL.has(`${from} ${to}`);
   }
 
   isFunctionCast(scope: ExpressionScope, call: FuncCall): boolean {
