@@ -11,3 +11,5 @@ sql`SELECT team_id FROM member JOIN request USING (team_id)`;
 ```
 
 `LEFT`, `RIGHT` and `FULL` joins are unchanged.
+
+This release also fixes a column typed non-null where PostgreSQL returns NULL. It happened for a computed value compared in `WHERE` or `ON`, in a database with its own implicit cast that turns NULL into a value.
