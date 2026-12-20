@@ -39,38 +39,27 @@ LANGUAGE sql STABLE AS $$ SELECT labels[1] FROM item WHERE id = p_id $$;
 INSERT INTO item VALUES (-1, 'launch', '{}', NULL, '{}', NULL, now(), NULL);
 
 --# when a user function returning TABLE is called in FROM
---# then every TABLE column is nullable
+--# then every TABLE column takes the nullability of the body's column
 SELECT w.item_id, w.day, w.slot FROM item_window(1) AS w
---> { item_id: number | null; day: Date | null; slot: number | null }
---~ item_id is never null: item_window() returns e.id, a day of the series and row_number()
---~ day is never null: item_window() returns e.id, a day of the series and row_number()
---~ slot is never null: item_window() returns e.id, a day of the series and row_number()
+--> { item_id: number; day: Date; slot: number }
 
 --# then a TABLE column left joined LATERAL is nullable
 SELECT e.name, w.day FROM item e LEFT JOIN LATERAL item_window(e.id) AS w ON true
 --> { name: string; day: Date | null }
 
 --# when a user function returning SETOF a table is called in FROM
---# then the selected table columns are nullable
+--# then the selected table columns keep the table's nullability
 SELECT id, name, ends_at FROM items_named('launch')
---> { id: number | null; name: string | null; ends_at: Date | null }
---~ id is never null: items_named() returns item rows, where the column is not null
---~ name is never null: items_named() returns item rows, where the column is not null
+--> { id: number; name: string; ends_at: Date | null }
 
---# then SELECT * types every table column as nullable
+--# then SELECT * keeps the table's nullability
 SELECT * FROM items_named('launch')
---> { id: number | null; name: string | null; payload: any; extra: any; labels: string[] | null; scores: number[] | null; starts_at: Date | null; ends_at: Date | null }
---~ id is never null: items_named() returns item rows, where the column is not null
---~ name is never null: items_named() returns item rows, where the column is not null
---~ labels is never null: items_named() returns item rows, where the column is not null
---~ starts_at is never null: items_named() returns item rows, where the column is not null
+--> { id: number; name: string; payload: any; extra: any; labels: string[]; scores: number[] | null; starts_at: Date; ends_at: Date | null }
 
 --# when a user function returning a record, a composite or a scalar is in FROM
---# then the columns of a column definition list are nullable
+--# then the columns of a column definition list take the body's columns
 SELECT r.n, r.word FROM loose_rows() AS r (n integer, word text)
---> { n: number | null; word: string | null }
---~ n is never null: loose_rows() returns 1 and 'one'
---~ word is never null: loose_rows() returns 1 and 'one'
+--> { n: number; word: 'one' }
 
 --# then the composite fields are nullable
 SELECT p.amount, p.currency FROM price_of(1) AS p

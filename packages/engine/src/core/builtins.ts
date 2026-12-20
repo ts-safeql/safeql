@@ -94,15 +94,15 @@ export class CatalogBuiltinResolver {
     }
 
     const param = Number(ast.unwrap(node, "ParamRef")?.number);
-
-    if (param > 0) {
-      return this.catalog.snapshot.types.get(this.params[param - 1] ?? 0) ?? null;
-    }
-
-    const slot = scopes.findLocated(scope, ast.unwrap(node, "ColumnRef"))?.slot;
+    const reference = param > 0 ? scopes.toArgumentRef(param) : ast.unwrap(node, "ColumnRef");
+    const slot = scopes.findLocated(scope, reference)?.slot;
 
     if (typeof slot === "object" && slot !== null) {
       return this.resolveSourceType({ kind: "slot", scope, slot });
+    }
+
+    if (param > 0) {
+      return this.catalog.snapshot.types.get(this.params[param - 1] ?? 0) ?? null;
     }
 
     const [defining, defined] = expressionNullability.findDefiningNode(scope, node);
@@ -216,7 +216,7 @@ export class CatalogBuiltinResolver {
   private buildSourceType(source: ColumnSource | null): ArgType {
     switch (source?.kind) {
       case "expression":
-        return this.resolveType(source.scope, source.node);
+        return source.scope.builtins.resolveType(source.scope, source.node);
       case "values":
         return this.resolveCommonType(source.scope, source.nodes);
       case "setop":
@@ -234,6 +234,8 @@ export class CatalogBuiltinResolver {
         const element = typeof array === "object" ? array?.element : undefined;
         return this.catalog.snapshot.types.get(element ?? 0) ?? null;
       }
+      case "stored":
+        return this.catalog.snapshot.types.get(source.column.typeOid) ?? null;
       case "known":
         return this.catalog.snapshot.types.get(source.typeOid ?? 0) ?? null;
       default:
@@ -414,6 +416,26 @@ export class CatalogBuiltinResolver {
     const types = listArguments(call).map((arg) => this.resolveType(scope, arg));
     const called = new Set(this.overloads.listFunctions(call, types).map(({ row }) => row.oid));
     return called.size === 0 || returning.some((row) => called.has(row.oid));
+  }
+
+  findCalledFunction(scope: ExpressionScope, call: FuncCall): FunctionRow | null {
+    const visible = this.listVisibleFunctions(ast.listNames(call.funcname));
+    const named = (call.args ?? []).flatMap((arg) => ast.unwrap(arg, "NamedArgExpr")?.name ?? []);
+
+    const called = named.length === 0 ? this.listCalledOids(scope, call) : null;
+
+    const [only = null, ...others] = visible.filter((row) => {
+      return (
+        called?.has(row.oid) ?? named.every((name) => row.body?.argNames.includes(name) ?? true)
+      );
+    });
+
+    return others.length === 0 ? only : null;
+  }
+
+  private listCalledOids(scope: ExpressionScope, call: FuncCall): ReadonlySet<Oid> {
+    const types = listArguments(call).map((arg) => this.resolveType(scope, arg));
+    return new Set(this.overloads.listFunctions(call, types).map(({ row }) => row.oid));
   }
 
   private listVisibleFunctions(names: readonly (string | undefined)[]): readonly FunctionRow[] {

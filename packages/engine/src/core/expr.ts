@@ -513,6 +513,12 @@ class ExpressionNullabilityResolver {
       },
       TypeCast: (scope, body) => this.evaluateCast(scope, body),
       ParamRef: (scope, body) => {
+        const argument = scopes.resolveReference(scope, scopes.toArgumentRef(Number(body.number)));
+
+        if (argument.kind === "column") {
+          return argument.nullability;
+        }
+
         const param = scope.params.find((candidate) => candidate.index === body.number);
 
         if (param?.nullable === "no") {

@@ -1,6 +1,7 @@
 import type {
   Alias,
   CaseExpr,
+  ColumnRef,
   CommonTableExpr,
   FuncCall,
   JoinExpr,
@@ -23,9 +24,13 @@ import {
   type CatalogSnapshot,
   type CatalogSnapshotAccessor,
   type CatalogType,
+  type FunctionBody,
+  type FunctionRow,
 } from "./catalog";
 import { type JoinTree, type Nulling, joins } from "./joins";
 import {
+  ARGUMENTS,
+  type ArgType,
   type ColumnSource,
   type DerivedNullability,
   type ExpressionScope,
@@ -33,13 +38,13 @@ import {
   isType,
   scopes,
 } from "./scope";
-import { ast, type Query, type Statement } from "./ast";
+import { UNCOMPARED, ast, type Query, type Statement } from "./ast";
 import { callRules, isArrayValued } from "./calls";
 import { SINGLE_ROW, aggregates } from "./aggregates";
 import { SET_RETURNING, type Nullability, UNPROVEN, buildNonnull } from "./rules";
 import { type InsertedLookup, createInsertedLookup, resolveRuleReturning } from "./rule-returning";
 import { type Writes, buildStatementWrites } from "./writes";
-import type { CatalogBuiltinResolver } from "./builtins";
+import { CatalogBuiltinResolver } from "./builtins";
 import { quoteIdentifier } from "./sql-text";
 import type { Oid, ParameterTypeFacts, StatementKind } from "./types";
 import type { ColumnOrigin } from "../render/render";
@@ -51,6 +56,8 @@ export interface RangeColumn {
   readonly origin: Origin;
   readonly stored: CatalogRelationColumn | null;
   readonly source: ColumnSource | null;
+  readonly fromFunctionBody: boolean;
+  readonly rowField: boolean;
 }
 
 export interface RangeEntry {
@@ -132,6 +139,10 @@ interface Base {
   readonly ctes: readonly WithQuery[];
   readonly aggregateInputOf?: Query | null;
   readonly countedGroup?: Query | null;
+  readonly enclosingFunctions?: readonly Oid[];
+  readonly searchPath?: readonly string[];
+  readonly searchPathSetting?: readonly string[];
+  readonly user?: string;
 }
 
 interface Walk {
@@ -261,12 +272,65 @@ interface ResolveProducedColumnsOptions {
   readonly scope: ExpressionScope;
   readonly call: FuncCall | undefined;
   readonly name: string | null;
+  readonly defined: readonly string[];
+}
+
+interface ListBodyColumnsOptions {
+  readonly scope: ExpressionScope;
+  readonly call: FuncCall;
+  readonly name: string | null;
+  readonly defined: readonly string[];
+}
+
+type FunctionRead = readonly (ColumnSource | null)[] | null;
+
+interface ReadFunctionOptions {
+  readonly scope: ExpressionScope;
+  readonly call: FuncCall;
+  readonly row: FunctionRow;
+  readonly body: FunctionBody;
+}
+
+interface ListResultSourcesOptions {
+  readonly scope: ExpressionScope;
+  readonly row: FunctionRow;
+  readonly body: FunctionBody;
+  readonly tree: ParseResult;
+  readonly args: readonly ColumnSource[];
+}
+
+interface ListWholeRowFieldsOptions {
+  readonly scope: Base;
+  readonly row: FunctionRow;
+  readonly body: FunctionBody;
+  readonly columns: readonly (ColumnSource | null)[];
+}
+
+interface BuildArgumentScopeOptions {
+  readonly base: Base;
+  readonly row: FunctionRow;
+  readonly body: FunctionBody;
+  readonly args: readonly ColumnSource[];
+}
+
+interface ToTypeCastOptions {
+  readonly scope: ExpressionScope;
+  readonly node: Node;
+  readonly oid: Oid;
+}
+
+interface BuildNumberedScopeOptions {
+  readonly base: Base;
+  readonly name: string;
+  readonly names: readonly string[];
+  readonly sources: readonly (ColumnSource | null)[];
 }
 
 type Produced = readonly (readonly [
   name: string | null,
   source: ColumnSource | null,
-  field?: CatalogRelationColumn,
+  field?: CatalogRelationColumn | null,
+  fromFunctionBody?: boolean,
 ])[];
 
 interface IsKeyedRowsOptions {
@@ -514,6 +578,10 @@ class ExpressionScopeBuilder {
       joinTypes: new Map(),
       aggregateInputOf: base.aggregateInputOf ?? null,
       countedGroup: base.countedGroup ?? null,
+      enclosingFunctions: base.enclosingFunctions ?? [],
+      searchPath: base.searchPath ?? base.snapshot.searchPath,
+      searchPathSetting: base.searchPathSetting ?? base.snapshot.searchPathSetting,
+      user: base.user ?? base.snapshot.user,
     };
 
     const walk: Walk = { level: { ...level, ...empty }, bodies: [...own.bodies], next: 0 };
@@ -892,45 +960,42 @@ class ExpressionScopeBuilder {
   }
 
   private findViewOutput(level: ExpressionScope, relation: CatalogRelation): Output | null {
-    const built = VIEW_OUTPUTS.get(level.derived) ?? new Map<CatalogRelation, Output | null>();
+    const built = VIEW_OUTPUTS.get(level.derived) ?? new Map<string, Output | null>();
+    const { searchPath, searchPathSetting, user } = level;
+    const key = JSON.stringify([relation.oid, searchPath, searchPathSetting, user]);
     VIEW_OUTPUTS.set(level.derived, built);
 
-    if (!built.has(relation)) {
-      built.set(relation, null);
-      built.set(relation, this.buildViewOutput(level, relation));
+    if (!built.has(key)) {
+      const tree = this.parseDefinition(level, relation.viewDefinition);
+      built.set(key, null);
+      built.set(key, this.buildDefinedOutput(this.buildStoredBase(level), tree));
     }
 
-    return built.get(relation) ?? null;
+    return built.get(key) ?? null;
   }
 
-  private buildViewOutput(level: ExpressionScope, relation: CatalogRelation): Output | null {
-    const tree = this.parseViewTree(level, relation);
-
-    if (tree === null || tree === undefined) {
+  private buildDefinedOutput(base: Base, tree: ParseResult | null): Output | null {
+    if (tree?.stmts?.length !== 1) {
       return null;
     }
 
-    const base = { ...level, outer: null, depth: level.depth + 1, ctes: [] };
     return this.buildOutputColumns(this.buildScope(ast.getFirstStatement(tree), base));
   }
 
-  private parseViewTree(level: ExpressionScope, relation: CatalogRelation) {
-    const { parser } = level;
-
-    if (parser === null) {
+  private parseDefinition({ snapshot, parser }: Base, definition: string | null) {
+    if (parser === null || definition === null) {
       return null;
     }
 
-    const parsed = PARSED_VIEWS.get(level.snapshot) ?? new Map<Oid, ParseResult | null>();
-    PARSED_VIEWS.set(level.snapshot, parsed);
+    const parsed = PARSED_DEFINITIONS.get(snapshot) ?? new Map<string, ParseResult | null>();
+    PARSED_DEFINITIONS.set(snapshot, parsed);
 
-    if (!parsed.has(relation.oid)) {
-      const definition = relation.viewDefinition;
-      const outcome = definition === null ? null : parser.parse(definition);
-      parsed.set(relation.oid, outcome?.ok === true ? outcome.tree : null);
+    if (!parsed.has(definition)) {
+      const outcome = parser.parse(definition);
+      parsed.set(definition, outcome.ok ? outcome.tree : null);
     }
 
-    return parsed.get(relation.oid);
+    return parsed.get(definition) ?? null;
   }
 
   private findBaseSource(level: ExpressionScope, { origin }: RangeColumn): ColumnSource | null {
@@ -967,7 +1032,17 @@ class ExpressionScopeBuilder {
         },
       } as const;
 
-      return { name: stored.name, attnum: stored.number, origin, stored, source: viewed ?? source };
+      const { name, number } = stored;
+
+      return {
+        name,
+        attnum: number,
+        origin,
+        stored,
+        source: viewed ?? source,
+        fromFunctionBody: false,
+        rowField: false,
+      };
     });
   }
 
@@ -1098,17 +1173,26 @@ class ExpressionScopeBuilder {
       return this.buildColumn({ name: each, index, origin: "computed", source: null });
     });
 
+    const single = calls.length === 1;
+
     const outputs = calls.map((call) => {
-      return this.resolveProducedColumns({ scope, call, name: calls.length === 1 ? name : null });
+      return this.resolveProducedColumns({
+        scope,
+        call,
+        name: single ? name : null,
+        defined: single ? defined : [],
+      });
     });
 
-    const known = defined.length === 0 && outputs.every((found) => found !== null);
-    const sources = known ? outputs.flatMap((found) => found ?? []) : [];
+    const produced = outputs.flatMap((found) => found ?? []);
+    const named = produced.every(([, , , fromFunctionBody]) => fromFunctionBody === true);
+    const known = (defined.length === 0 || named) && outputs.every((found) => found !== null);
+    const sources = known ? produced : [];
 
     const ordinality = body.ordinality === true ? ["ordinality"] : [];
     const keepsRowType = calls.length === 1 && ordinality.length === 0;
 
-    const own = sources.map(([each, source, field = null], index) => {
+    const own = sources.map(([each, source, field = null, fromFunctionBody = false], index) => {
       const column = this.buildColumn({
         name: each,
         index,
@@ -1116,7 +1200,8 @@ class ExpressionScopeBuilder {
         source: calls.length === 1 ? source : null,
       });
 
-      return { ...column, stored: keepsRowType ? field : null };
+      const rowField = field !== null || defined.length > 0;
+      return { ...column, stored: keepsRowType ? field : null, fromFunctionBody, rowField };
     });
 
     const numbered = ordinality.map((each) => {
@@ -1135,6 +1220,7 @@ class ExpressionScopeBuilder {
     scope,
     call,
     name,
+    defined,
   }: ResolveProducedColumnsOptions): Produced | null {
     if (call === undefined) {
       return null;
@@ -1167,6 +1253,12 @@ class ExpressionScopeBuilder {
       return [[isJson ? "value" : name, source]];
     }
 
+    const body = this.listBodyColumns({ scope, call, name, defined });
+
+    if (body !== null) {
+      return body;
+    }
+
     const scalar =
       SINGLE_ROW.has(callee) && typeof callRules.resolvePlainFunctionRule(scope, call) !== "string";
 
@@ -1176,6 +1268,273 @@ class ExpressionScopeBuilder {
 
     const result = scope.builtins.resolveType(scope, { FuncCall: call });
     return this.listCompositeFields(scope, isType(result) ? result : null);
+  }
+
+  private listBodyColumns({ scope, call, name, defined }: ListBodyColumnsOptions): Produced | null {
+    const row = scope.builtins.findCalledFunction(scope, call);
+
+    if (row === null || row.body === null) {
+      return null;
+    }
+
+    const { body } = row;
+    const names = body.resultColumns ?? (defined.length > 0 ? defined : [name]);
+    const sources = this.readFunction({ scope, call, row, body });
+    const declared = scope.snapshot.types.get(row.resultType) ?? null;
+    const fields = this.listCompositeFields(scope, declared);
+
+    if (sources === null || sources.length !== names.length) {
+      return null;
+    }
+
+    return sources.map((source, index) => {
+      return [names[index] ?? null, source, fields?.[index]?.[2] ?? null, true];
+    });
+  }
+
+  private readFunction(options: ReadFunctionOptions): FunctionRead {
+    const key = this.toReadKey(options);
+
+    if (key === null) {
+      return this.buildFunctionRead(options);
+    }
+
+    const reads = FUNCTION_READS.get(options.scope.derived) ?? new Map<string, FunctionRead>();
+    FUNCTION_READS.set(options.scope.derived, reads);
+
+    if (!reads.has(key)) {
+      reads.set(key, this.buildFunctionRead(options));
+    }
+
+    return reads.get(key) ?? null;
+  }
+
+  private toReadKey({ scope, call, row }: ReadFunctionOptions): string | null {
+    const columns = ast.collectNodes(call.args, "ColumnRef").map((columnRef) => {
+      return [columnRef, this.toReferenceKey(scope, columnRef)] as const;
+    });
+
+    const params = ast.collectNodes(call.args, "ParamRef").map((param) => {
+      return [
+        param,
+        this.toReferenceKey(scope, scopes.toArgumentRef(Number(param.number))),
+      ] as const;
+    });
+
+    const references = new Map<object, string | null>([...columns, ...params]);
+    const traced = columns.every(([, key]) => key !== null);
+
+    if (!traced || ast.hasNode(call.args, "SubLink")) {
+      return null;
+    }
+
+    const args = JSON.stringify([call.args, call.func_variadic], (field, value: unknown) => {
+      const reference = typeof value === "object" && value !== null ? references.get(value) : null;
+      return reference ?? (UNCOMPARED.test(field) ? undefined : value);
+    });
+
+    const path = [scope.searchPath, scope.catalog.snapshot.searchPath, scope.enclosingFunctions];
+    return JSON.stringify([row.oid, path, args]);
+  }
+
+  private toReferenceKey(scope: ExpressionScope, columnRef: ColumnRef): string | null {
+    const located = scopes.findLocated(scope, columnRef);
+    const slot = located?.slot ?? null;
+    const traced = slot === "row" ? located?.item?.entry : slot?.target?.column;
+    const reference = scopes.resolveReference(scope, columnRef);
+
+    if (traced === undefined || traced === null || reference.kind === "unresolved") {
+      return null;
+    }
+
+    return JSON.stringify([OBJECT_NUMBERS.find(traced), reference.nullability]);
+  }
+
+  private buildFunctionRead({ scope, call, row, body }: ReadFunctionOptions): FunctionRead {
+    const tree = this.parseDefinition(scope, body.sql);
+    const args = this.listArgumentSources({ scope, call, row, body });
+
+    if (scope.enclosingFunctions.includes(row.oid) || tree === null || args === null) {
+      return null;
+    }
+
+    const ambiguous = body.atomic && ast.listRangeNames(tree).includes(row.name);
+    return ambiguous ? null : this.listResultSources({ scope, row, body, tree, args });
+  }
+
+  private buildRunScope(scope: ExpressionScope, body: FunctionBody): ExpressionScope {
+    const user = body.definer ?? scope.user;
+    const searchPathSetting = body.searchPath ?? scope.searchPathSetting;
+    const inherits = body.searchPath === null && user === scope.user;
+    const hidden = scope.snapshot.hiddenSchemas.get(user) ?? [];
+
+    const searchPath = inherits
+      ? scope.searchPath
+      : searchPathSetting
+          .map((name) => (name === "$user" ? user : name))
+          .filter((name) => !hidden.includes(name));
+
+    const readPath = body.atomic ? scope.snapshot.searchPath : searchPath;
+    const catalog = scope.catalog.toSearchPath(readPath);
+    const builtins = new CatalogBuiltinResolver({ catalog, params: [] });
+    const run = { ...scope, catalog, builtins, searchPath, searchPathSetting, user };
+    return { ...run, params: [], outer: null, ctes: [] };
+  }
+
+  private listResultSources({ scope, row, body, tree, args }: ListResultSourcesOptions) {
+    const base = this.buildRunScope(scope, body);
+    const { builtins } = base;
+    const enclosingFunctions = [...scope.enclosingFunctions, row.oid];
+    const inner = { ...base, enclosingFunctions, depth: base.depth + 1 };
+    const outer = this.buildArgumentScope({ base: inner, row, body, args });
+    const output = this.buildDefinedOutput({ ...inner, outer, depth: outer.depth + 1 }, tree);
+
+    if (output?.complete !== true) {
+      return null;
+    }
+
+    const columns = output.columns.map((column) => column.source);
+    const sources = this.listWholeRowFields({ scope: base, row, body, columns }) ?? columns;
+    const results = this.buildNumberedScope({ base, name: row.name, names: [], sources });
+
+    return sources.map((source, index): ColumnSource | null => {
+      const declared = body.resultTypes[index] ?? 0;
+      const type = builtins.resolveSourceType(source);
+
+      if (isType(type) && type.oid === declared) {
+        return source;
+      }
+
+      const column = { ColumnRef: scopes.toArgumentRef(index + 1) };
+      const node = this.toTypeCast({ scope: results, node: column, oid: declared });
+      return { kind: "expression", scope: results, node };
+    });
+  }
+
+  private listWholeRowFields({ scope, row, body, columns }: ListWholeRowFieldsOptions) {
+    const [only, ...rest] = columns;
+    const declared = scope.snapshot.types.get(row.resultType) ?? null;
+    const type = scope.builtins.resolveSourceType(only ?? null);
+    const node = only?.kind === "expression" ? only.node : undefined;
+
+    const isRowType = (each: ArgType) => {
+      const base = isType(each) ? scope.catalog.findBaseType(each) : null;
+      return base?.kind === "composite" || base?.name === "record";
+    };
+
+    const value = isRowType(type) ? (ast.unwrap(node, "TypeCast")?.arg ?? node) : node;
+    const built = ast.unwrap(value, "RowExpr");
+    const isRowValue = built !== undefined || isRowType(type);
+    const isOnlyColumn = only !== undefined && only !== null && rest.length === 0;
+
+    if (!isOnlyColumn || !isRowType(declared) || !isRowValue) {
+      return null;
+    }
+
+    const fields = built?.args ?? [];
+
+    if (only.kind !== "expression" || fields.length !== body.resultTypes.length) {
+      return body.resultTypes.map(() => null);
+    }
+
+    return fields.map((field): ColumnSource => {
+      return { kind: "expression", scope: only.scope, node: field };
+    });
+  }
+
+  private buildStoredBase(level: ExpressionScope): Base {
+    const catalog = level.catalog.toSearchPath(level.snapshot.searchPath);
+
+    const builtins =
+      catalog === level.catalog
+        ? level.builtins
+        : new CatalogBuiltinResolver({ catalog, params: [] });
+
+    return { ...level, catalog, builtins, outer: null, depth: level.depth + 1, ctes: [] };
+  }
+
+  private listArgumentSources({ scope, call, row, body }: ReadFunctionOptions) {
+    const args = call.args ?? [];
+    const named = args.flatMap((arg) => ast.unwrap(arg, "NamedArgExpr") ?? []);
+    const positional = args.filter((arg) => ast.unwrap(arg, "NamedArgExpr") === undefined);
+    const last = row.argTypes.length - 1;
+    const spread = row.variadicType !== 0 && call.func_variadic !== true;
+    const defaults = this.listDefaultSources(scope, body);
+    const firstDefault = row.argTypes.length - defaults.length;
+
+    const bound = row.argTypes.map((oid, index): ColumnSource | null => {
+      const name = body.argNames[index];
+      const rest = spread && index === last ? positional.slice(index) : [];
+      const array = rest.length > 0 ? { A_ArrayExpr: { elements: rest } } : undefined;
+      const node = array ?? positional[index] ?? named.find((arg) => arg.name === name)?.arg;
+
+      if (node !== undefined) {
+        return { kind: "expression", scope, node: this.toTypeCast({ scope, node, oid }) };
+      }
+
+      return defaults[index - firstDefault] ?? null;
+    });
+
+    return bound.every((source) => source !== null) ? bound : null;
+  }
+
+  private toTypeCast({ scope, node, oid }: ToTypeCastOptions): Node {
+    const type = scope.snapshot.types.get(oid);
+
+    if (type === undefined || type.kind === "pseudo") {
+      return node;
+    }
+
+    const typeName = { names: ast.buildNames([type.schema, type.name]) };
+    return { TypeCast: { arg: node, typeName } };
+  }
+
+  private listDefaultSources(scope: ExpressionScope, { argDefaults }: FunctionBody) {
+    const tree = this.parseDefinition(scope, argDefaults === null ? null : `SELECT ${argDefaults}`);
+    const output = this.buildDefinedOutput(this.buildStoredBase(scope), tree);
+    return output?.columns.map((column) => column.source) ?? [];
+  }
+
+  private buildArgumentScope({ base, row, body, args }: BuildArgumentScopeOptions) {
+    const names = body.argNames;
+    const scope = this.buildNumberedScope({ base, name: row.name, names, sources: args });
+
+    if (!body.strict) {
+      return scope;
+    }
+
+    const keys = args.flatMap((_, index) => {
+      return scopes.toExpressionKey(scope, { ColumnRef: scopes.toArgumentRef(index + 1) }) ?? [];
+    });
+
+    return scopes.addNarrowedKeys({ scope, keys, by: "strict-call" });
+  }
+
+  private buildNumberedScope({ base, name, names, sources }: BuildNumberedScopeOptions) {
+    const empty = this.buildScope(ast.toStatement({ SelectStmt: {} }), base);
+
+    const columns = sources.map((source, index) => {
+      return this.buildColumn({ name: names[index] ?? "", index, origin: "computed", source });
+    });
+
+    const entry = {
+      id: `${empty.depth}:${ARGUMENTS}`,
+      name,
+      relation: null,
+      columns,
+      complete: true,
+      nulledBy: [],
+      body: null,
+    };
+
+    const listSlots = (naming: (index: number) => string) => {
+      return columns.map((column, index) => ({ name: naming(index), target: { entry, column } }));
+    };
+
+    const named = { name, entry, slots: listSlots((index) => names[index] ?? ""), complete: true };
+    const numbered = { ...named, name: ARGUMENTS, slots: listSlots((index) => `$${index + 1}`) };
+    const items = [named, numbered].map((item) => ({ ...item, columnsVisible: item === named }));
+    return { ...empty, namespace: items };
   }
 
   private listCompositeFields({ catalog, snapshot }: ExpressionScope, type: CatalogType | null) {
@@ -1263,7 +1622,15 @@ class ExpressionScopeBuilder {
   }
 
   private buildColumn({ name, index, origin, source }: BuildColumnOptions) {
-    return { name, attnum: index + 1, origin, stored: null, source };
+    return {
+      name,
+      attnum: index + 1,
+      origin,
+      stored: null,
+      source,
+      fromFunctionBody: false,
+      rowField: false,
+    };
   }
 
   private getAliasName(alias: Alias | undefined): string | null {
@@ -1276,8 +1643,8 @@ export const scopeBuilder = new ExpressionScopeBuilder();
 
 const TOP: Place = { nulledBy: [], left: [] };
 const ABSENT_ROW: readonly Nulling[] = [{ join: "returning", type: "JOIN_LEFT", side: "right" }];
-const PARSED_VIEWS = new WeakMap<CatalogSnapshot, Map<Oid, ParseResult | null>>();
-const VIEW_OUTPUTS = new WeakMap<DerivedNullability, Map<CatalogRelation, Output | null>>();
+const PARSED_DEFINITIONS = new WeakMap<CatalogSnapshot, Map<string, ParseResult | null>>();
+const VIEW_OUTPUTS = new WeakMap<DerivedNullability, Map<string, Output | null>>();
 const PARSED_GENERATIONS = new WeakMap<CatalogSnapshot, Map<string, ParseResult | null>>();
 const GENERATIONS = new WeakMap<CatalogBuiltinResolver, Map<string, Nullability>>();
 const GENERATING_KINDS = new Set<CatalogRelation["kind"]>(["table", "partitioned"]);
@@ -1382,3 +1749,17 @@ function resolveSublinkName(body: SubLink): FiguredName {
 
   return ast.isSetOperation(select) ? null : resolveTargetName(ast.unwrap(target, "ResTarget"));
 }
+
+class ObjectNumbers {
+  private readonly numbers = new WeakMap<object, number>();
+  private count = 0;
+
+  find(value: object): number {
+    const known = this.numbers.get(value) ?? ++this.count;
+    this.numbers.set(value, known);
+    return known;
+  }
+}
+
+const FUNCTION_READS = new WeakMap<DerivedNullability, Map<string, FunctionRead>>();
+const OBJECT_NUMBERS = new ObjectNumbers();

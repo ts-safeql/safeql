@@ -183,6 +183,9 @@ export const SNAPSHOT: CatalogSnapshot = {
   fingerprint: "fixture",
   serverVersion: 170000,
   searchPath: ["public"],
+  searchPathSetting: ["public"],
+  user: "postgres",
+  hiddenSchemas: new Map(),
   relations: new Map(RELATIONS.map((entry) => [entry.oid, entry])),
   relationsByName: new Map(
     RELATIONS.map((entry) => [buildRelationKey("public", entry.name), entry.oid]),
@@ -255,6 +258,7 @@ export function buildFunctionRow(options: BuildFunctionRowOptions): FunctionRow 
     defaultCount: 0,
     returnsSet: false,
     extension: null,
+    body: null,
   };
 }
 

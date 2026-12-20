@@ -553,6 +553,23 @@ describe("snapshot", () => {
     // ASSERT
     expect(snapshot.searchPath).toEqual(["Snapshot, Schema", "public", "pg_catalog"]);
   });
+
+  it("should read a function's search_path setting as a list of names", async () => {
+    // ARRANGE
+    await database().sql.begin((sql) => {
+      return sql.unsafe(`
+        SELECT pg_catalog.set_config('search_path', 'Snapshot_Path, "Snapshot, ""Quoted""", "$user"', true);
+        CREATE FUNCTION public.snapshot_path_names() RETURNS SETOF int LANGUAGE sql STABLE SET search_path FROM CURRENT AS 'SELECT 1';
+      `);
+    });
+
+    // ACT
+    const snapshot = await loadFreshSnapshot(false);
+
+    // ASSERT
+    const [row] = toCatalogAccessor(snapshot).findFunctionRows("snapshot_path_names");
+    expect(row?.body?.searchPath).toEqual(["snapshot_path", 'Snapshot, "Quoted"', "$user"]);
+  });
 });
 
 describe("fingerprint on a host kept open", () => {
@@ -677,6 +694,25 @@ describe("fingerprint on a host kept open", () => {
 
     // ACT
     await database().sql.unsafe(change);
+    const after = await loadFingerprint(host);
+
+    // ASSERT
+    expect(after).not.toBe(before);
+  });
+
+  it("should change after the owner of a SECURITY DEFINER function is renamed", async () => {
+    // ARRANGE
+    await database().sql.unsafe(`
+      DROP ROLE IF EXISTS fingerprint_owner, fingerprint_keeper;
+      CREATE ROLE fingerprint_owner;
+      CREATE FUNCTION fingerprint_owned() RETURNS SETOF int LANGUAGE sql SECURITY DEFINER AS 'SELECT 1';
+      ALTER FUNCTION fingerprint_owned() OWNER TO fingerprint_owner;
+    `);
+
+    const before = await loadFingerprint(host);
+
+    // ACT
+    await database().sql.unsafe("ALTER ROLE fingerprint_owner RENAME TO fingerprint_keeper");
     const after = await loadFingerprint(host);
 
     // ASSERT

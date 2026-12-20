@@ -9,6 +9,8 @@ import {
   type CatalogRelationColumn,
   type CatalogSnapshot,
   type CatalogType,
+  type FunctionBody,
+  type FunctionRow,
   type OperatorRow,
 } from "../core/catalog";
 import { quoteLiteral } from "../core/sql-text";
@@ -78,6 +80,17 @@ interface ForeignKeyRow {
   readonly referencedColumn: number;
 }
 
+interface FunctionBodyRow {
+  readonly sql: string;
+  readonly atomic: boolean;
+  readonly strict: boolean;
+  readonly argNames: readonly string[];
+  readonly resultColumns: readonly (string | null)[] | null;
+  readonly resultTypes: readonly Oid[];
+  readonly searchPath: string | null;
+  readonly definer: string | null;
+}
+
 interface FunctionArgumentsRow {
   readonly name: string;
   readonly schema: string;
@@ -88,17 +101,37 @@ interface FunctionArgumentsRow {
   readonly defaultCount: number;
   readonly returnsSet: boolean;
   readonly extension: string | null;
+  readonly body: FunctionBodyRow | null;
+}
+
+interface HiddenSchemaRow {
+  readonly role: string;
+  readonly schema: string;
 }
 
 interface ServerRow {
   serverVersion: string;
   searchPath: string | string[];
+  searchPathSetting: string;
   user: string;
 }
 
 interface PrintedParts {
   readonly viewDefinitions: readonly OwnedValue<string>[];
   readonly generations: readonly GenerationRow[];
+  readonly atomicBodies: readonly OwnedValue<string>[];
+  readonly argDefaults: readonly OwnedValue<string>[];
+}
+
+interface ToFunctionBodyOptions {
+  readonly row: FunctionBodyRow;
+  readonly sql: string;
+  readonly argDefaults: string | null;
+}
+
+interface BuildFunctionsOptions {
+  readonly rows: readonly FunctionArgumentsRow[];
+  readonly printed: PrintedParts;
 }
 
 interface RelationParts {
@@ -125,6 +158,7 @@ type CatalogParts = [
   functions: FunctionArgumentsRow[],
   operators: OperatorRow[],
   casts: CastRow[],
+  hiddenSchemas: HiddenSchemaRow[],
   checks?: CatalogCheck[],
 ];
 
@@ -136,6 +170,8 @@ type CatalogRows = [
   server: [ServerRow],
   viewDefinitions: OwnedValue<string>[],
   generations: GenerationRow[],
+  atomicBodies: OwnedValue<string>[],
+  argDefaults: OwnedValue<string>[],
   searchPath: unknown[],
   version: [CatalogVersion],
   ...parts: CatalogParts,
@@ -162,6 +198,8 @@ export async function readCatalogWithVersion(
     SERVER_STATEMENT,
     VIEW_DEFINITIONS_STATEMENT,
     GENERATIONS_STATEMENT,
+    ATOMIC_BODIES_STATEMENT,
+    ARG_DEFAULTS_STATEMENT,
     CATALOG_SEARCH_PATH_STATEMENT,
     buildVersionStatement(null),
     TYPES_STATEMENT,
@@ -176,13 +214,14 @@ export async function readCatalogWithVersion(
     FUNCTIONS_STATEMENT,
     OPERATORS_STATEMENT,
     CASTS_STATEMENT,
+    HIDDEN_SCHEMAS_STATEMENT,
     ...(options.checkUnions ? [CHECKS_STATEMENT] : []),
   ];
 
   const rows = await sql.unsafe<CatalogRows>(statements.join(";\n")).simple();
-  const [, [server], viewDefinitions, generations, , [version]] = rows;
-  const printed = { viewDefinitions, generations };
-  const parts = rows.slice(6) as CatalogParts;
+  const [, [server], viewDefinitions, generations, atomicBodies, argDefaults, , [version]] = rows;
+  const printed = { viewDefinitions, generations, atomicBodies, argDefaults };
+  const parts = rows.slice(8) as CatalogParts;
 
   return { snapshot: buildSnapshot({ server, version, printed, parts }), version };
 }
@@ -191,7 +230,8 @@ function buildSnapshot(options: BuildSnapshotOptions): CatalogSnapshot {
   const { server, version, printed, parts } = options;
   const [types, enumLabels, relationRows, inheritors, insteadOf, insertRules] = parts;
   const [, , , , , , columns, keyIndexes, foreignKeys, functions, operators, casts] = parts;
-  const [, , , , , , , , , , , , checks = []] = parts;
+  const [, , , , , , , , , , , , hiddenSchemas, checks = []] = parts;
+  const hiddenByRole = Map.groupBy(hiddenSchemas, ({ role }) => role);
   const labels = groupByOwner(enumLabels);
 
   const relations = buildRelations({
@@ -209,13 +249,18 @@ function buildSnapshot(options: BuildSnapshotOptions): CatalogSnapshot {
     fingerprint: hashRows([version.checksum, server, printed, parts]),
     serverVersion: Number(server.serverVersion),
     searchPath: toSearchPath(server.searchPath),
+    searchPathSetting: splitIdentifierList(server.searchPathSetting) ?? [],
+    user: server.user,
+    hiddenSchemas: new Map(
+      [...hiddenByRole].map(([role, rows]) => [role, rows.map(({ schema }) => schema)]),
+    ),
     relations: new Map(relations.map((relation) => [relation.oid, relation])),
     relationsByName: new Map(
       relations.map(({ schema, name, oid }) => [buildRelationKey(schema, name), oid]),
     ),
     types: new Map(types.map((row) => [row.oid, toCatalogType(row, labels.get(row.oid) ?? [])])),
     checks: [...checks],
-    functions: functions.map((row) => ({ ...row, argTypes: toNumbers(row.argTypes) })),
+    functions: buildFunctions({ rows: functions, printed }),
     operators: [...operators],
     casts: [...casts],
   };
@@ -228,9 +273,7 @@ function buildRelations(parts: RelationParts): CatalogRelation[] {
 
   const { printed } = parts;
 
-  const viewDefinitions = new Map(
-    printed.viewDefinitions.map(({ owner, value }) => [owner, value]),
-  );
+  const viewDefinitions = toValuesByOwner(printed.viewDefinitions);
 
   const generations = new Map(
     printed.generations.map(({ owner, column, value }) => [`${owner}:${column}`, value]),
@@ -316,6 +359,60 @@ function toSearchPath(schemas: string | string[]): string[] {
   );
 }
 
+function buildFunctions({ rows, printed }: BuildFunctionsOptions): FunctionRow[] {
+  const atomicBodies = toValuesByOwner(printed.atomicBodies);
+  const argDefaults = toValuesByOwner(printed.argDefaults);
+
+  return rows.map((row) => {
+    const body = row.body && {
+      row: row.body,
+      sql: atomicBodies.get(row.oid)?.replace(ATOMIC_WRAPPER, "$1") ?? row.body.sql,
+      argDefaults: argDefaults.get(row.oid) ?? null,
+    };
+
+    return { ...row, argTypes: toNumbers(row.argTypes), body: body && toFunctionBody(body) };
+  });
+}
+
+const ATOMIC_WRAPPER = /^BEGIN ATOMIC(.*)END$/s;
+
+function toValuesByOwner<Value>(values: readonly OwnedValue<Value>[]): Map<Oid, Value> {
+  return new Map(values.map(({ owner, value }) => [owner, value]));
+}
+
+function toFunctionBody({ row, sql, argDefaults }: ToFunctionBodyOptions): FunctionBody | null {
+  const body = { ...row, sql, argDefaults };
+
+  if (body.searchPath === null) {
+    return { ...body, searchPath: null };
+  }
+
+  const searchPath = splitIdentifierList(body.searchPath);
+  return searchPath && { ...body, searchPath };
+}
+
+function splitIdentifierList(text: string): string[] | null {
+  if (text.trim() === "") {
+    return [];
+  }
+
+  const pattern =
+    /\s*(?:"(?<quoted>(?:[^"]|"")*)"|(?<unquoted>[^\s,"][^\s,]*))\s*(?<separator>,|$)/gy;
+
+  const names = [...text.matchAll(pattern)].map(({ groups = {} }) => groups);
+
+  if (names.at(-1)?.separator !== "") {
+    return null;
+  }
+
+  return names.map(({ quoted, unquoted = "" }) => {
+    return (
+      quoted?.replaceAll('""', '"') ??
+      unquoted.replaceAll(/[A-Z]+/g, (letters) => letters.toLowerCase())
+    );
+  });
+}
+
 function toCatalogType(row: TypeRow, enumLabels: readonly string[]): CatalogType {
   const kind = TYPE_KINDS.find(([initial]) => initial === row.kind) ?? "base";
   return { ...row, kind, enumLabels };
@@ -351,6 +448,7 @@ const SERVER_STATEMENT = `
 SELECT
   pg_catalog.current_setting('server_version_num') AS "serverVersion",
   pg_catalog.current_schemas(true) AS "searchPath",
+  pg_catalog.current_setting('search_path') AS "searchPathSetting",
   current_user AS "user"`;
 
 const VIEW_DEFINITIONS_STATEMENT = `
@@ -372,6 +470,18 @@ JOIN pg_catalog.pg_attribute a
   ON pg_catalog.oideq(a.attrelid, d.adrelid) AND pg_catalog.int2eq(a.attnum, d.adnum)
 WHERE pg_catalog.charne(a.attgenerated, ''::pg_catalog."char")
 ORDER BY d.adrelid, d.adnum`;
+
+const ATOMIC_BODIES_STATEMENT = `
+SELECT p.oid AS owner, pg_catalog.pg_get_function_sqlbody(p.oid) AS value
+FROM pg_catalog.pg_proc p
+WHERE p.proretset AND p.prosqlbody IS NOT NULL
+ORDER BY p.oid`;
+
+const ARG_DEFAULTS_STATEMENT = `
+SELECT p.oid AS owner, pg_catalog.pg_get_expr(p.proargdefaults, '0'::pg_catalog.oid) AS value
+FROM pg_catalog.pg_proc p
+WHERE p.proretset AND p.proargdefaults IS NOT NULL
+ORDER BY p.oid`;
 
 const CATALOG_SEARCH_PATH_STATEMENT = `
 SELECT pg_catalog.set_config(
@@ -534,10 +644,18 @@ SELECT CASE WHEN NOT pg_catalog.pg_is_in_recovery() THEN pg_catalog.textcat(
   pg_catalog.textin(pg_catalog.txid_snapshot_out(pg_catalog.txid_current_snapshot()))
 ) END AS transactions`;
 
+const ROLES_CHECKSUM_STATEMENT = `
+SELECT pg_catalog.md5(pg_catalog.string_agg(pg_catalog.concat(r.rolname, r.rolsuper, r.rolinherit), ',' ORDER BY r.oid))
+FROM pg_catalog.pg_roles r
+LEFT JOIN (SELECT DISTINCT p.proowner FROM pg_catalog.pg_proc p WHERE p.prosecdef) definer
+  ON pg_catalog.oideq(definer.proowner, r.oid)
+WHERE definer.proowner IS NOT NULL OR pg_catalog.nameeq(r.rolname, current_user)`;
+
 const CHECKSUM_STATEMENT = `
-SELECT pg_catalog.textcat(
-  pg_catalog.textin(pg_catalog.int8out(pg_catalog.count(*))),
-  pg_catalog.textin(pg_catalog.numeric_out(pg_catalog.sum(pg_catalog.int8in(pg_catalog.xidout(xmin)))))
+SELECT pg_catalog.concat(
+  pg_catalog.count(*),
+  pg_catalog.sum(pg_catalog.int8in(pg_catalog.xidout(xmin))),
+  (${ROLES_CHECKSUM_STATEMENT})
 ) AS checksum
 FROM (
   SELECT xmin FROM pg_catalog.pg_type
@@ -554,6 +672,7 @@ FROM (
   UNION ALL SELECT xmin FROM pg_catalog.pg_proc
   UNION ALL SELECT xmin FROM pg_catalog.pg_operator
   UNION ALL SELECT xmin FROM pg_catalog.pg_cast
+  UNION ALL SELECT xmin FROM pg_catalog.pg_auth_members
 ) catalog`;
 
 const FUNCTIONS_STATEMENT = `
@@ -566,9 +685,45 @@ SELECT
   p.provariadic AS "variadicType",
   p.pronargdefaults AS "defaultCount",
   p.proretset AS "returnsSet",
-  e.extname AS extension
+  e.extname AS extension,
+  CASE WHEN p.proretset AND l.lanname = 'sql' AND n.nspname NOT IN ('pg_catalog', 'information_schema')
+    AND (p.proconfig IS NULL OR (p.proconfig[1] = path.setting AND p.proconfig[2] IS NULL))
+  THEN pg_catalog.json_build_object(
+    'sql', p.prosrc,
+    'atomic', p.prosqlbody IS NOT NULL,
+    'strict', p.proisstrict,
+    'argNames', COALESCE((
+      SELECT pg_catalog.json_agg(COALESCE(a.name, '') ORDER BY a.number)
+      FROM ROWS FROM (pg_catalog.unnest(p.proargnames), pg_catalog.unnest(p.proargmodes)) WITH ORDINALITY AS a (name, mode, number)
+      WHERE COALESCE(a.mode, 'i') IN ('i', 'b', 'v')
+    ), '[]'::json),
+    'resultColumns', COALESCE(
+      (SELECT pg_catalog.json_agg(a.name ORDER BY a.number)
+        FROM ROWS FROM (pg_catalog.unnest(p.proargnames), pg_catalog.unnest(p.proargmodes)) WITH ORDINALITY AS a (name, mode, number)
+        WHERE a.mode IN ('o', 'b', 't')),
+      (SELECT pg_catalog.json_agg(a.attname ORDER BY a.attnum)
+        FROM pg_type t JOIN pg_attribute a ON a.attrelid = t.typrelid
+        WHERE t.oid = p.prorettype AND a.attnum > int2 '0' AND NOT a.attisdropped)
+    ),
+    'resultTypes', COALESCE(
+      (SELECT pg_catalog.json_agg(a.type::int8 ORDER BY a.number)
+        FROM ROWS FROM (pg_catalog.unnest(p.proallargtypes), pg_catalog.unnest(p.proargmodes)) WITH ORDINALITY AS a (type, mode, number)
+        WHERE a.mode IN ('o', 'b', 't')),
+      (SELECT pg_catalog.json_agg(a.atttypid::int8 ORDER BY a.attnum)
+        FROM pg_type t JOIN pg_attribute a ON a.attrelid = t.typrelid
+        WHERE t.oid = p.prorettype AND a.attnum > int2 '0' AND NOT a.attisdropped),
+      pg_catalog.json_build_array(p.prorettype::int8)
+    ),
+    'searchPath', substr(path.setting, 13),
+    'definer', CASE WHEN p.prosecdef THEN pg_catalog.pg_get_userbyid(p.proowner) END
+  ) END AS body
 FROM pg_proc p
 JOIN pg_namespace n ON n.oid = p.pronamespace
+JOIN pg_language l ON l.oid = p.prolang
+LEFT JOIN LATERAL (
+  SELECT c.setting FROM pg_catalog.unnest(p.proconfig) c (setting)
+  WHERE c.setting LIKE 'search\\_path=%'
+) path ON true
 LEFT JOIN pg_depend d
   ON d.classid = 'pg_catalog.pg_proc'::regclass::oid AND d.objid = p.oid AND d.deptype = 'e'
 LEFT JOIN pg_extension e ON e.oid = d.refobjid
@@ -596,3 +751,10 @@ SELECT
   c.castfunc AS "functionOid"
 FROM pg_cast c
 ORDER BY c.castsource, c.casttarget`;
+
+const HIDDEN_SCHEMAS_STATEMENT = `
+SELECT r.rolname AS role, s.nspname AS schema
+FROM pg_roles r CROSS JOIN pg_namespace s
+WHERE (r.rolname = current_user OR r.oid IN (SELECT p.proowner FROM pg_proc p WHERE p.prosecdef))
+  AND NOT has_schema_privilege(r.oid, s.oid, 'USAGE')
+ORDER BY r.rolname, s.nspname`;
