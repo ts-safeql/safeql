@@ -1,5 +1,13 @@
 # @ts-safeql/plugin-slonik
 
+## 6.1.0
+
+### Patch Changes
+
+- Updated dependencies [4ba0889]
+  - @ts-safeql/plugin-utils@6.1.0
+  - @ts-safeql/zod-annotator@6.1.0
+
 ## 6.0.0
 
 ### Major Changes
