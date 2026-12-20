@@ -46,6 +46,7 @@ export function buildStatementWrites({ catalog, kind, body }: BuildStatementWrit
     const updated = catalog.listWrittenRelations(body.relation, inherited);
 
     return addParamProofs({
+      body,
       writes: buildUpdateWrites(updated, body.targetList),
       rows: [listSetFills(body.targetList)],
       isNullRefused: (name) => isColumnNullRefused({ catalog, body, inherited, name }),
@@ -61,6 +62,7 @@ export function buildStatementWrites({ catalog, kind, body }: BuildStatementWrit
 
   if (conflict === undefined || action !== "ONCONFLICT_UPDATE") {
     return addParamProofs({
+      body,
       writes: inserted,
       rows: listInsertFills(catalog, body),
       isNullRefused: (name) => isColumnNullRefused({ catalog, body, inherited: partitioned, name }),
@@ -88,16 +90,20 @@ interface ColumnFill {
 }
 
 interface AddParamProofsOptions {
+  readonly body: Query;
   readonly writes: Writes;
   readonly rows: readonly (readonly ColumnFill[])[];
   readonly isNullRefused: (name: string) => boolean;
 }
 
-function addParamProofs({ writes, rows, isNullRefused }: AddParamProofsOptions): Writes {
+function addParamProofs({ body, writes, rows, isNullRefused }: AddParamProofsOptions): Writes {
+  const cast = ast.collectNodes(body, "TypeCast").map((typeCast) => findParamNumber(typeCast.arg));
+
   const refused = new Set(
     rows.flat().flatMap(({ name, value }) => {
       const param = findParamNumber(value);
-      return param !== undefined && typeof name === "string" && isNullRefused(name) ? [param] : [];
+      const isTyped = param === undefined || cast.includes(param);
+      return !isTyped && typeof name === "string" && isNullRefused(name) ? [param] : [];
     }),
   );
 
@@ -185,7 +191,9 @@ function findAssignedValue(node: Node | undefined): Node | undefined {
 }
 
 function isExpanded(values: readonly Node[]): boolean {
-  return values.some((value) => ast.isFieldStar(value));
+  return values.some((value) => {
+    return ast.isFieldStar(value) || ast.hasStar(ast.unwrap(value, "ColumnRef"));
+  });
 }
 
 function listExcludedCopies(targets: readonly Node[] | undefined): readonly InsertedName[] {
