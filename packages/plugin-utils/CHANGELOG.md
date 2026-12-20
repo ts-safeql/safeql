@@ -1,5 +1,11 @@
 # @ts-safeql/plugin-utils
 
+## 6.1.0
+
+### Minor Changes
+
+- 4ba0889: Plugins no longer decide whether a type annotation matches the query. A query's `typeCheck` now returns a `type-annotation` result with the annotation's type and the query's type, and SafeQL compares them the same way it checks any other annotation. It replaces the `incorrect-type-annotation` result: plugin authors return the resolved types instead of the two strings. The Kysely plugin now accepts `any` in an embedded `sql<T>` annotation, like the rest of SafeQL.
+
 ## 6.0.0
 
 ### Major Changes

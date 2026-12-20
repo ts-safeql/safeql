@@ -1,5 +1,65 @@
 # @ts-safeql/eslint-plugin
 
+## 6.1.0
+
+### Minor Changes
+
+- 4ba0889: The incorrect type annotation error now shows only what differs, as a diff of the annotation (`-`) and the query's type (`+`). Matching columns collapse to a count, and nested objects show only their changed fields.
+- 3f15501: More parameters and columns get the exact type PostgreSQL gives them, so there is less `| null` to handle.
+
+  - Parameters in `SET (a, b) = ($1, $2)` take each column's nullability, as in a plain `SET`.
+  - A nullable column filled by a parameter comes back non-null when the same parameter also fills a `NOT NULL` column.
+  - `nextval()` is non-null.
+  - With `checkUnions`, a text array whose CHECK limits its elements to a list is an array of those values, and a set operation over such columns keeps the list.
+  - In `CASE col WHEN 'x' THEN col`, the arm's `col` is non-null.
+  - With `checkUnions`, a domain built on a case-insensitive domain is a `string`, since PostgreSQL accepts other spellings of its CHECK list.
+
+- f17919e: `SELECT * FROM my_function()` no longer types every column as nullable. For a set-returning `LANGUAGE sql` function, SafeQL reads the function's body, as it does for a view, so a function that returns `SETOF member` keeps the `NOT NULL` columns of `member` non-null.
+
+  This covers `RETURNS SETOF`, `RETURNS TABLE`, OUT parameters and column definition lists, with text or `BEGIN ATOMIC` bodies. Columns stay nullable when the body can't be read, such as another language or more than one statement.
+
+- a013ccc: More columns that can never be NULL lose their `| null`. Annotations written with the looser type are reported until `eslint --fix` updates them, or until you apply each suggestion when `enforceType` is `"suggest"`.
+
+  - `DELETE` and `UPDATE` `RETURNING` columns are narrowed by `WHERE`, like `SELECT`.
+  - Whole-row references such as `SELECT m FROM member m`.
+  - Scalar subqueries that always return one row.
+  - Expressions, `OR` branches, `IN (subquery)` and row `=` narrowed by `WHERE` and `HAVING`.
+  - Aggregates under a `HAVING` that tests their value, like `HAVING count(*) > 0`.
+  - `enum_range()`, `enum_first()`, `enum_last()`, `lower_inc()`, `upper_inc()`, `array_replace()`, and the `_strict` and `_unique` object aggregates.
+  - SQL value functions in `FROM`, and the ordinality column of a scalar function.
+
+  One type gets looser because it was wrong: an aggregate query without `GROUP BY` returns a row even with no input, so a `WHERE` filter no longer makes its values non-null.
+
+- fd625ee: A column you join on with `USING` or `NATURAL JOIN` is no longer typed `| null`, just like a join written with `ON`.
+
+  ```ts
+  // before: { team_id: number | null }
+  // after:  { team_id: number }
+  sql`SELECT team_id FROM member JOIN request USING (team_id)`;
+  ```
+
+  `LEFT`, `RIGHT` and `FULL` joins are unchanged.
+
+  This release also fixes a column typed non-null where PostgreSQL returns NULL. It happened for a computed value compared in `WHERE` or `ON`, in a database with its own implicit cast that turns NULL into a value.
+
+### Patch Changes
+
+- a9a8374: SafeQL stays correct in a database that defines its own cast, function or operator under a built-in name. Such a database could crash SafeQL, make a join on a `NOT NULL` foreign key nullable, or keep a schema change from being picked up.
+- c0de2f1: Fix result types that said non-null where PostgreSQL returns NULL, or listed the wrong columns. Code that trusted them could fail at run time.
+
+  - Keys under `ROLLUP`, `CUBE` and `GROUPING SETS`, inside `ROW(...)` and in outer queries.
+  - A column of a table that shares its name with a table narrowed by a join's `ON` clause.
+  - A timestamp cast to `time` or `timetz`, which is NULL for an infinite timestamp.
+  - A window aggregate over a `RANGE` frame with an offset like `'1 month -29 days'`.
+  - `path + path`.
+  - A set-returning call in the select list beside a longer one in `GROUP BY`.
+  - `MERGE ... RETURNING *` lists the source columns first.
+  - `(value).*` on a composite gives one column per field.
+  - `ARRAY(SELECT f FROM my_function() f)` is typed by the function's composite, not `unknown[]`.
+
+- Updated dependencies [4ba0889]
+  - @ts-safeql/plugin-utils@6.1.0
+
 ## 6.0.0
 
 ### Major Changes
