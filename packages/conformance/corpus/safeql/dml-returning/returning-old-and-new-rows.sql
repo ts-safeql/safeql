@@ -29,7 +29,18 @@ create table request (
   note text
 );
 
-insert into member (email, display_name) values ('lee@example.com', ' ');
+create table visitor (
+  id int primary key,
+  email text not null,
+  display_name text
+);
+
+create rule visitor_update as on update to visitor
+  do instead update member set email = new.email where member.id = old.id
+  returning member.id, member.email, null::text;
+
+insert into member (email, display_name) values ('ann@example.com', null), ('lee@example.com', ' ');
+insert into visitor values (1, 'lee@example.com', 'Lee');
 
 --# when RETURNING reads old and new rows
 --# then old.id after an INSERT is nullable
@@ -56,6 +67,11 @@ returning old.display_name as before, new.display_name as after
 delete from member where display_name is not null
 returning old.display_name as before, new.display_name as after
 --> { before: string; after: string | null }
+
+--# then an INSTEAD rule returns its own row, so old.display_name stays nullable
+update visitor set email = lower(email) where display_name is not null
+returning old.display_name as before
+--> { before: string | null }
 
 --# then old.* with new.* on a DELETE fails with duplicate column names
 delete from member where id = $1 returning old.*, new.*
