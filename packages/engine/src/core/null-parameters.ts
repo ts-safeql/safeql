@@ -1,8 +1,8 @@
-import type { ParseResult } from "@pgsql/types";
-import { ast, type Query } from "./ast";
+import type { ParamRef, ParseResult } from "@pgsql/types";
+import { ast } from "./ast";
 import type { CatalogSnapshotAccessor } from "./catalog";
 import { countCharacters, isConstrained, type Diagnostic } from "./diagnostics";
-import type { ParameterTypeFacts, StatementKind, TypeScriptNullable } from "./types";
+import type { ParameterTypeFacts, QuerySourceMapEntry, TypeScriptNullable } from "./types";
 import { listNullRefusals, type NullRefusal } from "./writes";
 
 interface NullParameterCheckerOptions {
@@ -10,6 +10,7 @@ interface NullParameterCheckerOptions {
   readonly sql: string;
   readonly tree: ParseResult;
   readonly params: readonly ParameterTypeFacts[];
+  readonly sourcemaps: readonly QuerySourceMapEntry[];
 }
 
 export class NullParameterChecker {
@@ -17,24 +18,22 @@ export class NullParameterChecker {
   private readonly sql: string;
   private readonly tree: ParseResult;
   private readonly params: readonly ParameterTypeFacts[];
+  private readonly sourcemaps: readonly QuerySourceMapEntry[];
 
-  constructor({ catalog, sql, tree, params }: NullParameterCheckerOptions) {
+  constructor({ catalog, sql, tree, params, sourcemaps }: NullParameterCheckerOptions) {
     this.catalog = catalog;
     this.sql = sql;
     this.tree = tree;
     this.params = params;
+    this.sourcemaps = sourcemaps;
   }
 
   listDiagnostics(): Diagnostic[] {
     const [kind, body] = ast.getFirstStatement(this.tree);
 
-    if (this.canSkipEveryRow(kind, body)) {
-      return [];
-    }
-
     const refusals = listNullRefusals({ catalog: this.catalog, kind, body }).filter((refusal) => {
       const nullable = this.findNullable(refusal.param.number);
-      return nullable === "yes" && this.hasNotNullConstraint(refusal);
+      return nullable === "yes" && !this.isGuarded(refusal) && this.hasNotNullConstraint(refusal);
     });
 
     return refusals.flatMap((refusal) => {
@@ -54,10 +53,17 @@ export class NullParameterChecker {
     });
   }
 
-  private canSkipEveryRow(kind: StatementKind, body: Query): boolean {
-    const choosing = [body.whereClause, body.fromClause, body.withClause];
-    const params = ast.collectNodes(choosing, "ParamRef");
-    return kind === "update" && params.some(({ number }) => this.findNullable(number) !== "no");
+  private isGuarded({ param, guards }: NullRefusal): boolean {
+    const written = this.findSourceText(param);
+
+    return guards.some((guard) => {
+      const text = this.findSourceText(guard);
+      return guard.number === param.number || (text !== undefined && text === written);
+    });
+  }
+
+  private findSourceText({ location }: ParamRef): string | undefined {
+    return this.sourcemaps.find(({ generated }) => generated.start === location)?.original.text;
   }
 
   private findNullable(index: number | undefined): TypeScriptNullable {

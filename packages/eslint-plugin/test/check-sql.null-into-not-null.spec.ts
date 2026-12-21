@@ -56,6 +56,27 @@ describe("check-sql", () => {
           }
         `,
       },
+      {
+        name: "should accept an upsert whose conflict WHERE skips a null value",
+        options: withConnection(connections.withTag),
+        code: normalizeIndent`
+          function run(memberId: number, teamId: number | null) {
+            return sql\`
+              INSERT INTO member_team (member_id, team_id) VALUES (\${memberId}, 1)
+              ON CONFLICT (id) DO UPDATE SET team_id = \${teamId} WHERE \${teamId}::int IS NOT NULL
+            \`;
+          }
+        `,
+      },
+      {
+        name: "should accept an INSERT ... SELECT whose WHERE skips a null value",
+        options: withConnection(connections.withTag),
+        code: normalizeIndent`
+          function run(name: string | null) {
+            return sql\`INSERT INTO team (name) SELECT \${name} WHERE \${name}::text IS NOT NULL\`;
+          }
+        `,
+      },
     ],
     invalid: [
       {
@@ -83,6 +104,64 @@ describe("check-sql", () => {
           columns: [45, 52],
         }),
         name: "should report a value that can be null in an UPDATE",
+      },
+      {
+        ...invalidQueryAt({
+          code: normalizeIndent`
+            function run(name: string | null, id: number | null) {
+              return sql\`UPDATE member SET first_name = \${name} WHERE id = \${id}\`;
+            }
+          `,
+          error: buildError("first_name", "member"),
+          line: 2,
+          columns: [45, 52],
+        }),
+        name: "should report a value that can be null when another value chooses the rows",
+      },
+      {
+        ...invalidQueryAt({
+          code: normalizeIndent`
+            function run(name: string | null) {
+              return sql<{ id: number }>\`
+                WITH added AS (INSERT INTO team (name) VALUES (\${name}) RETURNING id)
+                SELECT id FROM added
+              \`;
+            }
+          `,
+          error: buildError("name", "team"),
+          line: 3,
+          columns: [52, 59],
+        }),
+        name: "should report a value that can be null in an INSERT inside WITH",
+      },
+      {
+        ...invalidQueryAt({
+          code: normalizeIndent`
+            function run(memberId: number, teamId: number | null) {
+              return sql\`
+                INSERT INTO member_team (member_id, team_id) VALUES (\${memberId}, 1)
+                ON CONFLICT (id) DO UPDATE SET team_id = \${teamId}
+              \`;
+            }
+          `,
+          error: buildError("team_id", "member_team"),
+          line: 4,
+          columns: [46, 55],
+        }),
+        name: "should report a value that can be null in an upsert's SET",
+      },
+      {
+        ...invalidQueryAt({
+          code: normalizeIndent`
+            function run(name: string | null) {
+              return sql\`INSERT INTO team (name) SELECT \${name}\`;
+            }
+          `,
+          error: buildError("name", "team"),
+          line: 2,
+          columns: [45, 52],
+        }),
+        name: "should report a value that can be null in an INSERT ... SELECT",
       },
       {
         ...invalidQueryAt({

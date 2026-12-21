@@ -94,6 +94,17 @@ describe("a parameter that can be null written into a NOT NULL column", () => {
     expect([rescuedDiagnostics.length, writtenDiagnostics.length]).toEqual([0, 1]);
   });
 
+  it("should not report an UPDATE whose WHERE tests the same parameter", () => {
+    // ARRANGE
+    const sql = "update member set first_name = $1 where $1 is not null";
+
+    // ACT
+    const diagnostics = listDiagnostics({ sql });
+
+    // ASSERT
+    expect(diagnostics).toEqual([]);
+  });
+
   it("should not report a column refused only by a CHECK constraint", () => {
     // ARRANGE
     const sql = "update member set first_name = $1";
@@ -126,6 +137,31 @@ describe("a parameter that can be null written into a NOT NULL column", () => {
     const sql = "update member set first_name = $1::int4";
     const loose = buildUserCast({ target: OID.text, strict: false });
     const strict = buildUserCast({ target: OID.text, strict: true });
+
+    // ACT
+    const looseDiagnostics = listDiagnostics({ sql, casts: [loose] });
+    const strictDiagnostics = listDiagnostics({ sql, casts: [strict] });
+
+    // ASSERT
+    expect([looseDiagnostics.length, strictDiagnostics.length]).toEqual([0, 1]);
+  });
+
+  it("should report a parameter behind a chain of casts", () => {
+    // ARRANGE
+    const sql = "update member set first_name = $1::text::varchar";
+
+    // ACT
+    const diagnostics = listDiagnostics({ sql });
+
+    // ASSERT
+    expect(diagnostics).toHaveLength(1);
+  });
+
+  it("should not report when a non-strict user-defined cast targets a type the parameter is cast to", () => {
+    // ARRANGE
+    const sql = "update member set first_name = $1::varchar";
+    const loose = buildUserCast({ target: OID.varchar, strict: false });
+    const strict = buildUserCast({ target: OID.varchar, strict: true });
 
     // ACT
     const looseDiagnostics = listDiagnostics({ sql, casts: [loose] });

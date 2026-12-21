@@ -122,7 +122,7 @@ export function createEngine(parser: Parser): Engine {
 
       const catalog = toCatalogAccessor(snapshot);
       const builtins = new CatalogBuiltinResolver({ catalog, params: run.params });
-      const { params: facts, sql: runSql } = sent ?? unit;
+      const { params: facts, sql: runSql, sourcemaps } = sent ?? unit;
       const { tree } = run;
       const analysis = { params: facts, tree, snapshot, catalog, options, builtins, parser };
       const columns = run.columns === null ? null : resolveColumns(analysis, run.columns);
@@ -141,7 +141,13 @@ export function createEngine(parser: Parser): Engine {
         types: checked.params,
       });
 
-      const nulls = new NullParameterChecker({ catalog, sql: runSql, tree, params: facts })
+      const nulls = new NullParameterChecker({
+        catalog,
+        sql: runSql,
+        tree,
+        params: facts,
+        sourcemaps,
+      })
         .listDiagnostics()
         .map((diagnostic) => toCheckedPosition(unit, diagnostic));
 
