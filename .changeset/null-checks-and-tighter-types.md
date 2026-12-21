@@ -1,5 +1,5 @@
 ---
-"@ts-safeql/eslint-plugin": minor
+"@ts-safeql/eslint-plugin": patch
 ---
 
 A value that can be `null` written into a `NOT NULL` column is now an error in your editor, instead of a failure when the query runs.
