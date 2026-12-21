@@ -299,11 +299,14 @@ function canCastNullToValue(
   value: Node | undefined,
 ) {
   const steps = listCastTypes(value).flatMap((type) => catalog.findCastType(type)?.oid ?? []);
-  const types = [column.typeOid, ...steps];
-  const targets = new Set(types.flatMap((oid) => [oid, catalog.resolveBaseTypeOid(oid)]));
+  const path = [...steps.reverse(), column.typeOid].map((oid) => catalog.resolveBaseTypeOid(oid));
 
   return catalog.snapshot.casts.some((cast) => {
-    return isUserCast(cast) && !cast.strict && targets.has(cast.targetType);
+    const runs = path.some((source, index) => {
+      return source === cast.sourceType && path[index + 1] === cast.targetType;
+    });
+
+    return isUserCast(cast) && !cast.strict && runs;
   });
 }
 

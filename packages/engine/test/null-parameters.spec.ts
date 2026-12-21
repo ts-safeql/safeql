@@ -157,9 +157,21 @@ describe("a parameter that can be null written into a NOT NULL column", () => {
     expect(diagnostics).toHaveLength(1);
   });
 
-  it("should not report when a non-strict user-defined cast targets a type the parameter is cast to", () => {
+  it("should report when the value does not go through the non-strict user-defined cast", () => {
     // ARRANGE
     const sql = "update member set first_name = $1::varchar";
+    const cast = buildUserCast({ target: OID.varchar, strict: false });
+
+    // ACT
+    const diagnostics = listDiagnostics({ sql, casts: [cast] });
+
+    // ASSERT
+    expect(diagnostics).toHaveLength(1);
+  });
+
+  it("should not report when a non-strict user-defined cast runs inside a chain of casts", () => {
+    // ARRANGE
+    const sql = "update member set first_name = $1::int4::varchar";
     const loose = buildUserCast({ target: OID.varchar, strict: false });
     const strict = buildUserCast({ target: OID.varchar, strict: true });
 
