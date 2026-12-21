@@ -29,6 +29,8 @@ create table request (
   note text
 );
 
+insert into member (email, display_name) values ('lee@example.com', ' ');
+
 --# when RETURNING reads old and new rows
 --# then old.id after an INSERT is nullable
 insert into member (email) values ('ann@example.com') returning old.id as old_id, new.id as new_id, new.email
@@ -44,6 +46,16 @@ update member set display_name = 'Ann' where id = 1
 returning old.display_name as before, new.display_name as after
 --> { before: string | null; after: string | null }
 --~ after is never null: the statement sets display_name to 'Ann'
+
+--# then a WHERE on display_name holds for old.display_name, not new.display_name
+update member set display_name = nullif(trim(display_name), '') where display_name is not null
+returning old.display_name as before, new.display_name as after
+--> { before: string; after: string | null }
+
+--# then the same WHERE on a DELETE gives old.display_name as a string
+delete from member where display_name is not null
+returning old.display_name as before, new.display_name as after
+--> { before: string; after: string | null }
 
 --# then old.* with new.* on a DELETE fails with duplicate column names
 delete from member where id = $1 returning old.*, new.*

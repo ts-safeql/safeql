@@ -670,23 +670,21 @@ class ExpressionScopeBuilder {
       joinTypes: joins.resolveSelfMatchedJoinTypes({ ...scope, joinTypes }, trees),
     };
 
-    if (kind !== "select") {
-      const unchanged = this.hideChangedColumns(scope);
-      const keys = callRules.listNullRejected(unchanged, scope.query.whereClause);
-      return scopes.addNarrowedKeys({ scope: reduced, keys, by: "where" });
-    }
-
     const joined = joins.collectInnerJoinRejected({
       trees,
       joinTypes: reduced.joinTypes,
       rejectedBy: listKeysRejectedBy,
     });
 
-    const narrowed = scopes.addNarrowedKeys({
-      scope: scopes.addNarrowedKeys({ scope: reduced, keys: joined, by: "join-on" }),
-      keys: where,
-      by: "where",
-    });
+    const matched = scopes.addNarrowedKeys({ scope: reduced, keys: joined, by: "join-on" });
+
+    if (kind !== "select") {
+      const unchanged = this.hideChangedColumns(scope);
+      const keys = callRules.listNullRejected(unchanged, scope.query.whereClause);
+      return scopes.addNarrowedKeys({ scope: matched, keys, by: "where" });
+    }
+
+    const narrowed = scopes.addNarrowedKeys({ scope: matched, keys: where, by: "where" });
 
     const having = callRules.listNullRejected(scope, scope.query.havingClause);
     const grouped = scopes.addNarrowedKeys({ scope: narrowed, keys: having, by: "having" });
