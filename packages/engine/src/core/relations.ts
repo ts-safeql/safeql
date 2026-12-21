@@ -162,6 +162,7 @@ interface ApplyNullRejectionsOptions {
   readonly scope: ExpressionScope;
   readonly trees: readonly JoinTree[];
   readonly kind: StatementKind;
+  readonly old: NamespaceItem | null;
 }
 
 interface BuildWithQueryOptions {
@@ -587,7 +588,11 @@ class ExpressionScopeBuilder {
 
     const walk: Walk = { level: { ...level, ...empty }, bodies: [...own.bodies], next: 0 };
     const inner = { ...base, ctes: own.ctes, depth: base.depth + 1 };
-    const { namespace, trees } = this.buildNamespace({ walk, statement: [kind, body], inner });
+    const { namespace, trees, old } = this.buildNamespace({
+      walk,
+      statement: [kind, body],
+      inner,
+    });
     const arms = kind === "select" && ast.isSetOperation(body) ? [body.larg, body.rarg] : [];
 
     for (const arm of arms) {
@@ -596,7 +601,8 @@ class ExpressionScopeBuilder {
 
     const built = { ...level, namespace, bodies: walk.bodies, ...empty };
     const setReturningCalls = aggregates.listRowSources(built, body.targetList);
-    return this.applyNullRejections({ scope: { ...built, setReturningCalls }, trees, kind });
+    const scope = { ...built, setReturningCalls };
+    return this.applyNullRejections({ scope, trees, kind, old });
   }
 
   private buildNamespace({ walk, statement, inner }: WalkedStatement) {
@@ -623,7 +629,8 @@ class ExpressionScopeBuilder {
     const merges = body.mergeWhenClauses !== undefined;
     const taken = merges ? [...sources, ...modified] : [...modified, ...sources];
     const returning = modifies ? this.buildReturningRows({ walk, kind, body, taken }) : [];
-    return { namespace: [...taken, ...returning], trees };
+    const old = returning.find(({ row }) => row === "OLD")?.item ?? null;
+    return { namespace: [...taken, ...returning.map(({ item }) => item)], trees, old };
   }
 
   private createSourceLookup({ walk, statement: [kind, body], inner }: WalkedStatement) {
@@ -656,7 +663,7 @@ class ExpressionScopeBuilder {
     }
   }
 
-  private applyNullRejections({ scope, trees, kind }: ApplyNullRejectionsOptions) {
+  private applyNullRejections({ scope, trees, kind, old }: ApplyNullRejectionsOptions) {
     const listKeysRejectedBy = (join: JoinNode) => {
       const on = { ...scope, namespace: join.namespace };
       return [...callRules.listNullRejected(on, join.quals), ...joins.listUsingRejected(on, join)];
@@ -670,23 +677,23 @@ class ExpressionScopeBuilder {
       joinTypes: joins.resolveSelfMatchedJoinTypes({ ...scope, joinTypes }, trees),
     };
 
-    if (kind !== "select") {
-      const unchanged = this.hideChangedColumns(scope);
-      const keys = callRules.listNullRejected(unchanged, scope.query.whereClause);
-      return scopes.addNarrowedKeys({ scope: reduced, keys, by: "where" });
-    }
-
     const joined = joins.collectInnerJoinRejected({
       trees,
       joinTypes: reduced.joinTypes,
       rejectedBy: listKeysRejectedBy,
     });
 
-    const narrowed = scopes.addNarrowedKeys({
-      scope: scopes.addNarrowedKeys({ scope: reduced, keys: joined, by: "join-on" }),
-      keys: where,
-      by: "where",
-    });
+    const matched = scopes.addNarrowedKeys({ scope: reduced, keys: joined, by: "join-on" });
+
+    if (kind !== "select") {
+      const unchanged = this.hideChangedColumns(scope);
+      const before = this.showOldRow(scope, old);
+      const rows = before === null ? [unchanged] : [unchanged, before];
+      const keys = rows.flatMap((row) => callRules.listNullRejected(row, scope.query.whereClause));
+      return scopes.addNarrowedKeys({ scope: matched, keys, by: "where" });
+    }
+
+    const narrowed = scopes.addNarrowedKeys({ scope: matched, keys: where, by: "where" });
 
     const having = callRules.listNullRejected(scope, scope.query.havingClause);
     const grouped = scopes.addNarrowedKeys({ scope: narrowed, keys: having, by: "having" });
@@ -713,6 +720,20 @@ class ExpressionScopeBuilder {
 
     const system = SYSTEM_COLUMNS.map((name) => ({ name, target: null }));
     return { ...scope, namespace: [{ ...target, slots: [...slots, ...system] }, ...rest] };
+  }
+
+  private showOldRow(scope: ExpressionScope, old: NamespaceItem | null): ExpressionScope | null {
+    const [target, ...rest] = scope.namespace;
+    const relation = scope.catalog.findRangeRelation(scope.query.relation);
+    const ruled = relation === null || relation.insteadOf.includes(scope.kind);
+
+    if (target === undefined || old === null || ruled) {
+      return null;
+    }
+
+    const system = SYSTEM_COLUMNS.map((name) => ({ name, target: null }));
+    const row = { ...target, entry: old.entry, slots: [...old.slots, ...system] };
+    return { ...scope, namespace: [row, ...rest] };
   }
 
   private buildWithQueries(withClause: WithClause | undefined, base: Base) {
@@ -858,7 +879,7 @@ class ExpressionScopeBuilder {
 
       const item = this.buildRangeVarItem({ walk, rangeVar: body.relation, place, kind });
 
-      return [{ ...item, name, columnsVisible: false }];
+      return [{ row, item: { ...item, name, columnsVisible: false } }];
     });
   }
 

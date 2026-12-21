@@ -113,6 +113,7 @@ export interface CastRow {
   readonly method: string;
   readonly oid: Oid;
   readonly functionOid: Oid;
+  readonly strict: boolean;
 }
 
 export interface CatalogSnapshot {

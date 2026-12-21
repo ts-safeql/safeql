@@ -48,10 +48,22 @@ FROM item p
 --> { n: number; len: number | null; cover_at: number | null; ones: number[] | null; without_x: string[]; swapped: number[] | null }
 
 --# then only string_to_array() over the nullable name is nullable
-SELECT array_to_string(p.images, ',') AS joined, string_to_array(c.name, ' ') AS words, regexp_split_to_array(c.email, '@') AS parts
+SELECT array_to_string(p.images, ',') AS joined, string_to_array(c.name, ' ') AS words, string_to_array(c.email, NULL) AS letters, regexp_split_to_array(c.email, '@') AS parts
 FROM item p
 CROSS JOIN member c
---> { joined: string; words: string[] | null; parts: string[] }
+--> { joined: string; words: string[] | null; letters: string[]; parts: string[] }
+
+--# when NULL is the element array_replace() or array_positions() looks for
+--# then the result is non-null, since only a NULL array gives NULL
+SELECT array_replace(p.images, NULL, '') AS filled, array_positions(p.images, NULL) AS gaps
+FROM item p
+--> { filled: string[]; gaps: number[] }
+
+--# when an array is shuffled or sampled
+--# then the result is nullable only when the array is
+SELECT array_shuffle(p.images) AS shuffled, array_sample(p.related, least(2, cardinality(p.related))) AS picked
+FROM item p
+--> { shuffled: string[]; picked: number[] | null }
 
 --# when arrays are compared with operators, ANY or ALL
 --# then only && over the nullable related array is nullable

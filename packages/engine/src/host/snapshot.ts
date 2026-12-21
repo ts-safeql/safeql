@@ -752,8 +752,10 @@ SELECT
   c.castcontext::text AS context,
   c.castmethod::text AS method,
   c.oid,
-  c.castfunc AS "functionOid"
+  c.castfunc AS "functionOid",
+  COALESCE(p.proisstrict, true) AS strict
 FROM pg_cast c
+LEFT JOIN pg_proc p ON p.oid = c.castfunc
 ORDER BY c.castsource, c.casttarget`;
 
 const HIDDEN_SCHEMAS_STATEMENT = `

@@ -13,13 +13,22 @@ A PR never contains sensitive information, in the code or in the description: no
 - Follow the [coding guidelines](../../docs/coding-guidelines.md). A fix comes with a test that fails without it.
 - Test only cases a user can hit. Full coverage is not the goal, and a test for input no caller sends is noise.
 - Run `pnpm build`, the tests of every package you touched, `tsc` and ESLint.
-- Add a changeset for any change users notice, written for them: what changes, in plain words. All public packages release together.
+- Add one changeset for any change users notice. All public packages release together.
+
+## Changeset
+
+The changeset becomes the release note, so write it for someone who uses SafeQL.
+
+- Lead with what they gain, in their words: "is now an error in your editor, instead of a failure when the query runs".
+- Show the main change with one short example. Put smaller changes in one closing sentence.
+- Leave out how it works: no engine internals, no tests, no restating each rule.
+- A bug fix is a `patch`, with a `fix(...)` title. That includes a new error for a query that fails when it runs, and a type that becomes exact. `minor` is for a new feature.
 
 ## Title and description
 
 - Title: `type(scope): what changes`, such as `feat(eslint-plugin): show only what differs in incorrect type annotation errors`.
 - Body: follow the [PR template](../../../.github/pull_request_template.md). `Closes #N`, then a few plain sentences on what was wrong and what changes. A short example says more than a list of files.
-- End with "AI disclosure": the models that wrote or reviewed the change, and only checks that were really done. Leave the checkbox for the person who opens the PR.
+- End with "AI disclosure" in two short sentences at most: the models that wrote or reviewed the change, and what was really run. No test counts or lists of suites. Leave the checkbox for the person who opens the PR.
 
 ## Reviews
 

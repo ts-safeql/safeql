@@ -292,10 +292,19 @@ interface BuildCastRowOptions {
   readonly method?: string;
   readonly oid?: Oid;
   readonly functionOid?: Oid;
+  readonly strict?: boolean;
 }
 
 export function buildCastRow(options: BuildCastRowOptions): CastRow {
-  const { source, target, context, method = "b", oid = 0, functionOid = 0 } = options;
+  const {
+    source,
+    target,
+    context,
+    method = "b",
+    oid = 0,
+    functionOid = 0,
+    strict = true,
+  } = options;
 
   return {
     sourceType: source,
@@ -304,6 +313,7 @@ export function buildCastRow(options: BuildCastRowOptions): CastRow {
     method,
     oid,
     functionOid,
+    strict,
   };
 }
 

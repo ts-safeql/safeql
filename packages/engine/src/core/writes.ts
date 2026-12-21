@@ -1,5 +1,10 @@
-import type { InsertStmt, Node, ResTarget, SelectStmt } from "@pgsql/types";
-import type { CatalogRelation, CatalogRelationColumn, CatalogSnapshotAccessor } from "./catalog";
+import type { InsertStmt, Node, ParamRef, ResTarget, SelectStmt, TypeName } from "@pgsql/types";
+import {
+  isUserCast,
+  type CatalogRelation,
+  type CatalogRelationColumn,
+  type CatalogSnapshotAccessor,
+} from "./catalog";
 import { ast, type Query } from "./ast";
 import type { StatementKind } from "./types";
 
@@ -36,47 +41,9 @@ interface BuildStatementWritesOptions {
   readonly body: Query;
 }
 
-export function buildStatementWrites({ catalog, kind, body }: BuildStatementWritesOptions): Writes {
-  const conflict = body.onConflictClause;
-  const action: string | undefined = conflict?.action;
-  const merges = body.mergeWhenClauses !== undefined;
-
-  if (kind === "update" && !merges) {
-    const inherited = body.relation?.inh === true;
-    const updated = catalog.listWrittenRelations(body.relation, inherited);
-
-    return addParamProofs({
-      body,
-      writes: buildUpdateWrites(updated, body.targetList),
-      rows: [listSetFills(body.targetList)],
-      isNullRefused: (name) => isColumnNullRefused({ catalog, body, inherited, name }),
-    });
-  }
-
-  if (kind !== "insert" || action === "ONCONFLICT_SELECT") {
-    return () => "none";
-  }
-
-  const inserted = buildInsertWrites(catalog, body);
-  const partitioned = catalog.findRangeRelation(body.relation)?.kind === "partitioned";
-
-  if (conflict === undefined || action !== "ONCONFLICT_UPDATE") {
-    return addParamProofs({
-      body,
-      writes: inserted,
-      rows: listInsertFills(catalog, body),
-      isNullRefused: (name) => isColumnNullRefused({ catalog, body, inherited: partitioned, name }),
-    });
-  }
-
-  const targets = conflict.targetList;
-  const relations = catalog.listWrittenRelations(body.relation, partitioned);
-  const updated = buildUpdateWrites(relations, targets);
-  const copied = listExcludedCopies(targets);
-
-  return (name) => {
-    return updated(name) === "value" || copied.includes(name) ? inserted(name) : "row";
-  };
+export function buildStatementWrites(options: BuildStatementWritesOptions): Writes {
+  const plan = buildWritePlan(options);
+  return plan.returnsWrittenRow ? addParamProofs(options, plan) : plan.writes;
 }
 
 export type Unchanged = (column: CatalogRelationColumn) => boolean;
@@ -117,6 +84,155 @@ export function isEveryRowInserted(catalog: CatalogSnapshotAccessor, insert: Que
   );
 }
 
+export interface NullRefusal {
+  readonly param: ParamRef;
+  readonly relation: CatalogRelation;
+  readonly column: CatalogRelationColumn;
+  readonly guards: readonly ParamRef[];
+}
+
+export function listNullRefusals(options: BuildStatementWritesOptions): readonly NullRefusal[] {
+  const { catalog, body } = options;
+  const { fills } = buildWritePlan(options);
+  const own = [fills, buildConflictFills(options)].flatMap((each) => each ?? []);
+
+  const nested = (body.withClause?.ctes ?? []).flatMap((cte) => {
+    const [kind, query] = ast.toStatement(ast.unwrap(cte, "CommonTableExpr")?.ctequery);
+    return listNullRefusals({ catalog, kind, body: query });
+  });
+
+  return [...own.flatMap((each) => listFillRefusals(options, each)), ...nested];
+}
+
+interface ValueFills {
+  readonly relation: CatalogRelation;
+  readonly rows: readonly (readonly ColumnFill[])[];
+  readonly inherited: boolean;
+  readonly guards: readonly (object | undefined)[];
+}
+
+interface WritePlan {
+  readonly writes: Writes;
+  readonly fills: ValueFills | null;
+  readonly returnsWrittenRow: boolean;
+}
+
+function buildWritePlan(options: BuildStatementWritesOptions): WritePlan {
+  const { kind, body } = options;
+  const action: string | undefined = body.onConflictClause?.action;
+
+  if (kind === "update" && body.mergeWhenClauses === undefined) {
+    return buildUpdatePlan(options);
+  }
+
+  if (kind !== "insert" || action === "ONCONFLICT_SELECT") {
+    return { writes: () => "none", fills: null, returnsWrittenRow: false };
+  }
+
+  return buildInsertPlan(options);
+}
+
+function buildUpdatePlan({ catalog, kind, body }: BuildStatementWritesOptions): WritePlan {
+  const relation = catalog.findRangeRelation(body.relation);
+  const inherited = body.relation?.inh === true;
+  const relations = catalog.listWrittenRelations(body.relation, inherited);
+  const changeable = relations.some(canTriggerChange);
+  const rows = [listSetFills(body.targetList)];
+  const guards = [body.whereClause, body.fromClause, body.withClause];
+  const fills = findValueFills({ relation, kind, changeable, inherited, rows, guards });
+  return { writes: buildUpdateWrites(changeable, body.targetList), fills, returnsWrittenRow: true };
+}
+
+function buildInsertPlan({ catalog, kind, body }: BuildStatementWritesOptions): WritePlan {
+  const conflict = body.onConflictClause;
+  const relation = catalog.findRangeRelation(body.relation);
+  const changeable = relation?.beforeInsertRowTrigger === true;
+  const inherited = relation?.kind === "partitioned";
+  const inserted = changeable ? () => "row" as const : buildInsertWrites(catalog, body);
+  const rows = listInsertFills(catalog, body);
+  const select = ast.unwrap(body.selectStmt, "SelectStmt");
+  const guards = select?.valuesLists === undefined ? [body.selectStmt, body.withClause] : [];
+  const fills = findValueFills({ relation, kind, changeable, inherited, rows, guards });
+
+  if (conflict?.action !== "ONCONFLICT_UPDATE") {
+    return { writes: inserted, fills, returnsWrittenRow: true };
+  }
+
+  const targets = conflict.targetList;
+  const relations = catalog.listWrittenRelations(body.relation, inherited);
+  const updated = buildUpdateWrites(relations.some(canTriggerChange), targets);
+  const copied = listExcludedCopies(targets);
+
+  const resolveWrite: Writes = (name) => {
+    return updated(name) === "value" || copied.includes(name) ? inserted(name) : "row";
+  };
+
+  return { writes: resolveWrite, fills, returnsWrittenRow: false };
+}
+
+function buildConflictFills({ catalog, kind, body }: BuildStatementWritesOptions) {
+  const conflict = body.onConflictClause;
+
+  if (kind !== "insert" || conflict?.action !== "ONCONFLICT_UPDATE") {
+    return null;
+  }
+
+  const relation = catalog.findRangeRelation(body.relation);
+  const inherited = relation?.kind === "partitioned";
+  const relations = catalog.listWrittenRelations(body.relation, inherited);
+  const changeable = relations.some(canTriggerChange);
+  const rows = [listSetFills(conflict.targetList)];
+  const guards = [conflict.whereClause, body.selectStmt, body.withClause];
+  return findValueFills({ relation, kind, changeable, inherited, rows, guards });
+}
+
+interface FindValueFillsOptions {
+  readonly relation: CatalogRelation | null;
+  readonly kind: StatementKind;
+  readonly changeable: boolean;
+  readonly inherited: boolean;
+  readonly rows: readonly (readonly ColumnFill[])[];
+  readonly guards: readonly (object | undefined)[];
+}
+
+function findValueFills(options: FindValueFillsOptions): ValueFills | null {
+  const { relation, kind, changeable, inherited, rows, guards } = options;
+  const isRuled = relation?.insteadOf.includes(kind) === true;
+  return relation === null || changeable || isRuled ? null : { relation, rows, inherited, guards };
+}
+
+function listFillRefusals(
+  { catalog, body }: BuildStatementWritesOptions,
+  fills: ValueFills,
+): readonly NullRefusal[] {
+  const { relation, rows, guards } = fills;
+
+  return rows.flat().flatMap(({ name, value }) => {
+    const param = findWrittenParam(value);
+    const column = relation.columns.find((found) => found.name === name);
+
+    if (param === undefined || column === undefined || canCastNullToValue(catalog, column, value)) {
+      return [];
+    }
+
+    const others = ast.collectNodes(guards, "ParamRef").filter((found) => found !== param);
+
+    return isColumnNullRefused({ catalog, body, fills, column })
+      ? [{ param, relation, column, guards: others }]
+      : [];
+  });
+}
+
+function findWrittenParam(value: Node | undefined): ParamRef | undefined {
+  const cast = ast.unwrap(value, "TypeCast");
+  return cast === undefined ? ast.unwrap(value, "ParamRef") : findWrittenParam(cast.arg);
+}
+
+function listCastTypes(value: Node | undefined): readonly (TypeName | undefined)[] {
+  const cast = ast.unwrap(value, "TypeCast");
+  return cast === undefined ? [] : [cast.typeName, ...listCastTypes(cast.arg)];
+}
+
 function canTriggerChange(relation: CatalogRelation): boolean {
   const moves = relation.kind === "partitioned" && relation.beforeInsertRowTrigger;
   return relation.beforeUpdateRowTrigger || moves;
@@ -127,22 +243,14 @@ interface ColumnFill {
   readonly value: Node | undefined;
 }
 
-interface AddParamProofsOptions {
-  readonly body: Query;
-  readonly writes: Writes;
-  readonly rows: readonly (readonly ColumnFill[])[];
-  readonly isNullRefused: (name: string) => boolean;
-}
-
-function addParamProofs({ body, writes, rows, isNullRefused }: AddParamProofsOptions): Writes {
-  const cast = ast.collectNodes(body, "TypeCast").map((typeCast) => findParamNumber(typeCast.arg));
+function addParamProofs(options: BuildStatementWritesOptions, plan: WritePlan): Writes {
+  const { writes, fills } = plan;
+  const rows = fills?.rows ?? [];
+  const cast = ast.collectNodes(options.body, "TypeCast").map(({ arg }) => findParamNumber(arg));
+  const refusals = fills === null ? [] : listFillRefusals(options, fills);
 
   const refused = new Set(
-    rows.flat().flatMap(({ name, value }) => {
-      const param = findParamNumber(value);
-      const isTyped = param === undefined || cast.includes(param);
-      return !isTyped && typeof name === "string" && isNullRefused(name) ? [param] : [];
-    }),
+    refusals.flatMap(({ param }) => (cast.includes(param.number) ? [] : [param.number])),
   );
 
   const isFilledByRefused = (row: readonly ColumnFill[], name: string) => {
@@ -164,26 +272,42 @@ function findParamNumber(value: Node | undefined): number | undefined {
 interface IsColumnNullRefusedOptions {
   readonly catalog: CatalogSnapshotAccessor;
   readonly body: Query;
-  readonly inherited: boolean;
-  readonly name: string;
+  readonly fills: ValueFills;
+  readonly column: CatalogRelationColumn;
 }
 
 function isColumnNullRefused({
   catalog,
   body,
-  inherited,
-  name,
+  fills,
+  column,
 }: IsColumnNullRefusedOptions): boolean {
-  const relation = catalog.findRangeRelation(body.relation);
-  const column = relation?.columns.find((found) => found.name === name);
-  const isIgnored = column?.identity !== "" && body.override === "OVERRIDING_USER_VALUE";
+  const { relation, inherited } = fills;
+  const isIgnored = column.identity !== "" && body.override === "OVERRIDING_USER_VALUE";
 
-  if (relation === null || column === undefined || isIgnored) {
+  if (isIgnored) {
     return false;
   }
 
   const stored = { relation, column, inherited, write: "value" } as const;
   return catalog.resolveNullability(stored).kind === "nonnull";
+}
+
+function canCastNullToValue(
+  catalog: CatalogSnapshotAccessor,
+  column: CatalogRelationColumn,
+  value: Node | undefined,
+) {
+  const steps = listCastTypes(value).flatMap((type) => catalog.findCastType(type)?.oid ?? []);
+  const path = [...steps.reverse(), column.typeOid].map((oid) => catalog.resolveBaseTypeOid(oid));
+
+  return catalog.snapshot.casts.some((cast) => {
+    const runs = path.some((source, index) => {
+      return source === cast.sourceType && path[index + 1] === cast.targetType;
+    });
+
+    return isUserCast(cast) && !cast.strict && runs;
+  });
 }
 
 function listSetFills(targets: readonly Node[] | undefined): readonly ColumnFill[] {
@@ -200,16 +324,18 @@ function listInsertFills(
   const statement = new InsertStatementAccessor(insert);
   const names = statement.listInsertedNames(columns);
 
-  return statement.valuesRows.map((row) => {
+  const { select } = statement;
+  const targets = select?.valuesLists === undefined ? (select?.targetList ?? []) : [];
+  const selected = targets.flatMap((target) => ast.unwrap(target, "ResTarget")?.val ?? []);
+  const rows = selected.length === 0 ? statement.valuesRows : [selected];
+
+  return rows.map((row) => {
     return isExpanded(row) ? [] : names.map((name, index) => ({ name, value: row[index] }));
   });
 }
 
-function buildUpdateWrites(
-  relations: readonly CatalogRelation[],
-  targets: readonly Node[] | undefined,
-): Writes {
-  return relations.some(canTriggerChange) ? () => "row" : buildSetWrites(targets);
+function buildUpdateWrites(changeable: boolean, targets: readonly Node[] | undefined): Writes {
+  return changeable ? () => "row" : buildSetWrites(targets);
 }
 
 function buildSetWrites(targets: readonly Node[] | undefined): Writes {
@@ -252,7 +378,7 @@ function buildInsertWrites(catalog: CatalogSnapshotAccessor, insert: Query): Wri
   const statement = new InsertStatementAccessor(insert);
   const names = statement.listInsertedNames(columns);
 
-  if (names.includes(null) || relation?.beforeInsertRowTrigger === true) {
+  if (names.includes(null)) {
     return () => "row";
   }
 

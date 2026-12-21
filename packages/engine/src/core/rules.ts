@@ -441,7 +441,11 @@ export const functionRules: readonly FunctionRule[] = [
   }),
   buildFunctionRule({ name: "array_append", result: "never-null", strict: false }),
   buildFunctionRule({ name: "array_cat", result: "any-arg", strict: false }),
-  ...buildRuleSeries({ result: "first-arg", strict: false, names: "array_remove array_replace" }),
+  ...buildRuleSeries({
+    result: "first-arg",
+    strict: false,
+    names: "array_remove array_replace array_positions string_to_array",
+  }),
   ...buildRuleSeries({
     result: "all-args",
     strict: true,
@@ -493,7 +497,7 @@ export const functionRules: readonly FunctionRule[] = [
   ...buildRuleSeries({
     result: "all-args",
     strict: true,
-    names: `regexp_split_to_array trim_array jsonb_pretty convert_to sha224 sha256 sha384 sha512 to_tsvector broadcast get_bit bit_count point`,
+    names: `regexp_split_to_array trim_array array_shuffle array_sample jsonb_pretty convert_to sha224 sha256 sha384 sha512 to_tsvector broadcast get_bit bit_count point`,
   }),
   ...buildRuleSeries({
     result: "never-null",
@@ -518,7 +522,7 @@ export const aggregateRules: readonly FunctionRule[] = [
   ...buildRuleSeries({
     result: "empty-input-null",
     strict: false,
-    names: `array_agg json_agg jsonb_agg json_object_agg jsonb_object_agg json_object_agg_strict jsonb_object_agg_strict json_object_agg_unique jsonb_object_agg_unique json_object_agg_unique_strict jsonb_object_agg_unique_strict`,
+    names: `array_agg json_agg jsonb_agg json_agg_strict jsonb_agg_strict json_object_agg jsonb_object_agg json_object_agg_strict jsonb_object_agg_strict json_object_agg_unique jsonb_object_agg_unique json_object_agg_unique_strict jsonb_object_agg_unique_strict`,
   }),
   ...buildRuleSeries({
     result: "empty-or-all-null-input-null",

@@ -9,9 +9,7 @@ SELECT
   array_shuffle(ARRAY[NULL::int]) AS shuffled,
   array_sample(ARRAY[NULL::int], 1) AS sampled,
   array_larger(ARRAY[NULL::int], ARRAY[1]) AS larger
---> { removed: (number | null)[]; trimmed: (number | null)[]; shuffled: (number | null)[] | null; sampled: (number | null)[] | null; larger: (number | null)[] | null }
---~ shuffled is never null: the function is strict and its array is not null
---~ sampled is never null: the function is strict and its arguments are not null
+--> { removed: (number | null)[]; trimmed: (number | null)[]; shuffled: (number | null)[]; sampled: (number | null)[]; larger: (number | null)[] | null }
 --~ larger is never null: the function is strict and its arrays are not null
 
 --# when a built-in array function is given arrays without NULL elements
@@ -23,9 +21,7 @@ SELECT
   array_sample(ARRAY[1], 1) AS sampled,
   array_larger(ARRAY[2], ARRAY[1]) AS larger,
   array_smaller(ARRAY[2], ARRAY[1]) AS smaller
---> { removed: number[]; trimmed: number[]; shuffled: number[] | null; sampled: number[] | null; larger: number[] | null; smaller: number[] | null }
---~ shuffled is never null: the function is strict and its array is not null
---~ sampled is never null: the function is strict and its arguments are not null
+--> { removed: number[]; trimmed: number[]; shuffled: number[]; sampled: number[]; larger: number[] | null; smaller: number[] | null }
 --~ larger is never null: the function is strict and its arrays are not null
 --~ smaller is never null: the function is strict and its arrays are not null
 
@@ -49,8 +45,7 @@ SELECT regexp_match('a', '(b)?') AS matched, regexp_matches('ab', '(a)(c)?') AS 
 --# when string_to_array() is given a string that stands for NULL
 --# then the elements are nullable
 SELECT string_to_array('a,', ',', '') AS parts
---> { parts: (string | null)[] | null }
---~ parts is never null: the string is not null
+--> { parts: (string | null)[] }
 
 --# when a built-in array function never puts NULL in its array
 --# then its elements cannot be NULL
@@ -66,9 +61,7 @@ SELECT
   xpath('/a/text()', '<a>x</a>') AS nodes,
   pg_blocking_pids(pg_backend_pid()) AS blockers,
   pg_safe_snapshot_blocking_pids(pg_backend_pid()) AS waiting_on
---> { parts: string[] | null; words: string[]; places: number[] | null; moods: ('calm' | 'busy')[]; schemas: string[]; names: string[] | null; lexemes: string[] | null; lexized: string[] | null; nodes: string[] | null; blockers: number[] | null; waiting_on: number[] | null }
---~ parts is never null: the function is strict and its arguments are not null
---~ places is never null: the function is strict and its arguments are not null
+--> { parts: string[]; words: string[]; places: number[]; moods: ('calm' | 'busy')[]; schemas: string[]; names: string[] | null; lexemes: string[] | null; lexized: string[] | null; nodes: string[] | null; blockers: number[] | null; waiting_on: number[] | null }
 --~ names is never null: the function is strict and its arguments are not null
 --~ lexemes is never null: the function is strict and its arguments are not null
 --~ lexized is never null: the dictionary knows the word
