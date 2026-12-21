@@ -63,7 +63,8 @@ export class NullParameterChecker {
   }
 
   private findSourceText({ location }: ParamRef): string | undefined {
-    return this.sourcemaps.find(({ generated }) => generated.start === location)?.original.text;
+    const start = countCharacters(this.sql, location ?? 0);
+    return this.sourcemaps.find(({ generated }) => generated.start === start)?.original.text;
   }
 
   private findNullable(index: number | undefined): TypeScriptNullable {

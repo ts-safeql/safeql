@@ -57,6 +57,15 @@ describe("check-sql", () => {
         `,
       },
       {
+        name: "should accept an UPDATE whose WHERE skips a null value after non-English text",
+        options: withConnection(connections.withTag),
+        code: normalizeIndent`
+          function run(name: string | null) {
+            return sql\`UPDATE member SET first_name = \${name} WHERE last_name = 'Müller' AND \${name}::text IS NOT NULL\`;
+          }
+        `,
+      },
+      {
         name: "should accept an upsert whose conflict WHERE skips a null value",
         options: withConnection(connections.withTag),
         code: normalizeIndent`
