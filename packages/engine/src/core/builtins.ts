@@ -29,7 +29,12 @@ import {
   type CastRow,
   type FunctionRow,
 } from "./catalog";
-import { CASTS_OF_INFINITY_TO_NULL, type BuiltinCall, type Nullability } from "./rules";
+import {
+  CASTS_OF_INFINITY_TO_NULL,
+  NONNULL_EXTENSION_OPERATORS,
+  type BuiltinCall,
+  type Nullability,
+} from "./rules";
 import type { Oid, ResolvedCall } from "./types";
 
 type Oids = readonly Oid[];
@@ -729,12 +734,25 @@ export class CatalogBuiltinResolver {
   }
 }
 
+function isBuiltinRow({ row }: Overload): boolean {
+  if (row.oid < FIRST_USER_OID) {
+    return true;
+  }
+
+  if (!("leftType" in row)) {
+    return false;
+  }
+
+  const extension = NONNULL_EXTENSION_OPERATORS.get(row.name);
+  return row.strict && extension !== undefined && row.extension === extension;
+}
+
 function isBuiltinOnly(candidates: readonly Overload[]): boolean {
-  return candidates.every(({ row }) => row.oid < FIRST_USER_OID);
+  return candidates.every(isBuiltinRow);
 }
 
 function findOnlyBuiltin(candidates: readonly Overload[]): Oid | null {
-  const [only, ...others] = candidates.filter(({ row }) => row.oid < FIRST_USER_OID);
+  const [only, ...others] = candidates.filter(isBuiltinRow);
   return others.length === 0 ? (only?.row.oid ?? null) : null;
 }
 

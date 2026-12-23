@@ -10,6 +10,7 @@ CREATE TABLE member (
   last_name text,
   email citext NOT NULL,
   alias citext,
+  code citext,
   attrs hstore,
   path ltree NOT NULL,
   position cube,
@@ -17,11 +18,12 @@ CREATE TABLE member (
 );
 CREATE TABLE team (
   name text NOT NULL,
-  lead_id integer
+  lead_id integer,
+  code citext
 );
 
 INSERT INTO member (id, first_name, email, path) VALUES (7, 'Ann', 'ann@example.com', 'top');
-INSERT INTO team VALUES ('core', 7);
+INSERT INTO team (name, lead_id) VALUES ('core', 7);
 
 --# when extensions are installed and a query uses the built-in =
 --# then a column compared with the built-in = in WHERE is non-null
@@ -46,15 +48,27 @@ SELECT name, last_name FROM leads
 --> { name: string; last_name: string | null }
 
 --# when extension types and operators are used
---# then a citext column compared with = in WHERE is nullable
+--# then a citext column compared with = in WHERE is non-null
 SELECT alias FROM member WHERE alias = 'ann'
---> { alias: string | null }
---~ alias is never null: WHERE alias = 'ann' keeps only rows whose alias is 'ann'
+--> { alias: string }
 
---# then citext comparisons in the select list are nullable
+--# then citext equals follows the nullability of its operands
 SELECT email = 'A@B.C' AS same, alias = email AS alias_same FROM member
---> { same: boolean | null; alias_same: boolean | null }
---~ same is never null: email is not null, and citext's = is strict
+--> { same: boolean; alias_same: boolean | null }
+
+--# when a citext column is compared with an IN list
+--# then the comparison is non-null
+SELECT email IN ('ann@example.com', 'bob@example.com') AS known FROM member
+--> { known: boolean }
+
+--# when two nullable citext codes are matched by an inner join
+--# then the joined code is non-null with ON
+SELECT m.code AS matched FROM member m JOIN team t ON m.code = t.code
+--> { matched: string }
+
+--# then the merged code is non-null with USING
+SELECT code FROM member JOIN team USING (code)
+--> { code: string }
 
 --# then hstore -> and ? are nullable
 SELECT attrs -> 'color' AS color, attrs ? 'size' AS has_size FROM member

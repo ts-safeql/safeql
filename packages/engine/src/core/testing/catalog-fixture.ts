@@ -270,10 +270,12 @@ interface BuildOperatorRowOptions {
   readonly left: Oid;
   readonly right: Oid;
   readonly result: Oid;
+  readonly strict?: boolean;
+  readonly extension?: string | null;
 }
 
 export function buildOperatorRow(options: BuildOperatorRowOptions): OperatorRow {
-  const { name, schema, oid, left, right, result } = options;
+  const { name, schema, oid, left, right, result, strict = false, extension = null } = options;
   return {
     name,
     schema,
@@ -282,6 +284,8 @@ export function buildOperatorRow(options: BuildOperatorRowOptions): OperatorRow 
     rightType: right,
     resultType: result,
     volatile: false,
+    strict,
+    extension,
   };
 }
 

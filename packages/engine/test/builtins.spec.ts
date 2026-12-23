@@ -3,14 +3,16 @@ import type { CatalogSnapshot, HostReply } from "../src/index";
 import {
   OID,
   buildCatalogType,
+  buildColumn,
   buildComputedColumn,
   buildDescribedReply,
   buildCatalog,
   buildCastRow,
   buildFunctionRow,
   buildOperatorRow,
+  buildRelation,
 } from "../src/core/testing/catalog-fixture";
-import { resolveAnalysis } from "../src/core/testing/engine";
+import { resolveAnalysis, resolveNullabilities } from "../src/core/testing/engine";
 
 const USER_OID = 70_000;
 
@@ -246,6 +248,128 @@ describe("built-in resolution", () => {
 
     // ASSERT
     expect(kinds).toEqual(["nonnull", "nullable"]);
+  });
+});
+
+describe("citext extension operators", () => {
+  const CITEXT = 50_010;
+  const ACCOUNT = 60_010;
+  const OPERATOR_OID = 80_010;
+
+  const account = buildRelation({
+    oid: ACCOUNT,
+    name: "account",
+    columns: [
+      buildColumn({ number: 1, name: "name", typeOid: CITEXT }),
+      buildColumn({ number: 2, name: "alias", typeOid: CITEXT, notNull: "none" }),
+      buildColumn({ number: 3, name: "code", typeOid: CITEXT, notNull: "none" }),
+    ],
+  });
+
+  const snapshotWithOperator = ({
+    strict = true,
+    extension = "citext",
+  }: { strict?: boolean; extension?: string | null } = {}) => {
+    return buildCatalog({
+      types: [buildCatalogType({ oid: CITEXT, name: "citext", overrides: { schema: "public" } })],
+      relations: [account],
+      operators: [
+        buildOperatorRow({
+          name: "=",
+          schema: "public",
+          oid: OPERATOR_OID,
+          left: CITEXT,
+          right: CITEXT,
+          result: OID.bool,
+          strict,
+          extension,
+        }),
+        buildOperatorRow({
+          name: "~~",
+          schema: "public",
+          oid: OPERATOR_OID + 1,
+          left: CITEXT,
+          right: CITEXT,
+          result: OID.bool,
+          strict,
+          extension,
+        }),
+      ],
+    });
+  };
+
+  it("should type strict citext comparisons as non-null and narrow their columns", () => {
+    // ARRANGE
+    const snapshot = snapshotWithOperator();
+    const queries = [
+      ["select name = 'x' as same from account", "same"],
+      ["select name in ('x', 'y') as same from account", "same"],
+      ["select name like 'x%' as same from account", "same"],
+      ["select name from account where name = 'x'", "name"],
+    ];
+
+    // ACT
+    const result = queries.map(([sql, name]) => {
+      return resolveNullabilities({ sql, names: [name], snapshot });
+    });
+
+    // ASSERT
+    expect(result).toEqual([["nonnull"], ["nonnull"], ["nonnull"], ["nonnull"]]);
+  });
+
+  it("should keep citext comparisons nullable when an operand can be null", () => {
+    // ARRANGE
+    const snapshot = snapshotWithOperator();
+    const queries = [
+      "select alias = 'x' as same from account",
+      "select alias = name as same from account",
+    ];
+
+    // ACT
+    const result = queries.map((sql) => {
+      return resolveNullabilities({ sql, names: ["same"], snapshot });
+    });
+
+    // ASSERT
+    expect(result).toEqual([["nullable"], ["nullable"]]);
+  });
+
+  it("should narrow citext keys in inner ON and USING joins", () => {
+    // ARRANGE
+    const snapshot = snapshotWithOperator();
+    const queries = [
+      "select a.code from account a join account b on a.code = b.code",
+      "select code from account a join account b using (code)",
+    ];
+
+    // ACT
+    const result = queries.map((sql) => {
+      return resolveNullabilities({ sql, names: ["code"], snapshot });
+    });
+
+    // ASSERT
+    expect(result).toEqual([["nonnull"], ["nonnull"]]);
+  });
+
+  it("should keep comparisons nullable for a user operator or an untrusted extension", () => {
+    // ARRANGE
+    const snapshots = [
+      snapshotWithOperator({ extension: null }),
+      snapshotWithOperator({ extension: "other" }),
+      snapshotWithOperator({ strict: false }),
+    ];
+
+    // ACT
+    const result = snapshots.map((snapshot) => {
+      return resolveNullabilities({
+        sql: "select name = 'x' as same from account",
+        names: ["same"],
+        snapshot,
+      });
+    });
+
+    // ASSERT
+    expect(result).toEqual([["nullable"], ["nullable"], ["nullable"]]);
   });
 });
 

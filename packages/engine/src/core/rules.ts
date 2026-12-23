@@ -517,6 +517,23 @@ export const NONNULL_EXTENSION_FUNCTIONS: ReadonlyMap<string, string> = new Map(
   ["uuid_generate_v4", "uuid-ossp"],
 ]);
 
+export const NONNULL_EXTENSION_OPERATORS: ReadonlyMap<string, string> = new Map([
+  ["=", "citext"],
+  ["<>", "citext"],
+  ["<", "citext"],
+  ["<=", "citext"],
+  [">", "citext"],
+  [">=", "citext"],
+  ["~", "citext"],
+  ["~*", "citext"],
+  ["!~", "citext"],
+  ["!~*", "citext"],
+  ["~~", "citext"],
+  ["~~*", "citext"],
+  ["!~~", "citext"],
+  ["!~~*", "citext"],
+]);
+
 export const aggregateRules: readonly FunctionRule[] = [
   buildFunctionRule({ name: "count", result: "never-null", strict: false }),
   ...buildRuleSeries({
