@@ -70,8 +70,8 @@ const bad = await sql<{ id: string }>`SELECT id FROM person`.execute(db);
 ### Which tags are queries
 
 - A tag you run is a query: `.execute()` or `.compile()`, directly or through a variable.
-- A tag that is part of something else is a fragment: interpolated into another tag, directly or
-  through a variable, named with `.as()`, or passed straight to a function or a builder method.
+- A tag written inside something else is a fragment: interpolated into another tag, named with
+  `.as()`, or passed to a function or a builder method.
 - For any other tag, such as one you return from a function, export, or keep in an object, a class
   field or a variable, SafeQL looks at how the SQL starts, after any comments. It is a query when it
   starts with `select`, `insert`, `update`, `delete`, `with`, `merge` or `values`, and a fragment otherwise.
@@ -85,11 +85,13 @@ const hasBio = sql<SqlBool>`bio is not null`;
 const fullName = () => sql<string>`first_name || ' ' || last_name`;
 ```
 
-A helper that returns a subquery without parentheses is checked as a query. Write
-`` sql`(select ...)` `` to have it treated as a fragment.
+A subquery that a helper returns or a variable holds without parentheses is checked as a query of its
+own, so it is reported when it uses a table of the query around it. Write `` sql`(select ...)` `` to
+have it treated as a fragment.
 
-A query is skipped when it interpolates a Kysely expression whose SQL isn't written in the code
-SafeQL reads, such as a builder query, a `RawBuilder` parameter or `db.dynamic.ref()`.
+A query is skipped when it interpolates something SafeQL can't read: a builder query, a `RawBuilder`
+parameter, `db.dynamic.ref()`, a value that may be a fragment (`` ${at ?? sql`now()`} ``), or a
+`sql.join()` list that is empty or built at runtime.
 
 ## Builder mode — linting embedded raw `sql` (opt-in)
 
@@ -139,10 +141,17 @@ Chains whose embedded sql isn't statically reconstructible (a dynamic identifier
 (`` sql`id > ${x}` ``) or set beside one (``.set({ name, bio: sql`upper(${bio})` })``) are bound
 parameters. PostgreSQL infers their types, so SafeQL doesn't compare them with your TypeScript types.
 
+A fragment held in a `const` (`` const hasBio = sql`bio is not null` ``) is read as if it were written in
+the chain. A chain with a fragment from a `let`, a parameter or a helper is skipped.
+
 The builder is recognized by its **type** — any `Kysely` or `Transaction` value, under any name
 (`db`, `client`, a `trx` callback parameter, a `this.db` field). A root whose type SafeQL can't
-see (e.g. an `any`-typed instance) is skipped rather than guessed. The schema of a database kept in
-a variable, as in `const appDb = db.withSchema("app")`, is applied.
+see (e.g. an `any`-typed instance) is skipped rather than guessed.
+
+The schema of `.withSchema()` is applied when it is part of the chain, or when the chain starts from a
+variable declared as `const appDb = db.withSchema("app")`. It isn't known for a class field, for a
+variable with more calls after `.withSchema()`, or for the `trx` of `appDb.transaction()`. Call
+`.withSchema("app")` in the chain there.
 
 ## Building the database from Kysely migrations
 
