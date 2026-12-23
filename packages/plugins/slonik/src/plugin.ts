@@ -21,10 +21,16 @@ const TYPE_CAST_MAP: Record<string, string> = {
   uuid: "$N::uuid",
 };
 
-const TEMPLATE_METHODS = new Set(["fragment", "unsafe", "type", "typeAlias", "prepared"]);
+const TEMPLATE_METHODS = ["fragment", "unsafe", "type", "typeAlias", "prepared"];
 
-const COMPOSED_TOKEN =
-  /\b(Array|BooleanExpression|Fragment|Identifier|List|Query|Unnest)?SqlToken\b|\bValueExpression\b/;
+const COMPOSED_TOKEN_FIELDS = [
+  ["type", "sql", "values"],
+  ["type", "operator", "members"],
+  ["type", "glue", "members"],
+  ["type", "names"],
+  ["type", "memberType", "values"],
+  ["type", "columnTypes", "tuples"],
+];
 
 export default definePlugin({
   name: "slonik",
@@ -128,14 +134,10 @@ class SlonikExpressionSqlBuilder {
         }
 
         const sql = this.buildExpressionSql(initializer);
-        const isToken = ast.estree.unwrap(initializer).type === "CallExpression";
-
-        return typeof sql === "string" && isToken && this.types.isReassignable(expression)
-          ? false
-          : sql;
+        return sql !== undefined && this.types.isReassignable(expression) ? false : sql;
       }
       case "TaggedTemplateExpression":
-        return this.isSlonikTemplate(expression)
+        return this.isSlonikTemplate(expression, TEMPLATE_METHODS)
           ? ast.estree.resolveTemplateText(expression.quasi, (node) => this.buildValueSql(node))
           : undefined;
       case "CallExpression":
@@ -146,12 +148,11 @@ class SlonikExpressionSqlBuilder {
   }
 
   private isComposedToken(node: TSESTree.Expression): boolean {
-    const typeText = this.types.getTypeText(node);
+    const names = this.types.listPropertyNames(node);
 
-    return (
-      COMPOSED_TOKEN.test(typeText) ||
-      (!typeText.includes("SqlToken") && this.types.listPropertyNames(node).includes("type"))
-    );
+    return COMPOSED_TOKEN_FIELDS.some((fields) => {
+      return fields.every((field) => names.includes(field));
+    });
   }
 
   private buildValueSql(node: TSESTree.Expression): string | false {
@@ -172,20 +173,19 @@ class SlonikExpressionSqlBuilder {
     }
 
     const [firstArg, secondArg] = node.arguments;
-    const value = firstArg === undefined || firstArg.type === "SpreadElement" ? node : firstArg;
     const typeCast = TYPE_CAST_MAP[method];
 
     if (typeCast) {
-      this.values.push(value);
+      this.values.push(node);
       return typeCast;
     }
 
     switch (method) {
       case "array":
-        this.values.push(value);
+        this.values.push(node);
         return this.buildArraySql(secondArg);
       case "unnest":
-        return this.buildUnnestSql(value, secondArg);
+        return this.buildUnnestSql(node, secondArg);
       case "identifier":
         return buildIdentifierSql(firstArg);
       case "literalValue":
@@ -210,10 +210,12 @@ class SlonikExpressionSqlBuilder {
       return `$N::${memberType}[]`;
     }
 
-    return arg !== undefined && this.isSlonikFragmentExpression(arg) ? "$N" : false;
+    return arg !== undefined && this.isSlonikTemplate(ast.estree.unwrap(arg), ["fragment"])
+      ? "$N"
+      : false;
   }
 
-  private buildUnnestSql(tuples: TSESTree.Expression, columnTypes: Argument): string | false {
+  private buildUnnestSql(node: TSESTree.Expression, columnTypes: Argument): string | false {
     if (columnTypes?.type !== "ArrayExpression") {
       return false;
     }
@@ -224,7 +226,7 @@ class SlonikExpressionSqlBuilder {
       return false;
     }
 
-    this.values.push(...types.map(() => tuples));
+    this.values.push(...types.map(() => node));
     return `unnest(${types.map((type) => `$N::${type}[]`).join(", ")})`;
   }
 
@@ -280,18 +282,13 @@ class SlonikExpressionSqlBuilder {
 
   private findUnchangedArray(list: TSESTree.Identifier): TSESTree.Expression | undefined {
     const initializer = this.types.resolveInitializer(list);
-    const root = ast.estree.getRoot(list);
 
-    if (
-      initializer === null ||
-      ast.estree.getRoot(initializer) !== root ||
-      this.types.isReassignable(list)
-    ) {
+    if (initializer === null || this.types.isReassignable(list)) {
       return undefined;
     }
 
     const isUnchanged = ast.estree
-      .listDescendants(root)
+      .listDescendants(ast.estree.getRoot(list))
       .filter((node) => node.type === "Identifier" && node.name === list.name)
       .every(({ parent }) => {
         return (
@@ -303,23 +300,13 @@ class SlonikExpressionSqlBuilder {
     return isUnchanged ? ast.estree.unwrap(initializer) : undefined;
   }
 
-  private isSlonikTemplate(node: TSESTree.TaggedTemplateExpression): boolean {
-    const method = ast.estree.getMethodName({ node: node.tag });
-    return method !== undefined && TEMPLATE_METHODS.has(method) && this.isSlonikMethod(node.tag);
-  }
-
-  private isSlonikFragmentExpression(node: TSESTree.CallExpressionArgument): boolean {
-    if (node.type === "SpreadElement") {
+  private isSlonikTemplate(node: TSESTree.Node, methods: readonly string[]): boolean {
+    if (node.type !== "TaggedTemplateExpression") {
       return false;
     }
 
-    const current = ast.estree.unwrap(node);
-
-    return (
-      current.type === "TaggedTemplateExpression" &&
-      ast.estree.getMethodName({ node: current.tag }) === "fragment" &&
-      this.isSlonikMethod(current.tag)
-    );
+    const method = ast.estree.getMethodName({ node: node.tag });
+    return method !== undefined && methods.includes(method) && this.isSlonikMethod(node.tag);
   }
 }
 

@@ -9,6 +9,9 @@ const ruleTester = createPluginRuleTester(path.resolve(__dirname, "./ts-fixture"
 const CAST_HINT =
   "Hint: No operator matches the given name and argument types. You might need to add explicit type casts.";
 
+const NULL_HINT =
+  "Hint: PostgreSQL prepares this statement but refuses it when this value is null (23502).";
+
 describe("Slonik helpers that hold other SQL", () => {
   const withConnection = usePluginTestDatabase({
     plugins: [{ package: "@ts-safeql/plugin-slonik", config: {} }],
@@ -18,7 +21,8 @@ describe("Slonik helpers that hold other SQL", () => {
         public_id UUID NOT NULL,
         name TEXT NOT NULL,
         email TEXT,
-        avatar BYTEA
+        avatar BYTEA,
+        settings JSONB NOT NULL DEFAULT '{}'
       );
     `,
   });
@@ -83,30 +87,139 @@ describe("Slonik helpers that hold other SQL", () => {
         `,
       ),
       accept(
-        "skip a query whose SQL comes from elsewhere",
+        "accept two values of different types in one fragment",
         dedent`
-          type Filter = BooleanExpressionSqlToken | FragmentSqlToken;
-
-          export function search(filter: Filter, value: ValueExpression, extra: BooleanExpressionSqlToken | undefined, ids: number[], byName: boolean) {
-            const where = sql.fragment\`WHERE \${filter} AND name = \${value}\`;
-            sql.unsafe\`SELECT missing FROM customer WHERE \${filter}\`;
-            sql.unsafe\`SELECT missing FROM customer WHERE name = \${value}\`;
-            sql.unsafe\`SELECT missing FROM customer \${where}\`;
-            sql.unsafe\`SELECT missing FROM customer WHERE \${sql.and([extra])}\`;
-            sql.unsafe\`SELECT missing FROM customer WHERE id IN (\${sql.join(ids, sql.fragment\`, \`)})\`;
-            sql.unsafe\`SELECT missing FROM customer WHERE \${sql.or([byName ? sql.fragment\`name = 'a'\` : sql.fragment\`id = 1\`])}\`;
-          }
+          export const find = (name: string, id: number) =>
+            sql.unsafe\`SELECT id FROM customer WHERE \${sql.fragment\`name = \${name} AND id = \${id}\`}\`;
         `,
       ),
       accept(
-        "skip a query whose list gets more members later",
+        "accept sql.jsonb with a value that can be null",
+        "export const save = (settings: { theme: string } | null) => sql.unsafe`UPDATE customer SET settings = ${sql.jsonb(settings)}`;",
+      ),
+      accept(
+        "accept sql.jsonb with a value that can be null in a fragment",
         dedent`
+          export function save(settings: { theme: string } | null) {
+            const assignment = sql.fragment\`settings = \${sql.jsonb(settings)}\`;
+            return sql.unsafe\`UPDATE customer SET \${assignment}\`;
+          }
+        `,
+      ),
+    ],
+    invalid: [],
+  });
+
+  ruleTester.run("a write that tests its value for null", rules["check-sql"], {
+    valid: [
+      { place: "the query", sql: "SET name = ${name} WHERE ${name}::text IS NOT NULL" },
+      {
+        place: "one fragment with the write",
+        sql: "SET ${sql.fragment`name = ${name} WHERE ${name}::text IS NOT NULL`}",
+      },
+      {
+        place: "a fragment after the write",
+        sql: "SET name = ${name} ${sql.fragment`WHERE ${name}::text IS NOT NULL`}",
+      },
+      {
+        place: "the query after a fragment that writes",
+        sql: "SET ${sql.fragment`name = ${name}`} WHERE ${name}::text IS NOT NULL",
+      },
+      {
+        place: "sql.and",
+        sql: "SET name = ${name} WHERE ${sql.and([sql.fragment`${name}::text IS NOT NULL`])}",
+      },
+    ].map(({ place, sql }) => {
+      return accept(
+        `accept the test in ${place}`,
+        `export const rename = (name: string | null) => sql.unsafe\`UPDATE customer ${sql}\`;`,
+      );
+    }),
+    invalid: [
+      reportQuery(
+        "report a write whose fragment tests another value",
+        "export const rename = (name: string | null, other: string | null) => sql.unsafe`UPDATE customer SET ${sql.fragment`name = ${name} WHERE ${other}::text IS NOT NULL`}`;",
+        `null value in column "name" of relation "customer" violates not-null constraint\n${NULL_HINT}`,
+      ),
+    ],
+  });
+
+  ruleTester.run("a query whose SQL comes from elsewhere", rules["check-sql"], {
+    valid: [
+      {
+        source: "a filter received as an argument",
+        code: "export const find = (filter: BooleanExpressionSqlToken | FragmentSqlToken) => sql.unsafe`SELECT nonexistent FROM customer WHERE ${filter}`;",
+      },
+      {
+        source: "a value that may be any token",
+        code: "export const find = (value: ValueExpression) => sql.unsafe`SELECT nonexistent FROM customer WHERE name = ${value}`;",
+      },
+      {
+        source: "a filter that may be null",
+        code: "type Where = FragmentSqlToken | null; export const find = (where: Where) => sql.unsafe`SELECT nonexistent FROM customer ${where}`;",
+      },
+      {
+        source: "a filter that may be null, in a fragment",
+        code: "type Where = FragmentSqlToken | null; export const find = (where: Where) => sql.unsafe`SELECT nonexistent FROM customer ${sql.fragment`${where}`}`;",
+      },
+      {
+        source: "a member of sql.and received as an argument",
+        code: "export const find = (filter?: BooleanExpressionSqlToken) => sql.unsafe`SELECT nonexistent FROM customer WHERE ${sql.and([filter])}`;",
+      },
+      {
+        source: "a list received as an argument",
+        code: "export const find = (ids: number[]) => sql.unsafe`SELECT nonexistent FROM customer WHERE id IN (${sql.join(ids, sql.fragment`, `)})`;",
+      },
+      {
+        source: "a choice between two fragments",
+        code: "export const find = (byName: boolean) => sql.unsafe`SELECT nonexistent FROM customer WHERE ${sql.or([byName ? sql.fragment`name = 'a'` : sql.fragment`id = 1`])}`;",
+      },
+      {
+        source: "a list exported by another file",
+        code: 'import { columns } from "./columns"; sql.unsafe`SELECT ${sql.list(columns)} FROM customer`;',
+      },
+      {
+        source: "a list that can be reassigned",
+        code: dedent`
+          let columns = [sql.identifier(["nonexistent"])];
+          sql.unsafe\`SELECT \${sql.list(columns)} FROM customer\`;
+        `,
+      },
+      {
+        source: "a list that gets more members later",
+        code: dedent`
           const columns = [sql.fragment\`id\`];
           columns.push(sql.fragment\`name\`);
           sql.type(z.object({ id: z.number(), name: z.string() }))\`SELECT \${sql.list(columns)} FROM customer\`;
         `,
-      ),
-    ],
+      },
+      {
+        source: "a fragment that can be reassigned",
+        code: dedent`
+          let source = sql.fragment\`FROM customer\`;
+          source = sql.fragment\`\${source} JOIN customer AS friend ON friend.id = customer.id\`;
+          sql.unsafe\`SELECT friend.name \${source}\`;
+        `,
+      },
+      {
+        source: "a fragment with a value that can be reassigned",
+        code: dedent`
+          export function find(name: string) {
+            let source = sql.fragment\`FROM customer WHERE name = \${name}\`;
+            source = sql.fragment\`FROM customer AS friend WHERE friend.name = \${name}\`;
+            return sql.unsafe\`SELECT friend.id \${source}\`;
+          }
+        `,
+      },
+      {
+        source: "a query that can be reassigned",
+        code: dedent`
+          let inner = sql.unsafe\`SELECT id FROM customer\`;
+          inner = sql.unsafe\`SELECT name FROM customer\`;
+          sql.unsafe\`SELECT inner_query.name FROM (\${inner}) AS inner_query\`;
+        `,
+      },
+    ].map(({ source, code }) => accept(`skip a query with ${source}`, code)),
     invalid: [],
   });
 
@@ -149,6 +262,45 @@ describe("Slonik helpers that hold other SQL", () => {
           sql.type(z.object({ id: z.number() }))\`SELECT \${sql.join(columns, sql.fragment\`, \`)} FROM customer\`;
         `,
         "z.object({ id: z.number(), name: z.string() })",
+      ),
+      reportQuery(
+        "report an unknown column in a member behind two conditions",
+        dedent`
+          export const search = (name?: string, exact?: boolean) =>
+            sql.unsafe\`SELECT id FROM customer WHERE \${sql.and([name !== undefined && (exact ? sql.fragment\`missing = \${name}\` : null)])}\`;
+        `,
+        'column "missing" does not exist',
+      ),
+      reportQuery(
+        "report a value of the wrong type after sql.unnest",
+        dedent`
+          export const find = (rows: [number, string][], total: number) => {
+            const source = sql.fragment\`FROM \${sql.unnest(rows, ["int4", "text"])} AS item(id, label) WHERE label = \${total}\`;
+            return sql.unsafe\`SELECT item.id \${source}\`;
+          };
+        `,
+        `operator does not exist: text = integer\n${CAST_HINT}`,
+      ),
+      reportQuery(
+        "report an object that is not a Slonik value",
+        "export const find = (event: { type: string }) => sql.unsafe`SELECT id FROM customer WHERE name = ${event}`;",
+        dedent`
+          The type "{ type: string; }" has no corresponding PostgreSQL type.
+          Please add it manually using the "overrides.types" option:
+          \`\`\`ts
+          {
+            "connections": {
+              ...,
+              "overrides": {
+                "types": {
+                  "PG TYPE (e.g. 'date')": "{ type: string; }"
+                }
+              }
+            }
+          }
+          \`\`\`
+          Read docs - https://safeql.dev/api/#connections-overrides-types-optional
+        `,
       ),
       reportQuery(
         "report a list value of the wrong type",

@@ -89,9 +89,9 @@ const query = sql.unsafe`SELECT * FROM users ${where}`;
 // Analyzed as: SELECT * FROM users WHERE id = 1
 ```
 
-A query inside another query is inlined the same way. A query is skipped when part of its SQL comes from elsewhere, such as a function call, a parameter or a choice between two fragments.
+A query inside another query is inlined the same way. A query is skipped when part of its SQL comes from elsewhere, such as a function call, a parameter or a choice between two fragments. The same goes for a fragment or query in a variable declared with `let`, because it may be reassigned. Declare it with `const` to have it checked.
 
-A plain value in a fragment or a list is typed like one written directly in the query: a `string` is sent as `text`. PostgreSQL has no operator between `text` and types such as `uuid`, `timestamptz` or `jsonb`, so SafeQL reports the comparison. Use the helper for the type, or a cast:
+A plain value in a fragment or a list is typed like one written directly in the query, and SafeQL reports any value whose type differs from its column's. Examples are a `string` against a `uuid`, enum, `date` or `timestamptz` column, a `number` against `text`, and an `any` against `int`. A value of two types, such as `string | number`, reports that union types must result in the same PostgreSQL type. Use the helper for the column's type, or a cast:
 
 ```typescript
 const where = sql.fragment`WHERE public_id = ${id}`;
