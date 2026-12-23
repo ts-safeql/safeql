@@ -22,8 +22,7 @@ export default defineConfig({
       // `builder: true` also lints the raw `sql` fragments embedded inside
       // fluent builder chains (`.select(sql`...`.as())`, `.where(sql`...`)`).
       plugins: [kysely({ builder: true })],
-      // CamelCasePlugin users: uncomment to map snake_case columns to camelCase.
-      // targets: [{ tag: "sql", fieldTransform: "camel" }],
+      // CamelCasePlugin users: add `camelCase: true`.
     }),
   ],
 });

@@ -197,24 +197,44 @@ no build step required.
 
 ## CamelCasePlugin
 
-If you use Kysely's `CamelCasePlugin` (camelCase in TypeScript, snake_case in the database), tell
-SafeQL to camelCase the inferred column names with a `fieldTransform` target:
+If you create your database with Kysely's `CamelCasePlugin` (camelCase in TypeScript, snake_case in the
+database), set `camelCase: true`:
 
 ```js
 safeql.configs.connections({
   databaseUrl: "postgres://user:pass@localhost:5432/db",
-  plugins: [kysely()],
-  targets: [{ tag: "sql", fieldTransform: "camel" }],
+  plugins: [kysely({ builder: true, camelCase: true })],
 });
 ```
+
+If you give options to `CamelCasePlugin`, give the same ones here, such as
+`camelCase: { underscoreBeforeDigits: true }`.
+
+**With the option**, SafeQL uses `CamelCasePlugin` itself to rename what your database renames: the names in
+builder chains, the names in `sql.ref()`, `sql.id()` and `sql.table()`, the columns of a result, and
+the names in your Kysely migrations. The text of a `sql` tag is sent as you wrote it, so it keeps
+the database's names:
 
 ```typescript
 // first_name (DB) → firstName (TypeScript)
 const rows = await sql<{ firstName: string }>`SELECT first_name FROM person`.execute(db);
+
+db.selectFrom("person")
+  .select(["firstName", sql<string>`upper(first_name)`.as("loudName")])
+  .execute();
+
+// Caught — the text of a sql tag is not renamed:
+db.selectFrom("person")
+  .select(sql<string>`upper("firstName")`.as("loudName"))
+  .execute();
+//                                          ~~~~~~~~~~~~~~~~~~~~~~~ column "firstName" does not exist
 ```
 
-Builder mode doesn't apply the plugin's renaming, so when a file of your TypeScript project imports
-`CamelCasePlugin`, builder chains are skipped. Raw `sql` queries are still checked.
+It applies to every query of the connection, however the database reaches it. Don't set it for a database
+without `CamelCasePlugin`: correct snake_case row types would be reported.
+
+**Without the option**, builder chains are skipped when a file of your TypeScript project imports
+`CamelCasePlugin`, because their names don't match the database. Raw `sql` queries are still checked.
 
 ## Types your driver parses
 
