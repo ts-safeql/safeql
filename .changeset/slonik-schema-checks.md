@@ -11,11 +11,11 @@ sql.type(
   z.object({ role: z.enum(["admin", "member"]), bio: z.string().max(200) }),
 )`SELECT role, bio FROM person`;
 
-// before: rewritten with z.union([z.any(), z.any()]) for role, and without .max(200)
-// now: only bio is wrong, and becomes z.string().max(200).nullable()
+// before: role was reported whatever you wrote, and the fix dropped .max(200)
+// now: only bio is reported, and the fix adds .nullable() after .max(200)
 ```
 
 - Schemas for enum, literal and nullable boolean columns are accepted, and so are schemas that change values, such as `.transform()` and `z.coerce`.
-- A schema passed by name, or a wrong field with its own checks, is reported without a fix instead of being rewritten.
+- A fix changes only the wrong fields. When it would have to drop a check, a comment or a shared schema, SafeQL reports the mismatch and leaves the code to you.
 - Range columns accept the object Slonik returns for them.
 - The schema of `sql.prepared` is checked like the one of `sql.type`.

@@ -54,7 +54,7 @@ const query = sql.type(z.object({ id: z.string() }))`SELECT id FROM users`;
 const query = sql.type(z.object({ id: z.number() }))`SELECT id FROM users`;
 ```
 
-A schema is correct when it accepts the rows. For an enum column that is `z.enum([...])` with its labels, a union of `z.literal`s, or `z.string()`. A schema that changes values, such as `z.number().transform(String)`, `z.coerce`, `z.preprocess()` or `.brand()`, is judged by the value it receives, and `z.looseObject()`, `.catchall()` and `z.record()` accept columns they don't name when the values fit.
+A schema is correct when it names the columns the query returns and each field accepts its column's value. For an enum column that is `z.enum([...])` with its labels, a union of `z.literal`s, or `z.string()`. A schema that changes values, such as `z.number().transform(String)`, `z.coerce`, `z.preprocess()` or `.brand()`, is judged by the value it receives, and `z.looseObject()`, `.catchall()` and `z.record()` accept columns they don't name when the values fit.
 
 ::: warning Arrays of enums
 Slonik returns an array of an enum as text, such as `"{sad,happy}"`, but SafeQL expects `z.array(z.enum([...]))`, which fails on real rows. Until you add a type parser for it, tell SafeQL that the array is a string. PostgreSQL names the array type after the enum, with a leading underscore:
