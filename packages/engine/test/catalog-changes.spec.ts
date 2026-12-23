@@ -124,6 +124,44 @@ describe("a batch after the catalog changes", () => {
     expect(renderColumns(outcome)).toEqual([["status", "'active'"]]);
   });
 
+  it("should refresh extension ownership when operator membership changes", async () => {
+    // ARRANGE
+    const currentHost = host;
+
+    if (currentHost === undefined) {
+      throw new Error("The host is opened in beforeAll");
+    }
+
+    await database().sql.unsafe("CREATE EXTENSION IF NOT EXISTS citext");
+    const [{ oid }] = await database().sql<{ oid: number }[]>`
+      SELECT 'citext'::regtype::oid::int8 AS oid`;
+    const citextOid = Number(oid);
+    const findEquality = async () => {
+      const snapshot = await currentHost.getSnapshot();
+      return snapshot.operators.find((operator) => {
+        return (
+          operator.name === "=" &&
+          operator.leftType === citextOid &&
+          operator.rightType === citextOid
+        );
+      });
+    };
+
+    expect((await findEquality())?.extension).toBe("citext");
+
+    // ACT
+    await database().sql.unsafe("ALTER EXTENSION citext DROP OPERATOR = (citext, citext)");
+
+    try {
+      expect((await findEquality())?.extension).toBeNull();
+    } finally {
+      await database().sql.unsafe("ALTER EXTENSION citext ADD OPERATOR = (citext, citext)");
+    }
+
+    // ASSERT
+    expect((await findEquality())?.extension).toBe("citext");
+  });
+
   it("should see a change made after an unrelated write", async () => {
     // ARRANGE
     await database().sql.unsafe("CREATE TABLE written_profile (bio text)");

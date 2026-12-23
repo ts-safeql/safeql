@@ -672,6 +672,15 @@ FROM (
   UNION ALL SELECT xmin FROM pg_catalog.pg_index
   UNION ALL SELECT xmin FROM pg_catalog.pg_proc
   UNION ALL SELECT xmin FROM pg_catalog.pg_operator
+  UNION ALL SELECT xmin FROM pg_catalog.pg_extension
+  UNION ALL SELECT d.xmin
+    FROM pg_catalog.pg_depend d
+    WHERE d.deptype = 'e'
+      AND d.refclassid = 'pg_catalog.pg_extension'::regclass::oid
+      AND (
+        d.classid = 'pg_catalog.pg_proc'::regclass::oid
+        OR d.classid = 'pg_catalog.pg_operator'::regclass::oid
+      )
   UNION ALL SELECT xmin FROM pg_catalog.pg_cast
   UNION ALL SELECT xmin FROM pg_catalog.pg_auth_members
 ) catalog`;

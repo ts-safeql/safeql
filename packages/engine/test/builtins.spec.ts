@@ -254,6 +254,7 @@ describe("built-in resolution", () => {
 describe("citext extension operators", () => {
   const CITEXT = 50_010;
   const ACCOUNT = 60_010;
+  const TEXT_EQUALITY_OID = 100;
   const OPERATOR_OID = 80_010;
 
   const account = buildRelation({
@@ -276,6 +277,15 @@ describe("citext extension operators", () => {
       operators: [
         buildOperatorRow({
           name: "=",
+          schema: "pg_catalog",
+          oid: TEXT_EQUALITY_OID,
+          left: OID.text,
+          right: OID.text,
+          result: OID.bool,
+          strict: true,
+        }),
+        buildOperatorRow({
+          name: "=",
           schema: "public",
           oid: OPERATOR_OID,
           left: CITEXT,
@@ -293,6 +303,14 @@ describe("citext extension operators", () => {
           result: OID.bool,
           strict,
           extension,
+        }),
+      ],
+      casts: [
+        buildCastRow({
+          source: CITEXT,
+          target: OID.text,
+          context: "i",
+          method: "b",
         }),
       ],
     });
@@ -315,6 +333,55 @@ describe("citext extension operators", () => {
 
     // ASSERT
     expect(result).toEqual([["nonnull"], ["nonnull"], ["nonnull"], ["nonnull"]]);
+  });
+
+  it("should cite the operator PostgreSQL selects after resolving an IN list type", () => {
+    // ARRANGE
+    const sql = "select name in ('x', 'y'::text) as same from account";
+    const main = buildDescribedReply(buildComputedColumn("same", OID.bool));
+
+    // ACT
+    const { columns } = resolveAnalysis({
+      sql,
+      main,
+      settings: { snapshot: snapshotWithOperator() },
+    });
+
+    // ASSERT
+    const nullability = columns?.[0]?.nullability;
+
+    if (nullability?.kind !== "nonnull" || !("builtins" in nullability.proof)) {
+      throw new Error("the IN expression should have a non-null proof");
+    }
+
+    const operatorIds = nullability.proof.builtins.flatMap(({ id }) => (id === null ? [] : [id]));
+    expect(operatorIds).toEqual([TEXT_EQUALITY_OID]);
+  });
+
+  it("should keep a mixed-type IN nullable through a user-defined implicit cast", () => {
+    // ARRANGE
+    const base = snapshotWithOperator();
+    const snapshot = {
+      ...base,
+      casts: [
+        buildCastRow({
+          source: CITEXT,
+          target: OID.text,
+          context: "i",
+          method: "f",
+          oid: OPERATOR_OID + 2,
+          functionOid: OPERATOR_OID + 3,
+        }),
+      ],
+    };
+    const sql = "select name in ('x', 'y'::text) as same from account";
+    const main = buildDescribedReply(buildComputedColumn("same", OID.bool));
+
+    // ACT
+    const { columns } = resolveAnalysis({ sql, main, settings: { snapshot } });
+
+    // ASSERT
+    expect(columns?.[0]?.nullability.kind).toBe("nullable");
   });
 
   it("should keep citext comparisons nullable when an operand can be null", () => {

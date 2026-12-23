@@ -61,6 +61,10 @@ SELECT email = 'A@B.C' AS same, alias = email AS alias_same FROM member
 SELECT email IN ('ann@example.com', 'bob@example.com') AS known FROM member
 --> { known: boolean }
 
+--# then IN resolves its operator after finding a common type
+SELECT email IN ('ann@example.com', 'bob@example.com'::text) AS known FROM member
+--> { known: boolean }
+
 --# when two nullable citext codes are matched by an inner join
 --# then the joined code is non-null with ON
 SELECT m.code AS matched FROM member m JOIN team t ON m.code = t.code

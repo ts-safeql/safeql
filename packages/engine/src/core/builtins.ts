@@ -825,8 +825,16 @@ function listComparisons({
   }
 
   switch (kind) {
-    case "AEXPR_IN":
+    case "AEXPR_IN": {
+      const types = [left, ...items];
+      const common = scope.builtins.findCommonType(types);
+
+      if (isType(common) && scope.builtins.canCombineSafely(types)) {
+        return items.map(() => [name, [common, common]]);
+      }
+
       return items.map((item) => [name, [left, item]]);
+    }
     case "AEXPR_OP_ANY":
     case "AEXPR_OP_ALL":
       return listElementTypes({ scope, array: right, typeOf }).map((element) => {
