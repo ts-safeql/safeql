@@ -270,12 +270,31 @@ interface BuildOperatorRowOptions {
   readonly left: Oid;
   readonly right: Oid;
   readonly result: Oid;
+  readonly immutable?: boolean;
   readonly strict?: boolean;
   readonly extension?: string | null;
+  readonly procedureName?: string | null;
+  readonly procedureSource?: string | null;
+  readonly procedureLanguage?: string | null;
+  readonly procedureExtension?: string | null;
 }
 
 export function buildOperatorRow(options: BuildOperatorRowOptions): OperatorRow {
-  const { name, schema, oid, left, right, result, strict = false, extension = null } = options;
+  const {
+    name,
+    schema,
+    oid,
+    left,
+    right,
+    result,
+    immutable = false,
+    strict = false,
+    extension = null,
+    procedureName = null,
+    procedureSource = null,
+    procedureLanguage = null,
+    procedureExtension = null,
+  } = options;
   return {
     name,
     schema,
@@ -284,8 +303,13 @@ export function buildOperatorRow(options: BuildOperatorRowOptions): OperatorRow 
     rightType: right,
     resultType: result,
     volatile: false,
+    immutable,
     strict,
     extension,
+    procedureName,
+    procedureSource,
+    procedureLanguage,
+    procedureExtension,
   };
 }
 

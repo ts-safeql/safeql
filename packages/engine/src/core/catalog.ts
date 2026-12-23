@@ -104,8 +104,13 @@ export interface OperatorRow {
   readonly rightType: Oid;
   readonly resultType: Oid;
   readonly volatile: boolean;
+  readonly immutable: boolean;
   readonly strict: boolean;
   readonly extension: string | null;
+  readonly procedureName: string | null;
+  readonly procedureSource: string | null;
+  readonly procedureLanguage: string | null;
+  readonly procedureExtension: string | null;
 }
 
 export interface CastRow {

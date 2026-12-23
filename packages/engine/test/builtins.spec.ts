@@ -264,15 +264,37 @@ describe("citext extension operators", () => {
       buildColumn({ number: 1, name: "name", typeOid: CITEXT }),
       buildColumn({ number: 2, name: "alias", typeOid: CITEXT, notNull: "none" }),
       buildColumn({ number: 3, name: "code", typeOid: CITEXT, notNull: "none" }),
+      buildColumn({ number: 4, name: "other", typeOid: CITEXT }),
+      buildColumn({ number: 5, name: "label", typeOid: OID.text }),
     ],
   });
 
   const snapshotWithOperator = ({
+    immutable = true,
     strict = true,
     extension = "citext",
-  }: { strict?: boolean; extension?: string | null } = {}) => {
+    procedureName = "citext_eq",
+    procedureSource = procedureName,
+    procedureLanguage = "c",
+    procedureExtension = "citext",
+  }: {
+    immutable?: boolean;
+    strict?: boolean;
+    extension?: string | null;
+    procedureName?: string;
+    procedureSource?: string;
+    procedureLanguage?: string;
+    procedureExtension?: string | null;
+  } = {}) => {
     return buildCatalog({
-      types: [buildCatalogType({ oid: CITEXT, name: "citext", overrides: { schema: "public" } })],
+      types: [
+        buildCatalogType({ oid: CITEXT, name: "citext", overrides: { schema: "public" } }),
+        buildCatalogType({
+          oid: CITEXT + 1,
+          name: "_citext",
+          overrides: { schema: "public", element: CITEXT },
+        }),
+      ],
       relations: [account],
       operators: [
         buildOperatorRow({
@@ -291,8 +313,13 @@ describe("citext extension operators", () => {
           left: CITEXT,
           right: CITEXT,
           result: OID.bool,
+          immutable,
           strict,
           extension,
+          procedureName,
+          procedureSource,
+          procedureLanguage,
+          procedureExtension,
         }),
         buildOperatorRow({
           name: "~~",
@@ -301,8 +328,13 @@ describe("citext extension operators", () => {
           left: CITEXT,
           right: CITEXT,
           result: OID.bool,
+          immutable,
           strict,
           extension,
+          procedureName: "texticlike",
+          procedureSource: "texticlike",
+          procedureLanguage: "internal",
+          procedureExtension: "citext",
         }),
       ],
       casts: [
@@ -384,6 +416,42 @@ describe("citext extension operators", () => {
     expect(columns?.[0]?.nullability.kind).toBe("nullable");
   });
 
+  it("should use the selected mixed-type operator for singleton, array, and variable IN items", () => {
+    // ARRANGE
+    const base = snapshotWithOperator();
+    const snapshot = {
+      ...base,
+      operators: [
+        ...base.operators,
+        buildOperatorRow({
+          name: "=",
+          schema: "public",
+          oid: OPERATOR_OID + 4,
+          left: CITEXT,
+          right: OID.text,
+          result: OID.bool,
+          strict: true,
+          procedureName: "custom_eq",
+          procedureSource: "custom_eq",
+          procedureLanguage: "sql",
+        }),
+      ],
+    };
+    const queries = [
+      "select name in ('x'::text) as same from account",
+      "select name in ('x'::text, 'y'::text) as same from account",
+      "select name in (other, label) as same from account",
+    ];
+
+    // ACT
+    const result = queries.map((sql) => {
+      return resolveNullabilities({ sql, names: ["same"], snapshot });
+    });
+
+    // ASSERT
+    expect(result).toEqual([["nullable"], ["nullable"], ["nullable"]]);
+  });
+
   it("should keep citext comparisons nullable when an operand can be null", () => {
     // ARRANGE
     const snapshot = snapshotWithOperator();
@@ -423,7 +491,9 @@ describe("citext extension operators", () => {
     const snapshots = [
       snapshotWithOperator({ extension: null }),
       snapshotWithOperator({ extension: "other" }),
+      snapshotWithOperator({ immutable: false }),
       snapshotWithOperator({ strict: false }),
+      snapshotWithOperator({ procedureName: "custom_eq", procedureSource: "custom_eq" }),
     ];
 
     // ACT
@@ -436,7 +506,7 @@ describe("citext extension operators", () => {
     });
 
     // ASSERT
-    expect(result).toEqual([["nullable"], ["nullable"], ["nullable"]]);
+    expect(result).toEqual([["nullable"], ["nullable"], ["nullable"], ["nullable"], ["nullable"]]);
   });
 });
 

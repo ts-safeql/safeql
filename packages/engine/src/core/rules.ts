@@ -517,21 +517,27 @@ export const NONNULL_EXTENSION_FUNCTIONS: ReadonlyMap<string, string> = new Map(
   ["uuid_generate_v4", "uuid-ossp"],
 ]);
 
-export const NONNULL_EXTENSION_OPERATORS: ReadonlyMap<string, string> = new Map([
-  ["=", "citext"],
-  ["<>", "citext"],
-  ["<", "citext"],
-  ["<=", "citext"],
-  [">", "citext"],
-  [">=", "citext"],
-  ["~", "citext"],
-  ["~*", "citext"],
-  ["!~", "citext"],
-  ["!~*", "citext"],
-  ["~~", "citext"],
-  ["~~*", "citext"],
-  ["!~~", "citext"],
-  ["!~~*", "citext"],
+interface NonNullExtensionOperator {
+  readonly extension: string;
+  readonly procedureName: string;
+  readonly procedureLanguage: string;
+}
+
+export const NONNULL_EXTENSION_OPERATORS: ReadonlyMap<string, NonNullExtensionOperator> = new Map([
+  ["=", { extension: "citext", procedureName: "citext_eq", procedureLanguage: "c" }],
+  ["<>", { extension: "citext", procedureName: "citext_ne", procedureLanguage: "c" }],
+  ["<", { extension: "citext", procedureName: "citext_lt", procedureLanguage: "c" }],
+  ["<=", { extension: "citext", procedureName: "citext_le", procedureLanguage: "c" }],
+  [">", { extension: "citext", procedureName: "citext_gt", procedureLanguage: "c" }],
+  [">=", { extension: "citext", procedureName: "citext_ge", procedureLanguage: "c" }],
+  ["~", { extension: "citext", procedureName: "texticregexeq", procedureLanguage: "internal" }],
+  ["~*", { extension: "citext", procedureName: "texticregexeq", procedureLanguage: "internal" }],
+  ["!~", { extension: "citext", procedureName: "texticregexne", procedureLanguage: "internal" }],
+  ["!~*", { extension: "citext", procedureName: "texticregexne", procedureLanguage: "internal" }],
+  ["~~", { extension: "citext", procedureName: "texticlike", procedureLanguage: "internal" }],
+  ["~~*", { extension: "citext", procedureName: "texticlike", procedureLanguage: "internal" }],
+  ["!~~", { extension: "citext", procedureName: "texticnlike", procedureLanguage: "internal" }],
+  ["!~~*", { extension: "citext", procedureName: "texticnlike", procedureLanguage: "internal" }],
 ]);
 
 export const aggregateRules: readonly FunctionRule[] = [

@@ -749,14 +749,27 @@ SELECT
   o.oprright AS "rightType",
   o.oprresult AS "resultType",
   COALESCE(p.provolatile = 'v', false) AS volatile,
+  COALESCE(p.provolatile = 'i', false) AS immutable,
   COALESCE(p.proisstrict, false) AS strict,
-  e.extname AS extension
+  operator_extension.extname AS extension,
+  p.proname AS "procedureName",
+  p.prosrc AS "procedureSource",
+  procedure_language.lanname AS "procedureLanguage",
+  procedure_extension.extname AS "procedureExtension"
 FROM pg_operator o
 JOIN pg_namespace n ON n.oid = o.oprnamespace
 LEFT JOIN pg_proc p ON p.oid = o.oprcode
-LEFT JOIN pg_depend d
-  ON d.classid = 'pg_catalog.pg_operator'::regclass::oid AND d.objid = o.oid AND d.deptype = 'e'
-LEFT JOIN pg_extension e ON e.oid = d.refobjid
+LEFT JOIN pg_language procedure_language ON procedure_language.oid = p.prolang
+LEFT JOIN pg_depend operator_dependency
+  ON operator_dependency.classid = 'pg_catalog.pg_operator'::regclass::oid
+    AND operator_dependency.objid = o.oid AND operator_dependency.deptype = 'e'
+    AND operator_dependency.refclassid = 'pg_catalog.pg_extension'::regclass::oid
+LEFT JOIN pg_extension operator_extension ON operator_extension.oid = operator_dependency.refobjid
+LEFT JOIN pg_depend procedure_dependency
+  ON procedure_dependency.classid = 'pg_catalog.pg_proc'::regclass::oid
+    AND procedure_dependency.objid = p.oid AND procedure_dependency.deptype = 'e'
+    AND procedure_dependency.refclassid = 'pg_catalog.pg_extension'::regclass::oid
+LEFT JOIN pg_extension procedure_extension ON procedure_extension.oid = procedure_dependency.refobjid
 ORDER BY o.oid`;
 
 const CASTS_STATEMENT = `

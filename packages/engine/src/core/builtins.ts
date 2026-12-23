@@ -201,6 +201,10 @@ export class CatalogBuiltinResolver {
       : this.overloads.findCommonType(types);
   }
 
+  canSafelyCoerceTo(types: readonly ArgType[], target: CatalogType): boolean {
+    return types.every((type) => this.canReachSafely(type, target));
+  }
+
   resolveSourceType(given: ColumnSource | null): ArgType {
     return this.sourceTypes.resolve(given, (source) => this.buildSourceType(source));
   }
@@ -743,8 +747,18 @@ function isBuiltinRow({ row }: Overload): boolean {
     return false;
   }
 
-  const extension = NONNULL_EXTENSION_OPERATORS.get(row.name);
-  return row.strict && extension !== undefined && row.extension === extension;
+  const expected = NONNULL_EXTENSION_OPERATORS.get(row.name);
+
+  return (
+    row.immutable &&
+    row.strict &&
+    expected !== undefined &&
+    row.extension === expected.extension &&
+    row.procedureName === expected.procedureName &&
+    row.procedureSource === expected.procedureName &&
+    row.procedureLanguage === expected.procedureLanguage &&
+    row.procedureExtension === expected.extension
+  );
 }
 
 function isBuiltinOnly(candidates: readonly Overload[]): boolean {
@@ -817,23 +831,46 @@ function listComparisons({
 
   const left = typeOf(expression.lexpr);
   const right = expression.rexpr;
-  const items = (ast.unwrap(right, "List")?.items ?? []).map(typeOf);
+  const itemNodes = ast.unwrap(right, "List")?.items ?? [];
+  const itemTypes = itemNodes.map(typeOf);
   const between = BETWEEN_OPERATORS[kind];
 
   if (between !== undefined) {
-    return between.flatMap((operator) => items.map((item) => [operator, [left, item]] as const));
+    return between.flatMap((operator) => {
+      return itemTypes.map((item) => [operator, [left, item]] as const);
+    });
   }
 
   switch (kind) {
     case "AEXPR_IN": {
-      const types = [left, ...items];
-      const common = scope.builtins.findCommonType(types);
+      const classified = itemNodes.map((item) => {
+        const variable = ast.collectOutsideSubqueries(item).some(([tag]) => tag === "ColumnRef");
+        return { item, variable };
+      });
+      const variableItems = classified.filter(({ variable }) => variable).map(({ item }) => item);
+      const nonVariableItems = classified
+        .filter(({ variable }) => !variable)
+        .map(({ item }) => item);
 
-      if (isType(common) && scope.builtins.canCombineSafely(types)) {
-        return items.map(() => [name, [common, common]]);
+      if (nonVariableItems.length <= 1) {
+        return itemNodes.map((item) => [name, [left, typeOf(item)]]);
       }
 
-      return items.map((item) => [name, [left, item]]);
+      const rightTypes = nonVariableItems.map(typeOf);
+      const common = scope.builtins.findCommonType([left, ...rightTypes]);
+
+      if (
+        isType(common) &&
+        scope.catalog.findArrayType(common.oid) !== null &&
+        scope.builtins.canSafelyCoerceTo(rightTypes, common)
+      ) {
+        return [
+          [name, [left, common]],
+          ...variableItems.map((item) => [name, [left, typeOf(item)]] as const),
+        ];
+      }
+
+      return itemNodes.map((item) => [name, [left, typeOf(item)]]);
     }
     case "AEXPR_OP_ANY":
     case "AEXPR_OP_ALL":
