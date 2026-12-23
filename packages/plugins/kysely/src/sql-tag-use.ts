@@ -49,7 +49,7 @@ export class SqlTagUseFinder {
       case "TemplateLiteral":
         return "fragment";
       case "VariableDeclarator":
-        return this.findVariableUse(parent);
+        return parent.init === expression ? this.findVariableUse(parent) : "unknown";
       default:
         return "unknown";
     }
@@ -62,8 +62,8 @@ export class SqlTagUseFinder {
       return "run";
     }
 
-    const isExported = variable.parent.parent.type === "ExportNamedDeclaration";
-    const isFragment = !isExported && uses.length > 0 && uses.every((use) => use === "fragment");
+    const isFragment =
+      !isExported(variable) && uses.length > 0 && uses.every((use) => use === "fragment");
 
     return isFragment ? "fragment" : "unknown";
   }
@@ -76,8 +76,17 @@ export class SqlTagUseFinder {
     }
 
     return IdentifierIndex.get(variable)
-      .listWithin(variable.parent.parent, id.name)
+      .listWithin(findBlock(variable), id.name)
       .filter((identifier) => identifier !== id)
       .filter((identifier) => this.types.listDeclarations(identifier).includes(variable));
   }
+}
+
+function isExported(variable: TSESTree.VariableDeclarator): boolean {
+  return variable.parent.parent.type === "ExportNamedDeclaration";
+}
+
+function findBlock(variable: TSESTree.VariableDeclarator): TSESTree.Node {
+  const { parent } = variable.parent;
+  return isExported(variable) ? (parent.parent ?? parent) : parent;
 }

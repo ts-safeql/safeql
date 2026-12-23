@@ -141,6 +141,12 @@ describe("kysely sql fragments", () => {
         errors: [{ messageId: "invalidQuery" }],
       },
       {
+        name: "should check an exported query run in the same file whatever it starts with",
+        options: withConnection(),
+        code: toSource("export const q = sql`(select nope from person)`; q.execute(db);"),
+        errors: [{ messageId: "invalidQuery" }],
+      },
+      {
         name: "should check an exported query that is also part of a fragment",
         options: withConnection(),
         code: toSource(
