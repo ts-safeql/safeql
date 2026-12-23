@@ -89,7 +89,36 @@ const query = sql.unsafe`SELECT * FROM users ${where}`;
 // Analyzed as: SELECT * FROM users WHERE id = 1
 ```
 
-A query is skipped when its fragment contains a plain value, such as `${id}`. Values wrapped in a helper, such as `${sql.uuid(id)}`, are checked.
+A query inside another query is inlined the same way. A query is skipped when part of its SQL comes from elsewhere, such as a function call, a parameter or a choice between two fragments.
+
+A plain value in a fragment or a list is typed like one written directly in the query: a `string` is sent as `text`. PostgreSQL has no operator between `text` and types such as `uuid`, `timestamptz` or `jsonb`, so SafeQL reports the comparison. Use the helper for the type, or a cast:
+
+```typescript
+const where = sql.fragment`WHERE public_id = ${id}`;
+const query = sql.unsafe`SELECT * FROM users ${where}`;
+// Error: operator does not exist: uuid = text
+
+// Correct ✅
+const where = sql.fragment`WHERE public_id = ${sql.uuid(id)}`;
+const where = sql.fragment`WHERE public_id = ${id}::uuid`;
+```
+
+### Optional Filters
+
+`sql.and` and `sql.or` are checked with every filter present, including the ones that may be left out:
+
+```typescript
+const query = sql.type(z.object({ id: z.number() }))`
+  SELECT id FROM users
+  WHERE ${sql.and([
+    name !== undefined && sql.fragment`name = ${name}`,
+    email ? sql.fragment`email = ${email}` : null,
+  ])}
+`;
+// Analyzed as: SELECT id FROM users WHERE ((name = $1) AND (email = $2))
+```
+
+The members of `sql.and`, `sql.or`, `sql.list` and `sql.join` are read from an array written in place, or from a `const` array in the same file that is only passed to these helpers. With any other array, such as `ids.map(...)` or one that is pushed to, the query is skipped.
 
 ### Support Matrix
 
@@ -101,14 +130,16 @@ Legend: `✅` supported, `⚠️` partial support, `❌` unsupported.
 | `sql.type(schema)` | ✅ | Validated as a query, Zod schema checked against DB result types; suggestions by default, autofix with `enforceType: "fix"` |
 | `sql.prepared("name", schema)` | ✅ | Checked like `sql.type(schema)` |
 | `sql.typeAlias("name")` | ✅ | Validated as a query, type annotations skipped |
-| Embedded fragment variables like `${sql.fragment\`...\`}` | ⚠️ | Inlined into the outer query; the query is skipped if the fragment contains a plain value |
+| Embedded fragment variables like `${sql.fragment\`...\`}` | ✅ | Inlined into the outer query, with plain values typed as in the query itself |
+| A query inside a query | ✅ | Inlined into the outer query |
 | Standalone `sql.fragment` | ⚠️ | Intentionally skipped because it is not a complete query on its own |
 | `sql.identifier(["schema", "table"])` | ✅ | Inlined as escaped identifiers |
 | `sql.json(...)`, `sql.jsonb(...)`, `sql.binary(...)`, `sql.date(...)`, `sql.timestamp(...)`, `sql.interval(...)`, `sql.uuid(...)` | ✅ | Rewritten to typed SQL placeholders |
 | `sql.array([...], "type")` | ✅ | Rewritten as `type[]` |
 | `sql.unnest([...], ["type1", "type2"])` | ✅ | Rewritten as `unnest(type1[], type2[])` |
 | `sql.literalValue("foo")` | ✅ | Inlined as a SQL literal |
-| `sql.join(...)` | ❌ | Query is skipped because the composition is too dynamic to analyze safely |
+| `sql.and([...])`, `sql.or([...])` | ⚠️ | Built with every filter present; the query is skipped when the array can't be read |
+| `sql.list([...])`, `sql.join([...], glue)` | ⚠️ | Members are joined; the query is skipped when the array can't be read |
 
 ## Manual Configuration
 
