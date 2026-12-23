@@ -25,7 +25,13 @@ describe("results of Slonik's default parsers", () => {
         '{"a":1}'::jsonb AS jsonb,
         point(1, 2) AS point,
         ARRAY[1::int8] AS int8s,
-        ARRAY[date '2020-01-01'] AS dates
+        ARRAY[date '2020-01-01'] AS dates,
+        '[1,2)'::int4range AS int4range,
+        '[1,2)'::int8range AS int8range,
+        '[1.5,2)'::numrange AS numrange,
+        '[2020-01-01,2020-02-01)'::daterange AS daterange,
+        '[2020-01-01,2020-02-01)'::tsrange AS tsrange,
+        '[2020-01-01,2020-02-01)'::tstzrange AS tstzrange
     `;
 
     // ACT
@@ -44,6 +50,12 @@ describe("results of Slonik's default parsers", () => {
       point: { x: 1, y: 2 },
       int8s: [1n],
       dates: ["2020-01-01"],
+      int4range: expect.objectContaining({ lower: 1, upper: 2 }),
+      int8range: expect.objectContaining({ lower: "1", upper: "2" }),
+      numrange: expect.objectContaining({ lower: 1.5, upper: 2 }),
+      daterange: expect.objectContaining({ lower: "2020-01-01", upper: "2020-02-01" }),
+      tsrange: expect.objectContaining({ lower: expect.any(Date), upper: expect.any(Date) }),
+      tstzrange: expect.objectContaining({ lower: expect.any(Date), upper: expect.any(Date) }),
     });
   });
 });

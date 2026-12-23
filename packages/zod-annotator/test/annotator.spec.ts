@@ -47,7 +47,7 @@ describe("createZodAnnotator", () => {
     expect(result).toBeUndefined();
   });
 
-  it("should ignore values that do not expose _output or _type", () => {
+  it("should ignore values that are not a Zod schema", () => {
     // ACT
     const result = driver.run({
       input: "query(schema)`SELECT 1`;",
@@ -59,7 +59,7 @@ describe("createZodAnnotator", () => {
     expect(result).toBeUndefined();
   });
 
-  it("should accept matching schemas that expose _output", () => {
+  it("should accept a matching object schema", () => {
     // ACT
     const result = driver.run({
       input: "query(z.object({ id: z.number(), name: z.string() }))`SELECT 1`;",
@@ -76,16 +76,12 @@ describe("createZodAnnotator", () => {
     expect(result).toBeUndefined();
   });
 
-  it("should accept matching schemas that expose _type", () => {
+  it("should accept a matching schema declared by its output type", () => {
     // ACT
     const result = driver.run({
       input: "query(schema)`SELECT 1`;",
       declarations: [
-        "type LegacySchema<T> = { _type: T };",
-        `declare const schema: LegacySchema<{
-          tags: string[];
-          createdAt: Date | null;
-        }>;`,
+        "declare const schema: z.ZodType<{ tags: string[]; createdAt: Date | null }>;",
       ],
       output: {
         kind: "object",
@@ -121,7 +117,7 @@ describe("createZodAnnotator", () => {
     expect(result).toBeUndefined();
   });
 
-  it("should preserve other arguments when fixing the schema at a custom index", () => {
+  it("should fix only the schema at a custom index", () => {
     // ACT
     const result = driver.run({
       input: 'query("meta", z.string())`SELECT 1`;',
@@ -131,10 +127,10 @@ describe("createZodAnnotator", () => {
 
     // ASSERT
     expect(result).toBeDefined();
-    expect(result?.fix?.text).toBe('query("meta", z.number())');
+    expect(result?.fix?.text).toBe("z.number()");
   });
 
-  it("should report mismatches and preserve the original callee text in fixes", () => {
+  it("should report a mismatch and fix only the schema", () => {
     // ACT
     const result = driver.run({
       input: "db.query(z.object({ id: z.string() }))`SELECT 1`;",
@@ -157,7 +153,7 @@ describe("createZodAnnotator", () => {
     expect(result?.message).toBe(
       "Zod schema does not match query result.\n\tExpected: z.object({ id: z.number() })",
     );
-    expect(result?.fix?.text).toBe("db.query(z.object({ id: z.number() }))");
+    expect(result?.fix?.text).toBe("z.object({ id: z.number() })");
   });
 
   it("should report a mismatch when the tag is in parentheses", () => {
@@ -168,7 +164,7 @@ describe("createZodAnnotator", () => {
     });
 
     // ASSERT
-    expect(result?.fix?.text).toBe("query(z.number())");
+    expect(result?.fix?.text).toBe("z.number()");
   });
 
   it("should render objects, arrays, quoted keys, nullable dates and literals in fixes", () => {
@@ -205,7 +201,7 @@ describe("createZodAnnotator", () => {
     // ASSERT
     expect(result).toBeDefined();
     expect(result?.fix?.text).toBe(
-      "query(z.object({ items: z.array(z.string()), \"display-name\": z.string(), deletedAt: z.date().nullable(), status: z.literal('draft') }))",
+      "z.object({ items: z.array(z.string()), \"display-name\": z.string(), deletedAt: z.date().nullable(), status: z.literal('draft') })",
     );
   });
 
@@ -225,7 +221,7 @@ describe("createZodAnnotator", () => {
 
     // ASSERT
     expect(result).toBeDefined();
-    expect(result?.fix?.text).toBe("query(z.union([z.string(), z.any(), z.null()]))");
+    expect(result?.fix?.text).toBe("z.union([z.string(), z.any()]).nullable()");
   });
 
   it("should accept a literal schema matching literal output", () => {
@@ -234,7 +230,7 @@ describe("createZodAnnotator", () => {
       input: 'query(z.literal("draft"))`SELECT 1`;',
       output: {
         kind: "literal",
-        value: '"draft"',
+        value: "'draft'",
         base: { kind: "type", value: "string" },
       },
     });
