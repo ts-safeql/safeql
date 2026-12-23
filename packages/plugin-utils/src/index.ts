@@ -30,6 +30,7 @@ export interface IsImportedFromOptions {
 export interface PluginTypeFacts {
   getTypeText(node: TSESTree.Node): string;
   getApparentTypeText(node: TSESTree.Node): string;
+  /** Returns the property names of the node's type, and of every member when the type is a union. */
   listPropertyNames(node: TSESTree.Node): readonly string[];
   listBaseTypeNames(node: TSESTree.Node): readonly string[];
   getArrayElementTypeText(node: TSESTree.Node): string | null;
@@ -65,7 +66,7 @@ export interface ExpressionContext {
   unstable_typescript: UnstableTypeScriptAccess | null;
 }
 
-/** SQL for one interpolated expression, with the expression sent for each `$N`, so the check covers the ones that can be null. */
+/** SQL for one interpolated expression. `values` has the expression sent for each `$N`, in order, so the check covers the ones that can be null. */
 export interface ExpressionSql {
   sql: string;
   values: readonly TSESTree.Expression[];
