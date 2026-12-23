@@ -1,5 +1,7 @@
 ---
 "@ts-safeql/plugin-kysely": minor
+"@ts-safeql/plugin-utils": minor
+"@ts-safeql/eslint-plugin": minor
 ---
 
 Kysely projects that use `CamelCasePlugin` can have their builder chains checked: set `camelCase: true`.

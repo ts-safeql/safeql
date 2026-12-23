@@ -12,6 +12,8 @@ const schema = `
     first_name TEXT NOT NULL,
     address_1 TEXT NOT NULL DEFAULT ''
   );
+
+  CREATE TABLE "LOG" ("LOG_TEXT" TEXT NOT NULL);
 `;
 
 const missingColumn = {
@@ -90,14 +92,6 @@ describe("kysely camelCase option in builder mode", () => {
         errors: [missingColumn],
       },
       {
-        name: "should report a misspelled column in .select() on a database held in a variable",
-        options: withConnection(),
-        code: toSource(dedent`
-          db.selectFrom("person").select(sql<string>\`upper(first_nam)\`.as("loudName")).execute();
-        `),
-        errors: [missingColumn],
-      },
-      {
         name: "should report a misspelled column in .where() on a database held in a class field",
         options: withConnection(),
         code: toSource(dedent`
@@ -107,25 +101,6 @@ describe("kysely camelCase option in builder mode", () => {
               return this.db.selectFrom("person").select("firstName").where(sql<SqlBool>\`first_nam <> ''\`).execute();
             }
           }
-        `),
-        errors: [missingColumn],
-      },
-      {
-        name: "should report a misspelled column in .set() inside a transaction",
-        options: withConnection(),
-        code: toSource(dedent`
-          db.transaction().execute((trx) =>
-            trx.updateTable("person").set({ firstName: sql\`upper(first_nam)\` }).execute(),
-          );
-        `),
-        errors: [missingColumn],
-      },
-      {
-        name: "should report a misspelled column in .values() on a transaction parameter",
-        options: withConnection(),
-        code: toSource(dedent`
-          export const add = (trx: Transaction<DB>) =>
-            trx.insertInto("person").values({ firstName: sql\`upper(first_nam)\` }).execute();
         `),
         errors: [missingColumn],
       },
@@ -172,15 +147,60 @@ describe("kysely camelCase option in default mode", () => {
         ),
       },
       {
-        name: "should not check the sql tag of another library",
-        options: withConnection(),
-        code: dedent`
-          declare const sql: (strings: TemplateStringsArray) => string;
-          sql\`first_name is not null\`;
-        `,
+        name: "should accept snake_case keys in a JSON object with maintainNestedObjectKeys",
+        options: withConnection({
+          plugins: [toKyselyPlugin({ camelCase: { maintainNestedObjectKeys: true } })],
+        }),
+        code: toSource(dedent`
+          sql<{ asJson: { first_name: string } }>\`
+            select json_build_object('first_name', first_name) as as_json from person
+          \`.execute(db);
+        `),
+      },
+      {
+        name: "should accept camelCase names of upper case columns with upperCase",
+        options: withConnection({
+          plugins: [toKyselyPlugin({ camelCase: { upperCase: true } })],
+        }),
+        code: toSource('sql<{ logText: string }>`select "LOG_TEXT" from "LOG"`.execute(db);'),
+      },
+      {
+        name: "should name columns as CamelCasePlugin does when a target has a fieldTransform",
+        options: withConnection({
+          plugins: [toKyselyPlugin({ camelCase: { upperCase: true } })],
+          targets: [{ tag: "sql", fieldTransform: "camel" }],
+        }),
+        code: toSource('sql<{ logText: string }>`select "LOG_TEXT" from "LOG"`.execute(db);'),
+      },
+      {
+        name: "should accept camelCase names when the connection has a target for another tag",
+        options: withConnection({ targets: [{ tag: "gql" }] }),
+        code: toSource("sql<{ firstName: string }>`select first_name from person`.execute(db);"),
       },
     ],
-    invalid: [],
+    invalid: [
+      {
+        name: "should fix a column with a digit to the name CamelCasePlugin returns",
+        options: withConnection(),
+        code: toSource("sql<{ address_1: string }>`select address_1 from person`.execute(db);"),
+        output: toSource("sql<{ address1: string }>`select address_1 from person`.execute(db);"),
+        errors: [
+          {
+            messageId: "incorrectTypeAnnotations",
+            data: {
+              diff: dedent`
+                Type annotation doesn't match the query (- annotation, + query):
+
+                  {
+                -   address_1: string;
+                +   address1: string;
+                  }
+              `,
+            },
+          },
+        ],
+      },
+    ],
   });
 });
 

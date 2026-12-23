@@ -210,9 +210,9 @@ safeql.configs.connections({
 If you give options to `CamelCasePlugin`, give the same ones here, such as
 `camelCase: { underscoreBeforeDigits: true }`.
 
-**With the option**, the names in builder chains, in `sql.ref()`, `sql.id()` and `sql.table()`, and in your
-Kysely migrations are renamed by `CamelCasePlugin` itself, and result columns are expected in
-camelCase. The text of a `sql` tag is sent as you wrote it, so it keeps the database's names:
+**With the option**, `CamelCasePlugin` itself renames the names in builder chains, in `sql.ref()`,
+`sql.id()` and `sql.table()`, in your Kysely migrations and in the results. The text of a `sql` tag is
+sent as you wrote it, so it keeps the database's names:
 
 ```typescript
 // first_name (DB) → firstName (TypeScript)
@@ -229,13 +229,11 @@ db.selectFrom("person")
 //                                          ~~~~~~~~~~~~~~~~~~~~~~~ column "firstName" does not exist
 ```
 
-It applies to every query of the connection, however the database reaches it. Don't set it for a database
+It applies to every Kysely query of the connection, however the database reaches it. The result of a
+raw query run on `db.withoutPlugins()` is still expected in camelCase. Don't set it for a database
 without `CamelCasePlugin`: correct snake_case row types would be reported.
 
-For raw `sql` queries, the option works as a target with `fieldTransform: "camel"`. If the connection
-sets its own `targets`, those are used instead. This renaming doesn't follow the plugin's
-options and keeps an underscore before a digit: `address_1` is expected as `address_1`, while Kysely
-returns `address1`.
+For Kysely queries, the option replaces a `fieldTransform` set in `targets`.
 
 **Without the option**, builder chains are skipped when a file of your TypeScript project imports
 `CamelCasePlugin`, because their names don't match the database. Raw `sql` queries are still checked.

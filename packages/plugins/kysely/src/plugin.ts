@@ -2,11 +2,14 @@ import {
   definePlugin,
   type ExpressionContext,
   type PluginProjectFacts,
+  type PluginTypeFacts,
   type ResolvedQuery,
   type ResolveQueryContext,
   type SafeQLPlugin,
+  type TargetMatch,
   typescript,
 } from "@ts-safeql/plugin-utils";
+import type { TSESTree } from "@typescript-eslint/utils";
 import type { CamelCasePluginOptions, KyselyPlugin } from "kysely";
 import { KyselyBuilderResolver } from "./builder-resolver";
 import { kyselyRuntime } from "./builder-runtime";
@@ -25,6 +28,12 @@ type KyselyPluginConfig = {
   camelCase?: boolean | CamelCasePluginOptions;
 };
 
+type MatchTargetParams = {
+  node: TSESTree.TaggedTemplateExpression;
+  types: PluginTypeFacts;
+  camelCase: CamelCaseNames | undefined;
+};
+
 export default definePlugin({
   name: "kysely",
   package: "@ts-safeql/plugin-kysely",
@@ -33,8 +42,8 @@ export default definePlugin({
     const plugins = camelCase ? [camelCase] : [];
 
     const hooks: Omit<SafeQLPlugin, "name"> = {
-      connectionDefaults: (project) => buildConnectionDefaults(project, camelCase),
-      onTarget,
+      connectionDefaults: buildConnectionDefaults,
+      onTarget: ({ node, context }) => matchTarget({ node, types: context.types, camelCase }),
       onExpression: ({ context }) => compileExpression(context, plugins),
       migrate: (context) => runMigrations(context, plugins),
     };
@@ -57,19 +66,10 @@ function createCamelCaseNames(option: KyselyPluginConfig["camelCase"]): CamelCas
   return option ? new CamelCaseNames(option === true ? {} : option) : undefined;
 }
 
-function buildConnectionDefaults(
-  project: PluginProjectFacts,
-  camelCase: CamelCaseNames | undefined,
-) {
+function buildConnectionDefaults(project: PluginProjectFacts) {
   const usesPg = project.listImportedNames("kysely").includes("PostgresDialect");
-
-  return {
-    overrides: usesPg ? { types: PG_TYPES } : undefined,
-    targets: camelCase ? [{ tag: NO_OTHER_TAG, fieldTransform: "camel" }] : undefined,
-  };
+  return usesPg ? { overrides: { types: PG_TYPES } } : {};
 }
-
-const NO_OTHER_TAG = { regex: "" };
 
 const PG_TYPES = {
   "enum[]": "string",
@@ -113,13 +113,21 @@ function importsCamelCasePlugin(project: PluginProjectFacts | undefined): boolea
   return project?.listImportedNames("kysely").includes("CamelCasePlugin") ?? false;
 }
 
-const onTarget: NonNullable<SafeQLPlugin["onTarget"]> = ({ node, context }) => {
-  if (!isKyselyTag(node.tag, context.types)) {
+function matchTarget({
+  node,
+  types,
+  camelCase,
+}: MatchTargetParams): TargetMatch | false | undefined {
+  if (!isKyselyTag(node.tag, types)) {
     return undefined;
   }
 
-  return new SqlTagUseFinder(context.types).isQuery(node) ? {} : false;
-};
+  if (!new SqlTagUseFinder(types).isQuery(node)) {
+    return false;
+  }
+
+  return camelCase ? { renameFields: (row) => camelCase.renameFields(row) } : {};
+}
 
 function compileExpression(context: ExpressionContext, plugins: KyselyPlugin[]) {
   const program = context.unstable_typescript;

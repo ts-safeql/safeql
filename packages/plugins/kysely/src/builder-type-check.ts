@@ -118,7 +118,7 @@ export class BuilderFragmentTypeChecker {
       return null;
     }
 
-    return this.camelCase?.toResultType(type) ?? type;
+    return this.camelCase?.renameNestedFields(type) ?? type;
   }
 
   private getExpectedType({
