@@ -210,10 +210,9 @@ safeql.configs.connections({
 If you give options to `CamelCasePlugin`, give the same ones here, such as
 `camelCase: { underscoreBeforeDigits: true }`.
 
-**With the option**, SafeQL uses `CamelCasePlugin` itself to rename what your database renames: the names in
-builder chains, the names in `sql.ref()`, `sql.id()` and `sql.table()`, the columns of a result, and
-the names in your Kysely migrations. The text of a `sql` tag is sent as you wrote it, so it keeps
-the database's names:
+**With the option**, the names in builder chains, in `sql.ref()`, `sql.id()` and `sql.table()`, and in your
+Kysely migrations are renamed by `CamelCasePlugin` itself, and result columns are expected in
+camelCase. The text of a `sql` tag is sent as you wrote it, so it keeps the database's names:
 
 ```typescript
 // first_name (DB) → firstName (TypeScript)
@@ -232,6 +231,11 @@ db.selectFrom("person")
 
 It applies to every query of the connection, however the database reaches it. Don't set it for a database
 without `CamelCasePlugin`: correct snake_case row types would be reported.
+
+For raw `sql` queries, the option works as a target with `fieldTransform: "camel"`. If the connection
+sets its own `targets`, those are used instead. This renaming doesn't follow the plugin's
+options and keeps an underscore before a digit: `address_1` is expected as `address_1`, while Kysely
+returns `address1`.
 
 **Without the option**, builder chains are skipped when a file of your TypeScript project imports
 `CamelCasePlugin`, because their names don't match the database. Raw `sql` queries are still checked.
