@@ -4,7 +4,7 @@
 "@ts-safeql/eslint-plugin": minor
 ---
 
-Kysely projects that use `CamelCasePlugin` can have their builder chains checked: set `camelCase: true`.
+Kysely projects that use `CamelCasePlugin` can now have their builder chains checked. Set `camelCase: true`, and SafeQL names tables and columns the way the plugin does.
 
 ```ts
 // eslint.config.js: plugins: [kysely({ builder: true, camelCase: true })]
@@ -14,4 +14,4 @@ db.selectFrom("person")
   .execute();
 ```
 
-The option also covers raw `sql` queries and Kysely migrations. Without it, builder chains in these projects are still skipped.
+The option also applies to raw `sql` queries and Kysely migrations. Without it, builder chains in these projects are still skipped.
