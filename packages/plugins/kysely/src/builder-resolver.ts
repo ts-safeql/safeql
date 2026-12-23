@@ -230,7 +230,7 @@ export class KyselyBuilderResolver {
 
   private findSchemaCall(root: ts.Node): ts.CallExpression | undefined {
     const initializer = typescript.isIdentifier(root)
-      ? this.symbols.findInitializer(root)
+      ? this.fragmentReader.findConstant(root)
       : undefined;
 
     const methodCall = initializer && this.toMethodCall(this.symbols.unwrap(initializer));
@@ -329,13 +329,11 @@ export class KyselyBuilderResolver {
 
   private isFragmentConstant(node: ts.Node): node is ts.Identifier {
     const initializer = typescript.isIdentifier(node)
-      ? this.symbols.findInitializer(node)
+      ? this.fragmentReader.findConstant(node)
       : undefined;
 
     return (
-      initializer !== undefined &&
-      this.fragmentReader.isSqlTag(this.symbols.unwrap(initializer)) &&
-      (typescript.getCombinedNodeFlags(initializer.parent) & typescript.NodeFlags.Const) !== 0
+      initializer !== undefined && this.fragmentReader.isSqlTag(this.symbols.unwrap(initializer))
     );
   }
 

@@ -174,7 +174,14 @@ const expressionCases: Case[] = [
   },
   {
     name: "a fragment that interpolates itself -> positional param",
-    source: toKyselySource("var cond: any = sql`id = ${cond}`; sql`select ${cond}`"),
+    source: toKyselySource("const cond: any = sql`id = ${cond}`; sql`select ${cond}`"),
+    output: { sql: "select id = $N" },
+  },
+  {
+    name: "a fragment that joins itself -> positional param",
+    source: toKyselySource(
+      "const cond: any = sql`${sql.join([sql`id = ${cond}`])}`; sql`select ${cond}`",
+    ),
     output: { sql: "select id = $N" },
   },
   {

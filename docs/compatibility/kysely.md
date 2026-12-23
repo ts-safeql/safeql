@@ -90,8 +90,8 @@ own, so it is reported when it uses a table of the query around it. Write `` sql
 have it treated as a fragment.
 
 A query is skipped when it interpolates something SafeQL can't read: a builder query, a `RawBuilder`
-parameter, `db.dynamic.ref()`, a value that may be a fragment (``${at ?? sql`now()`}``), or a
-`sql.join()` list that is empty or built at runtime.
+parameter, a fragment held in a `let`, `db.dynamic.ref()`, a value that may be a fragment
+(``${at ?? sql`now()`}``), or a `sql.join()` list that is empty or built at runtime.
 
 ## Builder mode — linting embedded raw `sql` (opt-in)
 

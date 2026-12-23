@@ -116,6 +116,19 @@ describe("kysely sql fragments", () => {
           var q = q.$castTo<{ id: number }>();
         `),
       },
+      {
+        name: "should skip a query with a fragment that may be replaced",
+        options: withConnection(),
+        code: toSource(dedent`
+          export function list(withBio: boolean) {
+            let columns = sql\`id\`;
+            if (withBio) columns = sql\`id, bio\`;
+            return sql<{ id: number; bio?: string | null }>\`
+              select \${columns} from person
+            \`.execute(db);
+          }
+        `),
+      },
     ],
     invalid: [
       {
@@ -250,6 +263,15 @@ describe("kysely sql fragments in builder mode", () => {
         code: toSource(dedent`
           const appDb = db.withSchema("app");
           appDb.selectFrom("invoice").select(sql<string>\`total\`.as("total")).execute();
+        `),
+      },
+      {
+        name: "should not use the schema of a database variable that may be replaced",
+        options: withConnection(),
+        code: toSource(dedent`
+          let scoped = db.withSchema("app");
+          scoped = db;
+          scoped.selectFrom("person").select(sql<string>\`name\`.as("name")).execute();
         `),
       },
       {
