@@ -14,7 +14,4 @@ db.updateTable("person")
   .execute();
 ```
 
-- A query that includes a builder query, a fragment received as a parameter or a list filled at runtime is skipped instead of reported.
-- With `builder: true`, fragments in `.set()`, in `.values()` or held in a `const` are checked as part of their query, and `const appDb = db.withSchema("app")` uses its schema.
-- With `builder: true`, builder chains are skipped in projects that import `CamelCasePlugin`, which ends false reports such as `column "firstName" does not exist`.
-- The plugin declares the Kysely versions it works with: 0.28 and later.
+A query that includes a builder query, a fragment received as a parameter or a list filled at runtime is skipped instead of reported. With `builder: true`, fragments in `.set()` and `.values()` are checked as part of their query, and builder chains are skipped in projects that import `CamelCasePlugin`, which ends false reports such as `column "firstName" does not exist`. The plugin needs Kysely 0.28 or later.
