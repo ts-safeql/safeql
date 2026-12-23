@@ -48,6 +48,8 @@ function buildConnectionDefaults(project: PluginProjectFacts) {
 }
 
 const PG_TYPES = {
+  "enum[]": "string",
+  _numeric: { parameter: "string", return: "number[]" },
   point: { parameter: "string", return: "{ x: number; y: number }" },
   circle: { parameter: "string", return: "{ x: number; y: number; radius: number }" },
   interval: {

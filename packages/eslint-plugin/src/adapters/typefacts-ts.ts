@@ -46,7 +46,7 @@ export class TsTypeFactsResolver {
   private readonly symbolFlags = TS.SymbolFlags;
   private readonly isStrict: boolean;
   private readonly nodes = new WeakMap<SourceNodeRef, TSESTree.Node>();
-  private readonly overrideEntries: [string, TypeOverride][];
+  private readonly castOverrides: [string, TypeOverride][];
   private readonly flagCasts: Map<ts.TypeFlags, string>;
   private readonly flagAnnotations: Map<ts.TypeFlags, string>;
 
@@ -59,7 +59,10 @@ export class TsTypeFactsResolver {
     this.checker = services.program.getTypeChecker();
     this.flags = F;
     this.isStrict = compilerOptions.strictNullChecks ?? compilerOptions.strict ?? false;
-    this.overrideEntries = Object.entries({ ...defaultTypeMapping, ...overrides });
+
+    this.castOverrides = Object.entries({ ...defaultTypeMapping, ...overrides }).filter(
+      ([name]) => name !== "enum[]",
+    );
 
     this.flagCasts = new Map([
       ...[F.String, F.StringLiteral].map((flag) => [flag, "text"] as const),
@@ -166,7 +169,7 @@ export class TsTypeFactsResolver {
 
   private findOverrideCast(typeText: string): string | undefined {
     const [cast] =
-      this.overrideEntries.find(([, value]) => {
+      this.castOverrides.find(([, value]) => {
         return doesMatchPattern({
           pattern: typeof value === "string" ? value : value.parameter,
           text: typeText,
