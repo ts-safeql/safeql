@@ -15,7 +15,4 @@ sql.type(
 // now: role is accepted, and the fix only adds .nullable() after .max(200)
 ```
 
-- Schemas for enum, literal and nullable boolean columns are accepted, and so are schemas that change a value with `.transform()`.
-- A fix changes only the wrong fields. When it would have to drop a check, a custom message, a comment or a shared schema, SafeQL reports the mismatch and leaves the code to you.
-- Range columns accept the object Slonik returns for them.
-- The schema of `sql.prepared` is checked like the one of `sql.type`.
+Literal and nullable boolean columns and `.transform()` schemas are accepted too, range columns accept the object Slonik returns, and `sql.prepared` schemas are checked like `sql.type`. When a fix would have to drop a check, a custom message, a comment or a shared schema, SafeQL reports the mismatch and leaves the code to you.
