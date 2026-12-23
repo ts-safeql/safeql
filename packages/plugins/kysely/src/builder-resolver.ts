@@ -57,6 +57,7 @@ export class KyselyBuilderResolver {
   private readonly fragments: SourceSpan[] = [];
   private readonly typedFragments: TypedBuilderFragment[] = [];
   private readonly typeChecker: BuilderFragmentTypeChecker;
+  private readonly openSchemaCalls = new Set<ts.CallExpression>();
 
   constructor(checker: ts.TypeChecker, sourceFile: ts.SourceFile) {
     this.checker = checker;
@@ -179,7 +180,7 @@ export class KyselyBuilderResolver {
     const unwrapped = this.symbols.unwrap(node);
 
     if (!typescript.isCallExpression(unwrapped) && this.isKyselyBuilderRoot(unwrapped)) {
-      return this.runtime.createCompilerDatabase();
+      return this.evaluateDatabase(unwrapped);
     }
 
     if (typescript.isNewExpression(unwrapped)) {
@@ -215,6 +216,26 @@ export class KyselyBuilderResolver {
     }
 
     return this.runtime.applyMethod({ receiver, name: methodCall.name, args });
+  }
+
+  private evaluateDatabase(root: ts.Node): unknown {
+    const schemaCall = this.findSchemaCall(root);
+
+    if (schemaCall === undefined || this.openSchemaCalls.has(schemaCall)) {
+      return this.runtime.createCompilerDatabase();
+    }
+
+    this.openSchemaCalls.add(schemaCall);
+    return this.evaluateBuilderChain(schemaCall);
+  }
+
+  private findSchemaCall(root: ts.Node): ts.CallExpression | undefined {
+    const initializer = typescript.isIdentifier(root)
+      ? this.symbols.findInitializer(root)
+      : undefined;
+
+    const methodCall = initializer && this.toMethodCall(this.symbols.unwrap(initializer));
+    return methodCall?.name === "withSchema" ? methodCall.call : undefined;
   }
 
   private evaluatePluginConstruction(node: ts.NewExpression): unknown {
@@ -314,7 +335,60 @@ export class KyselyBuilderResolver {
       return this.evaluatePluginConstruction(unwrapped);
     }
 
+    if (typescript.isObjectLiteralExpression(unwrapped)) {
+      return this.evaluateObjectLiteral(unwrapped);
+    }
+
     return this.symbols.getStaticValue(unwrapped);
+  }
+
+  private evaluateObjectLiteral(node: ts.ObjectLiteralExpression): unknown {
+    const entries = node.properties.map((property) => findObjectEntry(property));
+
+    if (!entries.every((entry) => entry !== undefined)) {
+      return ast.UNRESOLVED;
+    }
+
+    const values = this.evaluateEach(
+      entries.map((entry) => entry.value),
+      (value) => this.evaluateColumnValue(value),
+    );
+
+    if (values === ast.UNRESOLVED) {
+      return values;
+    }
+
+    return Object.fromEntries(entries.map((entry, index) => [entry.name, values[index]]));
+  }
+
+  private evaluateColumnValue(node: ts.Expression): unknown {
+    const value = this.evaluateArgumentValue(node);
+
+    if (value !== ast.UNRESOLVED || this.mayBeCallback(node)) {
+      return value;
+    }
+
+    return this.evaluateRuntimeValue(node);
+  }
+
+  private evaluateRuntimeValue(node: ts.Expression): unknown {
+    const isKyselyExpression = this.listTypeMembers(node).some((type) => {
+      return type.getProperty("toOperationNode") !== undefined;
+    });
+
+    return isKyselyExpression ? ast.UNRESOLVED : BOUND_PARAM_STUB;
+  }
+
+  private mayBeCallback(node: ts.Expression): boolean {
+    return this.listTypeMembers(node).some((type) => {
+      const isUntyped = type.flags & (typescript.TypeFlags.Any | typescript.TypeFlags.Unknown);
+      return isUntyped || type.getCallSignatures().length > 0;
+    });
+  }
+
+  private listTypeMembers(node: ts.Expression): readonly ts.Type[] {
+    const type = this.checker.getApparentType(this.checker.getTypeAtLocation(node));
+    return type.isUnion() ? type.types : [type];
   }
 
   private hasKyselySqlFragment(node: ts.Node): boolean {
@@ -423,7 +497,7 @@ export class KyselyBuilderResolver {
       return this.evaluateIdentifierInterpolation(u, identifiersBeingResolved);
     }
 
-    return BOUND_PARAM_STUB;
+    return this.evaluateRuntimeValue(expression);
   }
 
   private evaluateIdentifierInterpolation(
@@ -434,7 +508,7 @@ export class KyselyBuilderResolver {
     const initializer = this.symbols.findInitializer(identifier);
 
     if (symbol === undefined || initializer === undefined || identifiersBeingResolved.has(symbol)) {
-      return BOUND_PARAM_STUB;
+      return this.evaluateRuntimeValue(identifier);
     }
 
     return this.evaluateInterpolation(initializer, new Set(identifiersBeingResolved).add(symbol));
@@ -568,6 +642,23 @@ export class KyselyBuilderResolver {
 
     return { helper: node.expression.name.text, arguments: node.arguments };
   }
+}
+
+function findObjectEntry(
+  property: ts.ObjectLiteralElementLike,
+): { name: string; value: ts.Expression } | undefined {
+  if (typescript.isShorthandPropertyAssignment(property)) {
+    return { name: property.name.text, value: property.name };
+  }
+
+  if (
+    !typescript.isPropertyAssignment(property) ||
+    typescript.isComputedPropertyName(property.name)
+  ) {
+    return undefined;
+  }
+
+  return { name: property.name.text, value: property.initializer };
 }
 
 function getOutermostWrapper(node: ts.Node): ts.Node {

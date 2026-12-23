@@ -1,4 +1,3 @@
-import type { TSESTree } from "@typescript-eslint/utils";
 import {
   definePlugin,
   type PluginProjectFacts,
@@ -10,12 +9,11 @@ import { KyselyBuilderResolver } from "./builder-resolver";
 import { KyselyExpressionSqlBuilder } from "./expression-sql";
 import { isKyselyTag } from "./kysely-tag";
 import { runMigrations } from "./migrate";
+import { SqlTagUseFinder } from "./sql-tag-use";
 
 type KyselyPluginConfig = {
   builder?: boolean;
 };
-
-const fragmentMarkerMethods = new Set(["as", "toOperationNode"]);
 
 export default definePlugin({
   name: "kysely",
@@ -67,7 +65,7 @@ const terminalBuilderMethods = [
 function resolveBuilderQuery(context: ResolveQueryContext): ResolvedQuery | "skip" {
   const program = context.unstable_typescript;
 
-  if (program === null) {
+  if (program === null || importsCamelCasePlugin(context.project)) {
     return "skip";
   }
 
@@ -75,62 +73,18 @@ function resolveBuilderQuery(context: ResolveQueryContext): ResolvedQuery | "ski
   return new KyselyBuilderResolver(checker, tsNode.getSourceFile()).resolve(tsNode);
 }
 
+function importsCamelCasePlugin(project: PluginProjectFacts | undefined): boolean {
+  return project?.listImportedNames("kysely").includes("CamelCasePlugin") ?? false;
+}
+
 const onTarget: NonNullable<SafeQLPlugin["onTarget"]> = ({ node, context }) => {
   if (!isKyselyTag(node.tag, context.types)) {
     return undefined;
   }
 
-  if (isFragmentUsage(node)) {
-    return false;
-  }
-
-  return {};
+  return new SqlTagUseFinder(context.types).isQuery(node) ? {} : false;
 };
 
 const onExpression: NonNullable<SafeQLPlugin["onExpression"]> = ({ node, context }) => {
   return new KyselyExpressionSqlBuilder(context.types).buildExpressionSQL(node);
 };
-
-function isFragmentUsage(node: TSESTree.TaggedTemplateExpression): boolean {
-  if (node.parent.type === "TemplateLiteral") {
-    return true;
-  }
-
-  let current: TSESTree.Node = node;
-
-  while (current.parent !== undefined && isChainParent(current.parent, current)) {
-    if (current.parent.type === "MemberExpression" && isFragmentMarker(current.parent)) {
-      return true;
-    }
-
-    current = current.parent;
-  }
-
-  const { parent } = current;
-  return parent?.type === "CallExpression" && parent.arguments.some((arg) => arg === current);
-}
-
-function isFragmentMarker(member: TSESTree.MemberExpression): boolean {
-  return (
-    !member.computed &&
-    member.property.type === "Identifier" &&
-    fragmentMarkerMethods.has(member.property.name)
-  );
-}
-
-function isChainParent(parent: TSESTree.Node, child: TSESTree.Node): boolean {
-  switch (parent.type) {
-    case "MemberExpression":
-      return parent.object === child;
-    case "CallExpression":
-      return parent.callee === child;
-    case "AwaitExpression":
-      return parent.argument === child;
-    case "ChainExpression":
-    case "TSAsExpression":
-    case "TSNonNullExpression":
-      return parent.expression === child;
-    default:
-      return false;
-  }
-}

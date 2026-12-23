@@ -1,5 +1,4 @@
 import {
-  CamelCasePlugin,
   DeduplicateJoinsPlugin,
   DummyDriver,
   HandleEmptyInListsPlugin,
@@ -174,7 +173,6 @@ const intrinsicPrototypes: ReadonlySet<object> = new Set([
 ]);
 
 const builderPluginClasses = new Map<string, abstract new (...args: never[]) => unknown>([
-  ["CamelCasePlugin", CamelCasePlugin],
   ["ParseJSONResultsPlugin", ParseJSONResultsPlugin],
   ["DeduplicateJoinsPlugin", DeduplicateJoinsPlugin],
   ["WithSchemaPlugin", WithSchemaPlugin],

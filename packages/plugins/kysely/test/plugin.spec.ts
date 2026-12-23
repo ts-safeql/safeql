@@ -115,7 +115,9 @@ const expressionCases: Case[] = [
   },
   {
     name: "sql.id -> dot-joined quoted identifiers",
-    source: toKyselySource("sql`create index ${sql.id('person', 'name_idx')} on person`"),
+    source: toKyselySource(
+      "sql`create index ${sql.id('person', 'name_idx')} on person`.execute(db)",
+    ),
     output: { sql: 'create index "person"."name_idx" on person' },
   },
   {

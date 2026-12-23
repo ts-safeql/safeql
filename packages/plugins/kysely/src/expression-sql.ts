@@ -19,8 +19,16 @@ export class KyselyExpressionSqlBuilder {
   }
 
   buildExpressionSQL(node: TSESTree.Expression): string | false | undefined {
-    const expression = ast.estree.unwrap(node);
+    const sql = this.buildKyselySQL(ast.estree.unwrap(node));
 
+    if (sql !== undefined) {
+      return sql;
+    }
+
+    return this.types.listPropertyNames(node).includes("toOperationNode") ? false : undefined;
+  }
+
+  private buildKyselySQL(expression: TSESTree.Expression): string | false | undefined {
     if (expression.type === "TaggedTemplateExpression" && isKyselyTag(expression.tag, this.types)) {
       return this.buildTemplateSQL(expression.quasi);
     }
