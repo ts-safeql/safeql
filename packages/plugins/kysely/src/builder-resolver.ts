@@ -221,7 +221,7 @@ export class KyselyBuilderResolver {
       return database;
     }
 
-    const args = this.evaluateCallArguments(schemaCall);
+    const args = this.isConstant(root) ? this.evaluateCallArguments(schemaCall) : ast.UNRESOLVED;
 
     return args === ast.UNRESOLVED
       ? args
@@ -230,7 +230,7 @@ export class KyselyBuilderResolver {
 
   private findSchemaCall(root: ts.Node): ts.CallExpression | undefined {
     const initializer = typescript.isIdentifier(root)
-      ? this.fragmentReader.findConstant(root)
+      ? this.symbols.findInitializer(root)
       : undefined;
 
     const methodCall = initializer && this.toMethodCall(this.symbols.unwrap(initializer));
@@ -325,6 +325,10 @@ export class KyselyBuilderResolver {
     }
 
     return this.symbols.getStaticValue(unwrapped);
+  }
+
+  private isConstant(node: ts.Node): boolean {
+    return typescript.isIdentifier(node) && this.fragmentReader.findConstant(node) !== undefined;
   }
 
   private isFragmentConstant(node: ts.Node): node is ts.Identifier {

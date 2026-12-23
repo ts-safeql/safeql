@@ -275,6 +275,14 @@ describe("kysely sql fragments in builder mode", () => {
         `),
       },
       {
+        name: "should skip a chain on a database with a schema held in a let",
+        options: withConnection(),
+        code: toSource(dedent`
+          let scoped = db.withSchema("app");
+          scoped.selectFrom("invoice").select(sql<string>\`total\`.as("total")).execute();
+        `),
+      },
+      {
         name: "should skip chains in a project that imports CamelCasePlugin",
         options: withConnection(),
         code: toSource(dedent`

@@ -151,7 +151,8 @@ see (e.g. an `any`-typed instance) is skipped rather than guessed.
 The schema of `.withSchema()` is applied when it is part of the chain, or when the chain starts from a
 variable declared as `const appDb = db.withSchema("app")`. It isn't known for a class field, for a
 variable with more calls after `.withSchema()`, or for the `trx` of `appDb.transaction()`. Call
-`.withSchema("app")` in the chain there.
+`.withSchema("app")` in the chain there. A chain that starts from a `let` declared with `.withSchema()`
+is skipped.
 
 ## Building the database from Kysely migrations
 
