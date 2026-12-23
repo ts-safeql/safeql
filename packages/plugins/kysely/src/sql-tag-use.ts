@@ -2,9 +2,9 @@ import type { TSESTree } from "@typescript-eslint/utils";
 import { ast, type PluginTypeFacts } from "@ts-safeql/plugin-utils";
 import { IdentifierIndex } from "./identifier-index";
 
-type SqlTagUse = "run" | "fragment" | "argument" | "unknown";
+type SqlTagUse = "run" | "fragment" | TSESTree.VariableDeclarator | undefined;
 
-const methodUses = new Map<string | undefined, SqlTagUse>([
+const methodUses = new Map<string | undefined, "run" | "fragment">([
   ["execute", "run"],
   ["compile", "run"],
   ["as", "fragment"],
@@ -23,49 +23,31 @@ export class SqlTagUseFinder {
   }
 
   isQuery(tag: TSESTree.TaggedTemplateExpression): boolean {
-    const use = this.findUse(tag);
+    const use = findUse(tag);
 
-    if (use === "unknown") {
-      const [head] = tag.quasi.quasis;
-      return queryStart.test(head.value.raw.replace(leadingComments, ""));
+    if (use === "fragment") {
+      return false;
     }
 
-    return use === "run";
+    return use === "run" || (use && this.isRunLater(use)) || startsLikeQuery(tag);
   }
 
-  private findUse(expression: TSESTree.Expression): SqlTagUse {
-    const { parent } = expression;
+  private isRunLater(variable: TSESTree.VariableDeclarator): boolean {
+    const variables = new Set([variable]);
 
-    switch (parent?.type) {
-      case "MemberExpression":
-        return methodUses.get(ast.estree.getMethodName({ node: parent })) ?? this.findUse(parent);
-      case "CallExpression":
-        return parent.callee === expression ? this.findUse(parent) : "argument";
-      case "ChainExpression":
-      case "TSAsExpression":
-      case "TSNonNullExpression":
-      case "TSSatisfiesExpression":
-        return this.findUse(parent);
-      case "TemplateLiteral":
-        return "fragment";
-      case "VariableDeclarator":
-        return parent.init === expression ? this.findVariableUse(parent) : "unknown";
-      default:
-        return "unknown";
-    }
-  }
+    for (const current of variables) {
+      const uses = this.listReferences(current).map((reference) => findUse(reference));
 
-  private findVariableUse(variable: TSESTree.VariableDeclarator): SqlTagUse {
-    const uses = this.listReferences(variable).map((reference) => this.findUse(reference));
+      if (uses.includes("run")) {
+        return true;
+      }
 
-    if (uses.includes("run")) {
-      return "run";
+      for (const use of uses.filter((use) => typeof use === "object")) {
+        variables.add(use);
+      }
     }
 
-    const isFragment =
-      !isExported(variable) && uses.length > 0 && uses.every((use) => use === "fragment");
-
-    return isFragment ? "fragment" : "unknown";
+    return false;
   }
 
   private listReferences(variable: TSESTree.VariableDeclarator): TSESTree.Identifier[] {
@@ -80,6 +62,36 @@ export class SqlTagUseFinder {
       .filter((identifier) => identifier !== id)
       .filter((identifier) => this.types.listDeclarations(identifier).includes(variable));
   }
+}
+
+function findUse(node: TSESTree.Node): SqlTagUse {
+  const { parent } = node;
+
+  if (!parent) {
+    return undefined;
+  }
+
+  switch (parent.type) {
+    case "MemberExpression":
+      return methodUses.get(ast.estree.getMethodName({ node: parent })) ?? findUse(parent);
+    case "CallExpression":
+      return parent.callee === node ? findUse(parent) : "fragment";
+    case "TemplateLiteral":
+      return "fragment";
+    case "ConditionalExpression": {
+      const use = findUse(parent);
+      return use === "fragment" ? undefined : use;
+    }
+    case "VariableDeclarator":
+      return parent.init === node ? parent : undefined;
+    default:
+      return ast.estree.unwrap(parent) === parent ? undefined : findUse(parent);
+  }
+}
+
+function startsLikeQuery(tag: TSESTree.TaggedTemplateExpression): boolean {
+  const [head] = tag.quasi.quasis;
+  return queryStart.test(head.value.raw.replace(leadingComments, ""));
 }
 
 function isExported(variable: TSESTree.VariableDeclarator): boolean {

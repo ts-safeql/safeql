@@ -19,6 +19,11 @@ const schema = `
   CREATE TABLE app.invoice (id INTEGER PRIMARY KEY, total NUMERIC NOT NULL);
 `;
 
+const missingColumn = {
+  messageId: "invalidQuery",
+  data: { error: `column "missing" does not exist` },
+} as const;
+
 describe("kysely sql fragments", () => {
   const withConnection = usePluginTestDatabase({ plugins: [toKyselyPlugin({})], schema });
 
@@ -55,17 +60,6 @@ describe("kysely sql fragments", () => {
         `),
       },
       {
-        name: "should not check a select on its own when it is only part of another query",
-        options: withConnection(),
-        code: toSource(dedent`
-          const children = sql\`select p.id from person p join tree t on t.id = p.parent_id\`;
-          sql<{ id: number }>\`
-            with recursive tree as (select id from person where id = 1 union all \${children})
-            select id from tree
-          \`.execute(db);
-        `),
-      },
-      {
         name: "should skip a query with a condition received as a parameter",
         options: withConnection(),
         code: toSource(dedent`
@@ -91,68 +85,118 @@ describe("kysely sql fragments", () => {
           }
         `),
       },
+      {
+        name: "should skip a query with a value that may be a fragment",
+        options: withConnection(),
+        code: toSource(dedent`
+          export function touch(at?: Date, condition?: RawBuilder<SqlBool>) {
+            sql\`update person set updated_at = \${at ?? sql\`now()\`}\`.execute(db);
+            sql<{ id: number }>\`select id from person where \${condition}\`.execute(db);
+          }
+        `),
+      },
+      {
+        name: "should skip a query that joins a list filled after it is created",
+        options: withConnection(),
+        code: toSource(dedent`
+          export function find(name?: string) {
+            const conditions: Expression<SqlBool>[] = [];
+            if (name) conditions.push(sql<SqlBool>\`name = \${name}\`);
+            return sql<{ id: number }>\`
+              select id from person where \${sql.join(conditions, sql\` and \`)}
+            \`.execute(db);
+          }
+        `),
+      },
+      {
+        name: "should lint a variable declared twice from its own value",
+        options: withConnection(),
+        code: toSource(dedent`
+          var q = sql<{ id: number }>\`select id from person\`;
+          var q = q.$castTo<{ id: number }>();
+        `),
+      },
     ],
     invalid: [
       {
         name: "should check a query returned from a helper",
         options: withConnection(),
-        code: toSource("const build = () => sql`select nope from person`; build().execute(db);"),
-        errors: [{ messageId: "invalidQuery" }],
+        code: toSource("const build = () => sql`select missing from person`; build().execute(db);"),
+        errors: [missingColumn],
       },
       {
         name: "should check a returned query that starts with a comment",
         options: withConnection(),
-        code: toSource("export const list = () => sql`/* list */ select nope from person`;"),
-        errors: [{ messageId: "invalidQuery" }],
+        code: toSource("export const list = () => sql`/* list */ select missing from person`;"),
+        errors: [missingColumn],
       },
       {
         name: "should check a query run in a loop",
         options: withConnection(),
-        code: toSource("for (const q of [sql`select nope from person`]) q.execute(db);"),
-        errors: [{ messageId: "invalidQuery" }],
+        code: toSource("for (const q of [sql`select missing from person`]) q.execute(db);"),
+        errors: [missingColumn],
       },
       {
         name: "should check a query held in a class field",
         options: withConnection(),
         code: toSource(dedent`
           export class People {
-            private readonly all = sql\`select nope from person\`;
+            private readonly all = sql\`select missing from person\`;
             list() { return this.all.execute(db); }
           }
         `),
-        errors: [{ messageId: "invalidQuery" }],
+        errors: [missingColumn],
       },
       {
         name: "should check a query held on an object",
         options: withConnection(),
-        code: toSource("const Q = { all: sql`select nope from person` }; Q.all.execute(db);"),
-        errors: [{ messageId: "invalidQuery" }],
+        code: toSource("const Q = { all: sql`select missing from person` }; Q.all.execute(db);"),
+        errors: [missingColumn],
       },
       {
         name: "should check a query run inside another call",
         options: withConnection(),
-        code: toSource("db.executeQuery(sql`select nope from person`.compile(db));"),
-        errors: [{ messageId: "invalidQuery" }],
+        code: toSource("db.executeQuery(sql`select missing from person`.compile(db));"),
+        errors: [missingColumn],
       },
       {
         name: "should check a query run through a variable whatever it starts with",
         options: withConnection(),
-        code: toSource("const q = sql`(select nope from person)`; q.execute(db);"),
-        errors: [{ messageId: "invalidQuery" }],
+        code: toSource("const q = sql`(select missing from person)`; q.execute(db);"),
+        errors: [missingColumn],
       },
       {
         name: "should check an exported query run in the same file whatever it starts with",
         options: withConnection(),
-        code: toSource("export const q = sql`(select nope from person)`; q.execute(db);"),
-        errors: [{ messageId: "invalidQuery" }],
+        code: toSource("export const q = sql`(select missing from person)`; q.execute(db);"),
+        errors: [missingColumn],
       },
       {
-        name: "should check an exported query that is also part of a fragment",
+        name: "should check a query kept in a variable when the query around it is skipped",
         options: withConnection(),
-        code: toSource(
-          "export const ids = sql`select nope from person`; const isKnown = sql`id in (${ids})`;",
-        ),
-        errors: [{ messageId: "invalidQuery" }],
+        code: toSource(dedent`
+          export function list(sort: string) {
+            const people = sql\`select missing from person\`;
+            return sql<{ id: number }>\`\${people} order by \${sql.ref(sort)}\`.execute(db);
+          }
+        `),
+        errors: [missingColumn],
+      },
+      {
+        name: "should check either query of a conditional that is run",
+        options: withConnection(),
+        code: toSource(dedent`
+          const everyone = 1 > 2;
+          const ids = everyone ? sql\`(select missing from person)\` : sql<{ id: number }>\`select 1 as id\`;
+          ids.execute(db);
+        `),
+        errors: [missingColumn],
+      },
+      {
+        name: "should check an exported query that is not run in its file",
+        options: withConnection(),
+        code: toSource("export const q = sql`select missing from person`;"),
+        errors: [missingColumn],
       },
     ],
   });
@@ -224,19 +268,38 @@ describe("kysely sql fragments in builder mode", () => {
         options: withConnection(),
         code: toSource(dedent`
           db.transaction().execute((trx) =>
-            trx.updateTable("person").set({ bio: sql\`upper(nope)\` }).execute(),
+            trx.updateTable("person").set({ bio: sql\`upper(missing)\` }).execute(),
           );
         `),
-        errors: [{ messageId: "invalidQuery" }],
+        errors: [missingColumn],
       },
       {
         name: "should check a fragment in .values()",
         options: withConnection(),
         code: toSource(dedent`
           export const add = (name: string) =>
-            db.insertInto("person").values([{ name, bio: sql\`nope(\${name})\` }]).execute();
+            db.insertInto("person").values([{ name, bio: sql\`upper(\${name}) || missing\` }]).execute();
         `),
-        errors: [{ messageId: "invalidQuery" }],
+        errors: [missingColumn],
+      },
+      {
+        name: "should check a chain with a condition held in a variable",
+        options: withConnection(),
+        code: toSource(dedent`
+          const isBlank = sql<SqlBool>\`missing is null\`;
+          db.updateTable("person").set({ bio: sql\`upper(name)\` }).where(isBlank).execute();
+        `),
+        errors: [missingColumn],
+      },
+      {
+        name: "should check a chain on a new database with a schema",
+        options: withConnection(),
+        code: toSource(dedent`
+          declare const dialect: Dialect;
+          export const appDb = new Kysely<any>({ dialect }).withSchema("app");
+          appDb.selectFrom("invoice").select(sql<string>\`missing\`.as("total")).execute();
+        `),
+        errors: [missingColumn],
       },
     ],
   });
@@ -248,7 +311,7 @@ function toKyselyPlugin(config: { builder?: boolean }) {
 
 function toSource(code: string) {
   return dedent`
-    import { type Expression, type Kysely, type RawBuilder, sql, type SqlBool } from "kysely";
+    import { type Dialect, type Expression, Kysely, type RawBuilder, sql, type SqlBool } from "kysely";
     declare const db: Kysely<any>;
     ${code}
   `;

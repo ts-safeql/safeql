@@ -4,11 +4,13 @@ import {
   type ResolvedQuery,
   type ResolveQueryContext,
   type SafeQLPlugin,
+  typescript,
 } from "@ts-safeql/plugin-utils";
 import { KyselyBuilderResolver } from "./builder-resolver";
-import { KyselyExpressionSqlBuilder } from "./expression-sql";
+import { kyselyRuntime } from "./builder-runtime";
 import { isKyselyTag } from "./kysely-tag";
 import { runMigrations } from "./migrate";
+import { BOUND_PARAM_STUB, SqlFragmentReader } from "./sql-fragment-reader";
 import { SqlTagUseFinder } from "./sql-tag-use";
 
 type KyselyPluginConfig = {
@@ -85,6 +87,13 @@ const onTarget: NonNullable<SafeQLPlugin["onTarget"]> = ({ node, context }) => {
   return new SqlTagUseFinder(context.types).isQuery(node) ? {} : false;
 };
 
-const onExpression: NonNullable<SafeQLPlugin["onExpression"]> = ({ node, context }) => {
-  return new KyselyExpressionSqlBuilder(context.types).buildExpressionSQL(node);
+const onExpression: NonNullable<SafeQLPlugin["onExpression"]> = ({ context }) => {
+  const program = context.unstable_typescript;
+
+  if (program === null || !typescript.isExpression(program.tsNode)) {
+    return false;
+  }
+
+  const value = new SqlFragmentReader(program.checker).read(program.tsNode);
+  return value === BOUND_PARAM_STUB ? undefined : (kyselyRuntime.compileFragment(value) ?? false);
 };
