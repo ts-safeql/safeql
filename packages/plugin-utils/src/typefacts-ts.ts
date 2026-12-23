@@ -249,9 +249,11 @@ export class PluginTypeFactsReader implements PluginTypeFacts {
 function findVariableDeclaration(
   node: TSESTree.Node | undefined,
 ): TSESTree.VariableDeclaration | undefined {
-  return node === undefined || node.type === "VariableDeclaration"
-    ? node
-    : findVariableDeclaration(node.parent);
+  if (!node) {
+    return undefined;
+  }
+
+  return node.type === "VariableDeclaration" ? node : findVariableDeclaration(node.parent);
 }
 
 function isTypeReference(type: ts.Type): type is ts.TypeReference {
