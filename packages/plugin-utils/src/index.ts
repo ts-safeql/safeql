@@ -69,6 +69,8 @@ export interface ExpressionContext {
 export interface ExpressionSql {
   sql: string;
   values: readonly TSESTree.Expression[];
+  /** The `values` that SafeQL gives a type, as it does for a plain `${value}` in the query. The others have only the type `sql` casts them to. */
+  plainValues?: readonly TSESTree.Expression[];
 }
 
 export interface TargetContext {

@@ -25,14 +25,9 @@ type Original = QuerySourceMapEntry["original"];
 
 type StoppedQuery = Exclude<SourceQuery, { kind: "query" }>;
 
-interface AddParameterOptions {
-  readonly original: Original;
-  readonly parameter: Parameter;
-}
-
 export class TemplateQueryBuilder {
-  private readonly checked = new QueryDraft();
-  private readonly sent = new QueryDraft();
+  private readonly checked = new QueryDraft("checked");
+  private readonly sent = new QueryDraft("sent");
   private readonly drafts = [this.checked, this.sent];
 
   constructor(
@@ -69,20 +64,38 @@ export class TemplateQueryBuilder {
       return { kind: "skip" };
     }
 
-    if (fragment !== undefined) {
-      this.addFragment(original, fragment);
-      return null;
+    const {
+      sql,
+      values,
+      plainValues = [],
+    } = fragment ?? { sql: "$N", values: [expression], plainValues: [expression] };
+
+    const parameters: Parameter[] = [];
+
+    for (const value of values) {
+      const parameter = this.resolveParameter(value, plainValues.includes(value));
+
+      if ("error" in parameter) {
+        return { kind: "invalid", message: parameter.error, node: expression };
+      }
+
+      parameters.push(parameter);
     }
 
-    const { facts } = this.context;
-    const parameter = facts?.resolveParameter(facts.createRef(expression)) ?? UNTYPED_PARAMETER;
-
-    if ("error" in parameter) {
-      return { kind: "invalid", message: parameter.error, node: expression };
-    }
-
-    this.addParameter({ original, parameter });
+    this.drafts.forEach((draft) => draft.addFragment({ original, sql, parameters }));
     return null;
+  }
+
+  private resolveParameter(value: TSESTree.Expression, isPlain: boolean) {
+    const { facts } = this.context;
+
+    if (facts === null) {
+      return UNTYPED_PARAMETER;
+    }
+
+    const ref = facts.createRef(value);
+
+    return isPlain ? facts.resolveParameter(ref) : { strategy: null, ...facts.resolveFacts(ref) };
   }
 
   private getOriginal(expression: TSESTree.Expression): Original {
@@ -117,57 +130,15 @@ export class TemplateQueryBuilder {
 
     return undefined;
   }
-
-  private addFragment(original: Original, { sql, values }: ExpressionSql) {
-    const { facts } = this.context;
-
-    const parameters = values.map((value) => {
-      return facts?.resolveFacts(facts.createRef(value)) ?? UNTYPED_PARAMETER;
-    });
-
-    this.drafts.forEach((draft) => draft.addFragment({ original, sql, parameters }));
-  }
-
-  private addParameter({ original, parameter }: AddParameterOptions) {
-    const { strategy, nullable, source } = parameter;
-    const facts = { original, nullable, source };
-
-    switch (strategy?.kind) {
-      case "literal": {
-        const { value, cast } = strategy;
-
-        if (cast === "text") {
-          this.drafts.forEach((draft) => draft.addText(original, quoteLiteral(value)));
-          return;
-        }
-
-        this.checked.addText(original, value);
-        this.sent.addParameter({ ...facts, cast: findSentCast(cast) });
-        return;
-      }
-      case "one-of": {
-        const values = { oneOf: strategy.values, isList: strategy.isList };
-        this.drafts.forEach((draft) => draft.addParameter({ ...facts, values }));
-        return;
-      }
-      case "cast":
-        this.checked.addParameter({ ...facts, cast: strategy.cast });
-        this.sent.addParameter({ ...facts, cast: findSentCast(strategy.cast) });
-        return;
-      case undefined:
-        this.drafts.forEach((draft) => draft.addParameter(facts));
-    }
-  }
 }
 
-interface AddDraftFragmentOptions {
+interface AddFragmentOptions {
   readonly original: Original;
   readonly sql: string;
-  readonly parameters: readonly ParameterFacts[];
+  readonly parameters: readonly Parameter[];
 }
 
-interface AddDraftParameterOptions extends ParameterFacts {
-  readonly original: Original;
+interface AddPlaceholderOptions extends ParameterFacts {
   readonly values?: ParameterTypeFacts["values"];
   readonly cast?: string;
 }
@@ -178,6 +149,8 @@ class QueryDraft {
   private readonly params: ParameterTypeFacts[] = [];
   private readonly sourcemaps: QuerySourceMapEntry[] = [];
 
+  constructor(private readonly purpose: "checked" | "sent") {}
+
   build() {
     const { sql, params, sourcemaps } = this;
     return { sql, params, sourcemaps };
@@ -187,31 +160,47 @@ class QueryDraft {
     this.sql += text;
   }
 
-  addText(original: Original, text: string) {
+  addFragment({ original, sql, parameters }: AddFragmentOptions) {
+    const text = new PluginPlaceholderScanner(sql).replace((position) => {
+      return this.addParameter(parameters.at(position) ?? UNTYPED_PARAMETER);
+    });
+
     const generated = { start: this.sql.length, end: this.sql.length + text.length, text };
     this.sourcemaps.push({ original, generated });
     this.sql += text;
   }
 
-  addFragment({ original, sql, parameters }: AddDraftFragmentOptions) {
-    const first = this.index + 1;
-    const { text, nextIndex } = new PluginPlaceholderScanner(sql).replace(this.index);
+  private addParameter({ strategy, ...facts }: Parameter): string {
+    switch (strategy?.kind) {
+      case "literal": {
+        const { value, cast } = strategy;
 
-    this.params.push(
-      ...parameters.map(({ nullable, source }, offset) => {
-        return { index: first + offset, nullable, source };
-      }),
-    );
+        if (cast === "text") {
+          return quoteLiteral(value);
+        }
 
-    this.index = nextIndex;
-    this.addText(original, text);
+        return this.purpose === "checked"
+          ? value
+          : this.addPlaceholder({ ...facts, cast: findSentCast(cast) });
+      }
+      case "one-of": {
+        const values = { oneOf: strategy.values, isList: strategy.isList };
+        return this.addPlaceholder({ ...facts, values });
+      }
+      case "cast": {
+        const cast = this.purpose === "checked" ? strategy.cast : findSentCast(strategy.cast);
+        return this.addPlaceholder({ ...facts, cast });
+      }
+      case undefined:
+        return this.addPlaceholder(facts);
+    }
   }
 
-  addParameter({ original, nullable, source, values, cast }: AddDraftParameterOptions) {
+  private addPlaceholder({ cast, ...facts }: AddPlaceholderOptions): string {
     this.index += 1;
     const { index } = this;
-    this.params.push({ index, nullable, source, values });
-    this.addText(original, cast === undefined ? `$${index}` : `$${index}::${cast}`);
+    this.params.push({ index, ...facts });
+    return cast === undefined ? `$${index}` : `$${index}::${cast}`;
   }
 }
 
@@ -223,14 +212,12 @@ const SENT_WITHOUT_TYPE = /^(int|text)(\[\])*$/;
 
 const UNTYPED_PARAMETER = { strategy: null, nullable: "unknown" } as const;
 
-type PlaceholderReplacement = { text: string; nextIndex: number };
-
 export class PluginPlaceholderScanner {
   constructor(private readonly text: string) {}
 
-  replace(startIndex: number): PlaceholderReplacement {
+  replace(getReplacement: (position: number) => string): string {
     const { text } = this;
-    let nextIndex = startIndex;
+    let position = 0;
     let output = "";
     let cursor = 0;
 
@@ -244,7 +231,8 @@ export class PluginPlaceholderScanner {
       }
 
       if (text.startsWith("$N", cursor) && !/[A-Za-z0-9_]/.test(text[cursor + 2] ?? "")) {
-        output += `$${++nextIndex}`;
+        output += getReplacement(position);
+        position += 1;
         cursor += 2;
         continue;
       }
@@ -253,7 +241,7 @@ export class PluginPlaceholderScanner {
       cursor += 1;
     }
 
-    return { text: output, nextIndex };
+    return output;
   }
 
   private findOpaqueEnd(cursor: number): number | null {
