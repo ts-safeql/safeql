@@ -7,7 +7,7 @@ import {
 import type * as ts from "typescript";
 import { kyselyRuntime } from "./builder-runtime";
 import { BuilderFragmentTypeChecker, type TypedBuilderFragment } from "./builder-type-check";
-import { BOUND_PARAM_STUB, evaluateEach, SqlFragmentReader } from "./sql-fragment-reader";
+import { evaluateEach, SqlFragmentReader } from "./sql-fragment-reader";
 
 const kyselyBuilderTypeNames = new Set([
   "QueryCreator",
@@ -285,13 +285,13 @@ export class KyselyBuilderResolver {
   }
 
   private evaluateComparisonValue(valueArg: ts.Expression, operator: string): unknown {
-    const value = this.symbols.getStaticValue(valueArg);
+    const value = this.evaluateArgumentValue(valueArg);
 
-    if (value !== ast.UNRESOLVED) {
+    if (value !== ast.UNRESOLVED || !singleBoundParamOperators.has(operator)) {
       return value;
     }
 
-    return singleBoundParamOperators.has(operator) ? BOUND_PARAM_STUB : ast.UNRESOLVED;
+    return this.fragmentReader.readRuntimeValue(valueArg);
   }
 
   private evaluateArgumentValue(arg: ts.Expression): unknown {

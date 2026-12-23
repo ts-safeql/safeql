@@ -305,6 +305,14 @@ describe("kysely sql fragments in builder mode", () => {
         errors: [missingColumn],
       },
       {
+        name: "should check a fragment compared with a column in .where()",
+        options: withConnection(),
+        code: toSource(dedent`
+          db.selectFrom("person").selectAll().where("name", "=", sql<string>\`upper(missing)\`).execute();
+        `),
+        errors: [missingColumn],
+      },
+      {
         name: "should check a chain with a condition held in a variable",
         options: withConnection(),
         code: toSource(dedent`
