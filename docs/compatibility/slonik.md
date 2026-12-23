@@ -54,16 +54,16 @@ const query = sql.type(z.object({ id: z.string() }))`SELECT id FROM users`;
 const query = sql.type(z.object({ id: z.number() }))`SELECT id FROM users`;
 ```
 
-A schema is correct when it names the columns the query returns and each field accepts its column's value. For an enum column that is `z.enum([...])` with its labels, a union of `z.literal`s, or `z.string()`. A schema that changes values, such as `z.number().transform(String)`, `z.coerce`, `z.preprocess()` or `.brand()`, is judged by the value it receives, and `z.looseObject()`, `.catchall()` and `z.record()` accept columns they don't name when the values fit.
+A schema is correct when it names the columns the query returns and each field accepts its column's value. For an enum column that is `z.enum([...])` with its labels, a union of `z.literal`s, or `z.string()`. A schema that changes values, such as `z.number().transform(String)`, is judged by the value it receives, and `z.looseObject()`, `.catchall()` and `z.record()` accept columns they don't name when the values fit. With Zod 4, SafeQL does not check a `z.coerce` or `z.preprocess()` field, because Zod types it as accepting any value.
 
-::: warning Arrays of enums
-Slonik returns an array of an enum as text, such as `"{sad,happy}"`, but SafeQL expects `z.array(z.enum([...]))`, which fails on real rows. Until you add a type parser for it, tell SafeQL that the array is a string. PostgreSQL names the array type after the enum, with a leading underscore:
+::: warning Arrays of enums and ranges
+Slonik returns an array of an enum or of a range as text, such as `"{sad,happy}"`, but SafeQL expects an array schema, such as `z.array(z.enum([...]))`, which fails on real rows. Until you add a type parser for it, tell SafeQL that the array is a string. PostgreSQL names the array type after its element type, with a leading underscore:
 
 ```js
 safeql.configs.connections({
   // ...
   plugins: [slonik()],
-  overrides: { types: { _mood: "string" } },
+  overrides: { types: { _mood: "string", _int4range: "string" } },
 });
 ```
 
@@ -77,7 +77,7 @@ sql.type(z.object({ id: z.string(), bio: z.string().max(200) }))`SELECT id, bio 
 sql.type(z.object({ id: z.number(), bio: z.string().max(200).nullable() }))`SELECT id, bio FROM users`;
 ```
 
-SafeQL reports the mismatch without a fix when you have to decide what to keep: when the schema is passed by name or built from another one, when a wrong field has checks or transforms, and when fields must be added to or removed from an object that contains a comment.
+Any other wrong or extra field must be a plain `z.…` call written in place, such as `z.string()` or `z.array(z.number())`. If one of them is not, for example because it has a check, a custom message or a shared schema, SafeQL reports the mismatch without a fix. Adding or removing a field puts a multi-line object on one line, so SafeQL doesn't offer that for an object that contains a comment.
 
 ### Fragment Embedding
 
