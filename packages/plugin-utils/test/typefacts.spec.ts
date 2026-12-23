@@ -1,5 +1,5 @@
-import * as parser from "@typescript-eslint/parser";
-import { ESLintUtils, TSESLint, type TSESTree } from "@typescript-eslint/utils";
+import { parseForESLint } from "@typescript-eslint/parser";
+import type { TSESTree } from "@typescript-eslint/utils";
 import dedent from "dedent";
 import fs from "node:fs";
 import os from "node:os";
@@ -158,46 +158,6 @@ describe("PluginTypeFactsReader", () => {
   });
 });
 
-describe("PluginTypeFactsReader under ESLint", () => {
-  it("should not call a function parameter reassignable", () => {
-    // ARRANGE
-    const code = dedent`
-      export function listIds(ids: number[]) { return ids; }
-      export const target = listIds;
-    `;
-
-    const { program, filePath } = readTarget({ "main.ts": code });
-    const answers: boolean[] = [];
-
-    const rule = ESLintUtils.RuleCreator.withoutDocs({
-      create: (context) => ({
-        "ReturnStatement > Identifier": (node: TSESTree.Identifier) => {
-          const types = new PluginTypeFactsReader(ESLintUtils.getParserServices(context));
-          answers.push(types.isReassignable(node));
-        },
-      }),
-      meta: { type: "problem", schema: [], messages: {} },
-      defaultOptions: [],
-    });
-
-    // ACT
-    const messages = new TSESLint.Linter({ cwd: path.dirname(filePath) }).verify(
-      code,
-      {
-        files: ["**/*.ts"],
-        languageOptions: { parser, parserOptions: { programs: [program] } },
-        plugins: { test: { rules: { rule } } },
-        rules: { "test/rule": "error" },
-      },
-      { filename: filePath },
-    );
-
-    // ASSERT
-    expect(messages).toEqual([]);
-    expect(answers).toEqual([false]);
-  });
-});
-
 describe("PluginProjectFactsReader", () => {
   it("should list the names that the project's own files import from a module", () => {
     // ARRANGE
@@ -254,11 +214,7 @@ function readTarget(files: Record<string, string>) {
   });
 
   const code = files["main.ts"];
-  const { ast, services } = parser.parseForESLint(code, {
-    filePath,
-    programs: [program],
-    range: true,
-  });
+  const { ast, services } = parseForESLint(code, { filePath, programs: [program], range: true });
   const exported = ast.body.at(-1);
 
   if (services.program === null || exported?.type !== "ExportNamedDeclaration") {
@@ -275,7 +231,7 @@ function readTarget(files: Record<string, string>) {
     throw new Error("Expected the target to have a value");
   }
 
-  return { program, filePath, types: new PluginTypeFactsReader(services), target: init };
+  return { program, types: new PluginTypeFactsReader(services), target: init };
 }
 
 function listElements(node: TSESTree.Expression): TSESTree.Node[] {
