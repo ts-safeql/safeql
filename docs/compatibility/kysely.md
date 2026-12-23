@@ -142,7 +142,7 @@ Chains whose embedded sql isn't statically reconstructible (a dynamic identifier
 parameters. PostgreSQL infers their types, so SafeQL doesn't compare them with your TypeScript types.
 
 A fragment held in a `const` (`` const hasBio = sql`bio is not null` ``) is read as if it were written in
-the chain. A chain with a fragment from a `let`, a parameter or a helper is skipped.
+the chain. A chain is skipped when one of its methods gets a fragment from a `let`, a parameter or a helper.
 
 The builder is recognized by its **type** — any `Kysely` or `Transaction` value, under any name
 (`db`, `client`, a `trx` callback parameter, a `this.db` field). A root whose type SafeQL can't
