@@ -30,7 +30,8 @@ export class ZodSchemaReader {
   }
 
   private findAcceptedType(schema: ts.Expression): ts.Type | undefined {
-    const type = this.checker.getTypeAtLocation(schema);
+    const declaredType = this.checker.getTypeAtLocation(schema);
+    const type = this.checker.getBaseConstraintOfType(declaredType) ?? declaredType;
     const input = this.findPropertyType(type, "_input");
     const isDeclaredByOutput = type.symbol?.name === "ZodType" && input && isUnknown(input);
     return isDeclaredByOutput ? this.findPropertyType(type, "_output") : input;

@@ -59,23 +59,6 @@ describe("createZodAnnotator", () => {
     expect(result).toBeUndefined();
   });
 
-  it("should accept a matching object schema", () => {
-    // ACT
-    const result = driver.run({
-      input: "query(z.object({ id: z.number(), name: z.string() }))`SELECT 1`;",
-      output: {
-        kind: "object",
-        value: [
-          ["id", { kind: "type", value: "number" }],
-          ["name", { kind: "type", value: "string" }],
-        ],
-      },
-    });
-
-    // ASSERT
-    expect(result).toBeUndefined();
-  });
-
   it("should accept a matching schema declared by its output type", () => {
     // ACT
     const result = driver.run({
@@ -128,32 +111,6 @@ describe("createZodAnnotator", () => {
     // ASSERT
     expect(result).toBeDefined();
     expect(result?.fix?.text).toBe("z.number()");
-  });
-
-  it("should report a mismatch and fix only the schema", () => {
-    // ACT
-    const result = driver.run({
-      input: "db.query(z.object({ id: z.string() }))`SELECT 1`;",
-      declarations: [
-        `declare const db: {
-          query: (...args: unknown[]) => (
-            strings: TemplateStringsArray,
-            ...values: unknown[]
-          ) => unknown;
-        };`,
-      ],
-      output: {
-        kind: "object",
-        value: [["id", { kind: "type", value: "number" }]],
-      },
-    });
-
-    // ASSERT
-    expect(result).toBeDefined();
-    expect(result?.message).toBe(
-      "Zod schema does not match query result.\n\tExpected: z.object({ id: z.number() })",
-    );
-    expect(result?.fix?.text).toBe("z.object({ id: z.number() })");
   });
 
   it("should report a mismatch when the tag is in parentheses", () => {

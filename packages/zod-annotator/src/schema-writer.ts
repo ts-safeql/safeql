@@ -16,7 +16,7 @@ export class ZodSchemaWriter {
           ? this.writeCall("literal", target.value)
           : `${this.options.namespace}.${TS_TO_ZOD[target.value] ?? "any()"}`;
       case "literal":
-        return this.isLiteralKept(target)
+        return this.isLiteralInferred(target)
           ? this.writeCall("literal", target.value)
           : this.write(target.base);
       case "array":
@@ -65,12 +65,12 @@ export class ZodSchemaWriter {
 
   private isStringValue(target: PluginResolvedTarget): target is ValueTarget {
     return (
-      (target.kind === "type" || (target.kind === "literal" && this.isLiteralKept(target))) &&
+      (target.kind === "type" || (target.kind === "literal" && this.isLiteralInferred(target))) &&
       isQuotedString(target.value)
     );
   }
 
-  private isLiteralKept(literal: LiteralTarget): boolean {
+  private isLiteralInferred(literal: LiteralTarget): boolean {
     const { getComparableString } = this.options;
     return getComparableString(literal) !== getComparableString(literal.base);
   }

@@ -36,12 +36,19 @@ describe("Zod schemas of Slonik queries", () => {
     };
   };
 
-  const fix = (name: string, code: string, output: string) => ({
+  const toErrors = (expected: string) => [
+    {
+      messageId: "pluginError" as const,
+      data: { error: `Zod schema does not match query result.\n\tExpected: ${expected}` },
+    },
+  ];
+
+  const fix = (name: string, code: string, output: string, expected: string) => ({
     name: `should ${name}`,
     options: withConnection({ enforceType: "fix" }),
     code: toSource(code),
     output: toSource(output),
-    errors: [{ messageId: "pluginError" as const }],
+    errors: toErrors(expected),
   });
 
   const report = (name: string, code: string, expected: string, overrides = {}) => ({
@@ -49,12 +56,7 @@ describe("Zod schemas of Slonik queries", () => {
     options: withConnection({ enforceType: "fix", ...overrides }),
     code: toSource(code),
     output: null,
-    errors: [
-      {
-        messageId: "pluginError" as const,
-        data: { error: `Zod schema does not match query result.\n\tExpected: ${expected}` },
-      },
-    ],
+    errors: toErrors(expected),
   });
 
   ruleTester.run("a schema that accepts the rows", rules["check-sql"], {
@@ -135,6 +137,7 @@ describe("Zod schemas of Slonik queries", () => {
         "write an enum with the labels of the column",
         'sql.type(z.object({ mood: z.enum(["sad", "ok"]) }))`SELECT mood FROM person`;',
         `sql.type(z.object({ mood: z.enum(['sad', 'ok', 'it\\'s "fine"']) }))\`SELECT mood FROM person\`;`,
+        "z.object({ mood: z.enum(['sad', 'ok', 'it\\'s \"fine\"']) })",
       ),
       fix(
         "replace only the wrong value and keep comments and layout",
@@ -156,6 +159,7 @@ describe("Zod schemas of Slonik queries", () => {
             }).strict(),
           )\`SELECT id, name FROM person\`;
         `,
+        "z.object({ id: z.number(), name: z.string() })",
       ),
       fix(
         "add only .nullable() to a field that lacks null",
@@ -167,6 +171,7 @@ describe("Zod schemas of Slonik queries", () => {
           const Bio = z.string().max(200);
           sql.type(z.object({ bio: Bio.nullable(), last_mood: z.string().min(1).nullable() }))\`SELECT bio, last_mood FROM person\`;
         `,
+        "z.object({ bio: z.string().nullable(), last_mood: z.enum(['sad', 'ok', 'it\\'s \"fine\"']).nullable() })",
       ),
       fix(
         "add a missing field next to the ones already written",
@@ -178,32 +183,86 @@ describe("Zod schemas of Slonik queries", () => {
           const Name = z.string().min(1);
           sql.type(z.object({ name: Name, id: z.number() }))\`SELECT id, name FROM person\`;
         `,
+        "z.object({ id: z.number(), name: z.string() })",
       ),
       fix(
         "remove several extra fields at once",
         "sql.type(z.object({ id: z.number(), x: z.string(), y: z.string() }))`SELECT id FROM person`;",
         "sql.type(z.object({ id: z.number() }))`SELECT id FROM person`;",
+        "z.object({ id: z.number() })",
       ),
       fix(
         "fill an empty object",
         "sql.type(z.object({}))`SELECT id, name FROM person`;",
         "sql.type(z.object({ id: z.number(), name: z.string() }))`SELECT id, name FROM person`;",
+        "z.object({ id: z.number(), name: z.string() })",
       ),
       fix(
         "use the name the file gives to zod",
         'import * as zod from "zod"; sql.type(zod.object({ id: zod.string() }))`SELECT id FROM person`;',
         'import * as zod from "zod"; sql.type(zod.object({ id: zod.number() }))`SELECT id FROM person`;',
+        "zod.object({ id: zod.number() })",
       ),
       fix(
         "correct the schema of a prepared statement",
         'sql.prepared("find-person", z.object({ id: z.string() }))`SELECT id FROM person`;',
         'sql.prepared("find-person", z.object({ id: z.number() }))`SELECT id FROM person`;',
+        "z.object({ id: z.number() })",
+      ),
+      fix(
+        "correct a quoted key",
+        "sql.type(z.object({ 'full name': z.number() }))`SELECT name AS \"full name\" FROM person`;",
+        "sql.type(z.object({ 'full name': z.string() }))`SELECT name AS \"full name\" FROM person`;",
+        'z.object({ "full name": z.string() })',
+      ),
+      fix(
+        "correct only the wrong field of an object inside a nullable array",
+        "sql.type(z.object({ people: z.array(z.strictObject({ id: z.string(), name: z.string().min(1) })).nullable() }))`SELECT json_agg(json_build_object('id', id, 'name', name)) AS people FROM person`;",
+        "sql.type(z.object({ people: z.array(z.strictObject({ id: z.number(), name: z.string().min(1) })).nullable() }))`SELECT json_agg(json_build_object('id', id, 'name', name)) AS people FROM person`;",
+        "z.object({ people: z.array(z.object({ id: z.number(), name: z.string() })).nullable() })",
+      ),
+      fix(
+        "keep null when it replaces a union that accepts it",
+        "sql.type(z.object({ bio: z.union([z.number(), z.null()]) }))`SELECT bio FROM person`;",
+        "sql.type(z.object({ bio: z.string().nullable() }))`SELECT bio FROM person`;",
+        "z.object({ bio: z.string().nullable() })",
+      ),
+      fix(
+        "change nothing when it is applied a second time",
+        "sql.type(z.object({ id: z.string(), bio: z.string().max(200) }))`SELECT id, bio FROM person`;",
+        "sql.type(z.object({ id: z.number(), bio: z.string().max(200).nullable() }))`SELECT id, bio FROM person`;",
+        "z.object({ id: z.number(), bio: z.string().nullable() })",
       ),
       fix(
         "mark a JSON key that can be absent as optional",
         "sql.type(z.object({ data: z.object({ bio: z.string() }) }))`SELECT JSON_OBJECT('bio': bio ABSENT ON NULL) AS data FROM person`;",
         "sql.type(z.object({ data: z.object({ bio: z.string().optional() }) }))`SELECT JSON_OBJECT('bio': bio ABSENT ON NULL) AS data FROM person`;",
+        "z.object({ data: z.object({ bio: z.string().optional() }) })",
       ),
+    ],
+  });
+
+  ruleTester.run("a suggested fix", rules["check-sql"], {
+    valid: [],
+    invalid: [
+      {
+        name: "should keep the checks of a field that lacks null",
+        options: withConnection(),
+        code: toSource("sql.type(z.object({ bio: z.string().max(200) }))`SELECT bio FROM person`;"),
+        errors: [
+          {
+            ...toErrors("z.object({ bio: z.string().nullable() })")[0],
+            suggestions: [
+              {
+                messageId: "pluginSuggestion",
+                output: toSource(
+                  "sql.type(z.object({ bio: z.string().max(200).nullable() }))`SELECT bio FROM person`;",
+                ),
+              },
+            ],
+          },
+        ],
+      },
     ],
   });
 
@@ -231,6 +290,21 @@ describe("Zod schemas of Slonik queries", () => {
         "z.object({ id: z.number() })",
       ),
       report(
+        "a wrong field that has a custom message",
+        'sql.type(z.object({ id: z.string({ message: "Id is required" }) }))`SELECT id FROM person`;',
+        "z.object({ id: z.number() })",
+      ),
+      report(
+        "an extra field that has a check",
+        "sql.type(z.object({ id: z.number(), full_name: z.string().min(1) }))`SELECT id, name FROM person`;",
+        "z.object({ id: z.number(), name: z.string() })",
+      ),
+      report(
+        "an extra field that is a shared schema",
+        "const Name = z.string(); sql.type(z.object({ id: z.number(), full_name: Name }))`SELECT id, name FROM person`;",
+        "z.object({ id: z.number(), name: z.string() })",
+      ),
+      report(
         "a transform that accepts another type",
         "sql.type(z.object({ id: z.string().transform(Number) }))`SELECT id FROM person`;",
         "z.object({ id: z.number() })",
@@ -253,6 +327,11 @@ describe("Zod schemas of Slonik queries", () => {
       report(
         "a wrong schema declared by its output type",
         "declare const Person: z.ZodType<{ id: string }>; sql.type(Person)`SELECT id FROM person`;",
+        "z.object({ id: z.number() })",
+      ),
+      report(
+        "a wrong schema passed through a type parameter",
+        "const find = <S extends z.ZodType<{ id: string }>>(schema: S) => sql.type(schema)`SELECT id FROM person`;",
         "z.object({ id: z.number() })",
       ),
       ...[

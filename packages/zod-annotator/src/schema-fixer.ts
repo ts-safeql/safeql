@@ -6,7 +6,7 @@ import {
 import type * as ts from "typescript";
 import type { ZodSchemaReader } from "./schema-reader";
 import type { ZodSchemaWriter } from "./schema-writer";
-import { type ObjectField, readFieldType, removeNull } from "./targets";
+import { isType, listMembers, type ObjectField, readFieldType, removeType } from "./targets";
 
 interface ZodSchemaFixerOptions {
   readonly reader: ZodSchemaReader;
@@ -18,6 +18,11 @@ interface FixShapeParams {
   readonly schema: ts.Expression;
   readonly shape: ts.ObjectLiteralExpression;
   readonly fields: readonly ObjectField[];
+}
+
+interface FixPart {
+  readonly schema: ts.Expression;
+  readonly actual: PluginResolvedTarget;
 }
 
 interface Replacement {
@@ -35,17 +40,37 @@ export class ZodSchemaFixer {
       return schema.getText();
     }
 
-    if (reader.accepts(schema, removeNull(actual))) {
-      return canCallMethod(schema) ? `${schema.getText()}.nullable()` : null;
+    const lacking = EMPTY_TYPES.find(({ type }) => {
+      return (
+        listMembers(actual).some((member) => isType(member, type.value)) &&
+        !reader.accepts(schema, type)
+      );
+    });
+
+    if (lacking !== undefined) {
+      const text = this.fix(schema, removeType(actual, lacking.type.value));
+      return text !== null && canCallMethod(schema) ? `${text}.${lacking.method}()` : null;
+    }
+
+    const present = EMPTY_TYPES.reduce(
+      (target, { type }) => removeType(target, type.value),
+      actual,
+    );
+    const inner = this.findInnerPart(schema, present);
+
+    if (inner !== null) {
+      const text = this.fix(inner.schema, inner.actual);
+      return text === null ? null : replaceNodes(schema, [{ node: inner.schema, text }]);
     }
 
     const shape = this.findShape(schema);
 
-    if (shape !== null && actual.kind === "object") {
-      return this.fixShape({ schema, shape, fields: actual.value });
+    if (shape !== null && present.kind === "object") {
+      const text = this.fixShape({ schema, shape, fields: present.value });
+      return text === null ? null : replaceNodes(schema, [{ node: shape, text }]);
     }
 
-    return this.isPlain(schema) && !this.hasComment(schema) ? writer.write(actual) : null;
+    return this.canRewrite(schema) ? writer.write(actual) : null;
   }
 
   private fixShape({ schema, shape, fields }: FixShapeParams): string | null {
@@ -56,89 +81,130 @@ export class ZodSchemaFixer {
       return null;
     }
 
-    const kept: Replacement[] = [];
-
-    for (const [name, node] of values) {
-      const field = fields.find(([column]) => column === name);
-
-      if (field === undefined) {
-        continue;
-      }
-
-      const text = this.fix(node, readFieldType(field));
-
-      if (text === null) {
-        return null;
-      }
-
-      kept.push({ node, text });
-    }
+    const columns = new Map(fields.map((field) => [field[0], readFieldType(field)]));
+    const extra = [...values].filter(([name]) => !columns.has(name));
 
     const missing = fields.filter((field) => {
       return !values.has(field[0]) && !reader.acceptsField(schema, field);
     });
 
-    if (missing.length === 0 && kept.length === values.size) {
-      return replaceNodes(schema, kept);
+    const isSameFields = extra.length === 0 && missing.length === 0;
+    const canChangeFields =
+      !this.hasComment(shape) && extra.every(([, value]) => this.canRewrite(value));
+
+    if (!isSameFields && !canChangeFields) {
+      return null;
     }
 
-    if (this.hasComment(shape)) {
-      return null;
+    const kept: ts.Expression[] = [];
+    const wrong: Replacement[] = [];
+
+    for (const [name, node] of values) {
+      const column = columns.get(name);
+
+      if (column === undefined) {
+        continue;
+      }
+
+      kept.push(node);
+
+      if (!reader.accepts(node, column)) {
+        const text = this.fix(node, column);
+
+        if (text === null) {
+          return null;
+        }
+
+        wrong.push({ node, text });
+      }
+    }
+
+    if (isSameFields) {
+      return replaceNodes(shape, wrong);
     }
 
     const written = [
-      ...kept.map((value) => replaceNodes(value.node.parent, [value])),
+      ...kept.map((value) => {
+        const replacements = wrong.filter(({ node }) => node === value);
+        return replaceNodes(value.parent, replacements);
+      }),
       ...missing.map((field) => writer.writeField(field)),
     ];
 
-    return replaceNodes(schema, [{ node: shape, text: `{ ${written.join(", ")} }` }]);
+    return `{ ${written.join(", ")} }`;
   }
 
-  private findShape(schema: ts.Expression): ts.ObjectLiteralExpression | null {
-    if (
-      !typescript.isCallExpression(schema) ||
-      !typescript.isPropertyAccessExpression(schema.expression)
-    ) {
+  private findInnerPart(schema: ts.Expression, actual: PluginResolvedTarget): FixPart | null {
+    const call = readMethodCall(schema);
+
+    if (call === null) {
       return null;
     }
 
-    const { name, expression } = schema.expression;
+    const { name, target, args } = call;
+    const inner = this.isZodNamespace(target) ? args[0] : target;
 
-    if (SHAPE_KEEPING_METHODS.has(name.text)) {
-      return this.findShape(expression);
+    if (inner === undefined) {
+      return null;
     }
 
-    const [shape] = schema.arguments;
-    const isObject = OBJECT_NAMES.has(name.text) && this.isPlain(expression);
-    return isObject && shape && typescript.isObjectLiteralExpression(shape) ? shape : null;
+    if (name === "array") {
+      return actual.kind === "array" ? { schema: inner, actual: actual.value } : null;
+    }
+
+    const keepsType =
+      TYPE_KEEPING_METHODS.has(name) || (OBJECT_METHODS.has(name) && actual.kind === "object");
+
+    return keepsType ? { schema: inner, actual } : null;
+  }
+
+  private findShape(schema: ts.Expression): ts.ObjectLiteralExpression | null {
+    const call = readMethodCall(schema);
+
+    if (call === null || !OBJECT_NAMES.has(call.name) || !this.isZodNamespace(call.target)) {
+      return null;
+    }
+
+    const [shape] = call.args;
+    return shape && typescript.isObjectLiteralExpression(shape) ? shape : null;
+  }
+
+  private canRewrite(schema: ts.Expression): boolean {
+    return this.isPlain(schema) && !this.hasComment(schema);
   }
 
   private isPlain(node: ts.Node): boolean {
-    if (typescript.isIdentifier(node)) {
-      return this.options.reader.isZodNamespace(node);
-    }
-
-    if (typescript.isPropertyAccessExpression(node)) {
-      return PLAIN_NAMES.has(node.name.text) && this.isPlain(node.expression);
-    }
-
-    if (typescript.isCallExpression(node)) {
-      return [node.expression, ...node.arguments].every((child) => this.isPlain(child));
-    }
-
     if (typescript.isArrayLiteralExpression(node)) {
       return node.elements.every((element) => this.isPlain(element));
     }
 
     if (typescript.isObjectLiteralExpression(node)) {
-      return node.properties.every((property) => this.isPlain(property));
+      return node.properties.every((property) => {
+        return typescript.isPropertyAssignment(property) && this.isPlain(property.initializer);
+      });
     }
 
-    if (typescript.isPropertyAssignment(node)) {
-      return this.isPlain(node.initializer);
+    const call = readMethodCall(node);
+
+    if (call === null) {
+      return false;
     }
 
-    return typescript.isLiteralExpression(node) || isBoolean(node);
+    const { name, target, args } = call;
+
+    if (VALUE_NAMES.has(name)) {
+      return this.isZodNamespace(target) && args.every(isValue);
+    }
+
+    return (
+      PLAIN_NAMES.has(name) &&
+      (this.isZodNamespace(target) || this.isPlain(target)) &&
+      args.every((arg) => this.isPlain(arg))
+    );
+  }
+
+  private isZodNamespace(node: ts.Expression): boolean {
+    return typescript.isIdentifier(node) && this.options.reader.isZodNamespace(node);
   }
 
   private hasComment(node: ts.Node): boolean {
@@ -148,13 +214,32 @@ export class ZodSchemaFixer {
   }
 }
 
+interface MethodCall {
+  readonly name: string;
+  readonly target: ts.Expression;
+  readonly args: readonly ts.Expression[];
+}
+
+function readMethodCall(node: ts.Node): MethodCall | null {
+  if (
+    !typescript.isCallExpression(node) ||
+    !typescript.isPropertyAccessExpression(node.expression)
+  ) {
+    return null;
+  }
+
+  const { name, expression } = node.expression;
+  return { name: name.text, target: expression, args: node.arguments };
+}
+
 function readShape(shape: ts.ObjectLiteralExpression): Map<string, ts.Expression> | null {
   const values = new Map<string, ts.Expression>();
 
   for (const property of shape.properties) {
     if (
       !typescript.isPropertyAssignment(property) ||
-      typescript.isComputedPropertyName(property.name)
+      typescript.isComputedPropertyName(property.name) ||
+      values.has(property.name.text)
     ) {
       return null;
     }
@@ -181,28 +266,33 @@ function canCallMethod(node: ts.Expression): boolean {
   );
 }
 
-function isBoolean(node: ts.Node): boolean {
+function isValue(node: ts.Node): boolean {
   return (
-    node.kind === typescript.SyntaxKind.TrueKeyword ||
-    node.kind === typescript.SyntaxKind.FalseKeyword
+    !typescript.isIdentifier(node) && !typescript.forEachChild(node, (child) => !isValue(child))
   );
 }
 
-const OBJECT_NAMES = new Set(["object", "strictObject", "looseObject"]);
+const EMPTY_TYPES = [
+  { type: { kind: "type", value: "undefined" }, method: "optional" },
+  { type: { kind: "type", value: "null" }, method: "nullable" },
+] as const;
 
-const SHAPE_KEEPING_METHODS = new Set([
-  "strict",
-  "strip",
-  "passthrough",
-  "loose",
+const OBJECT_NAMES = new Set(["object", "strictObject", "looseObject"]);
+const OBJECT_METHODS = new Set(["strict", "strip", "passthrough", "loose"]);
+
+const TYPE_KEEPING_METHODS = new Set([
+  "nullable",
+  "optional",
+  "nullish",
   "readonly",
   "brand",
   "describe",
   "meta",
 ]);
 
+const VALUE_NAMES = new Set(["literal", "enum"]);
+
 const PLAIN_NAMES = new Set([
-  ...OBJECT_NAMES,
   "string",
   "number",
   "boolean",
@@ -213,9 +303,8 @@ const PLAIN_NAMES = new Set([
   "null",
   "undefined",
   "never",
-  "literal",
-  "enum",
   "array",
+  "object",
   "union",
   "nullable",
   "optional",

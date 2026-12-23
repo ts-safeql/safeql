@@ -19,8 +19,9 @@ export function listMembers(target: PluginResolvedTarget): PluginResolvedTarget[
   return target.kind === "union" ? target.value : [target];
 }
 
-export function removeNull(target: PluginResolvedTarget): PluginResolvedTarget {
-  return { kind: "union", value: listMembers(target).filter((member) => !isType(member, "null")) };
+export function removeType(target: PluginResolvedTarget, name: string): PluginResolvedTarget {
+  const members = listMembers(target).filter((member) => !isType(member, name));
+  return members.length === 1 ? members[0] : { kind: "union", value: members };
 }
 
 export function readFieldType([, type, optional]: ObjectField): PluginResolvedTarget {
