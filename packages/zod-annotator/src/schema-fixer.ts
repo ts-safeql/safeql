@@ -193,7 +193,7 @@ export class ZodSchemaFixer {
     const { name, target, args } = call;
 
     if (VALUE_NAMES.has(name)) {
-      return this.isZodNamespace(target) && args.every(isValue);
+      return this.isZodNamespace(target) && args.length === 1 && args.every(isValue);
     }
 
     return (

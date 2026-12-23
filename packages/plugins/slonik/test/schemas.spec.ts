@@ -295,6 +295,11 @@ describe("Zod schemas of Slonik queries", () => {
         "z.object({ id: z.number() })",
       ),
       report(
+        "a wrong literal that has a custom message",
+        'sql.type(z.object({ id: z.literal("one", "Must be one") }))`SELECT id FROM person`;',
+        "z.object({ id: z.number() })",
+      ),
+      report(
         "an extra field that has a check",
         "sql.type(z.object({ id: z.number(), full_name: z.string().min(1) }))`SELECT id, name FROM person`;",
         "z.object({ id: z.number(), name: z.string() })",
