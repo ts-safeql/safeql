@@ -2,7 +2,7 @@ import type { ParamRef, ParseResult } from "@pgsql/types";
 import { ast } from "./ast";
 import type { CatalogSnapshotAccessor } from "./catalog";
 import { countCharacters, isConstrained, type Diagnostic } from "./diagnostics";
-import type { ParameterTypeFacts, QuerySourceMapEntry, TypeScriptNullable } from "./types";
+import type { ParameterTypeFacts } from "./types";
 import { listNullRefusals, type NullRefusal } from "./writes";
 
 interface NullParameterCheckerOptions {
@@ -10,7 +10,6 @@ interface NullParameterCheckerOptions {
   readonly sql: string;
   readonly tree: ParseResult;
   readonly params: readonly ParameterTypeFacts[];
-  readonly sourcemaps: readonly QuerySourceMapEntry[];
 }
 
 export class NullParameterChecker {
@@ -18,21 +17,19 @@ export class NullParameterChecker {
   private readonly sql: string;
   private readonly tree: ParseResult;
   private readonly params: readonly ParameterTypeFacts[];
-  private readonly sourcemaps: readonly QuerySourceMapEntry[];
 
-  constructor({ catalog, sql, tree, params, sourcemaps }: NullParameterCheckerOptions) {
+  constructor({ catalog, sql, tree, params }: NullParameterCheckerOptions) {
     this.catalog = catalog;
     this.sql = sql;
     this.tree = tree;
     this.params = params;
-    this.sourcemaps = sourcemaps;
   }
 
   listDiagnostics(): Diagnostic[] {
     const [kind, body] = ast.getFirstStatement(this.tree);
 
     const refusals = listNullRefusals({ catalog: this.catalog, kind, body }).filter((refusal) => {
-      const nullable = this.findNullable(refusal.param.number);
+      const nullable = this.findFacts(refusal.param)?.nullable;
       return nullable === "yes" && !this.isGuarded(refusal) && this.hasNotNullConstraint(refusal);
     });
 
@@ -54,21 +51,16 @@ export class NullParameterChecker {
   }
 
   private isGuarded({ param, guards }: NullRefusal): boolean {
-    const written = this.findSourceText(param);
+    const source = this.findFacts(param)?.source;
 
     return guards.some((guard) => {
-      const text = this.findSourceText(guard);
-      return guard.number === param.number || (text !== undefined && text === written);
+      const isSameSource = source !== undefined && this.findFacts(guard)?.source === source;
+      return guard.number === param.number || isSameSource;
     });
   }
 
-  private findSourceText({ location }: ParamRef): string | undefined {
-    const start = countCharacters(this.sql, location ?? 0);
-    return this.sourcemaps.find(({ generated }) => generated.start === start)?.original.text;
-  }
-
-  private findNullable(index: number | undefined): TypeScriptNullable {
-    return this.params.find((param) => param.index === index)?.nullable ?? "unknown";
+  private findFacts({ number }: ParamRef): ParameterTypeFacts | undefined {
+    return this.params.find((param) => param.index === number);
   }
 
   private hasNotNullConstraint({ column }: NullRefusal): boolean {

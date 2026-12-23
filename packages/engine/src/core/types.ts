@@ -11,6 +11,8 @@ export type ParameterValues = Readonly<{ oneOf: readonly string[]; isList: boole
 export type ParameterTypeFacts = Readonly<{
   index: number;
   nullable: TypeScriptNullable;
+  /** The expression as written, so two parameters with the same source hold the same value. */
+  source?: string;
   values?: ParameterValues;
 }>;
 

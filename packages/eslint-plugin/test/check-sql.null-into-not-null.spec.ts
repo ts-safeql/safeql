@@ -268,6 +268,35 @@ describe("check-sql", () => {
       },
     ],
   });
+
+  ruleTester.run("two queries with the same SQL whose WHERE tests different values", checkSqlRule, {
+    valid: [
+      {
+        name: "should accept the query that tests the written value",
+        options: withConnection(connections.withTag),
+        code: normalizeIndent`
+          function run(name: string | null, teamId: number) {
+            return sql\`UPDATE team SET name = \${name} WHERE id = \${teamId} AND \${name}::text IS NOT NULL\`;
+          }
+        `,
+      },
+    ],
+    invalid: [
+      {
+        ...invalidQueryAt({
+          code: normalizeIndent`
+            function run(name: string | null, teamId: number, other: string | null) {
+              return sql\`UPDATE team SET name = \${name} WHERE id = \${teamId} AND \${other}::text IS NOT NULL\`;
+            }
+          `,
+          error: buildError("name", "team"),
+          line: 2,
+          columns: [37, 44],
+        }),
+        name: "should report the query that tests another value",
+      },
+    ],
+  });
 });
 
 function buildError(column: string, relation: string) {
