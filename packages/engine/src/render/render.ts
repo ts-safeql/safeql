@@ -233,8 +233,9 @@ class TypeRenderer {
       return ANY_TYPE;
     }
 
-    const kept = types.filter((_, index) => {
-      return !this.listLiteralNames(members[index]).some((name) => names.has(name));
+    const kept = types.filter((type, index) => {
+      const isLiteral = type.kind === "literal";
+      return !isLiteral || !this.listLiteralNames(members[index]).some((name) => names.has(name));
     });
 
     const [only] = kept;
