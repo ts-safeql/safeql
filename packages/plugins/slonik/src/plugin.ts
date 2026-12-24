@@ -10,6 +10,7 @@ import { createZodAnnotator } from "@ts-safeql/zod-annotator";
 
 const checkTypeSchema = createZodAnnotator({ schemaArgIndex: 0 });
 const checkPreparedSchema = createZodAnnotator({ schemaArgIndex: 1 });
+const checkAliasSchema = createZodAnnotator({ schemaResultProperty: "parser" });
 
 const TYPE_CAST_MAP: Record<string, string> = {
   json: "$N::json",
@@ -74,8 +75,9 @@ export default definePlugin({
           case "fragment":
             return false;
           case "unsafe":
-          case "typeAlias":
             return { skipTypeAnnotations: true };
+          case "typeAlias":
+            return { typeCheck: checkAliasSchema };
           case "type":
             return { typeCheck: checkTypeSchema };
           case "prepared":
@@ -120,8 +122,13 @@ class SlonikExpressionSqlBuilder {
   }
 
   isSlonikMethod(node: TSESTree.Expression): boolean {
-    const root = ast.estree.getRootIdentifier({ node });
-    return root !== undefined && this.types.isImportedFrom({ node: root, moduleName: "slonik" });
+    const expression = ast.estree.unwrap(node);
+    const method = expression.type === "CallExpression" ? expression.callee : expression;
+
+    return (
+      method.type === "MemberExpression" &&
+      this.types.isImportedFrom({ node: method.property, moduleName: "@slonik/sql-tag" })
+    );
   }
 
   private buildKnownSql(expression: TSESTree.Expression): string | false | undefined {

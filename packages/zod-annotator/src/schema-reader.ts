@@ -5,13 +5,26 @@ import { isQuotedString, isType, type ObjectField, quoteString, readFieldType } 
 export class ZodSchemaReader {
   constructor(private readonly checker: ts.TypeChecker) {}
 
+  getType(node: ts.Node): ts.Type {
+    return this.checker.getTypeAtLocation(node);
+  }
+
+  findPropertyType(type: ts.Type, name: string): ts.Type | undefined {
+    const property = type.getProperty(name);
+    return property && this.checker.getTypeOfSymbol(property);
+  }
+
   accepts(schema: ts.Expression, actual: PluginResolvedTarget): boolean {
+    return this.acceptsType(this.getType(schema), actual);
+  }
+
+  acceptsType(schema: ts.Type, actual: PluginResolvedTarget): boolean {
     const type = this.findAcceptedType(schema);
     return type === undefined || this.matches(type, actual);
   }
 
   acceptsField(schema: ts.Expression, field: ObjectField): boolean {
-    const type = this.findAcceptedType(schema);
+    const type = this.findAcceptedType(this.getType(schema));
     return type === undefined || this.matchesField(type, field);
   }
 
@@ -26,20 +39,30 @@ export class ZodSchemaReader {
   }
 
   isZodNamespace(identifier: ts.Identifier): boolean {
-    return this.checker.getTypeAtLocation(identifier).getProperty("ZodObject") !== undefined;
+    const type = this.getType(identifier);
+    return ["ZodObject", "ZodMiniObject"].some((name) => type.getProperty(name) !== undefined);
   }
 
-  private findAcceptedType(schema: ts.Expression): ts.Type | undefined {
-    const declaredType = this.checker.getTypeAtLocation(schema);
-    const type = this.checker.getBaseConstraintOfType(declaredType) ?? declaredType;
-    const input = this.findPropertyType(type, "_input");
-    const isDeclaredByOutput = type.symbol?.name === "ZodType" && input && isUnknown(input);
-    return isDeclaredByOutput ? this.findPropertyType(type, "_output") : input;
+  isMini(schema: ts.Type): boolean {
+    return schema.getProperty("_zod") !== undefined && schema.getProperty("_input") === undefined;
   }
 
-  private findPropertyType(type: ts.Type, name: string): ts.Type | undefined {
-    const property = type.getProperty(name);
-    return property && this.checker.getTypeOfSymbol(property);
+  private findAcceptedType(schema: ts.Type): ts.Type | undefined {
+    const type = this.checker.getBaseConstraintOfType(schema) ?? schema;
+    const input = this.findValueType(type, "input");
+
+    const isDeclaredByOutput =
+      ["ZodType", "ZodMiniType"].includes(type.symbol?.name) && input && isUnknown(input);
+
+    return isDeclaredByOutput ? this.findValueType(type, "output") : input;
+  }
+
+  private findValueType(schema: ts.Type, side: "input" | "output"): ts.Type | undefined {
+    const internals = this.isMini(schema) ? this.findPropertyType(schema, "_zod") : undefined;
+
+    return internals === undefined
+      ? this.findPropertyType(schema, `_${side}`)
+      : this.findPropertyType(internals, side);
   }
 
   private matches(type: ts.Type, actual: PluginResolvedTarget): boolean {

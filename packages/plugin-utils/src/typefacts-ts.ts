@@ -230,7 +230,7 @@ export class PluginTypeFactsReader implements PluginTypeFacts {
     return this.checker.isTupleType(type);
   }
 
-  private findSymbol(node: TSESTree.Identifier): ts.Symbol | undefined {
+  private findSymbol(node: TSESTree.Node): ts.Symbol | undefined {
     return this.symbols.getSymbol(this.nodes.getTsNode(node));
   }
 

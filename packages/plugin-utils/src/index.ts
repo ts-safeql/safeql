@@ -21,7 +21,8 @@ export type QuerySourceMapEntry = {
 export type Unresolved = { readonly unresolved: true };
 
 export interface IsImportedFromOptions {
-  node: TSESTree.Identifier;
+  /** An identifier, or the property of a member expression. */
+  node: TSESTree.Node;
   moduleName: string;
   exportName?: string;
 }
@@ -35,6 +36,7 @@ export interface PluginTypeFacts {
   listBaseTypeNames(node: TSESTree.Node): readonly string[];
   getArrayElementTypeText(node: TSESTree.Node): string | null;
   listTupleElementTypeTexts(node: TSESTree.Node): readonly string[] | null;
+  /** Returns whether the node names something imported from `moduleName` or declared in it. */
   isImportedFrom(options: IsImportedFromOptions): boolean;
   /** Returns the expression an identifier is bound to, following it across files of the program. */
   resolveInitializer(node: TSESTree.Identifier): TSESTree.Expression | null;
