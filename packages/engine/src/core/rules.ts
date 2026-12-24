@@ -517,6 +517,8 @@ export const NONNULL_EXTENSION_FUNCTIONS: ReadonlyMap<string, string> = new Map(
   ["uuid_generate_v4", "uuid-ossp"],
 ]);
 
+export const STRICT_OPERATOR_EXTENSIONS: ReadonlySet<string> = new Set(["citext"]);
+
 export const aggregateRules: readonly FunctionRule[] = [
   buildFunctionRule({ name: "count", result: "never-null", strict: false }),
   ...buildRuleSeries({
