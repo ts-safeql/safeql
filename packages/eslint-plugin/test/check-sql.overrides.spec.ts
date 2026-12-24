@@ -3,6 +3,7 @@ import {
   ruleTester,
   setupCheckSqlRuleTester,
 } from "../src/rules/check-sql/check-sql.test-utils";
+import dedent from "dedent";
 import { describe } from "vitest";
 
 const { connections, withConnection } = setupCheckSqlRuleTester();
@@ -151,8 +152,36 @@ describe("check-sql", () => {
           }
          `,
       },
+      {
+        name: "should use the type of the array over the enum[] key",
+        options: withConnection(connections.withTag, {
+          overrides: { types: { "enum[]": "string", _role: "RoleList" } },
+        }),
+        code: "sql<{ roles: RoleList }>`select roles from test_enum_array`",
+      },
+      {
+        name: "should not cast a value to the enum[] key",
+        options: withConnection(connections.withTag, {
+          overrides: { types: { "enum[]": "RoleList" } },
+        }),
+        code: dedent`
+          type RoleList = ("owner" | "admin")[];
+          declare const list: RoleList;
+          sql<{ id: number }>\`select id from test_enum_array where roles = \${list}\`
+        `,
+      },
     ],
     invalid: [
+      {
+        name: "should type every array of an enum with the enum[] key",
+        options: withConnection(connections.withTag, {
+          overrides: { types: { "enum[]": "string" } },
+        }),
+        code: "sql`select roles, array[roles] as nested, array['owner'::role] as built, array[1] as ids from test_enum_array`",
+        output:
+          "sql<{ roles: string; nested: string; built: string; ids: number[] }>`select roles, array[roles] as nested, array['owner'::role] as built, array[1] as ids from test_enum_array`",
+        errors: [{ messageId: "missingTypeAnnotations" }],
+      },
       {
         name: 'with { int4: "Integer" } while { id: number }',
         options: withConnection(connections.withTag, {

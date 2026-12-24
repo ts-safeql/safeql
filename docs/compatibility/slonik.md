@@ -34,7 +34,7 @@ export default defineConfig(
 The Slonik plugin defaults schema mismatches to suggestions instead of autofix.
 If you want `--fix` to correct the schema automatically, set `enforceType: "fix"` in the connection config.
 
-Schemas are checked against what Slonik's default type parsers return: `bigint` for `int8` and `count(*)`, `number` for `numeric`, timestamps and intervals, and `string` for `date`. SafeQL doesn't know the fields of a range, `point`, `circle` or `json` column, so it accepts any schema for them. If your pool uses its own `typeParsers`, describe them with [`overrides.types`](/api/#connections-overrides-types-optional).
+Schemas are checked against what Slonik's default type parsers return: `bigint` for `int8` and `count(*)`, `number` for `numeric`, timestamps and intervals, and `string` for `date`. An array of an enum is a `string`, because Slonik returns it as text, such as `"{sad,happy}"`. SafeQL doesn't know the fields of a range, `point`, `circle` or `json` column, so it accepts any schema for them. If your pool uses its own `typeParsers`, describe them with [`overrides.types`](/api/#connections-overrides-types-optional).
 
 ### Zod Schema Validation
 
@@ -56,14 +56,14 @@ const query = sql.type(z.object({ id: z.number() }))`SELECT id FROM users`;
 
 A schema is correct when it names the columns the query returns and each field accepts its column's value. For an enum column that is `z.enum([...])` with its labels, a union of `z.literal`s, or `z.string()`. A schema that changes values, such as `z.number().transform(String)`, is judged by the value it receives, and `z.looseObject()`, `.catchall()` and `z.record()` accept columns they don't name when the values fit. With Zod 4, SafeQL does not check a `z.coerce` or `z.preprocess()` field, because Zod types it as accepting any value.
 
-::: warning Arrays of enums and ranges
-Slonik returns an array of an enum or of a range as text, such as `"{sad,happy}"`, but SafeQL expects an array schema, such as `z.array(z.enum([...]))`, which fails on real rows. Until you add a type parser for it, tell SafeQL that the array is a string. PostgreSQL names the array type after its element type, with a leading underscore:
+::: warning Arrays of ranges
+Slonik returns an array of a range as text, such as `'{"[1,5)"}'`, but SafeQL expects an array schema, which fails on real rows. Until you add a type parser for it, tell SafeQL that the array is a string. PostgreSQL names the array type after its element type, with a leading underscore:
 
 ```js
 safeql.configs.connections({
   // ...
   plugins: [slonik()],
-  overrides: { types: { _mood: "string", _int4range: "string" } },
+  overrides: { types: { _int4range: "string" } },
 });
 ```
 

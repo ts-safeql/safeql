@@ -58,4 +58,22 @@ describe("results of Slonik's default parsers", () => {
       tstzrange: expect.objectContaining({ lower: expect.any(Date), upper: expect.any(Date) }),
     });
   });
+
+  it("should have an array of an enum as text", async () => {
+    // ARRANGE
+    const query = sql.unsafe`
+      SELECT
+        ARRAY['sad', 'happy']::pg_temp.mood[] AS moods,
+        ARRAY[ARRAY['sad'], ARRAY['happy']]::pg_temp.mood[] AS nested_moods
+    `;
+
+    // ACT
+    const row = await pool.connect(async (connection) => {
+      await connection.query(sql.unsafe`CREATE TYPE pg_temp.mood AS ENUM ('sad', 'happy')`);
+      return connection.one(query);
+    });
+
+    // ASSERT
+    expect(row).toEqual({ moods: "{sad,happy}", nested_moods: "{{sad},{happy}}" });
+  });
 });
