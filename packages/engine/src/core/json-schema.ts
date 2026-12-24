@@ -115,9 +115,9 @@ class JsonSchemaReader {
           case "string":
           case "boolean":
           case "number":
-            return { kind: "leaf", leaf: type, from: null };
+            return { kind: "leaf", leaf: type };
           case "integer":
-            return { kind: "leaf", leaf: "number", from: null };
+            return { kind: "leaf", leaf: "number" };
           case "null":
             return NULL_SHAPE;
           case "array":
@@ -133,7 +133,7 @@ class JsonSchemaReader {
 
   private buildArrayShape(schema: JsonObject, followed: readonly string[]): JsonShape {
     const element = "prefixItems" in schema ? ANY : this.buildSchemaShape(schema.items, followed);
-    return { kind: "array", element, elements: BUILT, from: null };
+    return { kind: "array", element, elements: BUILT };
   }
 
   private buildObjectShape(schema: JsonObject, followed: readonly string[]): JsonShape {

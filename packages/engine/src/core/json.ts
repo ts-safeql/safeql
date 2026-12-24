@@ -49,10 +49,10 @@ export type JsonLeaf = "string" | "number" | "boolean";
 
 export type SqlSource = Readonly<{ type: Oid; column: ColumnOrigin | null }>;
 
-export type JsonShape = Readonly<
-  | { kind: "leaf"; leaf: JsonLeaf; from: SqlSource | null }
-  | { kind: "literal"; value: string | number | boolean; type: Oid | null; from?: SqlSource }
-  | { kind: "null"; from?: SqlSource }
+type SourcedShape =
+  | { kind: "leaf"; leaf: JsonLeaf }
+  | { kind: "literal"; value: string | number | boolean; type: Oid | null }
+  | { kind: "null" }
   | {
       kind: "object";
       fields: readonly Readonly<{
@@ -61,12 +61,13 @@ export type JsonShape = Readonly<
         nullability: Nullability;
         optional?: boolean;
       }>[];
-      from?: SqlSource;
     }
-  | { kind: "array"; element: JsonShape; elements: Nullability; from: SqlSource | null }
-  | { kind: "record"; value: JsonShape; from?: SqlSource }
-  | { kind: "union"; members: readonly JsonShape[] }
-  | { kind: "any"; from: SqlSource | null }
+  | { kind: "array"; element: JsonShape; elements: Nullability }
+  | { kind: "record"; value: JsonShape }
+  | { kind: "any" };
+
+export type JsonShape = Readonly<
+  (SourcedShape & { from?: SqlSource }) | { kind: "union"; members: readonly JsonShape[] }
 >;
 
 export type JsonField = Extract<JsonShape, { kind: "object" }>["fields"][number];
@@ -326,8 +327,7 @@ export class JsonShapeBuilder {
       return this.fromCompositeType(scope, base);
     }
 
-    const shape = this.fromPlainType(scope, base);
-    return "from" in shape ? { ...shape, from } : shape;
+    return setSource(this.fromPlainType(scope, base), from);
   }
 
   private fromCompositeType(scope: ExpressionScope, type: CatalogType): JsonShape {
@@ -358,7 +358,7 @@ export class JsonShapeBuilder {
 
     const name = scope.catalog.toTypeName(type);
     const named = NUMBER_TYPES.has(name) ? "number" : name === "bool" ? "boolean" : null;
-    return { kind: "leaf", leaf: named ?? "string", from: null };
+    return { kind: "leaf", leaf: named ?? "string" };
   }
 
   private fromConstant(scope: ExpressionScope, node: Node): JsonShape {
@@ -370,7 +370,7 @@ export class JsonShapeBuilder {
     }
 
     if (typeof value?.value === "number") {
-      return { kind: "leaf", leaf: "number", from: null };
+      return { kind: "leaf", leaf: "number" };
     }
 
     const source = { kind: "expression", scope, node } as const;
@@ -391,7 +391,7 @@ export class JsonShapeBuilder {
     }
 
     const traced = this.fromSource(scope, this.resolveSource(scope, columnRef));
-    const unknown = traced.kind === "any" && traced.from === null;
+    const unknown = traced.kind === "any" && traced.from === undefined;
     return unknown ? this.fromType(scope, reference.type) : traced;
   }
 
@@ -699,8 +699,8 @@ export class JsonShapeBuilder {
   }
 }
 
-const STRING_LEAF: JsonShape = { kind: "leaf", leaf: "string", from: null };
-const BOOLEAN_LEAF: JsonShape = { kind: "leaf", leaf: "boolean", from: null };
+const STRING_LEAF: JsonShape = { kind: "leaf", leaf: "string" };
+const BOOLEAN_LEAF: JsonShape = { kind: "leaf", leaf: "boolean" };
 
 const EXTENSION_LEAVES: ReadonlyMap<string, JsonShape> = new Map(
   Object.entries({
@@ -718,7 +718,7 @@ const EXTENSION_LEAVES: ReadonlyMap<string, JsonShape> = new Map(
   }),
 );
 
-export const ANY: JsonShape = { kind: "any", from: null };
+export const ANY: JsonShape = { kind: "any" };
 export const NULL_SHAPE: JsonShape = { kind: "null" };
 export const BUILT = buildNonnull("json-built-value-never-null");
 const NUMBER_TYPES = new Set(["int2", "int4", "int8", "float4", "float8", "numeric"]);
@@ -800,7 +800,10 @@ function setLiteralType(shape: JsonShape, type: CatalogType | null): JsonShape {
 export function buildUnion(shapes: readonly JsonShape[]): JsonShape {
   const members = shapes.flatMap(listMembers);
 
-  if (members.length === 0 || members.some((each) => each.kind === "any" && each.from === null)) {
+  if (
+    members.length === 0 ||
+    members.some((each) => each.kind === "any" && each.from === undefined)
+  ) {
     return ANY;
   }
 
@@ -809,7 +812,7 @@ export function buildUnion(shapes: readonly JsonShape[]): JsonShape {
 }
 
 function listOf(element: JsonShape, elements: Nullability): JsonShape {
-  return { kind: "array", element, elements, from: null };
+  return { kind: "array", element, elements };
 }
 
 function setSource(shape: JsonShape, from: SqlSource): JsonShape {
@@ -823,11 +826,11 @@ function setColumn(shape: JsonShape, column: ColumnOrigin | null): JsonShape {
     return { ...shape, members: shape.members.map((member) => setColumn(member, column)) };
   }
 
-  return "from" in shape && shape.from ? { ...shape, from: { ...shape.from, column } } : shape;
+  return shape.from === undefined ? shape : { ...shape, from: { ...shape.from, column } };
 }
 
 function setResultType(shape: JsonShape, type: CatalogType | null): JsonShape {
-  return shape.kind === "any" && shape.from !== null && type !== null
+  return shape.kind === "any" && shape.from !== undefined && type !== null
     ? { kind: "any", from: { type: type.oid, column: null } }
     : setColumn(shape, null);
 }
@@ -941,7 +944,7 @@ function widenShape(shape: JsonShape): JsonShape {
     case "union":
       return buildUnion(shape.members.map(widenShape));
     case "literal":
-      return { kind: "leaf", leaf: toJsonLeaf(shape.value), from: null };
+      return { kind: "leaf", leaf: toJsonLeaf(shape.value) };
     default:
       return shape;
   }

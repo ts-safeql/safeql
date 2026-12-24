@@ -191,7 +191,7 @@ class TypeRenderer {
   }
 
   private renderShape(shape: JsonShape): TsType {
-    const source = "from" in shape ? this.findJsonSource(shape.from ?? null) : null;
+    const source = shape.kind === "union" ? null : this.findJsonSource(shape.from);
 
     if (source !== null) {
       return source;
@@ -245,14 +245,14 @@ class TypeRenderer {
       return [];
     }
 
-    const from = shape.type === null ? null : { type: shape.type, column: null };
+    const from = shape.type === null ? undefined : { type: shape.type, column: null };
     const source = this.findJsonSource(from);
     const known = source === null ? [] : listTypeNames(source);
     return [formatLiteral(shape.value), LEAF_TYPES[toJsonLeaf(shape.value)].value, ...known];
   }
 
-  private findJsonSource(from: SqlSource | null): TsType | null {
-    return from !== null && this.isSameInJson(from.type) ? this.findSource(from) : null;
+  private findJsonSource(from: SqlSource | undefined): TsType | null {
+    return from !== undefined && this.isSameInJson(from.type) ? this.findSource(from) : null;
   }
 
   private findSource(from: SqlSource): TsType | null {
