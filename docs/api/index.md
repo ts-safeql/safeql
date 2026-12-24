@@ -521,8 +521,11 @@ CREATE TABLE member (
 sql<{ profile: { name: string; age?: number } }>`SELECT profile FROM member`;
 ```
 
-- The constraint can also be on a domain, with `VALUE` in place of the column. It can add more conditions with `AND`.
-- SafeQL reads `type`, `properties`, `required`, `items`, `enum`, `const`, `anyOf`, `oneOf`, and a `$ref` to `$defs` or `definitions` in the same schema. Any part it can't type is `any`.
-- Give each schema a `type`. Without one, `properties` alone lets any string or number through, so the type is `any`.
-- Draft 4 schemas, and constraints added with `NOT VALID`, are not read.
+- The constraint can also be on a domain, with `VALUE` in place of the column. It can add more conditions with `AND`, and let `NULL` through with `profile IS NULL OR …`.
+- SafeQL reads `type`, `properties`, `required`, `items`, `enum`, `const`, `anyOf`, `oneOf`, `allOf`, and a `$ref` to `$defs` or `definitions` in the same schema. Any part it can't type is `any`.
+- Give each schema a `type`. Without one, `properties` alone lets any string or number through, so the type is `any`. A `jsonb_typeof(profile) = 'object'` next to the schema doesn't replace it.
+- `additionalProperties` is not read: an object that only has `additionalProperties` is `any`, and other keys don't show up in the type.
+- A constraint over two columns is not read. Neither are draft 4 schemas, nor constraints added with `NOT VALID`.
+- A definition that refers to itself is `any` where it repeats, and in a very large definition the definitions it refers to are `any`.
+- Nested keys follow `fieldTransform`, like the keys of `jsonb_build_object`.
 - `overrides.columns` and `overrides.types` win over the schema.
