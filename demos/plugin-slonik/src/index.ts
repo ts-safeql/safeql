@@ -23,6 +23,18 @@ section("sql.type — Zod schema validates result", () => {
   pool.one(sql.type(z.object({ n: z.number(), s: z.string(), b: z.boolean() }))`
     SELECT 1::int4 AS n, 'hello'::text AS s, true AS b
   `);
+
+  // schema that changes the value it receives
+  pool.one(sql.type(z.object({ id: z.number().transform(String) }))`
+    SELECT oid::int4 AS id FROM pg_type LIMIT 1
+  `);
+});
+
+section("sql.prepared — Zod schema validates result", () => {
+  // checked like sql.type
+  pool.one(sql.prepared("find-type", z.object({ id: z.number() }))`
+    SELECT oid::int4 AS id FROM pg_type LIMIT 1
+  `);
 });
 
 section("sql.typeAlias — alias→schema is runtime-only", () => {
@@ -118,7 +130,7 @@ section("sql.join — too dynamic, query skipped", () => {
   `);
 });
 
-section("sql.unnest — too dynamic, query skipped", () => {
+section("sql.unnest — rewritten with typed arrays", () => {
   // bulk insert with string type names
   pool.query(sql.unsafe`
     SELECT bar, baz
@@ -132,7 +144,7 @@ section("sql.unnest — too dynamic, query skipped", () => {
   `);
 });
 
-section("sql.literalValue — too dynamic, query skipped", () => {
+section("sql.literalValue — inlined as a SQL literal", () => {
   // raw literal interpolation
   pool.query(sql.unsafe`SELECT ${sql.literalValue("foo")}`);
 });

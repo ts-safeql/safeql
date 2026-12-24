@@ -8,7 +8,8 @@ import {
 } from "@ts-safeql/plugin-utils";
 import { createZodAnnotator } from "@ts-safeql/zod-annotator";
 
-const zodTypeCheck = createZodAnnotator({ schemaArgIndex: 0 });
+const checkTypeSchema = createZodAnnotator({ schemaArgIndex: 0 });
+const checkPreparedSchema = createZodAnnotator({ schemaArgIndex: 1 });
 
 const TYPE_CAST_MAP: Record<string, string> = {
   json: "$N::json",
@@ -40,6 +41,12 @@ export default definePlugin({
             uuid: { parameter: "UuidSqlToken", return: "string" },
             point: "any",
             circle: "any",
+            int4range: "any",
+            int8range: "any",
+            numrange: "any",
+            daterange: "any",
+            tsrange: "any",
+            tstzrange: "any",
           },
         },
       },
@@ -54,11 +61,12 @@ export default definePlugin({
           case "fragment":
             return false;
           case "unsafe":
-          case "prepared":
           case "typeAlias":
             return { skipTypeAnnotations: true };
           case "type":
-            return { typeCheck: zodTypeCheck };
+            return { typeCheck: checkTypeSchema };
+          case "prepared":
+            return { typeCheck: checkPreparedSchema };
           default:
             return undefined;
         }
