@@ -15,6 +15,6 @@ sql.type(z.object({ id: z.number() }))`
 `;
 ```
 
-- `sql.and`, `sql.or`, `sql.list`, `sql.join` and a query inside a query are checked as part of the query around them.
-- A query is skipped, and no longer reported, when it takes its filter, list or inner query from elsewhere, such as a function parameter or a variable that can be reassigned. A `BinarySqlToken` parameter is no longer reported either.
-- Queries whose `sql.fragment` holds a plain value are checked too, so you may see new errors. Any value whose type differs from its column's is reported, as it already is in the query itself: a `string` against a `uuid`, enum, `date` or `timestamptz` column, a `number` against `text`, an `any` against `int`. A value of two types, such as `string | number`, reports that union types must result in the same PostgreSQL type. The query's Zod schema and null values are checked too, as they are without a fragment. Use a helper or a cast, such as `${sql.uuid(id)}` or `${id}::uuid`.
+The same goes for `sql.or`, `sql.list`, `sql.join` and a query inside a query. A query whose filter or list comes from elsewhere, such as a function parameter, is skipped instead of reported.
+
+Queries with a plain value inside a `sql.fragment` are now checked as well, so you may see new errors. A value whose type differs from its column's, such as a `string` for a `uuid` column, is reported as it already is outside a fragment, and so are the query's Zod schema and null values. Use a helper or a cast: `${sql.uuid(id)}` or `${id}::uuid`.
