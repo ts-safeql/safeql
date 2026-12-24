@@ -4,7 +4,7 @@ layout: doc
 
 # SafeQL :heart: Slonik
 
-SafeQL is compatible with [Slonik](https://github.com/gajus/slonik) with full support for Slonik's SQL helpers and Zod schema validation.
+SafeQL is compatible with [Slonik](https://github.com/gajus/slonik). Its plugin checks the queries you build with Slonik's SQL helpers and the Zod schemas you pass to `sql.type` and `sql.prepared`.
 
 ## Using the Slonik Plugin (Experimental)
 
@@ -31,10 +31,10 @@ export default defineConfig(
 );
 ```
 
-The Slonik plugin defaults `sql.type(...)` schema mismatches to suggestions instead of autofix.
-If you want `--fix` to rewrite the schema automatically, set `enforceType: "fix"` in the connection config.
+The Slonik plugin defaults schema mismatches to suggestions instead of autofix.
+If you want `--fix` to correct the schema automatically, set `enforceType: "fix"` in the connection config.
 
-Schemas are checked against what Slonik's default type parsers return: `bigint` for `int8` and `count(*)`, `number` for `numeric`, timestamps and intervals, and `string` for `date`. If your pool uses its own `typeParsers`, describe them with [`overrides.types`](/api/#connections-overrides-types-optional).
+Schemas are checked against what Slonik's default type parsers return: `bigint` for `int8` and `count(*)`, `number` for `numeric`, timestamps and intervals, and `string` for `date`. SafeQL doesn't know the fields of a range, `point`, `circle` or `json` column, so it accepts any schema for them. If your pool uses its own `typeParsers`, describe them with [`overrides.types`](/api/#connections-overrides-types-optional).
 
 ### Zod Schema Validation
 
@@ -54,6 +54,31 @@ const query = sql.type(z.object({ id: z.string() }))`SELECT id FROM users`;
 const query = sql.type(z.object({ id: z.number() }))`SELECT id FROM users`;
 ```
 
+A schema is correct when it names the columns the query returns and each field accepts its column's value. For an enum column that is `z.enum([...])` with its labels, a union of `z.literal`s, or `z.string()`. A schema that changes values, such as `z.number().transform(String)`, is judged by the value it receives, and `z.looseObject()`, `.catchall()` and `z.record()` accept columns they don't name when the values fit. With Zod 4, SafeQL does not check a `z.coerce` or `z.preprocess()` field, because Zod types it as accepting any value.
+
+::: warning Arrays of enums and ranges
+Slonik returns an array of an enum or of a range as text, such as `"{sad,happy}"`, but SafeQL expects an array schema, such as `z.array(z.enum([...]))`, which fails on real rows. Until you add a type parser for it, tell SafeQL that the array is a string. PostgreSQL names the array type after its element type, with a leading underscore:
+
+```js
+safeql.configs.connections({
+  // ...
+  plugins: [slonik()],
+  overrides: { types: { _mood: "string", _int4range: "string" } },
+});
+```
+
+:::
+
+A fix changes only the fields that are wrong. A field that only lacks `null` gets `.nullable()` and keeps its checks:
+
+```typescript
+sql.type(z.object({ id: z.string(), bio: z.string().max(200) }))`SELECT id, bio FROM users`;
+// is fixed to
+sql.type(z.object({ id: z.number(), bio: z.string().max(200).nullable() }))`SELECT id, bio FROM users`;
+```
+
+Any other wrong or extra field must be a plain `z.…` call written in place, such as `z.string()` or `z.array(z.number())`. If one of them is not, for example because it has a check, a custom message or a shared schema, SafeQL reports the mismatch without a fix. Adding or removing a field puts a multi-line object on one line, so SafeQL doesn't offer that for an object that contains a comment.
+
 ### Fragment Embedding
 
 Fragment variables are automatically inlined:
@@ -64,6 +89,8 @@ const query = sql.unsafe`SELECT * FROM users ${where}`;
 // Analyzed as: SELECT * FROM users WHERE id = 1
 ```
 
+A query is skipped when its fragment contains a plain value, such as `${id}`. Values wrapped in a helper, such as `${sql.uuid(id)}`, are checked.
+
 ### Support Matrix
 
 Legend: `✅` supported, `⚠️` partial support, `❌` unsupported.
@@ -72,8 +99,9 @@ Legend: `✅` supported, `⚠️` partial support, `❌` unsupported.
 | -------------- | ------- | ----- |
 | `sql.unsafe` | ✅ | Validated as a query, type annotations skipped |
 | `sql.type(schema)` | ✅ | Validated as a query, Zod schema checked against DB result types; suggestions by default, autofix with `enforceType: "fix"` |
+| `sql.prepared("name", schema)` | ✅ | Checked like `sql.type(schema)` |
 | `sql.typeAlias("name")` | ✅ | Validated as a query, type annotations skipped |
-| Embedded fragment variables like `${sql.fragment\`...\`}` | ✅ | Inlined into the outer query |
+| Embedded fragment variables like `${sql.fragment\`...\`}` | ⚠️ | Inlined into the outer query; the query is skipped if the fragment contains a plain value |
 | Standalone `sql.fragment` | ⚠️ | Intentionally skipped because it is not a complete query on its own |
 | `sql.identifier(["schema", "table"])` | ✅ | Inlined as escaped identifiers |
 | `sql.json(...)`, `sql.jsonb(...)`, `sql.binary(...)`, `sql.date(...)`, `sql.timestamp(...)`, `sql.interval(...)`, `sql.uuid(...)` | ✅ | Rewritten to typed SQL placeholders |
