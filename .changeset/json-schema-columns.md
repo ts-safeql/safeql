@@ -2,7 +2,7 @@
 "@ts-safeql/eslint-plugin": minor
 ---
 
-A `json` or `jsonb` column is now typed from its JSON Schema, when a `CHECK` constraint matches it with the [pg_jsonschema](https://github.com/supabase/pg_jsonschema) extension.
+A `json` or `jsonb` column that the database checks against a JSON Schema is now typed from that schema instead of `any`. There is nothing to configure: SafeQL reads the `CHECK` constraint that the [pg_jsonschema](https://github.com/supabase/pg_jsonschema) extension enforces.
 
 ```sql
 CREATE TABLE member (
@@ -20,4 +20,4 @@ CREATE TABLE member (
 sql`SELECT profile FROM member`;
 ```
 
-It also works for a domain with the constraint, and inside `jsonb_build_object`, `json_agg` and `to_jsonb`. Overrides still win.
+If your database already has such a constraint, an annotation of that column that differs from the schema is now reported. `--fix` rewrites it, and `overrides.columns` keeps a type of your own.
