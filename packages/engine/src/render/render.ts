@@ -183,7 +183,8 @@ class TypeRenderer {
 
   private renderArray(type: SqlTypeOf<"array">): TsType {
     return (
-      this.findArrayOverride(type) ?? {
+      this.findArrayOverride(type) ??
+      (isEnumArray(type) ? this.findOverride("enum[]") : null) ?? {
         kind: "array",
         value: applyNullability(type.elements, this.renderType(type.element)),
       }
@@ -389,6 +390,10 @@ function formatLiteral(value: string | number | boolean): string {
 function listTypeNames(type: TsType): readonly string[] {
   const members = type.kind === "union" ? type.value : [type];
   return members.flatMap((member) => (member.kind === "type" ? [member.value] : []));
+}
+
+function isEnumArray({ element }: SqlTypeOf<"array">): boolean {
+  return element.kind === "array" ? isEnumArray(element) : element.kind === "enum";
 }
 
 function applyNullability(nullability: Nullability, type: TsType): TsType {

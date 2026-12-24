@@ -248,6 +248,7 @@ describe("slonik integration", () => {
   const withConnection = usePluginTestDatabase({
     plugins: [{ package: "@ts-safeql/plugin-slonik", config: {} }],
     schema: `
+      CREATE TYPE mood AS ENUM ('sad', 'happy');
       CREATE TABLE person (
         id INTEGER PRIMARY KEY GENERATED ALWAYS AS IDENTITY,
         name TEXT NOT NULL,
@@ -481,6 +482,25 @@ describe("slonik integration", () => {
         code: toSlonikZodSource("sql.type(z.object({ n: z.string() }))`SELECT count(*) AS n`"),
         output: toSlonikZodSource("sql.type(z.object({ n: z.bigint() }))`SELECT count(*) AS n`"),
         errors: [{ messageId: "pluginError" }],
+      },
+      {
+        name: "should report an array of an enum read as an array",
+        options: withConnection({ enforceType: "fix" }),
+        code: toSlonikZodSource(
+          "sql.type(z.object({ moods: z.array(z.enum(['sad', 'happy'])) }))`SELECT ARRAY['sad'::mood] AS moods`",
+        ),
+        output: toSlonikZodSource(
+          "sql.type(z.object({ moods: z.string() }))`SELECT ARRAY['sad'::mood] AS moods`",
+        ),
+        errors: [
+          {
+            messageId: "pluginError",
+            data: {
+              error:
+                "Zod schema does not match query result.\n\tExpected: z.object({ moods: z.string() })",
+            },
+          },
+        ],
       },
     ],
   });

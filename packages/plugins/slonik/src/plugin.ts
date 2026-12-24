@@ -47,6 +47,7 @@ export default definePlugin({
             daterange: "any",
             tsrange: "any",
             tstzrange: "any",
+            "enum[]": "string",
           },
         },
       },

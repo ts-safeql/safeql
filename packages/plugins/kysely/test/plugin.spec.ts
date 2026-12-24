@@ -6,6 +6,7 @@ import { createPluginRuleTester, usePluginTestDatabase } from "@ts-safeql/test-u
 import path from "path";
 import { rules } from "@ts-safeql/eslint-plugin";
 import type { PluginDescriptor } from "@ts-safeql/plugin-utils";
+import dedent from "dedent";
 
 let driver: PluginTestDriver;
 
@@ -285,7 +286,12 @@ describe("kysely integration: sql tag", () => {
 });
 
 describe("kysely integration: types the driver parses", () => {
-  const schema = "CREATE TABLE place (spot POINT NOT NULL, area CIRCLE NOT NULL, stay INTERVAL);";
+  const schema = dedent`
+    CREATE TYPE mood AS ENUM ('sad', 'happy');
+    CREATE TABLE place (spot POINT NOT NULL, area CIRCLE NOT NULL, stay INTERVAL);
+    CREATE TABLE review (moods mood[] NOT NULL, scores NUMERIC[] NOT NULL);
+  `;
+
   const withConnection = usePluginTestDatabase({ plugins: [kyselyPlugin], schema });
   const pgRuleTester = createPluginRuleTester(path.resolve(__dirname, "./ts-fixture-pg"));
 
@@ -317,6 +323,27 @@ describe("kysely integration: types the driver parses", () => {
           "declare const days: string; sql<{ days: string }>`SELECT upper(${days}) AS days FROM place`",
         ),
       },
+      {
+        name: "should type an array of an enum as the string pg returns",
+        options: withConnection(),
+        code: toKyselySource("sql<{ moods: string }>`SELECT moods FROM review`"),
+      },
+      {
+        name: "should keep an array of an enum inside JSON as the labels it holds",
+        options: withConnection(),
+        code: toKyselySource(
+          "sql<{ review: { moods: ('sad' | 'happy')[] } }>`SELECT json_build_object('moods', moods) AS review FROM review`",
+        ),
+      },
+      {
+        name: "should let an array type set in the connection win over the driver's type",
+        options: withConnection({
+          overrides: { types: { _mood: "Mood[]", _numeric: "string[]" } },
+        }),
+        code: toKyselySource(
+          "type Mood = 'sad' | 'happy'; sql<{ moods: Mood[]; scores: string[] }>`SELECT moods, scores FROM review`",
+        ),
+      },
     ],
     invalid: [
       {
@@ -326,11 +353,23 @@ describe("kysely integration: types the driver parses", () => {
         output: toKyselySource("sql<{ spot: { x: number; y: number } }>`SELECT spot FROM place`"),
         errors: [{ messageId: "incorrectTypeAnnotations" }],
       },
+      {
+        name: "should report a numeric array typed as strings",
+        options: withConnection(),
+        code: toKyselySource("sql<{ scores: string[] }>`SELECT scores FROM review`"),
+        output: toKyselySource("sql<{ scores: number[] }>`SELECT scores FROM review`"),
+        errors: [{ messageId: "incorrectTypeAnnotations" }],
+      },
     ],
   });
 
   ruleTester.run("check-sql", rules["check-sql"], {
     valid: [
+      {
+        name: "should keep an array of an enum as its labels without a known dialect",
+        options: withConnection(),
+        code: toKyselySource("sql<{ moods: ('sad' | 'happy')[] }>`SELECT moods FROM review`"),
+      },
       {
         name: "a project without PostgresDialect gets the text PostgreSQL sends",
         options: withConnection(),
