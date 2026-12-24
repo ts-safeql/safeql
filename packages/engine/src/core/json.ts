@@ -49,10 +49,10 @@ export type JsonLeaf = "string" | "number" | "boolean";
 
 export type SqlSource = Readonly<{ type: Oid; column: ColumnOrigin | null }>;
 
-type SourcedShape =
-  | { kind: "leaf"; leaf: JsonLeaf }
-  | { kind: "literal"; value: string | number | boolean; type: Oid | null }
-  | { kind: "null" }
+export type JsonShape = Readonly<
+  | { kind: "leaf"; leaf: JsonLeaf; from?: SqlSource }
+  | { kind: "literal"; value: string | number | boolean; type: Oid | null; from?: SqlSource }
+  | { kind: "null"; from?: SqlSource }
   | {
       kind: "object";
       fields: readonly Readonly<{
@@ -61,13 +61,12 @@ type SourcedShape =
         nullability: Nullability;
         optional?: boolean;
       }>[];
+      from?: SqlSource;
     }
-  | { kind: "array"; element: JsonShape; elements: Nullability }
-  | { kind: "record"; value: JsonShape }
-  | { kind: "any" };
-
-export type JsonShape = Readonly<
-  (SourcedShape & { from?: SqlSource }) | { kind: "union"; members: readonly JsonShape[] }
+  | { kind: "array"; element: JsonShape; elements: Nullability; from?: SqlSource }
+  | { kind: "record"; value: JsonShape; from?: SqlSource }
+  | { kind: "union"; members: readonly JsonShape[] }
+  | { kind: "any"; from?: SqlSource }
 >;
 
 export type JsonField = Extract<JsonShape, { kind: "object" }>["fields"][number];
@@ -685,17 +684,37 @@ export class JsonShapeBuilder {
     const json = sources.some((source) => this.isJsonValued(scope, source));
     const type = this.findCommonType(scope, sources);
 
-    return this.collectSharedShapes(scope, sources).map((shape, index) => {
+    const results = this.collectSharedShapes(scope, sources).map((shape, index) => {
       const source = sources[index];
       const constant = findPlainJson(source, json);
       const empty = constant !== null || isEmptyArray(source, shape);
-      return { shape: constant ?? setResultType(shape, type), constant: empty };
+      return { shape: constant ?? shape, constant: empty };
     });
+
+    const isStored = results.some(({ shape }) => this.isJsonStored(scope, shape));
+    const from = isStored && type !== null ? { type: type.oid, column: null } : null;
+
+    return results.map(({ shape, constant }) => {
+      return { shape: from === null ? setColumn(shape, null) : setSource(shape, from), constant };
+    });
+  }
+
+  private isJsonStored(scope: ExpressionScope, shape: JsonShape): boolean {
+    if (shape.kind === "union") {
+      return shape.members.some((member) => this.isJsonStored(scope, member));
+    }
+
+    const type = scope.snapshot.types.get(shape.from?.type ?? 0);
+    return type !== undefined && this.isJsonType(scope, type);
   }
 
   private isJsonValued(scope: ExpressionScope, source: ColumnSource): boolean {
     const type = scope.builtins.resolveSourceType(source);
-    return isType(type) && JSON_TYPES.has(scope.catalog.toTypeName(type));
+    return isType(type) && this.isJsonType(scope, type);
+  }
+
+  private isJsonType(scope: ExpressionScope, type: CatalogType): boolean {
+    return JSON_TYPES.has(scope.catalog.toTypeName(scope.catalog.findBaseType(type)));
   }
 }
 
@@ -827,12 +846,6 @@ function setColumn(shape: JsonShape, column: ColumnOrigin | null): JsonShape {
   }
 
   return shape.from === undefined ? shape : { ...shape, from: { ...shape.from, column } };
-}
-
-function setResultType(shape: JsonShape, type: CatalogType | null): JsonShape {
-  return shape.kind === "any" && shape.from !== undefined && type !== null
-    ? { kind: "any", from: { type: type.oid, column: null } }
-    : setColumn(shape, null);
 }
 
 function isFilled(node: Node | undefined) {
