@@ -957,7 +957,7 @@ function widenShape(shape: JsonShape): JsonShape {
     case "union":
       return buildUnion(shape.members.map(widenShape));
     case "literal":
-      return { kind: "leaf", leaf: toJsonLeaf(shape.value) };
+      return { kind: "leaf", leaf: toJsonLeaf(shape.value), from: shape.from };
     default:
       return shape;
   }
