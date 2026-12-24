@@ -80,6 +80,8 @@ export interface ResolveQueryContext {
   node: TSESTree.CallExpression;
   precedingSQL: string;
   types: PluginTypeFacts;
+  /** Facts about the whole project. Missing when SafeQL is older than the plugin. */
+  project?: PluginProjectFacts;
   unstable_typescript: UnstableTypeScriptAccess | null;
 }
 
