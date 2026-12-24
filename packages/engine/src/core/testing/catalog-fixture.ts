@@ -282,6 +282,7 @@ export function buildOperatorRow(options: BuildOperatorRowOptions): OperatorRow 
     rightType: right,
     resultType: result,
     volatile: false,
+    extension: null,
   };
 }
 

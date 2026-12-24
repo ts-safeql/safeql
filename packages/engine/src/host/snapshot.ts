@@ -739,10 +739,14 @@ SELECT
   o.oprleft AS "leftType",
   o.oprright AS "rightType",
   o.oprresult AS "resultType",
-  COALESCE(p.provolatile = 'v', false) AS volatile
+  COALESCE(p.provolatile = 'v', false) AS volatile,
+  e.extname AS extension
 FROM pg_operator o
 JOIN pg_namespace n ON n.oid = o.oprnamespace
 LEFT JOIN pg_proc p ON p.oid = o.oprcode
+LEFT JOIN pg_depend d
+  ON d.classid = 'pg_catalog.pg_operator'::regclass::oid AND d.objid = o.oid AND d.deptype = 'e'
+LEFT JOIN pg_extension e ON e.oid = d.refobjid
 ORDER BY o.oid`;
 
 const CASTS_STATEMENT = `

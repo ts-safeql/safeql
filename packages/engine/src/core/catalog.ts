@@ -104,6 +104,7 @@ export interface OperatorRow {
   readonly rightType: Oid;
   readonly resultType: Oid;
   readonly volatile: boolean;
+  readonly extension: string | null;
 }
 
 export interface CastRow {
