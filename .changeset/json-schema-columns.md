@@ -20,4 +20,4 @@ CREATE TABLE member (
 sql`SELECT profile FROM member`;
 ```
 
-If your database already has such a constraint, an annotation of that column that differs from the schema is now reported. `--fix` rewrites it, and `overrides.columns` keeps a type of your own.
+If your database already has such a constraint, an annotation of that column that differs from the schema is now reported, with the schema's type offered as the fix. `overrides.columns` keeps a type of your own.
