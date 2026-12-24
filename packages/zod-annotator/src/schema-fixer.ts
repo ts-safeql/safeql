@@ -49,7 +49,11 @@ export class ZodSchemaFixer {
 
     if (lacking !== undefined) {
       const text = this.fix(schema, removeType(actual, lacking.type.value));
-      return text !== null && canCallMethod(schema) ? writer.wrap(text, lacking.wrapper) : null;
+      const isMini = reader.isMini(reader.getType(schema));
+
+      return text !== null && canCallMethod(schema)
+        ? writer.wrap(text, lacking.wrapper, isMini)
+        : null;
     }
 
     const present = EMPTY_TYPES.reduce(

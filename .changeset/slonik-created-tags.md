@@ -1,5 +1,6 @@
 ---
 "@ts-safeql/plugin-slonik": patch
+"@ts-safeql/plugin-utils": patch
 "@ts-safeql/zod-annotator": patch
 ---
 
@@ -15,4 +16,4 @@ export const sql = createSqlTag({
 sql.typeAlias("id")`SELECT name FROM customer`;
 ```
 
-Schemas written with `zod/mini` are checked as well, and fixes to them use its style, such as `z.nullable(z.string())`.
+Schemas written with `zod/mini` are checked as well, and fixes to them use its style, such as `z.nullable(z.string())`. If you give a tag its own `typeParsers`, describe them with `overrides.types`, as you do for a pool.

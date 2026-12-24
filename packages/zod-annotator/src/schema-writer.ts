@@ -29,8 +29,10 @@ export class ZodSchemaWriter {
     }
   }
 
-  wrap(schema: string, wrapper: "nullable" | "optional"): string {
-    return this.options.isMini ? this.writeCall(wrapper, schema) : `${schema}.${wrapper}()`;
+  wrap(schema: string, wrapper: "nullable" | "optional", isMini = false): string {
+    return isMini || this.options.isMini
+      ? this.writeCall(wrapper, schema)
+      : `${schema}.${wrapper}()`;
   }
 
   writeField(field: ObjectField): string {

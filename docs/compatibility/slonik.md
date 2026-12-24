@@ -83,7 +83,7 @@ Schemas written with `zod/mini` are checked the same way, and a fix uses its fun
 
 ### Tags Made With `createSqlTag()`
 
-A tag is recognized by its type, `SqlTag`, so it works in the file that makes it, in files that import it, and as a function parameter or a class property. A `sql.typeAlias` query is checked against the Zod schema you declared for the alias:
+A tag is recognized by its type, so it works in the file that makes it, in files that import it, and as a function parameter or a class property. A `sql.typeAlias` query is checked against the Zod schema you declared for the alias:
 
 ```typescript
 // sql.ts

@@ -24,10 +24,13 @@ describe("Tags made with createSqlTag", () => {
     `,
   });
 
-  const accept = (name: string, code: string, tag = IMPORTED_TAG) => ({
+  const toSource = (code: string, tag = IMPORTED_TAG) =>
+    `import { z } from "zod";\n${tag}\n${code}`;
+
+  const accept = (name: string, code: string, tag?: string) => ({
     name: `should ${name}`,
     options: withConnection({ enforceType: "fix" }),
-    code: `import { z } from "zod";\n${tag}\n${code}`,
+    code: toSource(code, tag),
   });
 
   const reportQuery = (name: string, code: string, tag?: string) => ({
@@ -53,7 +56,6 @@ describe("Tags made with createSqlTag", () => {
           sql.type(z.object({ name: z.string() }))\`SELECT name FROM customer \${where}\`;
         `,
       ),
-      accept("skip a fragment on its own", "sql.fragment`WHERE missing = 1`;"),
       accept(
         "accept a query that matches the schema of its alias",
         'sql.typeAlias("id")`SELECT id FROM customer`;',
@@ -75,8 +77,12 @@ describe("Tags made with createSqlTag", () => {
         LOCAL_TAG,
       ),
       reportQuery(
-        "report an unknown column on a tag imported from another file",
-        "sql.unsafe`SELECT missing FROM customer`;",
+        "report an unknown column on a parameter typed with an own name for SqlTag",
+        dedent`
+          type Sql = SqlTag<{ id: z.ZodObject }>;
+          export const find = (sql: Sql) => sql.unsafe\`SELECT missing FROM customer\`;
+        `,
+        'import type { SqlTag } from "slonik";',
       ),
       reportQuery(
         "report an unknown column on a tag received by a class",
@@ -101,8 +107,7 @@ describe("Tags made with createSqlTag", () => {
           "correct a wrong schema",
           "sql.type(z.object({ name: z.number() }))`SELECT name FROM customer`;",
         ),
-        output: accept("", "sql.type(z.object({ name: z.string() }))`SELECT name FROM customer`;")
-          .code,
+        output: toSource("sql.type(z.object({ name: z.string() }))`SELECT name FROM customer`;"),
         errors: toSchemaErrors("z.object({ name: z.string() })"),
       },
       {

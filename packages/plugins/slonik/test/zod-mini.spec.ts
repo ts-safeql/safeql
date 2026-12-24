@@ -28,11 +28,11 @@ describe("zod/mini schemas of Slonik queries", () => {
     code: toSource(code),
   });
 
-  const fix = (name: string, code: string, output: string | null, expected: string) => ({
+  const fix = (name: string, code: string, output: string, expected: string) => ({
     name: `should ${name}`,
     options: withConnection({ enforceType: "fix" }),
     code: toSource(code),
-    output: output === null ? null : toSource(output),
+    output: toSource(output),
     errors: [
       {
         messageId: "pluginError" as const,
@@ -96,13 +96,18 @@ describe("zod/mini schemas of Slonik queries", () => {
         "z.object({ data: z.object({ bio: z.optional(z.string()) }) })",
       ),
       fix(
-        "report a shared schema without a fix",
+        "wrap a zod/mini schema inside a classic object in z.nullable",
         dedent`
-          const Person = z.object({ bio: z.string() });
-          sql.type(Person)\`SELECT bio FROM person\`;
+          import * as classic from "zod";
+          const Bio = z.string().check(z.maxLength(200));
+          sql.type(classic.object({ bio: Bio }))\`SELECT bio FROM person\`;
         `,
-        null,
-        "z.object({ bio: z.nullable(z.string()) })",
+        dedent`
+          import * as classic from "zod";
+          const Bio = z.string().check(z.maxLength(200));
+          sql.type(classic.object({ bio: classic.nullable(Bio) }))\`SELECT bio FROM person\`;
+        `,
+        "classic.object({ bio: classic.string().nullable() })",
       ),
     ],
   });

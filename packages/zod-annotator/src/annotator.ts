@@ -50,9 +50,9 @@ export interface ZodAnnotatorOptions {
  * ```
  */
 export function createZodAnnotator(
-  options?: ZodAnnotatorOptions,
+  options: ZodAnnotatorOptions = {},
 ): (ctx: TypeCheckContext) => TypeCheckReport | undefined {
-  const schemaArgIndex = options?.schemaArgIndex ?? 0;
+  const { schemaArgIndex = 0 } = options;
 
   return (ctx) => {
     const { node, output, sourceCode, getComparableString } = ctx;
@@ -63,17 +63,9 @@ export function createZodAnnotator(
     }
 
     const reader = new ZodSchemaReader(program.checker);
-    const resultProperty = options?.schemaResultProperty;
+    const { node: schema, type } = findSchema(reader, program.tsNode, options);
 
-    const schema =
-      resultProperty === undefined ? findSchemaNode(program.tsNode, schemaArgIndex) : undefined;
-
-    const schemaType =
-      resultProperty === undefined
-        ? schema && reader.getType(schema)
-        : reader.findPropertyType(reader.getType(program.tsNode), resultProperty);
-
-    if (schemaType === undefined || reader.acceptsType(schemaType, output)) {
+    if (type === undefined || reader.acceptsType(type, output)) {
       return undefined;
     }
 
@@ -81,7 +73,7 @@ export function createZodAnnotator(
 
     const writer = new ZodSchemaWriter({
       namespace: namespace ?? "z",
-      isMini: reader.isMini(schemaType),
+      isMini: reader.isMini(type),
       getComparableString,
     });
 
@@ -94,6 +86,24 @@ export function createZodAnnotator(
       fix: text === null ? undefined : { node: node.tag.arguments[schemaArgIndex], text },
     };
   };
+}
+
+interface FoundSchema {
+  readonly node?: ts.Expression;
+  readonly type?: ts.Type;
+}
+
+function findSchema(
+  reader: ZodSchemaReader,
+  tagged: ts.Node,
+  { schemaArgIndex = 0, schemaResultProperty }: ZodAnnotatorOptions,
+): FoundSchema {
+  if (schemaResultProperty !== undefined) {
+    return { type: reader.findPropertyType(reader.getType(tagged), schemaResultProperty) };
+  }
+
+  const node = findSchemaNode(tagged, schemaArgIndex);
+  return { node, type: node && reader.getType(node) };
 }
 
 function findSchemaNode(tagged: ts.Node, schemaArgIndex: number): ts.Expression | undefined {

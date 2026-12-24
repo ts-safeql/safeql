@@ -77,7 +77,7 @@ export default definePlugin({
           case "unsafe":
             return { skipTypeAnnotations: true };
           case "typeAlias":
-            return { skipTypeAnnotations: true, typeCheck: checkAliasSchema };
+            return { typeCheck: checkAliasSchema };
           case "type":
             return { typeCheck: checkTypeSchema };
           case "prepared":
@@ -127,7 +127,7 @@ class SlonikExpressionSqlBuilder {
 
     return (
       method.type === "MemberExpression" &&
-      this.types.listTypeNamesFrom(method.object, "@slonik/sql-tag").includes("SqlTag")
+      this.types.isImportedFrom({ node: method.property, moduleName: "@slonik/sql-tag" })
     );
   }
 
