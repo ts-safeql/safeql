@@ -99,9 +99,7 @@ export function generateThrowawayDatabaseName(label: string): string {
 }
 
 type SetupOutcome =
-  | { readonly kind: "ready" }
-  | { readonly kind: "missing-extension"; readonly message: string }
-  | { readonly kind: "failed"; readonly message: string };
+  { readonly kind: "ready" } | { readonly kind: "failed"; readonly message: string };
 
 interface ThrowawayDatabaseFields {
   readonly url: URL;
@@ -147,11 +145,12 @@ export class ThrowawayDatabaseHandle {
 
       return { kind: "ready" };
     } catch (error) {
-      if (isPostgresError(error) && isMissingExtension(error)) {
-        return { kind: "missing-extension", message: error.message };
-      }
+      const message = describeServerError(error);
 
-      return { kind: "failed", message: describeServerError(error) };
+      return {
+        kind: "failed",
+        message: isMissingExtension(error) ? `${message}\n${MISSING_EXTENSION_HINT}` : message,
+      };
     }
   }
 
@@ -178,12 +177,16 @@ END $$`;
 const FEATURE_NOT_SUPPORTED = "0A000";
 const UNDEFINED_FILE = "58P01";
 
+const MISSING_EXTENSION_HINT =
+  "The test server lacks this extension. Run `pnpm db:up` to rebuild the servers.";
+
 export function isPostgresError(error: unknown): error is postgres.PostgresError {
   return error instanceof postgres.PostgresError;
 }
 
-function isMissingExtension(error: postgres.PostgresError): boolean {
+function isMissingExtension(error: unknown): boolean {
   return (
+    isPostgresError(error) &&
     [FEATURE_NOT_SUPPORTED, UNDEFINED_FILE].includes(error.code) &&
     error.message.includes("extension")
   );

@@ -84,7 +84,6 @@ export type GroupResult =
   | {
       readonly groupId: string;
       readonly status: "skipped";
-      readonly cause: "server-version" | "missing-extension";
       readonly reason: string;
     }
   | { readonly groupId: string; readonly status: "failed"; readonly problem: string }
@@ -124,7 +123,6 @@ export class CorpusRunHandle {
       return {
         groupId,
         status: "skipped",
-        cause: "server-version",
         reason: isTooOld
           ? `needs server_version_num ${minVersion} or later`
           : `needs server_version_num ${maxVersion} or earlier`,
@@ -164,13 +162,6 @@ export class CorpusRunHandle {
         const setup = await db.runSetup(group.setup);
 
         switch (setup.kind) {
-          case "missing-extension":
-            return {
-              groupId,
-              status: "skipped",
-              cause: "missing-extension",
-              reason: setup.message,
-            };
           case "failed":
             return { groupId, status: "failed", problem: `setup failed: ${setup.message}` };
           case "ready":
