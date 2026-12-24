@@ -67,7 +67,7 @@ function toJsonShape(target: TsType): JsonShape {
   const { present } = split(target);
 
   if (present.length === 0 || present.some(isOpen)) {
-    return { kind: "any", from: null };
+    return { kind: "any" };
   }
 
   if (present.length > 1) {
@@ -97,7 +97,6 @@ function toSingleJsonShape(only: TsType): JsonShape {
         kind: "array",
         element: toJsonShape(only.value),
         elements: split(only.value).nullability,
-        from: null,
       };
     case "object":
       return {

@@ -16,11 +16,11 @@ describe("getLeafShape", () => {
 
     // ASSERT
     expect(shapes).toEqual([
-      { kind: "leaf", leaf: "number", from: null },
-      { kind: "leaf", leaf: "boolean", from: null },
-      { kind: "leaf", leaf: "string", from: null },
-      { kind: "record", value: { kind: "any", from: null } },
-      { kind: "any", from: null },
+      { kind: "leaf", leaf: "number" },
+      { kind: "leaf", leaf: "boolean" },
+      { kind: "leaf", leaf: "string" },
+      { kind: "record", value: { kind: "any" } },
+      { kind: "any" },
     ]);
   });
 });
