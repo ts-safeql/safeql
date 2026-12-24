@@ -484,6 +484,12 @@ While SafeQL generally succeeds in inferring column types, it sometimes cannot, 
 
 :::
 
+::: tip
+
+A column that is checked against a JSON Schema is typed without an override. See [JSON columns with a JSON Schema](#json-columns-with-a-json-schema).
+
+:::
+
 ```json
 {
   "connections": {
@@ -495,3 +501,28 @@ While SafeQL generally succeeds in inferring column types, it sometimes cannot, 
   }
 }
 ```
+
+#### JSON columns with a JSON Schema
+
+If a `CHECK` constraint matches a `json` or `jsonb` column against a JSON Schema with the [pg_jsonschema](https://github.com/supabase/pg_jsonschema) extension, SafeQL reads the column's type from the schema. There is nothing to configure:
+
+```sql
+CREATE TABLE member (
+  id int PRIMARY KEY,
+  profile jsonb NOT NULL CHECK (jsonb_matches_schema('{
+    "type": "object",
+    "properties": { "name": { "type": "string" }, "age": { "type": "integer" } },
+    "required": ["name"]
+  }', profile))
+);
+```
+
+```ts
+sql<{ profile: { name: string; age?: number } }>`SELECT profile FROM member`;
+```
+
+- The constraint can also be on a domain, with `VALUE` in place of the column. It can add more conditions with `AND`.
+- SafeQL reads `type`, `properties`, `required`, `items`, `enum`, `const`, `anyOf`, `oneOf`, and a `$ref` to `$defs` or `definitions` in the same schema. Any part it can't type is `any`.
+- Give each schema a `type`. Without one, `properties` alone lets any string or number through, so the type is `any`.
+- Draft 4 schemas, and constraints added with `NOT VALID`, are not read.
+- `overrides.columns` and `overrides.types` win over the schema.

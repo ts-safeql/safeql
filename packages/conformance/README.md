@@ -18,6 +18,10 @@ select nickname from member
 --> { nickname: string | null }
 ```
 
+`--# min_version <number>` and `--# max_version <number>` at the top of a file limit the group to those server
+versions, compared with `server_version_num`. The `json-schema-checks` groups need the pg_jsonschema extension,
+which `compose.yaml` installs on PostgreSQL 16 to 18. It has no release for PostgreSQL 19 yet, so they stop at 18.
+
 An expected error is written `--> !! <code>: <message>`. Types are written
 on PostgreSQL 17; `--> [pg18] <type>` overrides one from PostgreSQL 18 on,
 and `--> [pg16] <type>` one for PostgreSQL 16.

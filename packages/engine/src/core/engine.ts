@@ -19,6 +19,7 @@ import {
 } from "./expr";
 import { DerivedNullabilityResolver } from "./derived";
 import { JsonShapeBuilder } from "./json";
+import { CheckedShapeResolver } from "./json-schema";
 import { resolveJsonNullCast } from "./json-paths";
 import { ParameterValueChecker } from "./parameter-values";
 import { scopeBuilder } from "./relations";
@@ -212,7 +213,11 @@ function resolveColumns(analysis: Analysis, described: readonly DescribedColumn[
   const context = { snapshot, catalog, params, builtins, derived, parser };
   const scope = scopeBuilder.buildExpressionScope({ statement, context });
   const sources = derived.listOutputSources(scope);
-  const shapes = new JsonShapeBuilder({ policy: options.arrayElements });
+
+  const shapes = new JsonShapeBuilder({
+    policy: options.arrayElements,
+    checked: new CheckedShapeResolver({ conditions, builtins }),
+  });
 
   return described.map((column, index) => {
     const origin =

@@ -143,11 +143,7 @@ class TypeRenderer {
           return this.renderShape(type.shape);
         }
 
-        return (
-          this.findOverride(type.domain?.name) ??
-          this.findOverride(this.findTypeName(type.oid)) ??
-          ANY_TYPE
-        );
+        return this.findBuiltTypeOverride(type) ?? ANY_TYPE;
       case "null":
         return NULL_TYPE;
       case "record":
@@ -183,19 +179,19 @@ class TypeRenderer {
 
   private renderArray(type: SqlTypeOf<"array">): TsType {
     return (
-      this.findArrayOverride(type) ?? {
+      this.findBuiltTypeOverride(type) ?? {
         kind: "array",
         value: applyNullability(type.elements, this.renderType(type.element)),
       }
     );
   }
 
-  private findArrayOverride(type: SqlTypeOf<"array">): TsType | null {
+  private findBuiltTypeOverride(type: SqlTypeOf<"array" | "json">): TsType | null {
     return this.findOverride(type.domain?.name) ?? this.findOverride(this.findTypeName(type.oid));
   }
 
   private renderShape(shape: JsonShape): TsType {
-    const source = "from" in shape ? this.findJsonSource(shape.from) : null;
+    const source = "from" in shape ? this.findJsonSource(shape.from ?? null) : null;
 
     if (source !== null) {
       return source;
@@ -260,12 +256,19 @@ class TypeRenderer {
   }
 
   private findSource(from: SqlSource): TsType | null {
-    const type = this.catalog.resolveSqlType(from.type, this.arrayElements);
+    return this.findColumnOverride(from.column) ?? this.findTypeSource(from.type);
+  }
 
-    return (
-      this.findColumnOverride(from.column) ??
-      (type.kind === "array" ? this.findArrayOverride(type) : this.renderType(type))
-    );
+  private findTypeSource(oid: Oid): TsType | null {
+    const type = this.catalog.resolveSqlType(oid, this.arrayElements);
+
+    switch (type.kind) {
+      case "array":
+      case "json":
+        return this.findBuiltTypeOverride(type);
+      default:
+        return this.renderType(type);
+    }
   }
 
   private isSameInJson(oid: Oid): boolean {
