@@ -460,8 +460,6 @@ WHERE (
     pg_catalog.chareq(c.relkind, 'v'::pg_catalog."char")
     OR pg_catalog.chareq(c.relkind, 'm'::pg_catalog."char")
   )
-  AND pg_catalog.namene(n.nspname, 'pg_catalog'::pg_catalog.name)
-  AND pg_catalog.namene(n.nspname, 'information_schema'::pg_catalog.name)
 ORDER BY c.oid`;
 
 const GENERATIONS_STATEMENT = `
