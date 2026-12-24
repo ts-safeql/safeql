@@ -7,10 +7,17 @@ import {
   typescript,
 } from "@ts-safeql/plugin-utils";
 import type * as ts from "typescript";
+import type { CamelCaseNames } from "./camel-case-names";
 
 export type TypedBuilderFragment =
   | { kind: "column"; alias: string; tag: ts.TaggedTemplateExpression }
   | { kind: "condition"; tag: ts.TaggedTemplateExpression };
+
+interface BuilderFragmentTypeCheckerParams {
+  fragments: readonly TypedBuilderFragment[];
+  checker: ts.TypeChecker;
+  camelCase: CamelCaseNames | undefined;
+}
 
 interface ExpectedTypeParams {
   fragment: TypedBuilderFragment;
@@ -21,10 +28,12 @@ interface ExpectedTypeParams {
 export class BuilderFragmentTypeChecker {
   private readonly fragments: readonly TypedBuilderFragment[];
   private readonly checker: ts.TypeChecker;
+  private readonly camelCase: CamelCaseNames | undefined;
 
-  constructor(fragments: readonly TypedBuilderFragment[], checker: ts.TypeChecker) {
+  constructor({ fragments, checker, camelCase }: BuilderFragmentTypeCheckerParams) {
     this.fragments = fragments;
     this.checker = checker;
+    this.camelCase = camelCase;
   }
 
   check(ctx: ResolvedQueryTypeCheckContext): TypeAnnotationCheck[] | undefined {
@@ -102,8 +111,14 @@ export class BuilderFragmentTypeChecker {
       return null;
     }
 
-    const [, type] = output.value.find(([key]) => key === fragment.alias) ?? [];
-    return type ?? null;
+    const columnName = this.camelCase?.toColumnName(fragment.alias) ?? fragment.alias;
+    const [, type] = output.value.find(([key]) => key === columnName) ?? [];
+
+    if (type === undefined) {
+      return null;
+    }
+
+    return this.camelCase?.renameNestedFields(type) ?? type;
   }
 
   private getExpectedType({

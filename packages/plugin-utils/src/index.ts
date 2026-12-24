@@ -302,6 +302,8 @@ export interface TypeCheckReport {
 
 export interface TargetMatch {
   skipTypeAnnotations?: boolean;
+  /** Returns the row type with its fields named as the library returns them. Replaces the target's `fieldTransform`. */
+  renameFields?: (row: PluginResolvedTarget) => PluginResolvedTarget;
   /** When set, SafeQL delegates type comparison to the plugin. */
   typeCheck?: (ctx: TypeCheckContext) => TypeCheckReport | undefined;
 }

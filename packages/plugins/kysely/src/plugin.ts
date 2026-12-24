@@ -1,13 +1,19 @@
 import {
   definePlugin,
+  type ExpressionContext,
   type PluginProjectFacts,
+  type PluginTypeFacts,
   type ResolvedQuery,
   type ResolveQueryContext,
   type SafeQLPlugin,
+  type TargetMatch,
   typescript,
 } from "@ts-safeql/plugin-utils";
+import type { TSESTree } from "@typescript-eslint/utils";
+import type { CamelCasePluginOptions, KyselyPlugin } from "kysely";
 import { KyselyBuilderResolver } from "./builder-resolver";
 import { kyselyRuntime } from "./builder-runtime";
+import { CamelCaseNames } from "./camel-case-names";
 import { isKyselyTag } from "./kysely-tag";
 import { runMigrations } from "./migrate";
 import { BOUND_PARAM_STUB, SqlFragmentReader } from "./sql-fragment-reader";
@@ -15,17 +21,31 @@ import { SqlTagUseFinder } from "./sql-tag-use";
 
 type KyselyPluginConfig = {
   builder?: boolean;
+  /**
+   * Set it when your database is created with Kysely's `CamelCasePlugin`: `true`, or the options
+   * you give to that plugin.
+   */
+  camelCase?: boolean | CamelCasePluginOptions;
+};
+
+type MatchTargetParams = {
+  node: TSESTree.TaggedTemplateExpression;
+  types: PluginTypeFacts;
+  camelCase: CamelCaseNames | undefined;
 };
 
 export default definePlugin({
   name: "kysely",
   package: "@ts-safeql/plugin-kysely",
   setup(config: KyselyPluginConfig = {}) {
-    const hooks = {
+    const camelCase = createCamelCaseNames(config.camelCase);
+    const plugins = camelCase ? [camelCase] : [];
+
+    const hooks: Omit<SafeQLPlugin, "name"> = {
       connectionDefaults: buildConnectionDefaults,
-      onTarget,
-      onExpression,
-      migrate: runMigrations,
+      onTarget: ({ node, context }) => matchTarget({ node, types: context.types, camelCase }),
+      onExpression: ({ context }) => compileExpression(context, plugins),
+      migrate: (context) => runMigrations(context, plugins),
     };
 
     if (config.builder !== true) {
@@ -37,10 +57,14 @@ export default definePlugin({
       queryNodeKinds: [
         { kind: "CallExpression", callee: { property: { nameIn: terminalBuilderMethods } } },
       ],
-      resolveQuery: resolveBuilderQuery,
+      resolveQuery: (context) => resolveBuilderQuery(context, camelCase),
     };
   },
 });
+
+function createCamelCaseNames(option: KyselyPluginConfig["camelCase"]): CamelCaseNames | undefined {
+  return option ? new CamelCaseNames(option === true ? {} : option) : undefined;
+}
 
 function buildConnectionDefaults(project: PluginProjectFacts) {
   const usesPg = project.listImportedNames("kysely").includes("PostgresDialect");
@@ -66,30 +90,46 @@ const terminalBuilderMethods = [
   "stream",
 ];
 
-function resolveBuilderQuery(context: ResolveQueryContext): ResolvedQuery | "skip" {
+function resolveBuilderQuery(
+  context: ResolveQueryContext,
+  camelCase: CamelCaseNames | undefined,
+): ResolvedQuery | "skip" {
   const program = context.unstable_typescript;
 
-  if (program === null || importsCamelCasePlugin(context.project)) {
+  if (program === null || (!camelCase && importsCamelCasePlugin(context.project))) {
     return "skip";
   }
 
   const { checker, tsNode } = program;
-  return new KyselyBuilderResolver(checker, tsNode.getSourceFile()).resolve(tsNode);
+
+  return new KyselyBuilderResolver({
+    checker,
+    sourceFile: tsNode.getSourceFile(),
+    camelCase,
+  }).resolve(tsNode);
 }
 
 function importsCamelCasePlugin(project: PluginProjectFacts | undefined): boolean {
   return project?.listImportedNames("kysely").includes("CamelCasePlugin") ?? false;
 }
 
-const onTarget: NonNullable<SafeQLPlugin["onTarget"]> = ({ node, context }) => {
-  if (!isKyselyTag(node.tag, context.types)) {
+function matchTarget({
+  node,
+  types,
+  camelCase,
+}: MatchTargetParams): TargetMatch | false | undefined {
+  if (!isKyselyTag(node.tag, types)) {
     return undefined;
   }
 
-  return new SqlTagUseFinder(context.types).isQuery(node) ? {} : false;
-};
+  if (!new SqlTagUseFinder(types).isQuery(node)) {
+    return false;
+  }
 
-const onExpression: NonNullable<SafeQLPlugin["onExpression"]> = ({ context }) => {
+  return camelCase ? { renameFields: (row) => camelCase.renameFields(row) } : {};
+}
+
+function compileExpression(context: ExpressionContext, plugins: KyselyPlugin[]) {
   const program = context.unstable_typescript;
 
   if (program === null || !typescript.isExpression(program.tsNode)) {
@@ -97,5 +137,8 @@ const onExpression: NonNullable<SafeQLPlugin["onExpression"]> = ({ context }) =>
   }
 
   const value = new SqlFragmentReader(program.checker).read(program.tsNode);
-  return value === BOUND_PARAM_STUB ? undefined : (kyselyRuntime.compileFragment(value) ?? false);
-};
+
+  return value === BOUND_PARAM_STUB
+    ? undefined
+    : (kyselyRuntime.compileFragment(value, plugins) ?? false);
+}
