@@ -159,7 +159,7 @@ type CatalogParts = [
   operators: OperatorRow[],
   casts: CastRow[],
   hiddenSchemas: HiddenSchemaRow[],
-  checks?: CatalogCheck[],
+  checks: CatalogCheck[],
 ];
 
 type CatalogVersion = Readonly<{ transactions: string | null; checksum: string }>;
@@ -189,10 +189,7 @@ export interface LoadedCatalog {
   version: CatalogVersion;
 }
 
-export async function readCatalogWithVersion(
-  sql: Sql,
-  options: { readonly checkUnions: boolean },
-): Promise<LoadedCatalog> {
+export async function readCatalogWithVersion(sql: Sql): Promise<LoadedCatalog> {
   const statements = [
     ONE_SNAPSHOT_STATEMENT,
     SERVER_STATEMENT,
@@ -215,7 +212,7 @@ export async function readCatalogWithVersion(
     OPERATORS_STATEMENT,
     CASTS_STATEMENT,
     HIDDEN_SCHEMAS_STATEMENT,
-    ...(options.checkUnions ? [CHECKS_STATEMENT] : []),
+    CHECKS_STATEMENT,
   ];
 
   const rows = await sql.unsafe<CatalogRows>(statements.join(";\n")).simple();
@@ -230,7 +227,7 @@ function buildSnapshot(options: BuildSnapshotOptions): CatalogSnapshot {
   const { server, version, printed, parts } = options;
   const [types, enumLabels, relationRows, inheritors, insteadOf, insertRules] = parts;
   const [, , , , , , columns, keyIndexes, foreignKeys, functions, operators, casts] = parts;
-  const [, , , , , , , , , , , , hiddenSchemas, checks = []] = parts;
+  const [, , , , , , , , , , , , hiddenSchemas, checks] = parts;
   const hiddenByRole = Map.groupBy(hiddenSchemas, ({ role }) => role);
   const labels = groupByOwner(enumLabels);
 
@@ -311,11 +308,8 @@ function buildRelations(parts: RelationParts): CatalogRelation[] {
   });
 }
 
-export async function loadSnapshot(
-  sql: Sql,
-  options: { readonly checkUnions: boolean },
-): Promise<CatalogSnapshot> {
-  const { snapshot } = await readCatalogWithVersion(sql, options);
+export async function loadSnapshot(sql: Sql): Promise<CatalogSnapshot> {
+  const { snapshot } = await readCatalogWithVersion(sql);
   return snapshot;
 }
 

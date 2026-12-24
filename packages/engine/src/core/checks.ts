@@ -1,25 +1,19 @@
-import { type StoredColumn, type CatalogSnapshot, type CatalogSnapshotAccessor } from "./catalog";
+import type { StoredColumn, CatalogSnapshotAccessor } from "./catalog";
 import type { A_Expr, Node, TypeName } from "@pgsql/types";
 import { ast } from "./ast";
 import type { DescribedColumn, EngineOptions } from "./types";
-import type { Parser } from "./engine";
+import { getColumnName, unwrapCast, type CheckConditionReader } from "./check-conditions";
 import type { SqlType } from "../render/render";
 
 interface CheckedTypeResolverOptions {
   readonly catalog: CatalogSnapshotAccessor;
   readonly options: EngineOptions;
-  readonly parser: Parser;
+  readonly conditions: CheckConditionReader;
 }
 
 type Allowed = readonly string[] | null;
 
 type CheckTest = "=" | "<@";
-
-interface ResolveAllowedValuesOptions {
-  readonly definition: string;
-  readonly column: string;
-  readonly test: CheckTest;
-}
 
 interface ExtractAllowedValuesOptions {
   readonly node: Node;
@@ -30,12 +24,12 @@ interface ExtractAllowedValuesOptions {
 export class CheckedTypeResolver {
   private readonly catalog: CatalogSnapshotAccessor;
   private readonly options: EngineOptions;
-  private readonly parser: Parser;
+  private readonly conditions: CheckConditionReader;
 
-  constructor({ catalog, options, parser }: CheckedTypeResolverOptions) {
+  constructor({ catalog, options, conditions }: CheckedTypeResolverOptions) {
     this.catalog = catalog;
     this.options = options;
-    this.parser = parser;
+    this.conditions = conditions;
   }
 
   resolve(described: DescribedColumn, stored: StoredColumn | null): SqlType {
@@ -67,48 +61,18 @@ export class CheckedTypeResolver {
     return toAllowedType(type, builtinEquality ? this.listAllowedSets(stored, "=") : []);
   }
 
-  private listAllowedSets({ relation, column }: StoredColumn, test: CheckTest) {
-    const domains = this.catalog.listDomainChain(column.typeOid).map((domain) => domain.oid);
+  private listAllowedSets(stored: StoredColumn, test: CheckTest) {
+    const { typeOid } = stored.column;
 
-    return this.catalog.snapshot.checks.flatMap((check) => {
-      const own = check.relation === relation.oid && check.column === column.number;
-
-      if (!own && !domains.includes(check.domain)) {
-        return [];
-      }
-
-      const allowed = this.resolveAllowedValues({
-        definition: check.definition,
-        column: own ? column.name : DOMAIN_VALUE,
-        test,
-      });
-
+    return this.conditions.listConditions({ typeOid, stored }).flatMap((condition) => {
+      const allowed = extractAllowedValues({ ...condition, test });
       return allowed === null ? [] : [allowed];
     });
-  }
-
-  private resolveAllowedValues({ definition, column, test }: ResolveAllowedValuesOptions): Allowed {
-    const known = allowedByDefinition.get(this.catalog.snapshot) ?? new Map<string, Allowed>();
-    allowedByDefinition.set(this.catalog.snapshot, known);
-    const key = `${test}\u0000${column}\u0000${definition}`;
-
-    if (known.has(key)) {
-      return known.get(key) ?? null;
-    }
-
-    const parsed = this.parser.parse(`SELECT 1 WHERE ${definition.replace(/^CHECK /, "")}`);
-    const [, statement] = parsed.ok ? ast.getFirstStatement(parsed.tree) : [];
-    const node = statement?.whereClause;
-    const allowed = node === undefined ? null : extractAllowedValues({ node, column, test });
-    known.set(key, allowed);
-    return allowed;
   }
 }
 
 const NARROWABLE = new Set(["text", "varchar"]);
 const CONTAINED = "<@";
-const DOMAIN_VALUE = "value";
-const allowedByDefinition = new WeakMap<CatalogSnapshot, Map<string, Allowed>>();
 
 function isStringCast(typeName: TypeName | undefined): boolean {
   return NARROWABLE.has(ast.getBuiltinCastTarget(typeName) ?? "");
@@ -120,24 +84,8 @@ function isStringListCast(typeName: TypeName | undefined): boolean {
   return listed && NARROWABLE.has(ast.getBuiltinName(names) ?? "");
 }
 
-function unwrapCast(node: Node | undefined, isKept: typeof isStringCast): Node | undefined {
-  const cast = ast.unwrap(node, "TypeCast");
-
-  if (cast === undefined) {
-    return node;
-  }
-
-  return isKept(cast.typeName) ? unwrapCast(cast.arg, isKept) : undefined;
-}
-
 function unwrapStringCast(node: Node | undefined): Node | undefined {
   return unwrapCast(node, isStringCast);
-}
-
-function getColumnName(node: Node | undefined): string | null {
-  const [name, ...rest] = ast.listNames(ast.unwrap(unwrapStringCast(node), "ColumnRef")?.fields);
-
-  return name === undefined || rest.length > 0 ? null : name;
 }
 
 function isAllStrings(values: readonly (string | null)[]): values is readonly string[] {
@@ -171,7 +119,7 @@ function extractAllowedValues({ node, column, test }: ExtractAllowedValuesOption
   if (
     key !== "A_Expr" ||
     ast.getOperatorName(body) !== test ||
-    getColumnName(body.lexpr) !== column
+    getColumnName(unwrapStringCast(body.lexpr)) !== column
   ) {
     return null;
   }

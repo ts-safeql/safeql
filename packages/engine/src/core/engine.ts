@@ -1,6 +1,7 @@
 import type { ParseResult } from "@pgsql/types";
 import { toCatalogAccessor, type CatalogSnapshot, type CatalogSnapshotAccessor } from "./catalog";
 import { UNPROVEN, buildNonnull } from "./rules";
+import { CheckConditionReader } from "./check-conditions";
 import { CheckedTypeResolver } from "./checks";
 import {
   buildInternalError,
@@ -205,7 +206,8 @@ function resolveColumns(analysis: Analysis, described: readonly DescribedColumn[
   const expressions = listTargetExpressions(body);
   const catalogApplies = !hasNullingClause(tree);
   const shown = ast.isSingleSettingShown(first) ? SHOWN_SETTING : null;
-  const checked = new CheckedTypeResolver({ catalog, options, parser });
+  const conditions = new CheckConditionReader({ catalog, parser });
+  const checked = new CheckedTypeResolver({ catalog, options, conditions });
   const derived = new DerivedNullabilityResolver({ policy: options.arrayElements, checked });
   const context = { snapshot, catalog, params, builtins, derived, parser };
   const scope = scopeBuilder.buildExpressionScope({ statement, context });

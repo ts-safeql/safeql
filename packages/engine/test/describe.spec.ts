@@ -10,7 +10,7 @@ describe("PostgresDatabaseHost describes", () => {
   it("should return parameter and column types with their origin", async () => {
     // ARRANGE
     const sql = postgres(database().databaseUrl, { prepare: false, fetch_types: false });
-    const host = new PostgresDatabaseHost({ key: "describe-origin", sql, checkUnions: false });
+    const host = new PostgresDatabaseHost({ key: "describe-origin", sql });
 
     const requests = buildDescribeRequests(
       ["SELECT id, first_name FROM member WHERE id = $1"],
@@ -41,7 +41,7 @@ describe("PostgresDatabaseHost describes", () => {
   it("should reply to statements without a row description with null columns", async () => {
     // ARRANGE
     const sql = postgres(database().databaseUrl, { prepare: false, fetch_types: false });
-    const host = new PostgresDatabaseHost({ key: "describe-no-rows", sql, checkUnions: false });
+    const host = new PostgresDatabaseHost({ key: "describe-no-rows", sql });
     const requests = buildDescribeRequests(["INSERT INTO team (name) VALUES ($1)"], "a");
 
     // ACT
@@ -57,7 +57,7 @@ describe("PostgresDatabaseHost describes", () => {
   it("should reply to an invalid statement with its error and keep the others", async () => {
     // ARRANGE
     const sql = postgres(database().databaseUrl, { prepare: false, fetch_types: false });
-    const host = new PostgresDatabaseHost({ key: "describe-error", sql, checkUnions: false });
+    const host = new PostgresDatabaseHost({ key: "describe-error", sql });
     const texts = ["SELECT missing_column FROM member", "SELECT 1 AS one"];
 
     // ACT
@@ -91,7 +91,6 @@ describe("PostgresDatabaseHost describes", () => {
     // ACT
     const { result: replies, stats } = await runThroughProxy({
       database: database(),
-      checkUnions: false,
       run: (host) => host.resolveRequests(buildDescribeRequests(queries, "pool")),
     });
 
@@ -104,7 +103,7 @@ describe("PostgresDatabaseHost describes", () => {
   it("should leave no prepared statement behind after 100 distinct describes", async () => {
     // ARRANGE
     const sql = postgres(database().databaseUrl, { max: 1, prepare: false, fetch_types: false });
-    const host = new PostgresDatabaseHost({ key: "prepared-statements", sql, checkUnions: false });
+    const host = new PostgresDatabaseHost({ key: "prepared-statements", sql });
 
     const texts = Array.from({ length: 100 }, (_, index) => `SELECT ${index} AS n, id FROM member`);
 

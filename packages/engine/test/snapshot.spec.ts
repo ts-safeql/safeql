@@ -13,13 +13,9 @@ const database = useBenchDatabase();
 
 describe("snapshot", () => {
   it("should read the catalog and its version in one message on one connection", async () => {
-    // ARRANGE
-    const checkUnions = true;
-
     // ACT
     const { stats } = await runThroughProxy({
       database: database(),
-      checkUnions,
       run: (host) => host.getSnapshot(),
     });
 
@@ -29,13 +25,9 @@ describe("snapshot", () => {
   });
 
   it("should send one statement per check while the catalog does not change", async () => {
-    // ARRANGE
-    const checkUnions = true;
-
     // ACT
     const { stats } = await runThroughProxy({
       database: database(),
-      checkUnions,
       run: async (host) => {
         await host.getSnapshot();
         await host.getSnapshot();
@@ -49,14 +41,12 @@ describe("snapshot", () => {
 
   it("should read columns with their not-null state, defaults and identity", async () => {
     // ARRANGE
-    const checkUnions = false;
-
     await database().sql.unsafe(
       "CREATE TABLE snapshot_note (body varchar(10) DEFAULT NULL::varchar(10))",
     );
 
     // ACT
-    const snapshot = await loadFreshSnapshot(checkUnions);
+    const snapshot = await loadFreshSnapshot();
 
     // ASSERT
     expect(findRelationNamed(snapshot, "member")).toMatchObject({
@@ -108,11 +98,8 @@ describe("snapshot", () => {
   });
 
   it("should read enum labels in sort order and domain base types", async () => {
-    // ARRANGE
-    const checkUnions = false;
-
     // ACT
-    const snapshot = await loadFreshSnapshot(checkUnions);
+    const snapshot = await loadFreshSnapshot();
 
     // ASSERT
     const types = [...snapshot.types.values()];
@@ -143,7 +130,7 @@ describe("snapshot", () => {
     `);
 
     // ACT
-    const snapshot = await loadFreshSnapshot(false);
+    const snapshot = await loadFreshSnapshot();
 
     // ASSERT
     const findRelation = (name: string) => findRelationNamed(snapshot, name);
@@ -171,7 +158,7 @@ describe("snapshot", () => {
       CREATE VIEW snapshot_drafts_view AS SELECT id FROM snapshot_drafts;
     `);
 
-    const host = connectDatabaseHost({ databaseUrl: database().databaseUrl, checkUnions: false });
+    const host = connectDatabaseHost({ databaseUrl: database().databaseUrl });
 
     // ACT
     const snapshot = await host.getSnapshot();
@@ -191,7 +178,7 @@ describe("snapshot", () => {
     `);
 
     // ACT
-    const snapshot = await loadFreshSnapshot(false);
+    const snapshot = await loadFreshSnapshot();
 
     // ASSERT
     const catalog = toCatalogAccessor(snapshot);
@@ -211,7 +198,7 @@ describe("snapshot", () => {
       SELECT 'snapshot_pair'::regtype::oid::int8 AS oid`;
 
     // ACT
-    const snapshot = await loadFreshSnapshot(false);
+    const snapshot = await loadFreshSnapshot();
 
     // ASSERT
     const catalog = toCatalogAccessor(snapshot);
@@ -221,11 +208,8 @@ describe("snapshot", () => {
   });
 
   it("should read every function, operator and cast with its types", async () => {
-    // ARRANGE
-    const checkUnions = false;
-
     // ACT
-    const snapshot = await loadFreshSnapshot(checkUnions);
+    const snapshot = await loadFreshSnapshot();
 
     // ASSERT
     const catalog = toCatalogAccessor(snapshot);
@@ -248,7 +232,7 @@ describe("snapshot", () => {
     `);
 
     // ACT
-    const snapshot = await loadFreshSnapshot(false);
+    const snapshot = await loadFreshSnapshot();
     await database().sql.unsafe("DROP CAST (oidvector AS text)");
 
     // ASSERT
@@ -268,7 +252,7 @@ describe("snapshot", () => {
     `);
 
     // ACT
-    const snapshot = await loadFreshSnapshot(false);
+    const snapshot = await loadFreshSnapshot();
 
     await database().sql.unsafe(`
       ALTER DATABASE "${databaseName}" RESET search_path;
@@ -292,7 +276,7 @@ describe("snapshot", () => {
     `);
 
     // ACT
-    const snapshot = await loadFreshSnapshot(false);
+    const snapshot = await loadFreshSnapshot();
 
     // ASSERT
     const unique = { kind: "unique", primary: false, deferrable: false } as const;
@@ -321,7 +305,7 @@ describe("snapshot", () => {
     `);
 
     // ACT
-    const snapshot = await loadFreshSnapshot(false);
+    const snapshot = await loadFreshSnapshot();
 
     // ASSERT
     const rules = findRelationNamed(snapshot, "snapshot_ruled")?.insertRules ?? [];
@@ -353,7 +337,7 @@ describe("snapshot", () => {
     `);
 
     // ACT
-    const snapshot = await loadFreshSnapshot(false);
+    const snapshot = await loadFreshSnapshot();
 
     // ASSERT
     const hold = findRelationNamed(snapshot, "snapshot_hold");
@@ -405,7 +389,7 @@ describe("snapshot", () => {
     `);
 
     // ACT
-    const snapshot = await loadFreshSnapshot(false);
+    const snapshot = await loadFreshSnapshot();
 
     // ASSERT
     const findRelation = (name: string) => findRelationNamed(snapshot, name);
@@ -419,27 +403,22 @@ describe("snapshot", () => {
     expect(findRelation("snapshot_parent_member")?.foreignKeys).toEqual([]);
   });
 
-  it("should load single-column checks only when check unions are on", async () => {
+  it("should load single-column checks and leave out checks over more columns", async () => {
     // ARRANGE
     await database().sql.unsafe(
       "CREATE TABLE snapshot_checked (status text CHECK (status IN ('open', 'closed')), a int, b int, CHECK (a < b))",
     );
 
     // ACT
-    const [checked, unchecked] = await Promise.all([
-      loadFreshSnapshot(true),
-      loadFreshSnapshot(false),
-    ]);
+    const snapshot = await loadFreshSnapshot();
 
     // ASSERT
-    const relation = findRelationNamed(checked, "snapshot_checked")?.oid;
-    const relationChecks = checked.checks.filter((check) => check.relation === relation);
+    const relation = findRelationNamed(snapshot, "snapshot_checked")?.oid;
+    const relationChecks = snapshot.checks.filter((check) => check.relation === relation);
 
     expect(relationChecks).toEqual([
       { relation, column: 1, domain: 0, definition: expect.stringContaining("open") },
     ]);
-
-    expect(unchecked.checks).toEqual([]);
   });
 
   it("should load domain checks and leave out NOT VALID and NO INHERIT checks", async () => {
@@ -453,7 +432,7 @@ describe("snapshot", () => {
     const sql = postgres(database().databaseUrl, { onnotice: () => {} });
 
     // ACT
-    const snapshot = await loadSnapshot(sql, { checkUnions: true });
+    const snapshot = await loadSnapshot(sql);
     await sql.end();
 
     // ASSERT
@@ -478,7 +457,7 @@ describe("snapshot", () => {
     const sql = postgres(database().databaseUrl, { onnotice: () => {} });
 
     // ACT
-    const loaded = await loadSnapshot(sql, { checkUnions: true }).then(
+    const loaded = await loadSnapshot(sql).then(
       () => "loaded",
       (error: unknown) => error,
     );
@@ -503,7 +482,7 @@ describe("snapshot", () => {
     const sql = postgres(database().databaseUrl, { onnotice: () => {} });
 
     // ACT
-    const snapshot = await loadSnapshot(sql, { checkUnions: false });
+    const snapshot = await loadSnapshot(sql);
     await sql.end();
 
     await database().sql.unsafe(`
@@ -520,7 +499,7 @@ describe("snapshot", () => {
     const sql = postgres(database().databaseUrl, { onnotice: () => {} });
 
     // ACT
-    const snapshot = await loadSnapshot(sql, { checkUnions: true });
+    const snapshot = await loadSnapshot(sql);
     await sql.end();
 
     // ASSERT
@@ -538,7 +517,7 @@ describe("snapshot", () => {
       ALTER DATABASE "${databaseName}" SET search_path = "Snapshot, Schema", public, pg_catalog;
     `);
 
-    const host = connectDatabaseHost({ databaseUrl: database().databaseUrl, checkUnions: false });
+    const host = connectDatabaseHost({ databaseUrl: database().databaseUrl });
 
     // ACT
     const snapshot = await host.getSnapshot();
@@ -564,7 +543,7 @@ describe("snapshot", () => {
     });
 
     // ACT
-    const snapshot = await loadFreshSnapshot(false);
+    const snapshot = await loadFreshSnapshot();
 
     // ASSERT
     const [row] = toCatalogAccessor(snapshot).findFunctionRows("snapshot_path_names");
@@ -576,7 +555,7 @@ describe("fingerprint on a host kept open", () => {
   let host: PostgresDatabaseHost | undefined;
 
   beforeAll(() => {
-    host = connectDatabaseHost({ databaseUrl: database().databaseUrl, checkUnions: false });
+    host = connectDatabaseHost({ databaseUrl: database().databaseUrl });
   });
 
   afterAll(async () => {
@@ -639,7 +618,7 @@ describe("fingerprint on a host kept open", () => {
       ALTER TABLE fingerprint_legacy ADD CONSTRAINT fingerprint_legacy_x NOT NULL x NOT VALID;
     `);
 
-    const pending = await loadFreshSnapshot(false);
+    const pending = await loadFreshSnapshot();
     const before = await loadFingerprint(host);
 
     // ACT
@@ -735,8 +714,8 @@ describe("fingerprint on a host kept open", () => {
   });
 });
 
-async function loadFreshSnapshot(checkUnions: boolean) {
-  const host = connectDatabaseHost({ databaseUrl: database().databaseUrl, checkUnions });
+async function loadFreshSnapshot() {
+  const host = connectDatabaseHost({ databaseUrl: database().databaseUrl });
   const snapshot = await host.getSnapshot();
   await host.close();
   return snapshot;

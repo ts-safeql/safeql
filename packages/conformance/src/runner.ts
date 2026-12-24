@@ -201,7 +201,7 @@ export class CorpusRunHandle {
       })),
     );
 
-    const snapshot = await loadSnapshot(db.sql, { checkUnions: false });
+    const snapshot = await loadSnapshot(db.sql);
     const references = await new ReferenceOriginReader(db, snapshot).checkReferences(units);
 
     const analysis = await new PostgresAnalysisReader(db).checkStatements(

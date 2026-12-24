@@ -72,7 +72,6 @@ function parseFailure(error: unknown): ParseOutcome {
 function openHost(options: RunUnitsOptions): PostgresDatabaseHost {
   return connectDatabaseHost({
     databaseUrl: options.url.toString(),
-    checkUnions: options.engine.checkUnions,
     poolSize: 2,
   });
 }
