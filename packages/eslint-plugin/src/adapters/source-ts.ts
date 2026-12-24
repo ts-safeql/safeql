@@ -1,7 +1,7 @@
 import type { ParameterTypeFacts, QuerySourceMapEntry, QueryUnit } from "@ts-safeql/engine";
 import { quoteLiteral, type ExpressionSql, type SafeQLPlugin } from "@ts-safeql/plugin-utils";
 import type { TSESLint, TSESTree } from "@typescript-eslint/utils";
-import type { Parameter, TsTypeFactsResolver } from "./typefacts-ts";
+import type { Parameter, ParameterFacts, TsTypeFactsResolver } from "./typefacts-ts";
 
 interface SourceContext {
   readonly facts: TsTypeFactsResolver | null;
@@ -121,15 +121,16 @@ export class TemplateQueryBuilder {
   private addFragment(original: Original, { sql, values }: ExpressionSql) {
     const { facts } = this.context;
 
-    const nullables = values.map((value) => {
-      return facts?.resolveNullable(facts.createRef(value)) ?? "unknown";
+    const parameters = values.map((value) => {
+      return facts?.resolveFacts(facts.createRef(value)) ?? UNTYPED_PARAMETER;
     });
 
-    this.drafts.forEach((draft) => draft.addFragment({ original, sql, nullables }));
+    this.drafts.forEach((draft) => draft.addFragment({ original, sql, parameters }));
   }
 
   private addParameter({ original, parameter }: AddParameterOptions) {
-    const { strategy, nullable } = parameter;
+    const { strategy, nullable, source } = parameter;
+    const facts = { original, nullable, source };
 
     switch (strategy?.kind) {
       case "literal": {
@@ -141,20 +142,20 @@ export class TemplateQueryBuilder {
         }
 
         this.checked.addText(original, value);
-        this.sent.addParameter({ original, nullable, cast: findSentCast(cast) });
+        this.sent.addParameter({ ...facts, cast: findSentCast(cast) });
         return;
       }
       case "one-of": {
         const values = { oneOf: strategy.values, isList: strategy.isList };
-        this.drafts.forEach((draft) => draft.addParameter({ original, nullable, values }));
+        this.drafts.forEach((draft) => draft.addParameter({ ...facts, values }));
         return;
       }
       case "cast":
-        this.checked.addParameter({ original, nullable, cast: strategy.cast });
-        this.sent.addParameter({ original, nullable, cast: findSentCast(strategy.cast) });
+        this.checked.addParameter({ ...facts, cast: strategy.cast });
+        this.sent.addParameter({ ...facts, cast: findSentCast(strategy.cast) });
         return;
       case undefined:
-        this.drafts.forEach((draft) => draft.addParameter({ original, nullable }));
+        this.drafts.forEach((draft) => draft.addParameter(facts));
     }
   }
 }
@@ -162,12 +163,11 @@ export class TemplateQueryBuilder {
 interface AddDraftFragmentOptions {
   readonly original: Original;
   readonly sql: string;
-  readonly nullables: readonly ParameterTypeFacts["nullable"][];
+  readonly parameters: readonly ParameterFacts[];
 }
 
-interface AddDraftParameterOptions {
+interface AddDraftParameterOptions extends ParameterFacts {
   readonly original: Original;
-  readonly nullable: ParameterTypeFacts["nullable"];
   readonly values?: ParameterTypeFacts["values"];
   readonly cast?: string;
 }
@@ -193,18 +193,24 @@ class QueryDraft {
     this.sql += text;
   }
 
-  addFragment({ original, sql, nullables }: AddDraftFragmentOptions) {
+  addFragment({ original, sql, parameters }: AddDraftFragmentOptions) {
     const first = this.index + 1;
     const { text, nextIndex } = new PluginPlaceholderScanner(sql).replace(this.index);
-    this.params.push(...nullables.map((nullable, offset) => ({ index: first + offset, nullable })));
+
+    this.params.push(
+      ...parameters.map(({ nullable, source }, offset) => {
+        return { index: first + offset, nullable, source };
+      }),
+    );
+
     this.index = nextIndex;
     this.addText(original, text);
   }
 
-  addParameter({ original, nullable, values, cast }: AddDraftParameterOptions) {
+  addParameter({ original, nullable, source, values, cast }: AddDraftParameterOptions) {
     this.index += 1;
     const { index } = this;
-    this.params.push({ index, nullable, values });
+    this.params.push({ index, nullable, source, values });
     this.addText(original, cast === undefined ? `$${index}` : `$${index}::${cast}`);
   }
 }
