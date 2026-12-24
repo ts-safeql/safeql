@@ -12,10 +12,12 @@ export type ParameterStrategy = Readonly<
   | { kind: "one-of"; values: readonly string[]; isList: boolean; cast: string }
 >;
 
-export type Parameter = Readonly<{
-  strategy: ParameterStrategy | null;
+export type ParameterFacts = Readonly<{
   nullable: TypeScriptNullable;
+  source?: string;
 }>;
+
+export type Parameter = ParameterFacts & { readonly strategy: ParameterStrategy | null };
 
 type TypeOverrides = NonNullable<RuleOptionConnection["overrides"]>["types"];
 
@@ -96,7 +98,7 @@ export class TsTypeFactsResolver {
         ? this.resolveConditionalStrategy(node)
         : this.resolveStrategy(type);
 
-      return { strategy, nullable: this.resolveNullability(type) };
+      return { strategy, ...this.resolveFacts(ref) };
     } catch (error) {
       if (error instanceof NoPgType) {
         return { error: error.message };
@@ -106,8 +108,10 @@ export class TsTypeFactsResolver {
     }
   }
 
-  resolveNullable(ref: SourceNodeRef): TypeScriptNullable {
-    return this.resolveNullability(this.checker.getTypeAtLocation(this.resolveTsNode(ref)));
+  resolveFacts(ref: SourceNodeRef): ParameterFacts {
+    const node = this.resolveTsNode(ref);
+    const nullable = this.resolveNullability(this.checker.getTypeAtLocation(node));
+    return { nullable, source: node.getText() };
   }
 
   resolveAnnotation(ref: SourceNodeRef, reserved: ReadonlySet<string>): TsType | null {
