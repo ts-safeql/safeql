@@ -246,16 +246,17 @@ class SlonikExpressionSqlBuilder {
 
   private buildBooleanSql(list: Argument, operator: "AND" | "OR"): string | false {
     const members = this.findMembers(list)
-      ?.map(findPresentMember)
-      .filter((member) => !isAbsentMember(member))
-      .map((member) => this.buildConditionSql(member));
+      ?.filter((member) => !isAbsentMember(member))
+      .map((member) => {
+        const condition = findPresentMember(member);
+        const sql = this.buildConditionSql(condition);
+        const canBeAbsent = operator === "AND" && condition !== ast.estree.unwrap(member);
 
-    if (members === undefined || members.includes(false)) {
+        return sql !== false && canBeAbsent ? `(${sql}) OR TRUE` : sql;
+      });
+
+    if (!members?.length || members.includes(false)) {
       return false;
-    }
-
-    if (members.length === 0) {
-      return operator === "AND" ? "TRUE" : "FALSE";
     }
 
     const sql = members.map((member) => `(${member})`).join(` ${operator} `);
@@ -282,17 +283,23 @@ class SlonikExpressionSqlBuilder {
 
   private findUnchangedArray(list: TSESTree.Identifier): TSESTree.Expression | undefined {
     const initializer = this.types.resolveInitializer(list);
+    const declarator = initializer?.parent;
 
-    if (initializer === null || this.types.isReassignable(list)) {
+    if (
+      initializer === null ||
+      declarator?.type !== "VariableDeclarator" ||
+      ast.estree.getRoot(declarator) !== ast.estree.getRoot(list) ||
+      this.types.isReassignable(list)
+    ) {
       return undefined;
     }
 
     const isUnchanged = ast.estree
-      .listDescendants(ast.estree.getRoot(list))
+      .listDescendants(findDeclaringBlock(declarator.parent))
       .filter((node) => node.type === "Identifier" && node.name === list.name)
       .every(({ parent }) => {
         return (
-          (parent?.type === "VariableDeclarator" && parent.init === initializer) ||
+          parent === declarator ||
           (parent?.type === "CallExpression" && this.isSlonikMethod(parent.callee))
         );
       });
@@ -314,6 +321,10 @@ function isExpression(
   node: TSESTree.Expression | TSESTree.SpreadElement | null,
 ): node is TSESTree.Expression {
   return node !== null && node.type !== "SpreadElement";
+}
+
+function findDeclaringBlock({ parent }: TSESTree.VariableDeclaration): TSESTree.Node {
+  return parent.type === "ExportNamedDeclaration" ? parent.parent : parent;
 }
 
 function isAbsentMember(node: TSESTree.Expression): boolean {

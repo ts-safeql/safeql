@@ -91,7 +91,7 @@ const query = sql.unsafe`SELECT * FROM users ${where}`;
 
 A query inside another query is inlined the same way. A query is skipped when part of its SQL comes from elsewhere, such as a function call, a parameter or a choice between two fragments. The same goes for a fragment or query in a variable declared with `let`, because it may be reassigned. Declare it with `const` to have it checked.
 
-A plain value in a fragment or a list is typed like one written directly in the query, and SafeQL reports any value whose type differs from its column's. Examples are a `string` against a `uuid`, enum, `date` or `timestamptz` column, a `number` against `text`, and an `any` against `int`. A value of two types, such as `string | number`, reports that union types must result in the same PostgreSQL type. Use the helper for the column's type, or a cast:
+A plain value in a fragment or a list is typed like one written directly in the query, and SafeQL reports any value whose type differs from its column's. Examples are a `string` against a `uuid`, enum, `date` or `timestamptz` column, a `number` against `text`, and an `any` against `int`. A value of two types, such as `string | number`, reports that union types must result in the same PostgreSQL type. The query's Zod schema and null values are checked too, as they are without a fragment. Use the helper for the column's type, or a cast:
 
 ```typescript
 const where = sql.fragment`WHERE public_id = ${id}`;
@@ -105,7 +105,7 @@ const where = sql.fragment`WHERE public_id = ${id}::uuid`;
 
 ### Optional Filters
 
-`sql.and` and `sql.or` are checked with every filter present, including the ones that may be left out:
+`sql.and` and `sql.or` are checked with every filter present. In `sql.and`, `OR TRUE` marks a filter that may be left out, so SafeQL doesn't rely on it to decide that a column is never `null`:
 
 ```typescript
 const query = sql.type(z.object({ id: z.number() }))`
@@ -115,7 +115,7 @@ const query = sql.type(z.object({ id: z.number() }))`
     email ? sql.fragment`email = ${email}` : null,
   ])}
 `;
-// Analyzed as: SELECT id FROM users WHERE ((name = $1) AND (email = $2))
+// Analyzed as: SELECT id FROM users WHERE (((name = $1) OR TRUE) AND ((email = $2) OR TRUE))
 ```
 
 The members of `sql.and`, `sql.or`, `sql.list` and `sql.join` are read from an array written in place, or from a `const` array in the same file that is only passed to these helpers. With any other array, such as `ids.map(...)` or one that is pushed to, the query is skipped.

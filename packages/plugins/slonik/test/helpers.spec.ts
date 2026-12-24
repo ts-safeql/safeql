@@ -28,7 +28,7 @@ describe("Slonik helpers that hold other SQL", () => {
   });
 
   const toSource = (code: string) =>
-    `import { sql, type BinarySqlToken, type BooleanExpressionSqlToken, type FragmentSqlToken, type ValueExpression } from "slonik"; import { z } from "zod";\n${code}`;
+    `import { sql, type ArraySqlToken, type BinarySqlToken, type BooleanExpressionSqlToken, type FragmentSqlToken, type IdentifierSqlToken, type ListSqlToken, type QuerySqlToken, type UnnestSqlToken, type ValueExpression } from "slonik"; import { z } from "zod";\n${code}`;
 
   const accept = (name: string, code: string) => ({
     name: `should ${name}`,
@@ -85,6 +85,10 @@ describe("Slonik helpers that hold other SQL", () => {
             return sql.unsafe\`UPDATE customer SET \${assignment}\`;
           }
         `,
+      ),
+      accept(
+        "accept a column proven not null by a filter that is always present",
+        'sql.type(z.object({ email: z.string() }))`SELECT email FROM customer WHERE ${sql.and([sql.fragment`email = ${"a"}`])}`;',
       ),
       accept(
         "accept two values of different types in one fragment",
@@ -146,10 +150,18 @@ describe("Slonik helpers that hold other SQL", () => {
 
   ruleTester.run("a query whose SQL comes from elsewhere", rules["check-sql"], {
     valid: [
-      {
-        source: "a filter received as an argument",
-        code: "export const find = (filter: BooleanExpressionSqlToken | FragmentSqlToken) => sql.unsafe`SELECT nonexistent FROM customer WHERE ${filter}`;",
-      },
+      ...[
+        { token: "ArraySqlToken<number>", sql: "FROM customer WHERE id = ANY(${token})" },
+        { token: "BooleanExpressionSqlToken", sql: "FROM customer WHERE ${token}" },
+        { token: "FragmentSqlToken", sql: "FROM customer ${token}" },
+        { token: "IdentifierSqlToken", sql: "FROM ${token}" },
+        { token: "ListSqlToken", sql: "FROM customer WHERE id IN (${token})" },
+        { token: "QuerySqlToken", sql: "FROM (${token}) AS inner_query" },
+        { token: "UnnestSqlToken", sql: "FROM ${token} AS item(id)" },
+      ].map(({ token, sql }) => ({
+        source: `a ${token} received as an argument`,
+        code: `export const find = (token: ${token}) => sql.unsafe\`SELECT nonexistent ${sql}\`;`,
+      })),
       {
         source: "a value that may be any token",
         code: "export const find = (value: ValueExpression) => sql.unsafe`SELECT nonexistent FROM customer WHERE name = ${value}`;",
@@ -169,6 +181,10 @@ describe("Slonik helpers that hold other SQL", () => {
       {
         source: "a list received as an argument",
         code: "export const find = (ids: number[]) => sql.unsafe`SELECT nonexistent FROM customer WHERE id IN (${sql.join(ids, sql.fragment`, `)})`;",
+      },
+      {
+        source: "a list that includes another list",
+        code: 'export const find = (extra: FragmentSqlToken[]) => sql.unsafe`SELECT nonexistent, ${sql.list([...extra, sql.identifier(["id"])])} FROM customer`;',
       },
       {
         source: "a choice between two fragments",
@@ -254,6 +270,48 @@ describe("Slonik helpers that hold other SQL", () => {
             sql.type(z.object({ name: z.number() }))\`SELECT name FROM customer WHERE \${sql.and([n !== undefined && sql.fragment\`name = \${n}\`])}\`;
         `,
         "z.object({ name: z.string() })",
+      ),
+      ...[
+        { filter: "name !== undefined && sql.fragment`email = ${name}`", form: "&&" },
+        { filter: "name ? sql.fragment`email = ${name}` : null", form: "a ternary" },
+        {
+          filter: "exact && name !== undefined && sql.fragment`email = ${name}`",
+          form: "two conditions",
+        },
+      ].map(({ filter, form }) => {
+        return reportSchema(
+          `report a column that is null when its filter is left out by ${form}`,
+          `export const search = (name?: string, exact?: boolean) => sql.type(z.object({ email: z.string() }))\`SELECT email FROM customer WHERE \${sql.and([${filter}])}\`;`,
+          "z.object({ email: z.string().nullable() })",
+        );
+      }),
+      {
+        ...accept(
+          "report both lists of the same name in two functions",
+          dedent`
+            export const find = (name: string) => {
+              const filters = [sql.fragment\`missing = \${name}\`];
+              return sql.unsafe\`SELECT id FROM customer WHERE \${sql.and(filters)}\`;
+            };
+
+            export const count = (name: string) => {
+              const filters = [sql.fragment\`absent = \${name}\`];
+              return sql.unsafe\`SELECT count(*) FROM customer WHERE \${sql.and(filters)}\`;
+            };
+          `,
+        ),
+        errors: ["missing", "absent"].map((column) => ({
+          messageId: "invalidQuery" as const,
+          data: { error: `column "${column}" does not exist` },
+        })),
+      },
+      reportQuery(
+        "report an unknown column in sql.prepared inside another query",
+        dedent`
+          const named = sql.prepared("named", z.object({ id: z.number() }))\`SELECT id FROM customer\`;
+          sql.unsafe\`SELECT named.missing FROM (\${named}) AS named\`;
+        `,
+        "column named.missing does not exist",
       ),
       reportSchema(
         "report a wrong schema for columns listed with sql.join",
