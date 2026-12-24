@@ -488,7 +488,7 @@ export class JsonShapeBuilder {
       const own = item.entry === null ? undefined : target.column.stored?.name;
 
       const nullability =
-        scope.narrowed.get(scopes.toTargetKey(target)) ??
+        scopes.findNarrowed(scope, scopes.toTargetKey(target)) ??
         scopes.resolveSourceNullability(scope, present ? source : joined);
 
       return { key: own ?? name ?? "", shape: this.fromSource(scope, source), nullability };
@@ -1000,7 +1000,8 @@ function toRowsBeforeGrouping(scope: ExpressionScope, call: AggregateSyntax): Ex
     return ast.unwrap(by, "GroupingSet") === undefined;
   });
 
-  return { ...scope, query: { ...query, groupClause } };
+  const rows = { ...query, groupClause };
+  return { ...scope, query: rows, aggregateInputOf: rows };
 }
 
 function findBuiltinConstructor(scope: ExpressionScope, call: FuncCall) {

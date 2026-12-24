@@ -29,7 +29,12 @@ import {
   type CastRow,
   type FunctionRow,
 } from "./catalog";
-import { CASTS_OF_INFINITY_TO_NULL, type BuiltinCall, type Nullability } from "./rules";
+import {
+  CASTS_OF_INFINITY_TO_NULL,
+  STRICT_OPERATOR_EXTENSIONS,
+  type BuiltinCall,
+  type Nullability,
+} from "./rules";
 import type { Oid, ResolvedCall } from "./types";
 
 type Oids = readonly Oid[];
@@ -399,6 +404,28 @@ export class CatalogBuiltinResolver {
     return isType(source) && this.canBeCast(call, [source]) && this.canRelabel(source, target);
   }
 
+  isNonVolatileCall(call: FuncCall): boolean {
+    const count = listArguments(call).length;
+    const visible = this.listVisibleFunctions(ast.listNames(call.funcname));
+
+    const isFixed = (row: FunctionRow) => {
+      const usesDefaults = row.defaultCount > 0 && row.argTypes.length > count;
+      return !row.volatile && !usesDefaults;
+    };
+
+    return visible.length > 0 && visible.every(isFixed);
+  }
+
+  isNonVolatileOperation(expression: A_Expr): boolean {
+    const name = ast.listNames(expression.name).at(-1);
+    const names = BETWEEN_OPERATORS[String(expression.kind)] ?? (name === undefined ? [] : [name]);
+
+    return names.every((each) => {
+      const rows = this.catalog.findOperatorRows(each);
+      return rows.length > 0 && rows.every((row) => !row.volatile);
+    });
+  }
+
   findOnlyExtension(names: readonly (string | undefined)[]): string | null {
     const [only, ...others] = this.listVisibleFunctions(names);
     return only !== undefined && others.length === 0 ? only.extension : null;
@@ -707,12 +734,18 @@ export class CatalogBuiltinResolver {
   }
 }
 
+function isTrusted({ row }: Overload): boolean {
+  const isOperator = "leftType" in row;
+  const isStrict = isOperator && STRICT_OPERATOR_EXTENSIONS.has(row.extension ?? "");
+  return row.oid < FIRST_USER_OID || isStrict;
+}
+
 function isBuiltinOnly(candidates: readonly Overload[]): boolean {
-  return candidates.every(({ row }) => row.oid < FIRST_USER_OID);
+  return candidates.every(isTrusted);
 }
 
 function findOnlyBuiltin(candidates: readonly Overload[]): Oid | null {
-  const [only, ...others] = candidates.filter(({ row }) => row.oid < FIRST_USER_OID);
+  const [only, ...others] = candidates.filter(isTrusted);
   return others.length === 0 ? (only?.row.oid ?? null) : null;
 }
 

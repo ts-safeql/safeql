@@ -100,6 +100,7 @@ interface FunctionArgumentsRow {
   readonly variadicType: Oid;
   readonly defaultCount: number;
   readonly returnsSet: boolean;
+  readonly volatile: boolean;
   readonly extension: string | null;
   readonly body: FunctionBodyRow | null;
 }
@@ -679,6 +680,7 @@ SELECT
   p.provariadic AS "variadicType",
   p.pronargdefaults AS "defaultCount",
   p.proretset AS "returnsSet",
+  p.provolatile = 'v' AS volatile,
   e.extname AS extension,
   CASE WHEN p.proretset AND l.lanname = 'sql' AND n.nspname NOT IN ('pg_catalog', 'information_schema')
     AND (p.proconfig IS NULL OR (p.proconfig[1] = path.setting AND p.proconfig[2] IS NULL))
@@ -730,9 +732,15 @@ SELECT
   o.oid,
   o.oprleft AS "leftType",
   o.oprright AS "rightType",
-  o.oprresult AS "resultType"
+  o.oprresult AS "resultType",
+  COALESCE(p.provolatile = 'v', false) AS volatile,
+  e.extname AS extension
 FROM pg_operator o
 JOIN pg_namespace n ON n.oid = o.oprnamespace
+LEFT JOIN pg_proc p ON p.oid = o.oprcode
+LEFT JOIN pg_depend d
+  ON d.classid = 'pg_catalog.pg_operator'::regclass::oid AND d.objid = o.oid AND d.deptype = 'e'
+LEFT JOIN pg_extension e ON e.oid = d.refobjid
 ORDER BY o.oid`;
 
 const CASTS_STATEMENT = `
@@ -742,8 +750,10 @@ SELECT
   c.castcontext::text AS context,
   c.castmethod::text AS method,
   c.oid,
-  c.castfunc AS "functionOid"
+  c.castfunc AS "functionOid",
+  COALESCE(p.proisstrict, true) AS strict
 FROM pg_cast c
+LEFT JOIN pg_proc p ON p.oid = c.castfunc
 ORDER BY c.castsource, c.casttarget`;
 
 const HIDDEN_SCHEMAS_STATEMENT = `

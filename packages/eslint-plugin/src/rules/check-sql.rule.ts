@@ -320,6 +320,9 @@ class QuerySiteCollector {
         ...params.target,
         skipTypeAnnotations:
           pluginCtx.targetMatch.skipTypeAnnotations ?? params.target.skipTypeAnnotations,
+        fieldTransform: pluginCtx.targetMatch.renameFields
+          ? undefined
+          : params.target.fieldTransform,
       };
 
       return this.collectSite({
@@ -728,8 +731,12 @@ class QueryOutcomeChecker {
       return [{ kind: "diagnostics", tag, sourcemaps, diagnostics: outcome.diagnostics }];
     }
 
-    const { output } = outcome;
-    const typeCheck = site.pluginCtx?.targetMatch && site.pluginCtx.targetMatch.typeCheck;
+    const { typeCheck, renameFields } = site.pluginCtx?.targetMatch || {};
+
+    const output =
+      renameFields && outcome.output
+        ? renameFields(toPluginTarget(outcome.output))
+        : outcome.output;
 
     const comparer = new AnnotationComparer({
       ...toCompareOptions(site.connection),

@@ -10,13 +10,27 @@ import {
   buildNullable,
   listBuiltins,
 } from "./rules";
-import type { FuncCall, Node, SelectStmt, SubLink, WindowDef } from "@pgsql/types";
+import type {
+  FuncCall,
+  JsonArrayAgg,
+  JsonObjectAgg,
+  Node,
+  SelectStmt,
+  SubLink,
+  WindowDef,
+} from "@pgsql/types";
 import { type ExpressionScope, isType, scopes } from "./scope";
 import { ast, type Query } from "./ast";
 import { callRules } from "./calls";
 import { expressionNullability } from "./expr";
-import { scopeBuilder } from "./relations";
+import { type NamespaceItem, scopeBuilder } from "./relations";
 import { intervals } from "./intervals";
+import { isEveryRowInserted } from "./writes";
+
+interface FieldSelection {
+  readonly row: Node;
+  readonly name: string;
+}
 
 interface ResolveWindowValueOptions {
   readonly scope: ExpressionScope;
@@ -55,13 +69,16 @@ interface HasOwnedAggregateOptions {
   readonly node: object | undefined;
 }
 
-interface HasOwnedSubqueryAggregateOptions {
+interface HasOwnedQueryAggregateOptions {
   readonly owner: ExpressionScope;
   readonly written: ExpressionScope;
-  readonly node: SubLink;
+  readonly node: Node | undefined;
 }
 
 class AggregateNullabilityResolver {
+  private readonly oneRowScopes = new WeakMap<ExpressionScope, boolean>();
+  private readonly keptRowQueries = new WeakMap<Query, boolean>();
+
   findOrderedSetTypingArgs(
     scope: ExpressionScope,
     call: FuncCall | undefined,
@@ -104,6 +121,56 @@ class AggregateNullabilityResolver {
     }
 
     return this.findAggregateLevel(scope, call)?.query;
+  }
+
+  isRowKeptWithoutInput(scope: ExpressionScope): boolean {
+    if (scope.aggregateInputOf === scope.query) {
+      return false;
+    }
+
+    const known = this.keptRowQueries.get(scope.query);
+
+    if (known !== undefined) {
+      return known;
+    }
+
+    this.keptRowQueries.set(scope.query, true);
+    const kept = this.checkRowKeptWithoutInput(scope);
+    this.keptRowQueries.set(scope.query, kept);
+    return kept;
+  }
+
+  private checkRowKeptWithoutInput(scope: ExpressionScope): boolean {
+    const { query } = scope;
+
+    if (this.findHavingGroup(scope) === query) {
+      return false;
+    }
+
+    if ((query.groupClause ?? []).length > 0) {
+      return scopes.hasEmptyGroupingSet(query);
+    }
+
+    return query.havingClause !== undefined || this.isAggregated(scope);
+  }
+
+  findHavingGroup(scope: ExpressionScope): Query | null {
+    const having = scope.query.havingClause;
+    const rejected = new Set(callRules.listNullRejected(scope, having).map(({ key }) => key));
+
+    const isReached = (call: FuncCall) => {
+      const rule = this.findBuiltinAggregate(scope, call);
+      const key = scopes.toExpressionKey(scope, { FuncCall: call })?.key;
+      const owned = this.findOwner(scope, call)?.query === scope.query;
+      return owned && rule !== undefined && EMPTY_INPUT.has(rule.result) && rejected.has(key ?? "");
+    };
+
+    const counted = ast.listConjuncts(having).some((condition) => {
+      return this.findCountedGroup(scope, condition) === scope.query;
+    });
+
+    const reached = ast.collectNodes(having, "FuncCall").some(isReached);
+    return counted || reached ? scope.query : null;
   }
 
   resolveAggregateOrWindowCall(scope: ExpressionScope, call: FuncCall): Nullability {
@@ -256,20 +323,28 @@ class AggregateNullabilityResolver {
       return null;
     }
 
-    const found = ast.collectOutsideSubqueries([call.args, call.agg_order, call.agg_filter]);
+    return this.findInputOwner(scope, [call.args, call.agg_order, call.agg_filter]);
+  }
+
+  private findInputOwner(
+    scope: ExpressionScope,
+    inputs: readonly (object | undefined)[],
+  ): ExpressionScope | null {
+    const found = ast.collectOutsideSubqueries(inputs);
     const references = found.flatMap(([key, node]) => (key === "ColumnRef" ? [node] : []));
     const subqueries = found.flatMap(([key, node]) => (key === "SubLink" ? [node] : []));
+    const read = subqueries.map((sub) => this.listOuterOwners(scope, sub));
 
-    if (references.length === 0) {
-      const reads =
-        subqueries.length === 0 || subqueries.some((sub) => this.isReadingLevel(scope, sub));
-
-      return reads ? scope : null;
+    if (read.includes(null)) {
+      return null;
     }
 
-    const owners = references.map((reference) => scopes.findOwningScope(scope, reference));
+    const owners = [
+      ...references.map((reference) => scopes.findOwningScope(scope, reference)),
+      ...read.flatMap((each) => each ?? []),
+    ];
 
-    if (owners.some((owner) => owner?.query === scope.query)) {
+    if (owners.length === 0 || owners.some((owner) => owner?.query === scope.query)) {
       return scope;
     }
 
@@ -277,12 +352,15 @@ class AggregateNullabilityResolver {
     return known.length < owners.length ? null : this.findNearestOwner(scope.outer, known);
   }
 
-  private isReadingLevel(scope: ExpressionScope, sublink: SubLink): boolean {
+  private listOuterOwners(
+    scope: ExpressionScope,
+    sublink: SubLink,
+  ): readonly (ExpressionScope | null)[] | null {
     const select = ast.unwrap(sublink.subselect, "SelectStmt");
     const nestsQuery = NESTED_QUERY.some((tag) => ast.hasNode(select, tag));
 
     if (ast.isSetOperation(select) || nestsQuery) {
-      return false;
+      return null;
     }
 
     const nested = scopeBuilder.buildExpressionScope({
@@ -293,7 +371,8 @@ class AggregateNullabilityResolver {
 
     return ast
       .collectNodes(select, "ColumnRef")
-      .some((ref) => scopes.findOwningScope(nested, ref)?.query === scope.query);
+      .map((ref) => scopes.findOwningScope(nested, ref))
+      .filter((owner) => owner?.query !== nested.query);
   }
 
   private listArgumentNullabilities(scope: ExpressionScope, call: FuncCall) {
@@ -523,18 +602,45 @@ class AggregateNullabilityResolver {
             this.hasOwnedAggregate({ owner, written, node: value })
           );
         case "SubLink":
-          return this.hasOwnedSubqueryAggregate({ owner, written, node: value });
+          return (
+            this.hasOwnedAggregate({ owner, written, node: value.testexpr }) ||
+            this.hasOwnedQueryAggregate({ owner, written, node: value.subselect })
+          );
+        case "RangeSubselect":
+          return this.hasOwnedQueryAggregate({ owner, written, node: value.subquery });
+        case "CommonTableExpr":
+          return this.hasOwnedQueryAggregate({ owner, written, node: value.ctequery });
+        case "JsonArrayAgg":
+        case "JsonObjectAgg":
+          return (
+            this.findJsonAggregateLevel(written, value)?.query === owner.query ||
+            this.hasOwnedAggregate({ owner, written, node: value })
+          );
+        case "ColumnRef":
+        case "A_Indirection": {
+          const call = this.findFieldCall(written, { [key]: value } as Node);
+          return this.hasOwnedAggregate({ owner, written, node: [value, call] });
+        }
         default:
           return this.hasOwnedAggregate({ owner, written, node: value });
       }
     });
   }
 
-  private hasOwnedSubqueryAggregate({ owner, written, node }: HasOwnedSubqueryAggregateOptions) {
-    const select = ast.unwrap(node.subselect, "SelectStmt");
+  private hasOwnedQueryAggregate({ owner, written, node }: HasOwnedQueryAggregateOptions): boolean {
+    const select = ast.unwrap(node, "SelectStmt");
 
     if (select === undefined) {
       return this.hasOwnedAggregate({ owner, written, node });
+    }
+
+    if (ast.isSetOperation(select)) {
+      const arms = [select.larg, select.rarg].map((arm) => arm && { SelectStmt: arm });
+
+      return (
+        this.hasOwnedAggregate({ owner, written, node: select.withClause }) ||
+        arms.some((arm) => this.hasOwnedQueryAggregate({ owner, written, node: arm }))
+      );
     }
 
     const nested = scopeBuilder.buildExpressionScope({
@@ -543,7 +649,44 @@ class AggregateNullabilityResolver {
       outer: written,
     });
 
-    return this.hasOwnedAggregate({ owner, written: nested, node: select.targetList });
+    return this.hasOwnedAggregate({ owner, written: nested, node: select });
+  }
+
+  private findJsonAggregateLevel(
+    scope: ExpressionScope,
+    { arg, constructor }: JsonArrayAgg | JsonObjectAgg,
+  ): ExpressionScope | null {
+    if (constructor?.over !== undefined) {
+      return null;
+    }
+
+    return this.findInputOwner(scope, [arg, constructor?.agg_order, constructor?.agg_filter]);
+  }
+
+  private findFieldCall(scope: ExpressionScope, node: Node): Node | undefined {
+    const selection = toFieldSelection(node);
+
+    if (selection === null || this.hasField(scope, selection)) {
+      return undefined;
+    }
+
+    return { FuncCall: { funcname: ast.buildNames([selection.name]), args: [selection.row] } };
+  }
+
+  private hasField(scope: ExpressionScope, { row, name }: FieldSelection): boolean {
+    const reference = ast.unwrap(row, "ColumnRef");
+
+    const fields = [...(reference?.fields ?? []), ...ast.buildNames([name])];
+    const column = reference && scopes.resolveReference(scope, { ...reference, fields });
+    const type = scope.builtins.resolveType(scope, row);
+
+    if ((column !== undefined && column.kind !== "unresolved") || !isType(type)) {
+      return true;
+    }
+
+    const { relation: oid } = scope.catalog.findBaseType(type);
+    const relation = scope.catalog.snapshot.relations.get(oid);
+    return relation?.columns.some((each) => each.name === name) ?? false;
   }
 
   private isEveryRowKept(select: SelectStmt | undefined): boolean {
@@ -587,11 +730,25 @@ class AggregateNullabilityResolver {
   }
 
   hasExactlyOneRow(scope: ExpressionScope): boolean {
+    const known = this.oneRowScopes.get(scope) ?? this.checkExactlyOneRow(scope);
+    this.oneRowScopes.set(scope, known);
+    return known;
+  }
+
+  private checkExactlyOneRow(scope: ExpressionScope): boolean {
+    if (scope.kind === "insert") {
+      return this.isOneRowInsert(scope);
+    }
+
     if (!this.isOneRowKept(scope)) {
       return false;
     }
 
-    return this.isAggregated(scope) || this.isUnfiltered(scope.query);
+    return (
+      this.isAggregated(scope) ||
+      (scope.query.whereClause === undefined &&
+        scope.namespace.every((item) => this.isOneRowItem(item)))
+    );
   }
 
   private isAggregated(scope: ExpressionScope): boolean {
@@ -599,6 +756,18 @@ class AggregateNullabilityResolver {
     const node = [targetList, sortClause, distinctClause, windowClause];
 
     return this.hasOwnedAggregate({ owner: scope, written: scope, node });
+  }
+
+  private isOneRowItem({ entry }: NamespaceItem): boolean {
+    const body = entry?.body ?? null;
+    return body !== null && this.hasExactlyOneRow(body);
+  }
+
+  private isOneRowInsert(scope: ExpressionScope): boolean {
+    const source = ast.unwrap(scope.query.selectStmt, "SelectStmt");
+    const body = scope.bodies.find((each) => each.query === source);
+    const isOneRow = source === undefined || (body !== undefined && this.hasExactlyOneRow(body));
+    return isOneRow && isEveryRowInserted(scope.catalog, scope.query);
   }
 }
 
@@ -619,6 +788,26 @@ const ORDERED_SET = new Set([
   "percent_rank",
   "cume_dist",
 ]);
+
+function toFieldSelection(node: Node): FieldSelection | null {
+  const reference = ast.unwrap(node, "ColumnRef");
+  const indirection = ast.unwrap(node, "A_Indirection");
+  const steps = reference?.fields ?? indirection?.indirection ?? [];
+  const name = ast.getSval(steps.at(-1));
+  const rest = steps.slice(0, -1);
+
+  if (name === undefined || (reference !== undefined && rest.length === 0)) {
+    return null;
+  }
+
+  if (reference !== undefined) {
+    return { row: { ColumnRef: { ...reference, fields: rest } }, name };
+  }
+
+  const arg = indirection?.arg;
+  const row = rest.length === 0 ? arg : { A_Indirection: { ...indirection, indirection: rest } };
+  return row === undefined ? null : { row, name };
+}
 
 const NESTED_QUERY = ["SubLink", "RangeSubselect", "CommonTableExpr"] as const;
 

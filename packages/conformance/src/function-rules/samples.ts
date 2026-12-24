@@ -1,4 +1,5 @@
 export const SAMPLE_SEQUENCE = "rule_sample_sequence";
+export const SAMPLE_ENUM = "rule_sample_mood";
 
 export function toNullLiteral(type: string): string | null {
   return type === "record" ? null : `NULL::${NULL_TYPES[type] ?? type}`;
@@ -32,6 +33,7 @@ const NULL_TYPES: Readonly<Record<string, string>> = {
   anyelement: "int4",
   anycompatible: "int4",
   anynonarray: "int4",
+  anyenum: SAMPLE_ENUM,
   any: "text",
   _text: "text[]",
 };
@@ -81,6 +83,7 @@ const TYPE_SAMPLES: Readonly<Record<string, readonly string[]>> = {
   anyelement: ["1", "'a'::text", "'{}'::int4[]"],
   anycompatible: ["1", "2"],
   anynonarray: ["1", "'a'::text"],
+  anyenum: [`'sad'::${SAMPLE_ENUM}`, `'calm'::${SAMPLE_ENUM}`],
   any: ["1", "'a'::text", "true", "'{}'::jsonb"],
   _text: ["'{}'::text[]", "'{a}'::text[]", "'{NULL}'::text[]", "'{a,b}'::text[]"],
   _int4: ["'{}'::int4[]", "'{0}'::int4[]", "'{2}'::int4[]", "'{2,3}'::int4[]"],

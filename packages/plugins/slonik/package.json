@@ -1,6 +1,6 @@
 {
   "name": "@ts-safeql/plugin-slonik",
-  "version": "6.0.0",
+  "version": "6.1.0",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -34,6 +34,7 @@
     "@ts-safeql/test-utils": "workspace:*",
     "@types/node": "catalog:",
     "@typescript-eslint/utils": "catalog:",
+    "dedent": "catalog:",
     "eslint": "catalog:",
     "publint": "catalog:",
     "slonik": "^49.12.0",

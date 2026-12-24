@@ -12,6 +12,7 @@ export type Proof = Readonly<
       by:
         | "where"
         | "join-on"
+        | "having"
         | "case-when"
         | "filter"
         | "and-guard"
@@ -85,6 +86,7 @@ export type NarrowedBy = Extract<Proof, { kind: "narrowed" }>["by"];
 const NARROWING_RULES = {
   where: "null-rejecting-condition-narrows",
   "join-on": "null-rejecting-condition-narrows",
+  having: "null-rejecting-condition-narrows",
   "case-when": "case-when-narrows",
   filter: "aggregate-filter-narrows",
   "and-guard": "is-not-null-guard-narrows-and",
@@ -439,11 +441,15 @@ export const functionRules: readonly FunctionRule[] = [
   }),
   buildFunctionRule({ name: "array_append", result: "never-null", strict: false }),
   buildFunctionRule({ name: "array_cat", result: "any-arg", strict: false }),
-  buildFunctionRule({ name: "array_remove", result: "first-arg", strict: false }),
+  ...buildRuleSeries({
+    result: "first-arg",
+    strict: false,
+    names: "array_remove array_replace array_positions string_to_array",
+  }),
   ...buildRuleSeries({
     result: "all-args",
     strict: true,
-    names: `to_json to_jsonb row_to_json jsonb_typeof json_typeof jsonb_strip_nulls quote_literal quote_ident to_hex encode decode to_timestamp to_date isempty lower_inf upper_inf range_merge`,
+    names: `to_json to_jsonb row_to_json jsonb_typeof json_typeof jsonb_strip_nulls quote_literal quote_ident to_hex encode decode to_timestamp to_date isempty lower_inf upper_inf lower_inc upper_inc range_merge`,
   }),
   ...buildRuleSeries({
     result: "never-null",
@@ -491,12 +497,12 @@ export const functionRules: readonly FunctionRule[] = [
   ...buildRuleSeries({
     result: "all-args",
     strict: true,
-    names: `regexp_split_to_array trim_array jsonb_pretty convert_to sha224 sha256 sha384 sha512 to_tsvector broadcast get_bit bit_count point`,
+    names: `regexp_split_to_array trim_array array_shuffle array_sample jsonb_pretty convert_to sha224 sha256 sha384 sha512 to_tsvector broadcast get_bit bit_count point`,
   }),
   ...buildRuleSeries({
     result: "never-null",
     strict: false,
-    names: "array_prepend array_fill",
+    names: "array_prepend array_fill enum_first enum_last enum_range",
   }),
   ...buildRuleSeries({
     result: "all-args",
@@ -511,12 +517,14 @@ export const NONNULL_EXTENSION_FUNCTIONS: ReadonlyMap<string, string> = new Map(
   ["uuid_generate_v4", "uuid-ossp"],
 ]);
 
+export const STRICT_OPERATOR_EXTENSIONS: ReadonlySet<string> = new Set(["citext"]);
+
 export const aggregateRules: readonly FunctionRule[] = [
   buildFunctionRule({ name: "count", result: "never-null", strict: false }),
   ...buildRuleSeries({
     result: "empty-input-null",
     strict: false,
-    names: "array_agg json_agg jsonb_agg json_object_agg jsonb_object_agg",
+    names: `array_agg json_agg jsonb_agg json_agg_strict jsonb_agg_strict json_object_agg jsonb_object_agg json_object_agg_strict jsonb_object_agg_strict json_object_agg_unique jsonb_object_agg_unique json_object_agg_unique_strict jsonb_object_agg_unique_strict`,
   }),
   ...buildRuleSeries({
     result: "empty-or-all-null-input-null",

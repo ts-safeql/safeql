@@ -257,6 +257,7 @@ export function buildFunctionRow(options: BuildFunctionRowOptions): FunctionRow 
     variadicType: variadic,
     defaultCount: 0,
     returnsSet: false,
+    volatile: false,
     extension: null,
     body: null,
   };
@@ -273,7 +274,16 @@ interface BuildOperatorRowOptions {
 
 export function buildOperatorRow(options: BuildOperatorRowOptions): OperatorRow {
   const { name, schema, oid, left, right, result } = options;
-  return { name, schema, oid, leftType: left, rightType: right, resultType: result };
+  return {
+    name,
+    schema,
+    oid,
+    leftType: left,
+    rightType: right,
+    resultType: result,
+    volatile: false,
+    extension: null,
+  };
 }
 
 interface BuildCastRowOptions {
@@ -283,10 +293,19 @@ interface BuildCastRowOptions {
   readonly method?: string;
   readonly oid?: Oid;
   readonly functionOid?: Oid;
+  readonly strict?: boolean;
 }
 
 export function buildCastRow(options: BuildCastRowOptions): CastRow {
-  const { source, target, context, method = "b", oid = 0, functionOid = 0 } = options;
+  const {
+    source,
+    target,
+    context,
+    method = "b",
+    oid = 0,
+    functionOid = 0,
+    strict = true,
+  } = options;
 
   return {
     sourceType: source,
@@ -295,6 +314,7 @@ export function buildCastRow(options: BuildCastRowOptions): CastRow {
     method,
     oid,
     functionOid,
+    strict,
   };
 }
 

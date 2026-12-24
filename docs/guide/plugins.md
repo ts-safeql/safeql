@@ -147,6 +147,8 @@ Called for each `TaggedTemplateExpression`. Determines whether the tag is a SQL 
 ```ts
 interface TargetMatch {
   skipTypeAnnotations?: boolean;
+  /** Returns the row type with its fields named as the library returns them. Replaces the target's `fieldTransform`. */
+  renameFields?: (row: PluginResolvedTarget) => PluginResolvedTarget;
   typeCheck?: (ctx: TypeCheckContext) => TypeCheckReport | undefined;
 }
 ```
@@ -176,7 +178,7 @@ Called for each interpolated expression inside a matched template.
 **Return values:**
 
 - `string` — inline SQL fragment (`$N` as placeholder, e.g., `"$N::jsonb"`)
-- `{ sql, values }` — the same, with the expression sent for each `$N`, so SafeQL knows which values can be null
+- `{ sql, values }` — the same, with the expression sent for each `$N`, so SafeQL knows which values can be null. List a value in `plainValues` too when SafeQL should type it like a plain `${value}` in the query
 - `false` — skip the entire query (too dynamic to analyze)
 - `undefined` — use SafeQL default behavior
 
@@ -184,6 +186,7 @@ Called for each interpolated expression inside a matched template.
 interface ExpressionSql {
   sql: string;
   values: readonly TSESTree.Expression[];
+  plainValues?: readonly TSESTree.Expression[];
 }
 
 interface ExpressionContext {

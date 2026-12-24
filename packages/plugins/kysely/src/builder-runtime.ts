@@ -1,13 +1,14 @@
 import {
-  CamelCasePlugin,
   DeduplicateJoinsPlugin,
   DummyDriver,
   HandleEmptyInListsPlugin,
   Kysely,
+  type KyselyPlugin,
   ParseJSONResultsPlugin,
   PostgresAdapter,
   PostgresIntrospector,
   PostgresQueryCompiler,
+  type QueryCompiler,
   WithSchemaPlugin,
   sql,
 } from "kysely";
@@ -19,17 +20,23 @@ interface BuilderMethodCall {
   args: unknown[];
 }
 
+class UnnumberedQueryCompiler extends PostgresQueryCompiler {
+  protected override getCurrentParameterPlaceholder(): string {
+    return "$N";
+  }
+}
+
 class KyselyRuntimeAccessor {
-  createCompilerDatabase(): unknown {
-    return new Kysely<Record<string, never>>({
-      dialect: {
-        createAdapter: () => new PostgresAdapter(),
-        createDriver: () => new DummyDriver(),
-        createIntrospector: (db) => new PostgresIntrospector(db),
-        createQueryCompiler: () => new PostgresQueryCompiler(),
-      },
-      plugins: [],
-    });
+  createCompilerDatabase(plugins: KyselyPlugin[]): unknown {
+    return this.createDatabase(new PostgresQueryCompiler(), plugins);
+  }
+
+  compileFragment(fragment: unknown, plugins: KyselyPlugin[]): string | undefined {
+    const database = this.createDatabase(new UnnumberedQueryCompiler(), plugins);
+
+    return this.getCompiledSql(
+      this.applyMethod({ receiver: fragment, name: "compile", args: [database] }),
+    );
   }
 
   getMember(receiver: unknown, name: string): unknown {
@@ -92,6 +99,18 @@ class KyselyRuntimeAccessor {
     }
 
     return undefined;
+  }
+
+  private createDatabase(compiler: QueryCompiler, plugins: KyselyPlugin[]): unknown {
+    return new Kysely<Record<string, never>>({
+      dialect: {
+        createAdapter: () => new PostgresAdapter(),
+        createDriver: () => new DummyDriver(),
+        createIntrospector: (db) => new PostgresIntrospector(db),
+        createQueryCompiler: () => compiler,
+      },
+      plugins,
+    });
   }
 
   private runGuarded(run: () => unknown): unknown {
@@ -174,7 +193,6 @@ const intrinsicPrototypes: ReadonlySet<object> = new Set([
 ]);
 
 const builderPluginClasses = new Map<string, abstract new (...args: never[]) => unknown>([
-  ["CamelCasePlugin", CamelCasePlugin],
   ["ParseJSONResultsPlugin", ParseJSONResultsPlugin],
   ["DeduplicateJoinsPlugin", DeduplicateJoinsPlugin],
   ["WithSchemaPlugin", WithSchemaPlugin],

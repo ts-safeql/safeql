@@ -43,3 +43,8 @@ returning id, case when placed_at is null then 'never placed' else 'placed' end 
 --# then an aggregate in RETURNING fails
 update item set price = 1 returning count(*)
 --> !! postgres-error: aggregate functions are not allowed in RETURNING
+
+--# when UPDATE's WHERE compares a nullable column
+--# then the returned column is non-null
+update item set price = price * 0.5 where discontinued_at < now() returning id, discontinued_at
+--> { id: number; discontinued_at: Date }

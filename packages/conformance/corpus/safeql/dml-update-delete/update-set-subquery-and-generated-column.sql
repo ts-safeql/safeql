@@ -3,7 +3,9 @@
 create table item (
   id serial primary key,
   title text not null,
-  price numeric(10, 2) not null
+  price numeric(10, 2) not null,
+  discount numeric(3, 2),
+  sale_price numeric(10, 2) generated always as (price * (1 - discount)) stored
 );
 
 create table request_item (
@@ -14,7 +16,7 @@ create table request_item (
   line_total numeric(12, 2) generated always as (quantity * unit_price) stored
 );
 
-insert into item values (-1, 'Lamp', 10);
+insert into item (id, title, price, discount) values (-1, 'Lamp', 10, 0.2);
 insert into request_item values (-1, -1, 1, 12);
 
 --# when UPDATE SET assigns from a subquery or to a generated column
@@ -33,3 +35,7 @@ update request_item set line_total = default, quantity = 3 where request_id = 1 
 --# then title and price set from a row subquery are non-null strings
 update item set (title, price) = (select p2.title, p2.price from item p2 where p2.id = 1) where id = 2 returning title, price
 --> { title: string; price: string }
+
+--# then a generated sale_price whose input the SET clears is nullable
+update item set discount = null where sale_price is not null returning id, sale_price
+--> { id: number; sale_price: string | null }

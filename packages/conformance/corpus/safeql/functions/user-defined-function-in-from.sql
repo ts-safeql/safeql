@@ -88,4 +88,4 @@ SELECT * FROM price_of(1)
 
 --# then ARRAY() of its rows is an array of the composite
 SELECT ARRAY(SELECT p FROM price_of(e.id) AS p) AS prices FROM item e
---> { prices: (string | null)[] }
+--> { prices: string[] }

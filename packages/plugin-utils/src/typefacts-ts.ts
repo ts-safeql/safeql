@@ -28,10 +28,12 @@ type NodeMaps = {
 /** Builds the contexts a host passes to a plugin's `onTarget`, `onExpression` and `resolveQuery`. */
 export class PluginContextBuilder {
   readonly types: PluginTypeFactsReader;
+  private readonly project: PluginProjectFactsReader;
   private readonly checker: ts.TypeChecker;
 
   constructor(services: TypedServices) {
     this.checker = services.program.getTypeChecker();
+    this.project = new PluginProjectFactsReader(services.program);
     this.types = new PluginTypeFactsReader(services);
   }
 
@@ -53,6 +55,7 @@ export class PluginContextBuilder {
       node,
       precedingSQL: "",
       types: this.types,
+      project: this.project,
       unstable_typescript: this.buildUnstableTypeScriptAccess(node),
     };
   }
@@ -122,7 +125,11 @@ export class PluginTypeFactsReader implements PluginTypeFacts {
   }
 
   listPropertyNames(node: TSESTree.Node): readonly string[] {
-    return this.checker.getPropertiesOfType(this.getType(node)).map((p) => p.name);
+    const type = this.getType(node);
+    const members = type.isUnion() ? type.types : [type];
+    const properties = members.flatMap((member) => this.checker.getPropertiesOfType(member));
+
+    return [...new Set(properties.map((property) => property.name))];
   }
 
   listBaseTypeNames(node: TSESTree.Node): readonly string[] {
@@ -223,7 +230,7 @@ export class PluginTypeFactsReader implements PluginTypeFacts {
     return this.checker.isTupleType(type);
   }
 
-  private findSymbol(node: TSESTree.Identifier): ts.Symbol | undefined {
+  private findSymbol(node: TSESTree.Node): ts.Symbol | undefined {
     return this.symbols.getSymbol(this.nodes.getTsNode(node));
   }
 
@@ -249,9 +256,11 @@ export class PluginTypeFactsReader implements PluginTypeFacts {
 function findVariableDeclaration(
   node: TSESTree.Node | undefined,
 ): TSESTree.VariableDeclaration | undefined {
-  return node === undefined || node.type === "VariableDeclaration"
-    ? node
-    : findVariableDeclaration(node.parent);
+  if (!node) {
+    return undefined;
+  }
+
+  return node.type === "VariableDeclaration" ? node : findVariableDeclaration(node.parent);
 }
 
 function isTypeReference(type: ts.Type): type is ts.TypeReference {

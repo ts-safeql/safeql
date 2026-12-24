@@ -191,9 +191,15 @@ const cases: Case[] = [
     output: { sql: "SELECT * /* skipped */" },
   },
   {
-    name: "sql.join → query skipped",
-    input: "sql.unsafe`SELECT ${sql.join([1, 2], sql.fragment`, `)}`",
-    output: { sql: "SELECT /* skipped */" },
+    name: "sql.join → members joined by the glue",
+    input: 'sql.unsafe`SELECT ${sql.join([1, sql.identifier(["id"])], sql.fragment` + `)}`',
+    output: { sql: 'SELECT $N + "id"' },
+  },
+  {
+    name: "sql.and and sql.or → present members in parentheses",
+    input:
+      "sql.unsafe`SELECT ${sql.and([sql.fragment`a = 1`, null, sql.or([true, sql.fragment`b = ${2}`])])}`",
+    output: { sql: "SELECT ((a = 1) AND ((($N) OR (b = $N))))" },
   },
   {
     name: "sql.identifier with a template literal",
@@ -248,6 +254,7 @@ describe("slonik integration", () => {
   const withConnection = usePluginTestDatabase({
     plugins: [{ package: "@ts-safeql/plugin-slonik", config: {} }],
     schema: `
+      CREATE TYPE mood AS ENUM ('sad', 'happy');
       CREATE TABLE person (
         id INTEGER PRIMARY KEY GENERATED ALWAYS AS IDENTITY,
         name TEXT NOT NULL,
@@ -482,6 +489,25 @@ describe("slonik integration", () => {
         output: toSlonikZodSource("sql.type(z.object({ n: z.bigint() }))`SELECT count(*) AS n`"),
         errors: [{ messageId: "pluginError" }],
       },
+      {
+        name: "should report an array of an enum read as an array",
+        options: withConnection({ enforceType: "fix" }),
+        code: toSlonikZodSource(
+          "sql.type(z.object({ moods: z.array(z.enum(['sad', 'happy'])) }))`SELECT ARRAY['sad'::mood] AS moods`",
+        ),
+        output: toSlonikZodSource(
+          "sql.type(z.object({ moods: z.string() }))`SELECT ARRAY['sad'::mood] AS moods`",
+        ),
+        errors: [
+          {
+            messageId: "pluginError",
+            data: {
+              error:
+                "Zod schema does not match query result.\n\tExpected: z.object({ moods: z.string() })",
+            },
+          },
+        ],
+      },
     ],
   });
 
@@ -680,16 +706,6 @@ describe("slonik integration", () => {
         code: toSlonikSource(
           'const schema = "public"; sql.unsafe`SELE2CT * FROM ${sql.identifier([schema, "person"])}`',
         ),
-      },
-      {
-        name: "sql.join — comma separated",
-        options: withConnection(),
-        code: toSlonikSource("sql.unsafe`SELECT ${sql.join([1, 2, 3], sql.fragment`, `)}`"),
-      },
-      {
-        name: "sql.join — boolean expression",
-        options: withConnection(),
-        code: toSlonikSource("sql.unsafe`SELECT ${sql.join([1, 2], sql.fragment` AND `)}`"),
       },
     ],
     invalid: [],

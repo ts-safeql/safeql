@@ -21,6 +21,7 @@ import { DerivedNullabilityResolver } from "./derived";
 import { JsonShapeBuilder } from "./json";
 import { CheckedShapeResolver } from "./json-schema";
 import { resolveJsonNullCast } from "./json-paths";
+import { NullParameterChecker } from "./null-parameters";
 import { ParameterValueChecker } from "./parameter-values";
 import { scopeBuilder } from "./relations";
 import { scopes } from "./scope";
@@ -123,7 +124,7 @@ export function createEngine(parser: Parser): Engine {
 
       const catalog = toCatalogAccessor(snapshot);
       const builtins = new CatalogBuiltinResolver({ catalog, params: run.params });
-      const { params: facts } = sent ?? unit;
+      const { params: facts, sql: runSql } = sent ?? unit;
       const { tree } = run;
       const analysis = { params: facts, tree, snapshot, catalog, options, builtins, parser };
       const columns = run.columns === null ? null : resolveColumns(analysis, run.columns);
@@ -142,11 +143,20 @@ export function createEngine(parser: Parser): Engine {
         types: checked.params,
       });
 
+      const nulls = new NullParameterChecker({
+        catalog,
+        sql: runSql,
+        tree,
+        params: facts,
+      })
+        .listDiagnostics()
+        .map((diagnostic) => toCheckedPosition(unit, diagnostic));
+
       return {
         kind,
         columns,
         params: checked.params.map((oid, index) => ({ index: index + 1, oid })),
-        diagnostics: [...diagnostics, ...values.listDiagnostics(replies)],
+        diagnostics: [...diagnostics, ...values.listDiagnostics(replies), ...nulls],
         calls: builtins.listResolvedCalls(tree),
       };
     },

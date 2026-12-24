@@ -1,6 +1,6 @@
 import type { Sql } from "postgres";
 import type { FunctionRule, NullClass, OperatorRule } from "@ts-safeql/engine";
-import { SAMPLE_SEQUENCE, toNullLiteral, resolveArgumentSamples } from "./samples.ts";
+import { SAMPLE_ENUM, SAMPLE_SEQUENCE, toNullLiteral, resolveArgumentSamples } from "./samples.ts";
 
 interface CheckFunctionRulesOptions {
   readonly sql: Sql;
@@ -41,6 +41,8 @@ export async function checkFunctionRules({
 }: CheckFunctionRulesOptions): Promise<FunctionRulesReport> {
   await sql.unsafe("set statement_timeout = '2s'");
   await sql.unsafe(`create temporary sequence if not exists ${SAMPLE_SEQUENCE}`);
+  await sql.unsafe(`drop type if exists pg_temp.${SAMPLE_ENUM}`);
+  await sql.unsafe(`create type pg_temp.${SAMPLE_ENUM} as enum ('sad', 'calm')`);
   const [server] = await sql.unsafe<{ major: number }[]>(MAJOR_VERSION_STATEMENT);
   const present = functionRules.filter(({ since = 0 }) => since <= server.major);
   const names = [...new Set(present.map((rule) => rule.name))];
@@ -122,6 +124,7 @@ const POLYMORPHIC = new Set([
   "anyelement",
   "anyarray",
   "anynonarray",
+  "anyenum",
   "anycompatible",
   "anycompatiblearray",
   "anyrange",

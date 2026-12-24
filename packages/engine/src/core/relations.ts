@@ -30,6 +30,7 @@ import {
 import { type JoinNode, type JoinTree, type Nulling, joins } from "./joins";
 import {
   ARGUMENTS,
+  SYSTEM_COLUMNS,
   type ArgType,
   type ColumnSource,
   type DerivedNullability,
@@ -43,7 +44,7 @@ import { callRules, isArrayValued } from "./calls";
 import { SINGLE_ROW, aggregates } from "./aggregates";
 import { SET_RETURNING, type Nullability, UNPROVEN, buildNonnull } from "./rules";
 import { type InsertedLookup, createInsertedLookup, resolveRuleReturning } from "./rule-returning";
-import { type Writes, buildStatementWrites } from "./writes";
+import { type Writes, buildStatementWrites, buildUnchangedColumns } from "./writes";
 import { CatalogBuiltinResolver } from "./builtins";
 import { quoteIdentifier } from "./sql-text";
 import type { Oid, ParameterTypeFacts, StatementKind } from "./types";
@@ -161,6 +162,7 @@ interface ApplyNullRejectionsOptions {
   readonly scope: ExpressionScope;
   readonly trees: readonly JoinTree[];
   readonly kind: StatementKind;
+  readonly old: NamespaceItem | null;
 }
 
 interface BuildWithQueryOptions {
@@ -264,13 +266,13 @@ interface BuildFunctionItemOptions {
 interface BuildFunctionColumnsOptions {
   readonly scope: ExpressionScope;
   readonly body: RangeFunction;
-  readonly calls: readonly (FuncCall | undefined)[];
+  readonly calls: readonly (Node | undefined)[];
   readonly name: string | null;
 }
 
 interface ResolveProducedColumnsOptions {
   readonly scope: ExpressionScope;
-  readonly call: FuncCall | undefined;
+  readonly node: Node | undefined;
   readonly name: string | null;
   readonly defined: readonly string[];
 }
@@ -586,7 +588,11 @@ class ExpressionScopeBuilder {
 
     const walk: Walk = { level: { ...level, ...empty }, bodies: [...own.bodies], next: 0 };
     const inner = { ...base, ctes: own.ctes, depth: base.depth + 1 };
-    const { namespace, trees } = this.buildNamespace({ walk, statement: [kind, body], inner });
+    const { namespace, trees, old } = this.buildNamespace({
+      walk,
+      statement: [kind, body],
+      inner,
+    });
     const arms = kind === "select" && ast.isSetOperation(body) ? [body.larg, body.rarg] : [];
 
     for (const arm of arms) {
@@ -595,7 +601,8 @@ class ExpressionScopeBuilder {
 
     const built = { ...level, namespace, bodies: walk.bodies, ...empty };
     const setReturningCalls = aggregates.listRowSources(built, body.targetList);
-    return this.applyNullRejections({ scope: { ...built, setReturningCalls }, trees, kind });
+    const scope = { ...built, setReturningCalls };
+    return this.applyNullRejections({ scope, trees, kind, old });
   }
 
   private buildNamespace({ walk, statement, inner }: WalkedStatement) {
@@ -622,7 +629,8 @@ class ExpressionScopeBuilder {
     const merges = body.mergeWhenClauses !== undefined;
     const taken = merges ? [...sources, ...modified] : [...modified, ...sources];
     const returning = modifies ? this.buildReturningRows({ walk, kind, body, taken }) : [];
-    return { namespace: [...taken, ...returning], trees };
+    const old = returning.find(({ row }) => row === "OLD")?.item ?? null;
+    return { namespace: [...taken, ...returning.map(({ item }) => item)], trees, old };
   }
 
   private createSourceLookup({ walk, statement: [kind, body], inner }: WalkedStatement) {
@@ -655,7 +663,7 @@ class ExpressionScopeBuilder {
     }
   }
 
-  private applyNullRejections({ scope, trees, kind }: ApplyNullRejectionsOptions) {
+  private applyNullRejections({ scope, trees, kind, old }: ApplyNullRejectionsOptions) {
     const listKeysRejectedBy = (join: JoinNode) => {
       const on = { ...scope, namespace: join.namespace };
       return [...callRules.listNullRejected(on, join.quals), ...joins.listUsingRejected(on, join)];
@@ -669,21 +677,63 @@ class ExpressionScopeBuilder {
       joinTypes: joins.resolveSelfMatchedJoinTypes({ ...scope, joinTypes }, trees),
     };
 
-    if (kind !== "select") {
-      return reduced;
-    }
-
     const joined = joins.collectInnerJoinRejected({
       trees,
       joinTypes: reduced.joinTypes,
       rejectedBy: listKeysRejectedBy,
     });
 
-    return scopes.addNarrowedKeys({
-      scope: scopes.addNarrowedKeys({ scope: reduced, keys: joined, by: "join-on" }),
-      keys: where,
-      by: "where",
+    const matched = scopes.addNarrowedKeys({ scope: reduced, keys: joined, by: "join-on" });
+
+    if (kind !== "select") {
+      const unchanged = this.hideChangedColumns(scope);
+      const before = this.showOldRow(scope, old);
+      const rows = before === null ? [unchanged] : [unchanged, before];
+      const keys = rows.flatMap((row) => callRules.listNullRejected(row, scope.query.whereClause));
+      return scopes.addNarrowedKeys({ scope: matched, keys, by: "where" });
+    }
+
+    const narrowed = scopes.addNarrowedKeys({ scope: matched, keys: where, by: "where" });
+
+    const having = callRules.listNullRejected(scope, scope.query.havingClause);
+    const grouped = scopes.addNarrowedKeys({ scope: narrowed, keys: having, by: "having" });
+    const group = aggregates.findHavingGroup(grouped);
+    return group === null ? grouped : { ...grouped, countedGroup: group };
+  }
+
+  private hideChangedColumns(scope: ExpressionScope): ExpressionScope {
+    const [target, ...rest] = scope.namespace;
+    const unchanged = buildUnchangedColumns({ ...scope, body: scope.query });
+
+    const isUnchanged = ({ target: found }: Slot) => {
+      const stored = found?.column.stored ?? null;
+      return found?.entry.nulledBy.length === 0 && stored !== null && unchanged(stored);
+    };
+
+    if (target === undefined) {
+      return scope;
+    }
+
+    const slots = target.slots.map((slot) => {
+      return isUnchanged(slot) ? slot : { ...slot, target: null };
     });
+
+    const system = SYSTEM_COLUMNS.map((name) => ({ name, target: null }));
+    return { ...scope, namespace: [{ ...target, slots: [...slots, ...system] }, ...rest] };
+  }
+
+  private showOldRow(scope: ExpressionScope, old: NamespaceItem | null): ExpressionScope | null {
+    const [target, ...rest] = scope.namespace;
+    const relation = scope.catalog.findRangeRelation(scope.query.relation);
+    const ruled = relation === null || relation.insteadOf.includes(scope.kind);
+
+    if (target === undefined || old === null || ruled) {
+      return null;
+    }
+
+    const system = SYSTEM_COLUMNS.map((name) => ({ name, target: null }));
+    const row = { ...target, entry: old.entry, slots: [...old.slots, ...system] };
+    return { ...scope, namespace: [row, ...rest] };
   }
 
   private buildWithQueries(withClause: WithClause | undefined, base: Base) {
@@ -829,7 +879,7 @@ class ExpressionScopeBuilder {
 
       const item = this.buildRangeVarItem({ walk, rangeVar: body.relation, place, kind });
 
-      return [{ ...item, name, columnsVisible: false }];
+      return [{ row, item: { ...item, name, columnsVisible: false } }];
     });
   }
 
@@ -1141,28 +1191,28 @@ class ExpressionScopeBuilder {
 
     const calls = (body.functions ?? []).flatMap((fn) => {
       const [first, defined] = ast.unwrap(fn, "List")?.items ?? [];
-      const call = ast.unwrap(first, "FuncCall");
-      return ast.unwrap(defined, "List") === undefined ? this.listZippedCalls(call) : [call];
+      return ast.unwrap(defined, "List") === undefined ? this.listZippedCalls(first) : [first];
     });
 
     const single = calls.length === 1;
     const { alias } = body;
-    const [call] = calls;
+    const [call] = calls.map((node) => ast.unwrap(node, "FuncCall"));
     const name = this.getAliasName(alias) ?? (single ? (ast.getCalleeName(call) ?? null) : null);
     const columns = this.buildFunctionColumns({ scope, body, calls, name });
     const entry = { relation: null, columns, complete: columns.length > 0, body: null };
     return this.buildLeaf({ walk, name, alias, entry, place });
   }
 
-  private listZippedCalls(call: FuncCall | undefined): readonly (FuncCall | undefined)[] {
+  private listZippedCalls(node: Node | undefined): readonly (Node | undefined)[] {
+    const call = ast.unwrap(node, "FuncCall");
     const args = call?.args ?? [];
     const isUnnest = ast.listNames(call?.funcname).join(".") === "unnest";
 
     if (call === undefined || !isUnnest || args.length < 2 || call.func_variadic !== undefined) {
-      return [call];
+      return [node];
     }
 
-    return args.map((arg) => ({ ...call, args: [arg] }));
+    return args.map((arg) => ({ FuncCall: { ...call, args: [arg] } }));
   }
 
   private buildFunctionColumns({ scope, body, calls, name }: BuildFunctionColumnsOptions) {
@@ -1176,10 +1226,10 @@ class ExpressionScopeBuilder {
 
     const single = calls.length === 1;
 
-    const outputs = calls.map((call) => {
+    const outputs = calls.map((node) => {
       return this.resolveProducedColumns({
         scope,
-        call,
+        node,
         name: single ? name : null,
         defined: single ? defined : [],
       });
@@ -1219,10 +1269,17 @@ class ExpressionScopeBuilder {
 
   private resolveProducedColumns({
     scope,
-    call,
+    node,
     name,
     defined,
   }: ResolveProducedColumnsOptions): Produced | null {
+    const call = ast.unwrap(node, "FuncCall");
+    const value = ast.unwrap(node, "SQLValueFunction");
+
+    if (value !== undefined) {
+      return [[name, { kind: "expression", scope, node: { SQLValueFunction: value } }]];
+    }
+
     if (call === undefined) {
       return null;
     }
@@ -1267,8 +1324,14 @@ class ExpressionScopeBuilder {
       return [[name, { kind: "expression", scope, node: { FuncCall: call } }]];
     }
 
-    const result = scope.builtins.resolveType(scope, { FuncCall: call });
-    return this.listCompositeFields(scope, isType(result) ? result : null);
+    const type = scope.builtins.resolveType(scope, { FuncCall: call });
+    const result = isType(type) ? type : null;
+
+    if (result !== null && scope.catalog.findBaseType(result).kind !== "composite") {
+      return [[null, null]];
+    }
+
+    return this.listCompositeFields(scope, result);
   }
 
   private listBodyColumns({ scope, call, name, defined }: ListBodyColumnsOptions): Produced | null {

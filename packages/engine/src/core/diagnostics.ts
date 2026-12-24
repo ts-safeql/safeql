@@ -459,7 +459,7 @@ function listTargetNames(relation: CatalogRelation, insert: InsertStmt): string[
   });
 }
 
-function isConstrained(notNull: CatalogRelationColumn["notNull"]): boolean {
+export function isConstrained(notNull: CatalogRelationColumn["notNull"]): boolean {
   switch (notNull) {
     case "enforced":
     case "not-valid":

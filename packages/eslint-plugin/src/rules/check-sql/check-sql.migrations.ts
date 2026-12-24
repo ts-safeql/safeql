@@ -25,6 +25,13 @@ export function runCheckSqlMigrations<TTypes extends Record<string, unknown>>(sq
         email email NOT NULL
     );
 
+    CREATE DOMAIN note_body AS TEXT NOT NULL;
+
+    CREATE TABLE note (
+        id INTEGER PRIMARY KEY GENERATED ALWAYS AS IDENTITY,
+        body note_body
+    );
+
     CREATE TABLE team (
         id INTEGER PRIMARY KEY GENERATED ALWAYS AS IDENTITY,
         name TEXT NOT NULL

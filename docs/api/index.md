@@ -476,6 +476,21 @@ In this case, you can use the following syntax:
 }
 ```
 
+To override an array type, use its PostgreSQL name, which starts with an underscore: `_numeric` is `numeric[]`. The key `enum[]` sets the type of every array of an enum in query results. It doesn't apply to values you pass to a query, and an override for one array type, such as `_mood`, wins over it:
+
+```json
+{
+  "connections": {
+    "overrides": {
+      "types": {
+        "enum[]": "string",
+        "_mood": "Mood[]"
+      }
+    }
+  }
+}
+```
+
 ### `connections.overrides.columns` (Optional)
 
 ::: info

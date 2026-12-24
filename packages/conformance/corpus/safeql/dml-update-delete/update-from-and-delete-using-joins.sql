@@ -2,10 +2,16 @@
 
 create type request_status as enum ('draft', 'placed', 'shipped', 'cancelled');
 
+create table team (
+  id int primary key,
+  name text not null
+);
+
 create table member (
   id int generated always as identity primary key,
   email text not null,
-  display_name text
+  display_name text,
+  team_id int
 );
 
 create table item (
@@ -56,3 +62,18 @@ left join member c on c.id = o2.member_id
 where o2.id = o.id
 returning o.note, c.email, c.id as member_id
 --> { note: string | null; email: string | null; member_id: number | null }
+
+--# then a WHERE on the joined display_name makes it non-null
+update request o set status = 'cancelled'
+from member c
+where c.id = o.member_id and c.display_name is not null
+returning o.id, c.display_name
+--> { id: string; display_name: string }
+
+--# then an inner join ON in FROM makes the joined team_id non-null
+update request o set note = t.name
+from member c
+join team t on t.id = c.team_id
+where c.id = o.member_id
+returning o.id, c.team_id, t.name
+--> { id: string; team_id: number; name: string }

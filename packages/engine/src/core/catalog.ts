@@ -91,6 +91,7 @@ export interface FunctionRow {
   readonly variadicType: Oid;
   readonly defaultCount: number;
   readonly returnsSet: boolean;
+  readonly volatile: boolean;
   readonly extension: string | null;
   readonly body: FunctionBody | null;
 }
@@ -102,6 +103,8 @@ export interface OperatorRow {
   readonly leftType: Oid;
   readonly rightType: Oid;
   readonly resultType: Oid;
+  readonly volatile: boolean;
+  readonly extension: string | null;
 }
 
 export interface CastRow {
@@ -111,6 +114,7 @@ export interface CastRow {
   readonly method: string;
   readonly oid: Oid;
   readonly functionOid: Oid;
+  readonly strict: boolean;
 }
 
 export interface CatalogSnapshot {
@@ -162,6 +166,7 @@ interface IsNotNullEnforcedOptions {
 
 export class CatalogSnapshotAccessor {
   readonly snapshot: CatalogSnapshot;
+  readonly hasVolatileImplicitCast: boolean;
   private readonly typesByName: ReadonlyMap<string, readonly CatalogType[]>;
   private readonly arraysByElement: ReadonlyMap<Oid, readonly CatalogType[]>;
   private readonly compositesByRelation: ReadonlyMap<Oid, readonly CatalogType[]>;
@@ -194,6 +199,15 @@ export class CatalogSnapshotAccessor {
 
     this.userOperatorNames = new Set(snapshot.operators.filter(isUserRow).map((row) => row.name));
     this.userCastTypes = new Set(userCasts.flatMap((cast) => [cast.sourceType, cast.targetType]));
+
+    const volatileOids = new Set(
+      snapshot.functions.filter((row) => row.volatile).map((row) => row.oid),
+    );
+
+    this.hasVolatileImplicitCast = userCasts.some((cast) => {
+      return cast.context === "i" && volatileOids.has(cast.functionOid);
+    });
+
     this.builtinTypeNames = new Set(types.filter(isBuiltinType).map((type) => type.name));
     this.typeSchemas = toTypeSearchPath(snapshot.searchPath);
   }

@@ -46,15 +46,25 @@ SELECT name, last_name FROM leads
 --> { name: string; last_name: string | null }
 
 --# when extension types and operators are used
---# then a citext column compared with = in WHERE is nullable
+--# then a citext column compared with = in WHERE is non-null
 SELECT alias FROM member WHERE alias = 'ann'
---> { alias: string | null }
---~ alias is never null: WHERE alias = 'ann' keeps only rows whose alias is 'ann'
+--> { alias: string }
 
---# then citext comparisons in the select list are nullable
+--# then a citext = is null only when an operand is
 SELECT email = 'A@B.C' AS same, alias = email AS alias_same FROM member
---> { same: boolean | null; alias_same: boolean | null }
---~ same is never null: email is not null, and citext's = is strict
+--> { same: boolean; alias_same: boolean | null }
+
+--# then IN and LIKE on a not-null citext column are non-null
+SELECT email IN ('ann@example.com', 'bob@example.com') AS listed, email LIKE 'ann%' AS matched FROM member
+--> { listed: boolean; matched: boolean }
+
+--# then a citext key of an inner join is non-null
+SELECT a.alias FROM member a JOIN member b ON a.alias = b.alias
+--> { alias: string }
+
+--# then a citext key of an inner join with USING is non-null
+SELECT alias FROM member a JOIN member b USING (alias)
+--> { alias: string }
 
 --# then hstore -> and ? are nullable
 SELECT attrs -> 'color' AS color, attrs ? 'size' AS has_size FROM member
