@@ -125,7 +125,11 @@ export class PluginTypeFactsReader implements PluginTypeFacts {
   }
 
   listPropertyNames(node: TSESTree.Node): readonly string[] {
-    return this.checker.getPropertiesOfType(this.getType(node)).map((p) => p.name);
+    const type = this.getType(node);
+    const members = type.isUnion() ? type.types : [type];
+    const properties = members.flatMap((member) => this.checker.getPropertiesOfType(member));
+
+    return [...new Set(properties.map((property) => property.name))];
   }
 
   listBaseTypeNames(node: TSESTree.Node): readonly string[] {
