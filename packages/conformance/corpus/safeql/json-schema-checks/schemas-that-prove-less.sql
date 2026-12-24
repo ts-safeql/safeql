@@ -49,6 +49,38 @@ INSERT INTO item VALUES (
   '{"code": "a"}'
 );
 
+CREATE TABLE document (
+  body jsonb NOT NULL,
+  layout jsonb NOT NULL
+);
+
+DO $$
+DECLARE
+  blocks json;
+  columns jsonb;
+BEGIN
+  SELECT json_object_agg('Block' || n, json_build_object(
+    'type', 'object',
+    'properties', json_build_object('children', json_build_object(
+      'type', 'array',
+      'items', json_build_object('anyOf', (SELECT json_agg(json_build_object('$ref', '#/$defs/Block' || m)) FROM generate_series(1, 14) AS m))
+    ))
+  )) INTO blocks FROM generate_series(1, 14) AS n;
+
+  SELECT jsonb_object_agg('Column' || n, json_build_object(
+    'type', 'object',
+    'properties', json_build_object(
+      'left', json_build_object('$ref', '#/$defs/Column' || n - 1),
+      'right', json_build_object('$ref', '#/$defs/Column' || n - 1)
+    )
+  )) INTO columns FROM generate_series(1, 29) AS n;
+
+  EXECUTE format('ALTER TABLE document ADD CHECK (jsonb_matches_schema(%L, body))', json_build_object('$ref', '#/$defs/Block1', '$defs', blocks));
+  EXECUTE format('ALTER TABLE document ADD CHECK (jsonb_matches_schema(%L, layout))', jsonb_build_object('$ref', '#/$defs/Column29', '$defs', columns || '{"Column0": {"type": "string"}}'));
+END $$;
+
+INSERT INTO document VALUES ('{"children": [{"children": []}]}', '{"left": {"right": {}}, "right": {}}');
+
 --# when a schema leaves open what a value is
 --# then properties without a type leave the column any
 SELECT untyped FROM item
@@ -61,6 +93,14 @@ SELECT parts FROM item
 --# then a definition that refers to itself is any where it repeats
 SELECT tree FROM item
 --> { tree: { name: string; next?: any } }
+
+--# then definitions that all refer to each other are any where they repeat
+SELECT body FROM document
+--> { body: { children?: any[] } }
+
+--# then a definition with too many parts leaves the definitions it refers to any
+SELECT layout FROM document
+--> { layout: { left?: any; right?: any } }
 
 --# when the rules of a schema depend on its draft or its $id
 --# then a type next to a $ref is not used, as draft 7 ignores it

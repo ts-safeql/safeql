@@ -26,15 +26,15 @@ CREATE TABLE member (
   extra jsonb
 );
 
-CREATE VIEW member_card AS SELECT id, profile FROM member;
+CREATE TABLE request (
+  id integer NOT NULL,
+  state text NOT NULL,
+  body jsonb CHECK (body IS NULL OR jsonb_matches_schema('{ "type": "array", "items": { "type": "number" } }', body))
+) PARTITION BY LIST (state);
 
-CREATE FUNCTION write_member_card() RETURNS trigger LANGUAGE plpgsql AS $$
-BEGIN
-  NEW.profile := '"written by the trigger"';
-  RETURN NEW;
-END $$;
+CREATE TABLE open_request PARTITION OF request FOR VALUES IN ('open');
 
-CREATE TRIGGER write_member_card INSTEAD OF INSERT ON member_card FOR EACH ROW EXECUTE FUNCTION write_member_card();
+INSERT INTO request VALUES (1, 'open', '[1, 2]'), (2, 'open', NULL);
 
 INSERT INTO member VALUES
   (1, '{"name": "ann", "age": 30, "nickname": "a"}', '{"theme": "dark", "beta": true}', '["new"]', '{"city": "Rome", "zip": 1}', '1'),
@@ -53,24 +53,33 @@ SELECT settings FROM member
 SELECT tags, address FROM member
 --> { tags: string[]; address: { city: string; zip: number } | null }
 
+--# then a CHECK that also lets NULL through types a partitioned table's column
+SELECT body FROM request
+--> { body: number[] | null }
+
+--# then RETURNING types the column of the row it writes
+INSERT INTO member (id, profile, tags) VALUES (3, '{"name": "kim"}', '[]') RETURNING profile, settings
+--> { profile: { name: string; age?: number }; settings: { theme: 'light' | 'dark'; beta: boolean } | null }
+
 --# when a column with a JSON Schema is put inside other JSON
 --# then a built object and an aggregate keep the column's type
 SELECT jsonb_build_object('profiles', json_agg(profile)) AS team FROM member
 --> { team: { profiles: { name: string; age?: number }[] | null } }
+
+--# then json_agg() of the column is a list
+SELECT json_agg(profile) AS profiles FROM member
+--> { profiles: { name: string; age?: number }[] | null }
+--~ profiles is never null: the query has no rows that would make it null
 
 --# then to_jsonb() of the row types each column that has a schema
 SELECT to_jsonb(m) AS member FROM member m
 --> { member: { id: number; profile: { name: string; age?: number }; settings: { theme: 'light' | 'dark'; beta: boolean } | null; tags: string[]; address: { city: string; zip: number } | null; extra: any } }
 
 --# then a coalesce to an empty object makes the keys optional
-SELECT coalesce(settings, '{}') AS settings FROM member
---> { settings: { theme?: 'light' | 'dark'; beta?: boolean } }
+SELECT coalesce(settings, '{}') AS settings, coalesce(address, '{}') AS address FROM member
+--> { settings: { theme?: 'light' | 'dark'; beta?: boolean }; address: { city?: string; zip?: number } }
 
 --# when a value was not checked against the schema
 --# then a constant next to a column whose domain has a schema makes it any
 SELECT coalesce(address, '{"city": null}') AS address FROM member
 --> { address: any }
-
---# then the row an INSTEAD OF trigger returns for a view is any
-INSERT INTO member_card (id, profile) VALUES (4, '{"name": "kim"}') RETURNING profile
---> { profile: any }

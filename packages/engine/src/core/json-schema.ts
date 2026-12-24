@@ -34,14 +34,19 @@ export class CheckedShapeResolver {
       return this.listSchemas(condition);
     });
 
-    return findKnownShape(schemas.map((schema) => new JsonSchemaReader(schema).buildShape()));
+    return findKnownShape(schemas.map(resolveSchemaShape));
   }
 
-  private listSchemas({ node, column }: CheckCondition): readonly JsonValue[] {
+  private listSchemas({ node, column }: CheckCondition): readonly Node[] {
     const [key, body] = ast.getEntry(node);
 
     if (key === "BoolExpr" && body.boolop === "AND_EXPR") {
       return (body.args ?? []).flatMap((arg) => this.listSchemas({ node: arg, column }));
+    }
+
+    if (key === "BoolExpr" && body.boolop === "OR_EXPR") {
+      const [arm, ...rest] = (body.args ?? []).filter((arg) => !isNullTest(arg, column));
+      return rest.length === 0 ? this.listSchemas({ node: arm, column }) : [];
     }
 
     if (key !== "FuncCall" || !this.isSchemaMatch(body)) {
@@ -49,8 +54,7 @@ export class CheckedShapeResolver {
     }
 
     const [schema, instance] = (body.args ?? []).map(unwrapJsonCast);
-    const text = ast.getStringConstant(schema);
-    return text === null || getColumnName(instance) !== column ? [] : [parseJson(text)];
+    return schema === undefined || getColumnName(instance) !== column ? [] : [schema];
   }
 
   private isSchemaMatch(call: FuncCall): boolean {
@@ -62,6 +66,7 @@ export class CheckedShapeResolver {
 
 class JsonSchemaReader {
   private readonly root: JsonObject | null;
+  private readonly definitions = new Map<string, JsonShape>();
 
   constructor(root: JsonValue) {
     this.root = toObject(root);
@@ -69,10 +74,10 @@ class JsonSchemaReader {
 
   buildShape(): JsonShape {
     const isDraft4 = /draft-04/.test(String(this.root?.$schema));
-    return isDraft4 ? ANY : this.buildSchemaShape(this.root, []);
+    return isDraft4 ? ANY : this.buildSchemaShape(this.root);
   }
 
-  private buildSchemaShape(value: JsonValue | undefined, followed: readonly string[]): JsonShape {
+  private buildSchemaShape(value: JsonValue | undefined): JsonShape {
     const schema = toObject(value);
 
     if (schema === null || (schema !== this.root && hasOwnRules(schema))) {
@@ -80,33 +85,50 @@ class JsonSchemaReader {
     }
 
     if ("$ref" in schema) {
-      return this.buildReferencedShape(String(schema.$ref), followed);
+      return this.buildReferencedShape(String(schema.$ref));
     }
 
     return findKnownShape([
       "const" in schema ? buildValueShape(schema.const) : ANY,
       buildUnion(toList(schema.enum).map(buildValueShape)),
-      this.buildTypedShape(schema, followed),
-      this.buildAlternatives(schema.anyOf, followed),
-      this.buildAlternatives(schema.oneOf, followed),
+      this.buildTypedShape(schema),
+      buildUnion(this.listMemberShapes(schema, "anyOf")),
+      buildUnion(this.listMemberShapes(schema, "oneOf")),
+      findKnownShape(this.listMemberShapes(schema, "allOf")),
     ]);
   }
 
-  private buildReferencedShape(reference: string, followed: readonly string[]): JsonShape {
+  private buildReferencedShape(reference: string): JsonShape {
+    const known = this.definitions.get(reference);
+
+    if (known !== undefined) {
+      return known;
+    }
+
+    this.definitions.set(reference, ANY);
+    const shape = this.buildDefinitionShape(reference);
+    this.definitions.set(reference, shape);
+    return shape;
+  }
+
+  private buildDefinitionShape(reference: string): JsonShape {
     const [, keyword = "", name = ""] = LOCAL_DEFINITION.exec(reference) ?? [];
     const definition = toObject(this.root?.[keyword])?.[name];
-    const isRepeated = followed.includes(reference);
-    return isRepeated ? ANY : this.buildSchemaShape(definition, [...followed, reference]);
+    const shape = this.buildSchemaShape(definition);
+    const isLarge = countParts(shape) > MAX_DEFINITION_PARTS;
+    return isLarge ? new JsonSchemaReader(null).buildSchemaShape(definition) : shape;
   }
 
-  private buildAlternatives(
-    schemas: JsonValue | undefined,
-    followed: readonly string[],
-  ): JsonShape {
-    return buildUnion(toList(schemas).map((schema) => this.buildSchemaShape(schema, followed)));
+  private listMemberShapes(
+    schema: JsonObject,
+    keyword: "anyOf" | "oneOf" | "allOf",
+  ): readonly JsonShape[] {
+    const { type = null } = schema;
+    const members = toList(schema[keyword]);
+    return members.map((member) => this.buildSchemaShape({ type, ...toObject(member) }));
   }
 
-  private buildTypedShape(schema: JsonObject, followed: readonly string[]): JsonShape {
+  private buildTypedShape(schema: JsonObject): JsonShape {
     const types = Array.isArray(schema.type) ? toList(schema.type) : [schema.type];
 
     return buildUnion(
@@ -121,9 +143,9 @@ class JsonSchemaReader {
           case "null":
             return NULL_SHAPE;
           case "array":
-            return this.buildArrayShape(schema, followed);
+            return this.buildArrayShape(schema);
           case "object":
-            return this.buildObjectShape(schema, followed);
+            return this.buildObjectShape(schema);
           default:
             return ANY;
         }
@@ -131,12 +153,12 @@ class JsonSchemaReader {
     );
   }
 
-  private buildArrayShape(schema: JsonObject, followed: readonly string[]): JsonShape {
-    const element = "prefixItems" in schema ? ANY : this.buildSchemaShape(schema.items, followed);
+  private buildArrayShape(schema: JsonObject): JsonShape {
+    const element = "prefixItems" in schema ? ANY : this.buildSchemaShape(schema.items);
     return { kind: "array", element, elements: BUILT };
   }
 
-  private buildObjectShape(schema: JsonObject, followed: readonly string[]): JsonShape {
+  private buildObjectShape(schema: JsonObject): JsonShape {
     const properties = new Map(Object.entries(toObject(schema.properties) ?? {}));
     const required = toList(schema.required).filter((key) => typeof key === "string");
     const keys = [...new Set([...properties.keys(), ...required])];
@@ -147,7 +169,7 @@ class JsonSchemaReader {
 
     const fields = keys.map((key) => ({
       key,
-      shape: this.buildSchemaShape(properties.get(key), followed),
+      shape: this.buildSchemaShape(properties.get(key)),
       nullability: BUILT,
       optional: !required.includes(key),
     }));
@@ -157,6 +179,8 @@ class JsonSchemaReader {
 }
 
 const MATCH_FUNCTIONS = new Set(["json_matches_schema", "jsonb_matches_schema"]);
+const MAX_DEFINITION_PARTS = 500;
+const SCHEMA_SHAPES = new WeakMap<Node, JsonShape>();
 const LOCAL_DEFINITION = /^#\/(\$defs|definitions)\/([^/~%]+)$/;
 
 function isJsonCast(typeName: TypeName | undefined): boolean {
@@ -165,6 +189,38 @@ function isJsonCast(typeName: TypeName | undefined): boolean {
 
 function unwrapJsonCast(node: Node): Node | undefined {
   return unwrapCast(node, isJsonCast);
+}
+
+function isNullTest(node: Node, column: string): boolean {
+  const test = ast.unwrap(node, "NullTest");
+  const isNull = test?.nulltesttype === "IS_NULL";
+  return isNull && test.arg !== undefined && getColumnName(unwrapJsonCast(test.arg)) === column;
+}
+
+function resolveSchemaShape(schema: Node): JsonShape {
+  const known = SCHEMA_SHAPES.get(schema);
+
+  if (known !== undefined) {
+    return known;
+  }
+
+  const text = ast.getStringConstant(schema);
+  const shape = text === null ? ANY : new JsonSchemaReader(parseJson(text)).buildShape();
+  SCHEMA_SHAPES.set(schema, shape);
+  return shape;
+}
+
+function countParts(shape: JsonShape): number {
+  switch (shape.kind) {
+    case "array":
+      return 1 + countParts(shape.element);
+    case "object":
+      return shape.fields.reduce((total, field) => total + countParts(field.shape), 1);
+    case "union":
+      return shape.members.reduce((total, member) => total + countParts(member), 1);
+    default:
+      return 1;
+  }
 }
 
 function parseJson(text: string): JsonValue {

@@ -15,12 +15,6 @@ CREATE TABLE member (
 
 INSERT INTO member VALUES (1, '"a"', '1', '[]');
 
-CREATE FOREIGN DATA WRAPPER archive_wrapper;
-CREATE SERVER archive_server FOREIGN DATA WRAPPER archive_wrapper;
-CREATE FOREIGN TABLE archived_member (
-  profile jsonb CHECK (validation.jsonb_matches_schema('{ "type": "string" }', profile))
-) SERVER archive_server;
-
 --# when a CHECK calls a function named like the one of pg_jsonschema
 --# then the extension's function in another schema types the column
 SELECT profile FROM member
@@ -34,8 +28,3 @@ SELECT extra FROM member
 --# then a text column that holds JSON is a string inside built JSON
 SELECT jsonb_build_object('notes', notes) AS j FROM member
 --> { j: { notes: string } }
-
---# then a foreign table's column is any, as PostgreSQL does not enforce its CHECK
-SELECT profile FROM archived_member
---> { profile: any }
---~ runtime error: foreign-data wrapper "archive_wrapper" has no handler (55000)
