@@ -736,7 +736,8 @@ export class CatalogBuiltinResolver {
 
 function isTrusted({ row }: Overload): boolean {
   const isOperator = "leftType" in row;
-  return row.oid < FIRST_USER_OID || (isOperator && STRICT_OPERATOR_EXTENSIONS.has(row.extension));
+  const isStrict = isOperator && STRICT_OPERATOR_EXTENSIONS.has(row.extension ?? "");
+  return row.oid < FIRST_USER_OID || isStrict;
 }
 
 function isBuiltinOnly(candidates: readonly Overload[]): boolean {

@@ -10,4 +10,4 @@ Comparing `citext` columns no longer adds a `null` that can't happen, so you don
 sql`SELECT email = 'ann@example.com' AS match FROM member`;
 ```
 
-A nullable `citext` column is also non-null once `WHERE` or an inner join compares it.
+A nullable `citext` column is also non-null when `WHERE` or an inner join requires it to match.
