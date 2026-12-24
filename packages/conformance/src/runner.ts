@@ -116,14 +116,18 @@ export class CorpusRunHandle {
 
   async checkGroup(group: Group): Promise<GroupResult> {
     const groupId = group.id;
-    const minVersion = group.minVersion ?? 0;
+    const { minVersion, maxVersion } = group;
+    const isTooOld = minVersion !== null && this.serverVersion < minVersion;
+    const isTooNew = maxVersion !== null && this.serverVersion > maxVersion;
 
-    if (this.serverVersion < minVersion) {
+    if (isTooOld || isTooNew) {
       return {
         groupId,
         status: "skipped",
         cause: "server-version",
-        reason: `needs server_version_num ${minVersion}`,
+        reason: isTooOld
+          ? `needs server_version_num ${minVersion} or later`
+          : `needs server_version_num ${maxVersion} or earlier`,
       };
     }
 
