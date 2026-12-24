@@ -3,6 +3,7 @@ import { isQuotedString, isType, type ObjectField, readFieldType } from "./targe
 
 interface ZodSchemaWriterOptions {
   readonly namespace: string;
+  readonly isMini: boolean;
   readonly getComparableString: TypeCheckContext["getComparableString"];
 }
 
@@ -28,6 +29,10 @@ export class ZodSchemaWriter {
     }
   }
 
+  wrap(schema: string, wrapper: "nullable" | "optional"): string {
+    return this.options.isMini ? this.writeCall(wrapper, schema) : `${schema}.${wrapper}()`;
+  }
+
   writeField(field: ObjectField): string {
     const [name] = field;
     const key = /^[$A-Z_][0-9A-Z_$]*$/i.test(name) ? name : JSON.stringify(name);
@@ -47,7 +52,8 @@ export class ZodSchemaWriter {
     });
 
     const schema = present.length === 0 ? this.write(NULL) : this.writeChoice(present);
-    return `${schema}${isNullable ? ".nullable()" : ""}${isOptional ? ".optional()" : ""}`;
+    const nullable = isNullable ? this.wrap(schema, "nullable") : schema;
+    return isOptional ? this.wrap(nullable, "optional") : nullable;
   }
 
   private writeChoice(members: readonly PluginResolvedTarget[]): string {

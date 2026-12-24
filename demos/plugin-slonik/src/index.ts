@@ -37,7 +37,7 @@ section("sql.prepared — Zod schema validates result", () => {
   `);
 });
 
-section("sql.typeAlias — alias→schema is runtime-only", () => {
+section("sql.typeAlias — Slonik's own tag has no alias schemas", () => {
   // validates SQL but skips type annotations
   pool.query(sql.typeAlias("id")`SELECT 1 AS id`);
 });

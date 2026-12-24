@@ -11,6 +11,13 @@ export interface ZodAnnotatorOptions {
    * For `sql(conn, mySchema)\`...\`` this would be `1`.
    */
   schemaArgIndex?: number;
+  /**
+   * Property of the tagged template's result that is typed as the Zod schema.
+   * Use it instead of `schemaArgIndex` when the call only names a schema that is
+   * declared elsewhere, as in `sql.typeAlias("user")\`...\``. A mismatch is then
+   * reported without a fix.
+   */
+  schemaResultProperty?: string;
 }
 
 /**
@@ -55,22 +62,31 @@ export function createZodAnnotator(
       return undefined;
     }
 
-    const schema = findSchemaNode(program.tsNode, schemaArgIndex);
-
-    if (schema === undefined) {
-      return undefined;
-    }
-
     const reader = new ZodSchemaReader(program.checker);
+    const resultProperty = options?.schemaResultProperty;
 
-    if (reader.accepts(schema, output)) {
+    const schema =
+      resultProperty === undefined ? findSchemaNode(program.tsNode, schemaArgIndex) : undefined;
+
+    const schemaType =
+      resultProperty === undefined
+        ? schema && reader.getType(schema)
+        : reader.findPropertyType(reader.getType(program.tsNode), resultProperty);
+
+    if (schemaType === undefined || reader.acceptsType(schemaType, output)) {
       return undefined;
     }
 
-    const namespace = reader.findNamespace(schema);
-    const writer = new ZodSchemaWriter({ namespace: namespace ?? "z", getComparableString });
+    const namespace = schema && reader.findNamespace(schema);
+
+    const writer = new ZodSchemaWriter({
+      namespace: namespace ?? "z",
+      isMini: reader.isMini(schemaType),
+      getComparableString,
+    });
+
     const fixer = new ZodSchemaFixer({ reader, writer, sourceCode });
-    const text = namespace === null ? null : fixer.fix(schema, output);
+    const text = schema && namespace ? fixer.fix(schema, output) : null;
 
     return {
       message: `Zod schema does not match query result.\n\tExpected: ${writer.write(output)}`,

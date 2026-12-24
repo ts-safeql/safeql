@@ -49,7 +49,7 @@ export class ZodSchemaFixer {
 
     if (lacking !== undefined) {
       const text = this.fix(schema, removeType(actual, lacking.type.value));
-      return text !== null && canCallMethod(schema) ? `${text}.${lacking.method}()` : null;
+      return text !== null && canCallMethod(schema) ? writer.wrap(text, lacking.wrapper) : null;
     }
 
     const present = EMPTY_TYPES.reduce(
@@ -273,8 +273,8 @@ function isValue(node: ts.Node): boolean {
 }
 
 const EMPTY_TYPES = [
-  { type: { kind: "type", value: "undefined" }, method: "optional" },
-  { type: { kind: "type", value: "null" }, method: "nullable" },
+  { type: { kind: "type", value: "undefined" }, wrapper: "optional" },
+  { type: { kind: "type", value: "null" }, wrapper: "nullable" },
 ] as const;
 
 const OBJECT_NAMES = new Set(["object", "strictObject", "looseObject"]);

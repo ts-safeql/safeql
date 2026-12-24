@@ -4,7 +4,7 @@ layout: doc
 
 # SafeQL :heart: Slonik
 
-SafeQL is compatible with [Slonik](https://github.com/gajus/slonik). Its plugin checks the queries you build with Slonik's SQL helpers and the Zod schemas you pass to `sql.type` and `sql.prepared`.
+SafeQL is compatible with [Slonik](https://github.com/gajus/slonik). Its plugin checks the queries you build with Slonik's SQL helpers and the Zod schemas you give them, on Slonik's own `sql` and on tags you make with `createSqlTag()`.
 
 ## Using the Slonik Plugin (Experimental)
 
@@ -34,7 +34,7 @@ export default defineConfig(
 The Slonik plugin defaults schema mismatches to suggestions instead of autofix.
 If you want `--fix` to correct the schema automatically, set `enforceType: "fix"` in the connection config.
 
-Schemas are checked against what Slonik's default type parsers return: `bigint` for `int8` and `count(*)`, `number` for `numeric`, timestamps and intervals, and `string` for `date`. An array of an enum is a `string`, because Slonik returns it as text, such as `"{sad,happy}"`. SafeQL doesn't know the fields of a range, `point`, `circle` or `json` column, so it accepts any schema for them. If your pool uses its own `typeParsers`, describe them with [`overrides.types`](/api/#connections-overrides-types-optional).
+Schemas are checked against what Slonik's default type parsers return: `bigint` for `int8` and `count(*)`, `number` for `numeric`, timestamps and intervals, and `string` for `date`. An array of an enum is a `string`, because Slonik returns it as text, such as `"{sad,happy}"`. SafeQL doesn't know the fields of a range, `point`, `circle` or `json` column, so it accepts any schema for them. If your pool or your tag uses its own `typeParsers`, describe them with [`overrides.types`](/api/#connections-overrides-types-optional).
 
 ### Zod Schema Validation
 
@@ -78,6 +78,31 @@ sql.type(z.object({ id: z.number(), bio: z.string().max(200).nullable() }))`SELE
 ```
 
 Any other wrong or extra field must be a plain `z.…` call written in place, such as `z.string()` or `z.array(z.number())`. If one of them is not, for example because it has a check, a custom message or a shared schema, SafeQL reports the mismatch without a fix. Adding or removing a field puts a multi-line object on one line, so SafeQL doesn't offer that for an object that contains a comment.
+
+Schemas written with `zod/mini` are checked the same way, and a fix uses its functions, such as `z.nullable(z.string())`.
+
+### Tags Made With `createSqlTag()`
+
+A tag is recognized by its type, `SqlTag`, so it works in the file that makes it, in files that import it, and as a function parameter or a class property. A `sql.typeAlias` query is checked against the Zod schema you declared for the alias:
+
+```typescript
+// sql.ts
+export const sql = createSqlTag({
+  typeAliases: { id: z.object({ id: z.number() }) },
+});
+
+// users.ts
+import { sql } from "./sql";
+
+const query = sql.typeAlias("id")`SELECT name FROM users`;
+// Error: Zod schema does not match query result.
+//        Expected: z.object({ name: z.string() })
+
+// Correct ✅
+const query = sql.typeAlias("id")`SELECT id FROM users`;
+```
+
+SafeQL reports a mismatch with an alias without a fix, because other queries may use the same schema.
 
 ### Fragment Embedding
 
@@ -129,7 +154,8 @@ Legend: `✅` supported, `⚠️` partial support, `❌` unsupported.
 | `sql.unsafe` | ✅ | Validated as a query, type annotations skipped |
 | `sql.type(schema)` | ✅ | Validated as a query, Zod schema checked against DB result types; suggestions by default, autofix with `enforceType: "fix"` |
 | `sql.prepared("name", schema)` | ✅ | Checked like `sql.type(schema)` |
-| `sql.typeAlias("name")` | ✅ | Validated as a query, type annotations skipped |
+| `createSqlTag({ typeAliases })` | ✅ | Queries on the tag are checked like queries on Slonik's own `sql` |
+| `sql.typeAlias("name")` | ✅ | Validated as a query, Zod schema of the alias checked against DB result types, without a fix. Slonik's own `sql` has no alias schemas, so there only the query is checked |
 | Embedded fragment variables like `${sql.fragment\`...\`}` | ✅ | Inlined into the outer query, with plain values typed as in the query itself |
 | A query inside a query | ✅ | Inlined into the outer query |
 | Standalone `sql.fragment` | ⚠️ | Intentionally skipped because it is not a complete query on its own |

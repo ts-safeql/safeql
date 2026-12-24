@@ -44,6 +44,6 @@ export default definePlugin({
 });
 ```
 
-The schema is the tag's first argument, as in ``sql.type(schema)`...` ``. Pass `{ schemaArgIndex }` when it is another one.
+The schema is the tag's first argument, as in ``sql.type(schema)`...` ``. Pass `{ schemaArgIndex }` when it is another one. When the call only names a schema declared elsewhere, as in ``sql.typeAlias("user")`...` ``, pass `{ schemaResultProperty }`: the property of the tag's result that is typed as the schema.
 
 Read the docs at https://safeql.dev/guide/plugins.html.
