@@ -29,11 +29,7 @@ export default [
 
 The database lives in memory. SafeQL builds it again when a migration changes, unless you turn off [`watchMode`](/api/#connections-watchmode-optional).
 
-If you don't have `.sql` migrations, a dump of your schema works too:
-
-```bash
-pg_dump --schema-only --no-owner --no-privileges > migrations/schema.sql
-```
+Migrations must be `.sql` files with plain SQL. To use a `pg_dump` file, first remove its lines that start with `\`, such as `\restrict`, because only `psql` understands them.
 
 ::: warning
 The [Kysely plugin](/compatibility/kysely) runs its own migrations, so it can't be used together with this one yet.
