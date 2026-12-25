@@ -216,6 +216,7 @@ function listFillRefusals(
   fills: ValueFills,
 ): readonly NullRefusal[] {
   const { relation, rows, filter, guards } = fills;
+  const written = rows.flat().map(({ value }) => findWrittenParam(value));
 
   return rows.flat().flatMap(({ name, value }) => {
     const param = findWrittenParam(value);
@@ -225,7 +226,7 @@ function listFillRefusals(
       return [];
     }
 
-    const others = ast.collectNodes(guards, "ParamRef").filter((found) => found !== param);
+    const others = ast.collectNodes(guards, "ParamRef").filter((found) => !written.includes(found));
 
     return isColumnNullRefused({ catalog, body, fills, column })
       ? [{ param, relation, column, filter, guards: others }]
