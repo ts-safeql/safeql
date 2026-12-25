@@ -33,7 +33,9 @@ export default definePlugin({
         const builder = new PostgresExpressionSqlBuilder(context.types);
 
         return (
-          builder.buildValueSQL(node) ?? builder.buildExpressionSQL(node, context.precedingSQL)
+          builder.buildValueSQL(node) ??
+          builder.buildRowSQL(node, context.precedingSQL) ??
+          builder.buildExpressionSQL(node, context.precedingSQL)
         );
       },
     };
@@ -96,6 +98,31 @@ class PostgresExpressionSqlBuilder {
       default:
         return undefined;
     }
+  }
+
+  buildRowSQL(node: TSESTree.Expression, precedingSQL: string): ExpressionSql | undefined {
+    const call = estree.unwrap(node);
+
+    if (call.type !== "CallExpression") {
+      return undefined;
+    }
+
+    const [written, ...columnArgs] = call.arguments;
+    const rows = getObjectRows(this.values.getStaticValue(written));
+    const columnNames = this.findColumnNames(columnArgs);
+    const sql = this.buildExpressionSQL(call, precedingSQL);
+
+    if (rows === undefined || columnNames === undefined || typeof sql !== "string") {
+      return undefined;
+    }
+
+    const literals = written.type === "ArrayExpression" ? written.elements : [written];
+
+    const values = literals.flatMap((row) => {
+      return getWrittenColumns(rows, columnNames).map((name) => findRowValue(row, name) ?? call);
+    });
+
+    return { sql, values, canReplaceValues: true };
   }
 
   buildExpressionSQL(node: TSESTree.Expression, precedingSQL: string): string | false | undefined {
@@ -603,6 +630,16 @@ function getLiteralValue(literal: TSESTree.Literal): StaticValue | typeof unreso
   return literal.value;
 }
 
+function findRowValue(row: TSESTree.Node | null, column: string): TSESTree.Expression | undefined {
+  const properties = row?.type === "ObjectExpression" ? row.properties : [];
+
+  const value = properties
+    .filter((property) => property.type === "Property")
+    .findLast((property) => getPropertyKey(property) === column)?.value;
+
+  return value?.type === "ArrayPattern" || value?.type === "ObjectPattern" ? undefined : value;
+}
+
 function getPropertyKey(property: TSESTree.Property): string | undefined {
   if (property.computed) {
     return undefined;
@@ -636,7 +673,7 @@ function buildInsertHelperSQL(value: StaticValue, columnNames: string[]): string
     return undefined;
   }
 
-  const names = columnNames.length > 0 ? columnNames : Object.keys(rows[0]);
+  const names = getWrittenColumns(rows, columnNames);
   const values = rows.map(() => buildPlaceholders(names.length)).join(", ");
 
   return `(${escapeIdentifiers(names)}) values ${values}`;
@@ -684,7 +721,16 @@ function buildValuesHelperSQL(value: StaticValue): string | false | undefined {
   return buildPlaceholders(value.length);
 }
 
-function getObjectRows(value: StaticValue): Array<Record<string, StaticValue>> | undefined {
+function getWrittenColumns(
+  [row]: Array<Record<string, StaticValue>>,
+  columnNames: string[],
+): string[] {
+  return columnNames.length > 0 ? columnNames : Object.keys(row);
+}
+
+function getObjectRows(
+  value: StaticValue | typeof unresolvedValue,
+): Array<Record<string, StaticValue>> | undefined {
   if (isStaticRecord(value)) {
     return [value];
   }

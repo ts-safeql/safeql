@@ -154,6 +154,11 @@ describe("Slonik helpers that hold other SQL", () => {
     }),
     invalid: [
       reportQuery(
+        "report a value that can be null in sql.join",
+        "export const update = (name: string | null, email: string) => sql.unsafe`UPDATE customer SET (email, name) = ROW(${sql.join([email, name], sql.fragment`, `)})`;",
+        `null value in column "name" of relation "customer" violates not-null constraint\n${NULL_HINT}`,
+      ),
+      reportQuery(
         "report a write whose fragment tests another value",
         "export const rename = (name: string | null, other: string | null) => sql.unsafe`UPDATE customer SET ${sql.fragment`name = ${name} WHERE ${other}::text IS NOT NULL`}`;",
         `null value in column "name" of relation "customer" violates not-null constraint\n${NULL_HINT}`,

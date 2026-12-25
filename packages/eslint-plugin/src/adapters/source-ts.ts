@@ -64,16 +64,16 @@ export class TemplateQueryBuilder {
       return { kind: "skip" };
     }
 
-    const {
-      sql,
-      values,
-      plainValues = [],
-    } = fragment ?? { sql: "$N", values: [expression], plainValues: [expression] };
+    const { sql, values, ...options }: ExpressionSql = fragment ?? {
+      sql: "$N",
+      values: [expression],
+      plainValues: [expression],
+    };
 
     const parameters: Parameter[] = [];
 
     for (const value of values) {
-      const parameter = this.resolveParameter(value, plainValues.includes(value));
+      const parameter = this.resolveParameter(value, options);
 
       if ("error" in parameter) {
         return { kind: "invalid", message: parameter.error, node: expression };
@@ -86,7 +86,10 @@ export class TemplateQueryBuilder {
     return null;
   }
 
-  private resolveParameter(value: TSESTree.Expression, isPlain: boolean) {
+  private resolveParameter(
+    value: TSESTree.Expression,
+    { plainValues = [], canReplaceValues = false }: Partial<ExpressionSql>,
+  ) {
     const { facts } = this.context;
 
     if (facts === null) {
@@ -95,7 +98,12 @@ export class TemplateQueryBuilder {
 
     const ref = facts.createRef(value);
 
-    return isPlain ? facts.resolveParameter(ref) : { strategy: null, ...facts.resolveFacts(ref) };
+    if (plainValues.includes(value)) {
+      return facts.resolveParameter(ref);
+    }
+
+    const known = canReplaceValues ? facts.resolveReplaceableFacts(ref) : facts.resolveFacts(ref);
+    return { strategy: null, ...known };
   }
 
   private getOriginal(expression: TSESTree.Expression): Original {
