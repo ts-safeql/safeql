@@ -150,6 +150,10 @@ class CallRuleResolver {
       return this.listRejectedByEvery(scope, bool.args ?? []);
     }
 
+    if (bool?.boolop === "NOT_EXPR") {
+      return (bool.args ?? []).flatMap((arg) => this.listFailedNullTests(scope, arg));
+    }
+
     const sublink = ast.unwrap(condition, "SubLink");
 
     if (sublink?.subLinkType === "EXISTS_SUBLINK") {
@@ -160,7 +164,7 @@ class CallRuleResolver {
       return this.listAnyRejected(scope, sublink);
     }
 
-    const test = ast.unwrap(condition, "NullTest");
+    const test = ast.findNullTest(condition);
 
     if (test?.nulltesttype === "IS_NOT_NULL") {
       return this.listStrictKeys(scope, test.arg);
@@ -209,7 +213,11 @@ class CallRuleResolver {
       return (bool.args ?? []).flatMap((arg) => this.listNotNullTested(scope, arg));
     }
 
-    const test = ast.unwrap(condition, "NullTest");
+    if (bool?.boolop === "NOT_EXPR") {
+      return (bool.args ?? []).flatMap((arg) => this.listFailedNullTests(scope, arg));
+    }
+
+    const test = ast.findNullTest(condition);
 
     if (test?.nulltesttype !== "IS_NOT_NULL") {
       return [];
@@ -490,7 +498,11 @@ class CallRuleResolver {
       return (bool.args ?? []).flatMap((arg) => this.listFailedNullTests(scope, arg));
     }
 
-    const test = ast.unwrap(condition, "NullTest");
+    if (bool?.boolop === "NOT_EXPR") {
+      return (bool.args ?? []).flatMap((arg) => this.listNotNullTested(scope, arg));
+    }
+
+    const test = ast.findNullTest(condition);
 
     if (test?.nulltesttype !== "IS_NULL") {
       return [];
