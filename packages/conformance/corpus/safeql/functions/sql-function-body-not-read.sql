@@ -52,11 +52,11 @@ LANGUAGE sql STABLE AS $$ SELECT * FROM gone $$;
 
 CREATE FUNCTION lower_ids(p_id integer)
 RETURNS SETOF integer[]
-LANGUAGE sql STABLE AS $$ SELECT (SELECT ids FROM higher_ids(1) AS h(ids))::integer[] $$;
+LANGUAGE sql AS $$ SELECT (SELECT ids FROM higher_ids(p_id - 1) AS h(ids))::integer[] WHERE p_id > 0 $$;
 
 CREATE FUNCTION higher_ids(p_id integer)
 RETURNS SETOF integer[]
-LANGUAGE sql STABLE AS $$ SELECT (SELECT ids FROM lower_ids(1) AS l(ids))::integer[] $$;
+LANGUAGE sql AS $$ SELECT (SELECT ids FROM lower_ids(p_id - 1) AS l(ids))::integer[] WHERE p_id > 0 $$;
 
 RESET check_function_bodies;
 
@@ -111,4 +111,3 @@ SELECT members FROM total
 --# then their columns are nullable
 SELECT l.ids AS lower, h.ids AS higher FROM lower_ids(1) AS l(ids), higher_ids(1) AS h(ids)
 --> { lower: number[] | null; higher: number[] | null }
---~ runtime error: stack depth limit exceeded (54001)
