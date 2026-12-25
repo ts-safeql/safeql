@@ -32,6 +32,10 @@ LANGUAGE plpgsql STABLE AS $$ BEGIN first_name := NULL; END $$;
 CREATE FUNCTION contact(p_phone text, OUT first_name text)
 LANGUAGE plpgsql STABLE AS $$ BEGIN first_name := NULL; END $$;
 
+CREATE FUNCTION list_members()
+RETURNS SETOF member
+LANGUAGE plpgsql STABLE AS $$ BEGIN RETURN NEXT ROW(1, NULL, 'A')::member; RETURN NEXT NULL; END $$;
+
 INSERT INTO member VALUES (1, 'Ada', 'A'), (2, 'Alan', NULL), (3, 'Grace', NULL);
 
 --# when a star reads a table beside a PL/pgSQL function that RETURNS TABLE
@@ -87,3 +91,12 @@ SELECT to_jsonb(l) AS label, json_build_object('label', l) AS object FROM labels
 --# then first_name is the function's nullable column, not the member's
 SELECT m.id, x.first_name FROM member m, LATERAL (SELECT first_name FROM contact(p_id => m.id) c) x
 --> { id: number; first_name: string | null }
+
+--# when a function returns rows of a table
+--# then WHERE removes the null of the column it compares
+SELECT f.id, f.first_name FROM list_members() f WHERE f.id = 1
+--> { id: number; first_name: string | null }
+
+--# then the column stays nullable when an OR lets a row of nulls pass
+SELECT f.id FROM list_members() f WHERE f.id = 1 OR f.nickname IS NULL
+--> { id: number | null }
