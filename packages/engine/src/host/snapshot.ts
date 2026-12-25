@@ -86,7 +86,6 @@ interface FunctionBodyRow {
   readonly atomic: boolean;
   readonly strict: boolean;
   readonly argNames: readonly string[];
-  readonly resultTypes: readonly Oid[];
   readonly searchPath: string | null;
   readonly definer: string | null;
 }
@@ -103,6 +102,7 @@ interface FunctionArgumentsRow {
   readonly volatile: boolean;
   readonly extension: string | null;
   readonly resultColumns: readonly (string | null)[] | null;
+  readonly resultTypes: readonly Oid[];
   readonly body: FunctionBodyRow | null;
 }
 
@@ -690,6 +690,19 @@ SELECT
     FROM ROWS FROM (pg_catalog.unnest(p.proargnames), pg_catalog.unnest(p.proargmodes)) WITH ORDINALITY AS a (name, mode, number)
     WHERE a.mode IN ('o', 'b', 't')
   ) END AS "resultColumns",
+  COALESCE(
+    CASE WHEN p.proargmodes IS NOT NULL THEN (
+      SELECT pg_catalog.json_agg(a.type::int8 ORDER BY a.number)
+      FROM ROWS FROM (pg_catalog.unnest(p.proallargtypes), pg_catalog.unnest(p.proargmodes)) WITH ORDINALITY AS a (type, mode, number)
+      WHERE a.mode IN ('o', 'b', 't')
+    ) END,
+    CASE WHEN r.typrelid <> oid '0' THEN (
+      SELECT pg_catalog.json_agg(a.atttypid::int8 ORDER BY a.attnum)
+      FROM pg_attribute a
+      WHERE a.attrelid = r.typrelid AND a.attnum > int2 '0' AND NOT a.attisdropped
+    ) END,
+    pg_catalog.json_build_array(p.prorettype::int8)
+  ) AS "resultTypes",
   CASE WHEN l.lanname = 'sql' AND p.prorettype <> 'void'::regtype::oid AND n.nspname NOT IN ('pg_catalog', 'information_schema')
     AND (p.proconfig IS NULL OR (p.proconfig[1] = path.setting AND p.proconfig[2] IS NULL))
   THEN pg_catalog.json_build_object(
@@ -701,21 +714,13 @@ SELECT
       FROM ROWS FROM (pg_catalog.unnest(p.proargnames), pg_catalog.unnest(p.proargmodes)) WITH ORDINALITY AS a (name, mode, number)
       WHERE COALESCE(a.mode, 'i') IN ('i', 'b', 'v')
     ), '[]'::json),
-    'resultTypes', COALESCE(
-      (SELECT pg_catalog.json_agg(a.type::int8 ORDER BY a.number)
-        FROM ROWS FROM (pg_catalog.unnest(p.proallargtypes), pg_catalog.unnest(p.proargmodes)) WITH ORDINALITY AS a (type, mode, number)
-        WHERE a.mode IN ('o', 'b', 't')),
-      (SELECT pg_catalog.json_agg(a.atttypid::int8 ORDER BY a.attnum)
-        FROM pg_type t JOIN pg_attribute a ON a.attrelid = t.typrelid
-        WHERE t.oid = p.prorettype AND a.attnum > int2 '0' AND NOT a.attisdropped),
-      pg_catalog.json_build_array(p.prorettype::int8)
-    ),
     'searchPath', substr(path.setting, 13),
     'definer', CASE WHEN p.prosecdef THEN pg_catalog.pg_get_userbyid(p.proowner) END
   ) END AS body
 FROM pg_proc p
 JOIN pg_namespace n ON n.oid = p.pronamespace
 JOIN pg_language l ON l.oid = p.prolang
+JOIN pg_type r ON r.oid = p.prorettype
 LEFT JOIN LATERAL (
   SELECT c.setting FROM pg_catalog.unnest(p.proconfig) c (setting)
   WHERE c.setting LIKE 'search\\_path=%'

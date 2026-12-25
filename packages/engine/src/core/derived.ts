@@ -655,7 +655,9 @@ class ArrayDepthResolver {
       case "recursive":
         return this.resolveRecursiveColumns(source)[source.index]?.depth ?? null;
       case "known":
-        return source.depth ?? null;
+        return source.depth === undefined && source.typeOid !== undefined
+          ? resolveOidDepth(scope, source.typeOid)
+          : (source.depth ?? null);
       case "elements":
         return 0;
       default:

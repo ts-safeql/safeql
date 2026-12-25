@@ -1,6 +1,7 @@
 import type {
   Alias,
   CaseExpr,
+  ColumnDef,
   ColumnRef,
   CommonTableExpr,
   FuncCall,
@@ -274,7 +275,7 @@ interface BuildFunctionItemOptions {
 
 interface FromCall {
   readonly node: Node | undefined;
-  readonly defined: readonly string[];
+  readonly defined: readonly ColumnDef[];
 }
 
 interface BuildFunctionColumnsOptions {
@@ -288,7 +289,7 @@ interface ResolveProducedColumnsOptions {
   readonly scope: ExpressionScope;
   readonly node: Node | undefined;
   readonly name: string | null;
-  readonly defined: readonly string[];
+  readonly defined: readonly ColumnDef[];
 }
 
 interface ListResultNamesOptions {
@@ -342,7 +343,6 @@ interface BuildReadKeyOptions {
 interface ListWholeRowFieldsOptions {
   readonly scope: Base;
   readonly row: FunctionRow;
-  readonly body: FunctionBody;
   readonly columns: readonly (ColumnSource | null)[];
 }
 
@@ -1245,7 +1245,7 @@ class ExpressionScopeBuilder {
 
     const calls = (body.functions ?? []).flatMap((fn) => {
       const [first, definitions] = ast.unwrap(fn, "List")?.items ?? [];
-      const defined = this.listDefinedNames([definitions, ...(body.coldeflist ?? [])]);
+      const defined = ast.collectNodes([definitions, ...(body.coldeflist ?? [])], "ColumnDef");
       const nodes = defined.length === 0 ? this.listZippedCalls(first) : [first];
       return nodes.map((node) => ({ node, defined }));
     });
@@ -1256,10 +1256,6 @@ class ExpressionScopeBuilder {
     const columns = this.buildFunctionColumns({ scope, body, calls, name });
     const entry = { relation: null, columns, complete: columns.length > 0, body: null };
     return this.buildLeaf({ walk, name, alias, entry, place });
-  }
-
-  private listDefinedNames(definitions: readonly (Node | undefined)[]): readonly string[] {
-    return ast.collectNodes(definitions, "ColumnDef").flatMap(({ colname }) => colname ?? []);
   }
 
   private listZippedCalls(node: Node | undefined): readonly (Node | undefined)[] {
@@ -1305,7 +1301,7 @@ class ExpressionScopeBuilder {
         name: each,
         index,
         origin: "computed",
-        source: single || !canPad ? source : null,
+        source: single || !canPad ? source : this.toPadded(scope, source),
       });
 
       const rowField = field !== null || defines;
@@ -1334,8 +1330,10 @@ class ExpressionScopeBuilder {
     const row = call === undefined ? null : scope.builtins.findCalledFunction(scope, call);
 
     if (call !== undefined && defined.length > 0) {
-      const body = this.listBodyColumns({ scope, call, row, names: defined });
-      return body ?? defined.map((each) => [each, null]);
+      const names = defined.map(({ colname = null }) => colname);
+      const types = defined.map(({ typeName }) => scope.catalog.findCastType(typeName));
+      const body = this.listBodyColumns({ scope, call, row, names });
+      return body ?? names.map((each, index) => [each, this.toUnproven(scope, types[index]?.oid)]);
     }
 
     if (node === undefined || call === undefined) {
@@ -1347,9 +1345,11 @@ class ExpressionScopeBuilder {
     const callee = ast.getBuiltinName(call.funcname);
 
     if (this.isKeyedRows({ scope, call, name: callee })) {
+      const [keyType, valueType] = row?.resultTypes ?? [];
+
       return [
-        ["key", NEVER_NULL],
-        ["value", null],
+        ["key", { ...NEVER_NULL, typeOid: keyType }],
+        ["value", this.toUnproven(scope, valueType)],
       ];
     }
 
@@ -1385,11 +1385,28 @@ class ExpressionScopeBuilder {
       return [[name, { kind: "expression", scope, node }]];
     }
 
-    if (!isType(type)) {
-      return names.length > 1 ? names.map((each) => [each, null]) : null;
+    if (isRow || (!isType(type) && names.length === 1)) {
+      return this.listCompositeFields(scope, isType(type) ? type : null);
     }
 
-    return isRow ? this.listCompositeFields(scope, type) : names.map((each) => [each, null]);
+    return names.map((each, index) => {
+      return [each, this.toUnproven(scope, isType(type) ? type.oid : row?.resultTypes[index])];
+    });
+  }
+
+  private toUnproven({ snapshot }: ExpressionScope, oid: Oid | undefined) {
+    const isPseudo = snapshot.types.get(oid ?? 0)?.kind === "pseudo";
+    return { kind: "known", nullability: UNPROVEN, typeOid: isPseudo ? undefined : oid } as const;
+  }
+
+  private toPadded(scope: ExpressionScope, source: ColumnSource | null) {
+    const type = scope.builtins.resolveSourceType(source);
+
+    return {
+      ...this.toUnproven(scope, isType(type) ? type.oid : undefined),
+      elements: scope.derived.resolveSourceElements(source),
+      depth: scope.derived.resolveSourceDepth(scope, source),
+    };
   }
 
   private isProvableCall(scope: ExpressionScope, call: FuncCall): boolean {
@@ -1586,11 +1603,11 @@ class ExpressionScopeBuilder {
 
     const columns = output.columns.map((column) => column.source);
     const declaredResult = scope.snapshot.types.get(row.resultType) ?? null;
-    const sources = this.listWholeRowFields({ scope: base, row, body, columns }) ?? columns;
+    const sources = this.listWholeRowFields({ scope: base, row, columns }) ?? columns;
     const results = this.buildNumberedScope({ base, name: row.name, names: [], sources });
 
     const converted = sources.map((source, index): ColumnSource | null => {
-      const declared = body.resultTypes[index] ?? 0;
+      const declared = row.resultTypes[index] ?? 0;
       const type = builtins.resolveSourceType(source);
 
       if (isType(type) && type.oid === declared) {
@@ -1625,7 +1642,7 @@ class ExpressionScopeBuilder {
     return last === undefined || canChangePath ? null : this.buildScope(last, base);
   }
 
-  private listWholeRowFields({ scope, row, body, columns }: ListWholeRowFieldsOptions) {
+  private listWholeRowFields({ scope, row, columns }: ListWholeRowFieldsOptions) {
     const [only, ...rest] = columns;
     const declared = scope.snapshot.types.get(row.resultType) ?? null;
     const type = scope.builtins.resolveSourceType(only ?? null);
@@ -1642,8 +1659,8 @@ class ExpressionScopeBuilder {
 
     const fields = built?.args ?? [];
 
-    if (only.kind !== "expression" || fields.length !== body.resultTypes.length) {
-      return body.resultTypes.map(() => null);
+    if (only.kind !== "expression" || fields.length !== row.resultTypes.length) {
+      return row.resultTypes.map(() => null);
     }
 
     return fields.map((field): ColumnSource => {
