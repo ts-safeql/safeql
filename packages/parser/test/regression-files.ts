@@ -1,20 +1,12 @@
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  readdirSync,
-  renameSync,
-  writeFileSync,
-} from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { setTimeout } from "node:timers/promises";
 
-export async function readRegressionFiles(tag: string): Promise<Map<string, string>> {
+export function readRegressionFiles(tag: string): Map<string, string> {
   const directory = join(import.meta.dirname, `../node_modules/.cache/postgres/regress-${tag}`);
 
   if (!existsSync(directory)) {
-    await saveRegressionFiles(tag, directory);
+    saveRegressionFiles(tag, directory);
   }
 
   const names = readdirSync(directory).sort();
@@ -22,41 +14,20 @@ export async function readRegressionFiles(tag: string): Promise<Map<string, stri
 }
 
 const SOURCE = "https://raw.githubusercontent.com/postgres/postgres";
-const DOWNLOADS_AT_ONCE = 8;
-const ATTEMPTS = 3;
+const DOWNLOAD = ["--silent", "--fail", "--location", "--retry", "3"];
+const INTO_FILES = ["--fail-early", "--parallel", "--remote-name-all", "--output-dir"];
 
-async function saveRegressionFiles(tag: string, directory: string): Promise<void> {
+function saveRegressionFiles(tag: string, directory: string): void {
   mkdirSync(dirname(directory), { recursive: true });
   const unfinished = mkdtempSync(`${directory}-`);
-  const schedule = await readUrl(`${SOURCE}/${tag}/src/test/regress/parallel_schedule`);
+  const source = `${SOURCE}/${tag}/src/test/regress`;
+  const schedule = execFileSync("curl", [...DOWNLOAD, `${source}/parallel_schedule`]).toString();
 
-  const pending = [...schedule.matchAll(/^test:(?<names>.*)$/gm)].flatMap((line) => {
-    return line.groups?.names.match(/[\w.]+/g) ?? [];
+  const urls = [...schedule.matchAll(/^test:(?<names>.*)$/gm)].flatMap((line) => {
+    const names = line.groups?.names.match(/[\w.]+/g) ?? [];
+    return names.map((name) => `${source}/sql/${name}.sql`);
   });
 
-  const saveNext = async (): Promise<void> => {
-    for (let name = pending.pop(); name !== undefined; name = pending.pop()) {
-      const text = await readUrl(`${SOURCE}/${tag}/src/test/regress/sql/${name}.sql`);
-      writeFileSync(join(unfinished, `${name}.sql`), text);
-    }
-  };
-
-  await Promise.all(Array.from({ length: DOWNLOADS_AT_ONCE }, saveNext));
+  execFileSync("curl", [...DOWNLOAD, ...INTO_FILES, unfinished, ...urls]);
   renameSync(unfinished, directory);
-}
-
-async function readUrl(url: string): Promise<string> {
-  for (let attempt = 1; ; attempt += 1) {
-    const response = await fetch(url);
-
-    if (response.ok) {
-      return response.text();
-    }
-
-    if (attempt === ATTEMPTS) {
-      throw new Error(`${url} answered ${response.status}`);
-    }
-
-    await setTimeout(attempt * 1000);
-  }
 }
