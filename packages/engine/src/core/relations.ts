@@ -435,11 +435,7 @@ class ExpressionScopeBuilder {
       return { kind: "expression", scope, node: { FuncCall: call } };
     }
 
-    if (name !== "unnest") {
-      return ROWS.has(name) ? NEVER_NULL : null;
-    }
-
-    return args.length === 1 ? { kind: "elements", scope, array } : null;
+    return name === "unnest" && args.length === 1 ? { kind: "elements", scope, array } : null;
   }
 
   private buildSetOperationColumns(scope: ExpressionScope): Output {
@@ -1721,7 +1717,6 @@ const NEVER_NULL = {
 const ORDINALITY = { ...NEVER_NULL, typeOid: 20 } as const;
 const JSON_ELEMENTS = new Set(["json_array_elements", "jsonb_array_elements"]);
 const KEYED = new Set(["json_each", "jsonb_each", "json_each_text", "jsonb_each_text"]);
-const ROWS = new Set(["json_object_keys", "jsonb_object_keys", "regexp_split_to_table"]);
 const MODIFIES_RELATION = new Set<StatementKind>(["update", "delete", "insert"]);
 
 type FiguredName = readonly [string, number] | null;
