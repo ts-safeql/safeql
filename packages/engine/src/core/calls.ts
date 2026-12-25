@@ -329,8 +329,7 @@ class CallRuleResolver {
       return [];
     }
 
-    const keys = this.listNullRejected(inner(), select?.whereClause);
-    return keys.filter(({ key }) => key.startsWith(`${scope.depth}:`));
+    return inner().rejectedByWhere.filter(({ key }) => key.startsWith(`${scope.depth}:`));
   }
 
   private listAnyRejected(scope: ExpressionScope, sublink: SubLink): readonly RejectedKey[] {
