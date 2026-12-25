@@ -1530,7 +1530,7 @@ class ExpressionScopeBuilder {
     const enclosingFunctions = [...scope.enclosingFunctions, row.oid];
     const inner = { ...base, enclosingFunctions, depth: base.depth + 1 };
     const outer = this.buildArgumentScope({ base: inner, row, body, args });
-    const last = this.buildLastStatement(outer, { ...inner, outer, depth: outer.depth + 1 }, tree);
+    const last = this.buildLastStatement(outer, tree);
     const canSkipRow = last === null || !(row.returnsSet || aggregates.hasExactlyOneRow(last));
     const output = canSkipRow ? null : this.buildOutputColumns(last);
 
@@ -1560,21 +1560,23 @@ class ExpressionScopeBuilder {
     return { columns: converted, value: columns.length > 1 ? RETURNED_ROW : value };
   }
 
-  private buildLastStatement(
-    outer: ExpressionScope,
-    base: Base,
-    tree: ParseResult,
-  ): ExpressionScope | null {
+  private buildLastStatement(outer: ExpressionScope, tree: ParseResult): ExpressionScope | null {
     const statements = (tree.stmts ?? []).map(({ stmt }) => ast.toStatement(stmt));
     const last = statements.at(-1);
     const hasCommand = statements.some(([kind]) => kind === "command");
+    const earlier = ast.collectNodes(tree.stmts?.slice(0, -1), "FuncCall");
 
-    const changesSettings = ast.collectNodes(tree.stmts?.slice(0, -1), "FuncCall").some((call) => {
-      const called = outer.builtins.findCalledFunction(outer, call);
-      return called?.schema !== "pg_catalog" || called.name === "set_config";
+    const setsConfig = ast.collectNodes(tree, "FuncCall").some((call) => {
+      return ast.getCalleeName(call) === "set_config";
     });
 
-    return last === undefined || hasCommand || changesSettings ? null : this.buildScope(last, base);
+    const callsUserFunction = earlier.some((call) => {
+      return outer.builtins.findCalledFunction(outer, call)?.schema !== "pg_catalog";
+    });
+
+    const canChangePath = hasCommand || setsConfig || callsUserFunction;
+    const base = { ...outer, outer, depth: outer.depth + 1 };
+    return last === undefined || canChangePath ? null : this.buildScope(last, base);
   }
 
   private listWholeRowFields({ scope, row, body, columns }: ListWholeRowFieldsOptions) {

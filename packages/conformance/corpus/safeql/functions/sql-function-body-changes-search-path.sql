@@ -29,6 +29,22 @@ CREATE FUNCTION archived_note_bodies()
 RETURNS SETOF text
 LANGUAGE sql AS $$ SELECT use_archive(); SELECT body FROM note $$;
 
+CREATE FUNCTION title()
+RETURNS text
+LANGUAGE sql AS $$ SELECT 'kept' $$;
+
+CREATE FUNCTION archive.title()
+RETURNS text
+LANGUAGE sql AS $$ SELECT NULL $$;
+
+CREATE FUNCTION read_title(path text)
+RETURNS text
+LANGUAGE sql AS $$ SELECT title() $$;
+
+CREATE FUNCTION archived_title()
+RETURNS text
+LANGUAGE sql AS $$ SELECT read_title(set_config('search_path', 'archive', true)) $$;
+
 INSERT INTO note VALUES (1, 'kept');
 INSERT INTO archive.note VALUES (1, NULL);
 
@@ -44,3 +60,7 @@ SELECT body FROM configured_note_bodies() AS body
 --# then a call to a function that sets it makes the columns nullable
 SELECT body FROM archived_note_bodies() AS body
 --> { body: string | null }
+
+--# then set_config() in the last statement counts for the functions it calls
+SELECT archived_title() AS title
+--> { title: string | null }
