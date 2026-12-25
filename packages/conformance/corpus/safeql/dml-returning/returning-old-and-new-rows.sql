@@ -52,11 +52,10 @@ update item set price = price * 2 where id = $1
 returning old.price as old_price, new.price as new_price, old.discontinued_at as was_discontinued
 --> { old_price: string; new_price: string; was_discontinued: Date | null }
 
---# then old and new display_name are nullable, as the column is
+--# then old.display_name is nullable and the 'Ann' in new.display_name is not
 update member set display_name = 'Ann' where id = 1
 returning old.display_name as before, new.display_name as after
---> { before: string | null; after: string | null }
---~ after is never null: the statement sets display_name to 'Ann'
+--> { before: string | null; after: string }
 
 --# then a WHERE on display_name holds for old.display_name, not new.display_name
 update member set display_name = nullif(trim(display_name), '') where display_name is not null

@@ -380,6 +380,13 @@ export class CatalogBuiltinResolver {
     return this.canCastSafely(() => this.resolveType(scope, arg), target);
   }
 
+  canAssignSafely(given: ArgType, typeOid: Oid): boolean {
+    const source = given === "unknown-literal" ? this.findBuiltinType("text") : given;
+    const target = this.catalog.snapshot.types.get(typeOid) ?? null;
+    const isBuiltin = source !== null && this.canCastSafely(() => source, target);
+    return isBuiltin && !this.canCastInfinityToNull(source, target);
+  }
+
   canCastInfinityToNull(source: ArgType, target: CatalogType | null): boolean {
     if (!isType(source) || target === null) {
       return false;

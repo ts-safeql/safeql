@@ -46,6 +46,7 @@ import { SET_RETURNING, type Nullability, UNPROVEN, buildNonnull } from "./rules
 import { type InsertedLookup, createInsertedLookup, resolveRuleReturning } from "./rule-returning";
 import { type Writes, buildStatementWrites, buildUnchangedColumns } from "./writes";
 import { CatalogBuiltinResolver } from "./builtins";
+import { type ConflictRows, listWrittenKeys } from "./returned-writes";
 import { quoteIdentifier } from "./sql-text";
 import type { Oid, ParameterTypeFacts, StatementKind } from "./types";
 import type { ColumnOrigin } from "../render/render";
@@ -158,11 +159,18 @@ type WalkedStatement = {
   inner: Base;
 };
 
+interface StatementRows {
+  readonly old: NamespaceItem | null;
+  readonly returned: readonly NamespaceItem[];
+  readonly conflict: ConflictRows | null;
+  readonly inserted: InsertedLookup | undefined;
+}
+
 interface ApplyNullRejectionsOptions {
   readonly scope: ExpressionScope;
   readonly trees: readonly JoinTree[];
   readonly kind: StatementKind;
-  readonly old: NamespaceItem | null;
+  readonly rows: StatementRows;
 }
 
 interface BuildWithQueryOptions {
@@ -189,6 +197,7 @@ interface BuildReturningRowsOptions {
   readonly kind: StatementKind;
   readonly body: Query;
   readonly taken: NamespaceItem[];
+  readonly writes: Writes;
 }
 
 type Place = Readonly<{
@@ -584,7 +593,8 @@ class ExpressionScopeBuilder {
 
     const walk: Walk = { level: { ...level, ...empty }, bodies: [...own.bodies], next: 0 };
     const inner = { ...base, ctes: own.ctes, depth: base.depth + 1 };
-    const { namespace, trees, old } = this.buildNamespace({
+
+    const { namespace, trees, rows } = this.buildNamespace({
       walk,
       statement: [kind, body],
       inner,
@@ -598,7 +608,7 @@ class ExpressionScopeBuilder {
     const built = { ...level, namespace, bodies: walk.bodies, ...empty };
     const setReturningCalls = aggregates.listRowSources(built, body.targetList);
     const scope = { ...built, setReturningCalls };
-    return this.applyNullRejections({ scope, trees, kind, old });
+    return this.applyNullRejections({ scope, trees, kind, rows });
   }
 
   private buildNamespace({ walk, statement, inner }: WalkedStatement) {
@@ -624,9 +634,22 @@ class ExpressionScopeBuilder {
 
     const merges = body.mergeWhenClauses !== undefined;
     const taken = merges ? [...sources, ...modified] : [...modified, ...sources];
-    const returning = modifies ? this.buildReturningRows({ walk, kind, body, taken }) : [];
+    const returning = modifies ? this.buildReturningRows({ walk, kind, body, taken, writes }) : [];
     const old = returning.find(({ row }) => row === "OLD")?.item ?? null;
-    return { namespace: [...taken, ...returning.map(({ item }) => item)], trees, old };
+    const updated = returning.flatMap(({ row, item }) => (row === "NEW" ? [item] : []));
+    const conflict = this.buildConflictRows(walk, body);
+    const rows = { old, returned: [...modified, ...updated], conflict, inserted };
+    return { namespace: [...taken, ...returning.map(({ item }) => item)], trees, rows };
+  }
+
+  private buildConflictRows(walk: Walk, body: Query): ConflictRows | null {
+    if (body.onConflictClause?.action !== "ONCONFLICT_UPDATE") {
+      return null;
+    }
+
+    const row = { walk, rangeVar: body.relation, place: TOP, kind: "insert" } as const;
+    const excluded = { ...this.buildRangeVarItem(row), name: "excluded", columnsVisible: false };
+    return { stored: this.buildRangeVarItem(row), excluded };
   }
 
   private createSourceLookup({ walk, statement: [kind, body], inner }: WalkedStatement) {
@@ -639,8 +662,11 @@ class ExpressionScopeBuilder {
       walk.bodies.push(sourceBody);
     }
 
+    let output: Output | undefined;
+
     const getSourceOutput = () => {
-      return sourceBody === undefined ? undefined : this.buildOutputColumns(sourceBody);
+      output ??= sourceBody === undefined ? undefined : this.buildOutputColumns(sourceBody);
+      return output;
     };
 
     return kind === "insert" ? createInsertedLookup(body, getSourceOutput) : undefined;
@@ -659,7 +685,7 @@ class ExpressionScopeBuilder {
     }
   }
 
-  private applyNullRejections({ scope, trees, kind, old }: ApplyNullRejectionsOptions) {
+  private applyNullRejections({ scope, trees, kind, rows }: ApplyNullRejectionsOptions) {
     const listKeysRejectedBy = (join: JoinNode) => {
       const on = { ...scope, namespace: join.namespace };
       return [...callRules.listNullRejected(on, join.quals), ...joins.listUsingRejected(on, join)];
@@ -683,10 +709,13 @@ class ExpressionScopeBuilder {
 
     if (kind !== "select") {
       const unchanged = this.hideChangedColumns(scope);
-      const before = this.showOldRow(scope, old);
-      const rows = before === null ? [unchanged] : [unchanged, before];
-      const keys = rows.flatMap((row) => callRules.listNullRejected(row, scope.query.whereClause));
-      return scopes.addNarrowedKeys({ scope: matched, keys, by: "where" });
+      const before = this.showOldRow(scope, rows.old);
+      const read = before === null ? [unchanged] : [unchanged, before];
+      const keys = read.flatMap((row) => callRules.listNullRejected(row, scope.query.whereClause));
+      const filtered = scopes.addNarrowedKeys({ scope: matched, keys, by: "where" });
+      const stored = this.showOldRow(filtered, rows.old);
+      const written = listWrittenKeys({ ...rows, scope: filtered, before: stored });
+      return scopes.addNarrowedKeys({ scope: filtered, keys: written, by: "write" });
     }
 
     const narrowed = scopes.addNarrowedKeys({ scope: matched, keys: where, by: "where" });
@@ -851,14 +880,13 @@ class ExpressionScopeBuilder {
       });
   }
 
-  private buildReturningRows({ walk, kind, body, taken }: BuildReturningRowsOptions) {
+  private buildReturningRows({ walk, kind, body, taken, writes }: BuildReturningRowsOptions) {
     const actions = ast
       .collectNodes(body.mergeWhenClauses, "MergeWhenClause")
       .flatMap((clause) => clause.commandType ?? []);
 
     const commands = actions.length > 0 ? actions : [`CMD_${kind.toUpperCase()}`];
     const options = ast.collectNodes(body.returningClause, "ReturningOption");
-    const newWrites = buildStatementWrites({ catalog: walk.level.catalog, kind, body });
 
     return (["OLD", "NEW"] as const).flatMap((row) => {
       const option = options.find((found) => found.option === `RETURNING_OPTION_${row}`);
@@ -870,8 +898,8 @@ class ExpressionScopeBuilder {
 
       const absent = commands.includes(row === "OLD" ? "CMD_INSERT" : "CMD_DELETE");
 
-      const writes = row === "NEW" ? newWrites : undefined;
-      const place = { ...TOP, nulledBy: absent ? ABSENT_ROW : [], writes };
+      const nulledBy = absent ? ABSENT_ROW : [];
+      const place = { ...TOP, nulledBy, writes: row === "NEW" ? writes : undefined };
 
       const item = this.buildRangeVarItem({ walk, rangeVar: body.relation, place, kind });
 

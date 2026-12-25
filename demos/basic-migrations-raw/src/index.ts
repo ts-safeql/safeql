@@ -24,9 +24,9 @@ export function check(client: Db) {
 
   client.query<{
     id: number;
-    date_local: Date | null;
-    date_utc: Date | null;
-    just_date: Date | null;
+    date_local: Date;
+    date_utc: Date;
+    just_date: Date;
   }>(sql`
     INSERT INTO test_date_columns (date_local, date_utc, just_date)
     VALUES (${new Date()}, ${new Date()}, ${new Date()})

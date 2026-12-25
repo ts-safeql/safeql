@@ -31,3 +31,8 @@ insert into assigned_stock values (2, 1, 1) returning id, total, amount
 --# then an inserted value cast before the rule sees it is nullable
 insert into passed_stock values (3, true, 1) returning id, amount
 --> { id: number; amount: number | null }
+
+--# when an INSERT writes a value through that cast itself
+--# then only the column written through that cast is nullable
+insert into stock (id, total, amount) values (4, true, 1) returning total, amount
+--> { total: string | null; amount: number }

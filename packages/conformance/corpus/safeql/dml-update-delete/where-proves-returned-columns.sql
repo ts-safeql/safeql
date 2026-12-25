@@ -78,3 +78,16 @@ update visitor set email = lower(email) where display_name is not null returning
 --# then a view keeps the column nullable
 update member_card set email = lower(email) where display_name is not null returning display_name
 --> { display_name: string | null }
+
+--# when a trigger or a rule changes the row an UPDATE writes
+--# then a literal set through a BEFORE trigger stays nullable
+update guest set display_name = 'Ada' where id = 1 returning display_name
+--> { display_name: string | null }
+
+--# then a literal set through an INSTEAD rule stays nullable
+update visitor set display_name = 'Ada' where id = 1 returning display_name
+--> { display_name: string | null }
+
+--# then a literal set through a view stays nullable
+update member_card set display_name = 'Ada' where id = 1 returning display_name
+--> { display_name: string | null }

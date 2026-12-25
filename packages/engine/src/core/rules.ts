@@ -18,7 +18,8 @@ export type Proof = Readonly<
         | "and-guard"
         | "or-guard"
         | "outer-join"
-        | "strict-call";
+        | "strict-call"
+        | "write";
       builtins: readonly BuiltinCall[];
     }
 >;
@@ -93,6 +94,7 @@ const NARROWING_RULES = {
   "or-guard": "is-null-guard-narrows-or",
   "outer-join": "outer-join-keeps-every-row",
   "strict-call": "strict-function-skips-null-arguments",
+  write: "non-null-write-narrows",
 };
 
 export function buildNarrowed(by: NarrowedBy, builtins: readonly BuiltinCall[]): Nullability {
