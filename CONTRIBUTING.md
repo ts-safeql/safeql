@@ -10,7 +10,7 @@ If your change affects behavior, write the test first, and watch it fail for the
 
 - **Show the failure.** Paste the failing output into the PR. A PR whose new tests pass without the change is closed.
 - **Test what a user can hit.** One case that shows the bug is better than ten that repeat it. Coverage isn't a goal.
-- **Leave out what no test needs.** If you can remove a part of your change and every test still passes, remove it or add the case that needs it.
+- **Leave out code no test needs.** If you can remove some of the new code and every test still passes, remove it or add the case that needs it.
 
 For a wrong result type, the test is usually a case in the [conformance corpus](packages/conformance/README.md).
 
