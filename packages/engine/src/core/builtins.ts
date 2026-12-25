@@ -441,9 +441,8 @@ export class CatalogBuiltinResolver {
   canReturnSet(scope: ExpressionScope, call: FuncCall): boolean {
     const visible = this.listVisibleFunctions(ast.listNames(call.funcname));
     const returning = visible.filter((row) => row.returnsSet);
-    const isNamed = call.args?.some((arg) => ast.unwrap(arg, "NamedArgExpr") !== undefined);
 
-    if (returning.length === 0 || isNamed === true) {
+    if (returning.length === 0 || hasNamedArguments(call)) {
       return returning.length > 0;
     }
 
@@ -465,6 +464,29 @@ export class CatalogBuiltinResolver {
     });
 
     return others.length === 0 ? only : null;
+  }
+
+  findCalledSignature(scope: ExpressionScope, call: FuncCall): readonly string[] | null {
+    if (hasNamedArguments(call)) {
+      return null;
+    }
+
+    const types = listArguments(call).map((arg) => this.resolveType(scope, arg));
+    const [only, ...others] = this.overloads.listFunctions(call, types);
+    const settled = only !== undefined && others.length === 0 && isTrusted(only);
+    return settled && !this.canBeCast(call, types) ? this.listArgumentNames(only) : null;
+  }
+
+  listOperatorSignatures(
+    scope: ExpressionScope,
+    expression: A_Expr,
+  ): readonly (readonly string[])[] {
+    const { candidates } = this.listOperatorCandidates(scope, expression);
+    return candidates.map((candidate) => this.listArgumentNames(candidate));
+  }
+
+  private listArgumentNames({ args }: Overload): readonly string[] {
+    return args.map((arg) => this.catalog.snapshot.types.get(arg)?.name ?? "");
   }
 
   private listCalledOids(scope: ExpressionScope, call: FuncCall): ReadonlySet<Oid> {
@@ -754,6 +776,10 @@ function isBuiltinOnly(candidates: readonly Overload[]): boolean {
 function findOnlyBuiltin(candidates: readonly Overload[]): Oid | null {
   const [only, ...others] = candidates.filter(isTrusted);
   return others.length === 0 ? (only?.row.oid ?? null) : null;
+}
+
+function hasNamedArguments(call: FuncCall): boolean {
+  return (call.args ?? []).some((arg) => ast.unwrap(arg, "NamedArgExpr") !== undefined);
 }
 
 function listArguments(call: FuncCall): readonly Node[] {

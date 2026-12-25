@@ -128,13 +128,24 @@ describe("expression nullability", () => {
     // ARRANGE
     const sql = "select lower(note) as v from booking";
 
+    const functions = [
+      buildFunctionRow({
+        name: "lower",
+        schema: "pg_catalog",
+        oid: 870,
+        args: [OID.text],
+        result: OID.text,
+      }),
+    ];
+
     const named = buildCatalog({
       relations: [booking],
+      functions,
       types: [buildCatalogType({ oid: 70_000, name: "lower", overrides: { schema: "public" } })],
     });
 
     // ACT
-    const base = resolveNullability(sql, {});
+    const base = resolveNullability(sql, { functions });
 
     const [shared] =
       resolveAnalysis({
@@ -149,7 +160,7 @@ describe("expression nullability", () => {
       proof: {
         kind: "rule",
         rule: "lower-nonnull-with-nonnull-args",
-        builtins: [{ location: 7, id: null }],
+        builtins: [{ location: 7, id: 870 }],
       },
     });
 

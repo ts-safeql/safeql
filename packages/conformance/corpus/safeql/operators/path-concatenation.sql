@@ -23,6 +23,10 @@ SELECT id, way + '[(5,5)]'::path AS extended FROM route
 SELECT id, way::detour + way::detour AS doubled FROM route
 --> { id: number; doubled: string | null }
 
+--# then a computed path gives a nullable sum too
+SELECT id, coalesce(way, way) + '[(5,5)]'::path AS extended FROM route
+--> { id: number; extended: string | null }
+
 --# when + has one untyped literal and no path
 --# then the number is non-null
 SELECT + '5' AS five
