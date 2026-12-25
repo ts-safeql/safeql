@@ -574,6 +574,13 @@ export class DerivedNullabilityResolver implements DerivedNullability {
           return this.mergeElements({ scope, nodes: args, each: resolveElements });
         }
 
+        if (isNonnullElements(name, args) || isNullRemoval(scope, call)) {
+          return buildCitedNonnull(
+            "array-function-elements-never-null",
+            scope.builtins.listCallBuiltins(scope, call),
+          );
+        }
+
         const { arrays, items } = listElementSources(scope, call);
 
         if (arrays.length + items.length > 0) {
@@ -583,12 +590,7 @@ export class DerivedNullabilityResolver implements DerivedNullability {
           ]);
         }
 
-        return isNonnullElements(name, args)
-          ? buildCitedNonnull(
-              "array-function-elements-never-null",
-              scope.builtins.listCallBuiltins(scope, call),
-            )
-          : UNPROVEN;
+        return UNPROVEN;
       },
       A_Const: (_, body) => resolveLiteralElements(body.sval?.sval ?? "{}", this.declared),
       A_Expr: (scope, body) => {
@@ -1034,6 +1036,12 @@ function listElementSources(scope: ExpressionScope, call: FuncCall): ElementSour
 function isNonnullElements(name: string | null, args: readonly Node[]): boolean {
   const nullString = name === "string_to_array" && args.length > 2;
   return NONNULL_ELEMENTS.has(name) && !nullString;
+}
+
+function isNullRemoval(scope: ExpressionScope, { funcname, args }: FuncCall): boolean {
+  const [removed, ...others] = constantLiterals.collectConstants(scope.catalog, args?.[1]) ?? [];
+  const isNull = removed?.kind === "null" && others.length === 0;
+  return isNull && ast.getBuiltinName(funcname) === "array_remove";
 }
 
 function resolveLiteralElements(text: string, declared: Nullability): Nullability {
