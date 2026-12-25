@@ -19,6 +19,12 @@ interface FindFunctionRuleOptions {
   readonly call: FuncCall;
 }
 
+interface ListOperationRejectedOptions {
+  readonly scope: ExpressionScope;
+  readonly condition: Node | undefined;
+  readonly negated: boolean;
+}
+
 class CallRuleResolver {
   isColumnProjection(scope: ExpressionScope, call: FuncCall): boolean {
     const args = call.args ?? [];
@@ -124,11 +130,11 @@ class CallRuleResolver {
     }
 
     if (bool?.boolop === "OR_EXPR") {
-      return this.listRejectedByEvery(scope, bool.args ?? []);
+      return listSharedKeys((bool.args ?? []).map((arg) => this.listNullRejected(scope, arg)));
     }
 
     if (bool?.boolop === "NOT_EXPR") {
-      return (bool.args ?? []).flatMap((arg) => this.listFailedNullTests(scope, arg));
+      return (bool.args ?? []).flatMap((arg) => this.listNegatedRejected(scope, arg));
     }
 
     const sublink = ast.unwrap(condition, "SubLink");
@@ -147,7 +153,7 @@ class CallRuleResolver {
       return this.listStrictKeys(scope, test.arg);
     }
 
-    return this.listOperationRejected(scope, condition);
+    return this.listOperationRejected({ scope, condition, negated: false });
   }
 
   listCaseResults(scope: ExpressionScope, caseExpr: CaseExpr) {
@@ -351,21 +357,24 @@ class CallRuleResolver {
     return isStrict ? tested.flatMap((field) => this.listStrictKeys(scope, field)) : [];
   }
 
-  private listRejectedByEvery(
-    scope: ExpressionScope,
-    branches: readonly Node[],
-  ): readonly RejectedKey[] {
-    const [first = [], ...rest] = branches.map((branch) => this.listNullRejected(scope, branch));
+  private listNegatedRejected(scope: ExpressionScope, condition: Node): readonly RejectedKey[] {
+    const { boolop, args = [] } = ast.unwrap(condition, "BoolExpr") ?? {};
 
-    return first.flatMap(({ key, builtins }) => {
-      const matches = rest.map((keys) => keys.filter((each) => each.key === key));
+    switch (boolop) {
+      case "AND_EXPR":
+        return listSharedKeys(args.map((arg) => this.listNegatedRejected(scope, arg)));
+      case "OR_EXPR":
+        return args.flatMap((arg) => this.listNegatedRejected(scope, arg));
+      case "NOT_EXPR":
+        return args.flatMap((arg) => this.listNullRejected(scope, arg));
+      default: {
+        const test = ast.findNullTest(condition);
 
-      if (matches.some((match) => match.length === 0)) {
-        return [];
+        return test?.nulltesttype === "IS_NULL"
+          ? this.listStrictKeys(scope, test.arg)
+          : this.listOperationRejected({ scope, condition, negated: true });
       }
-
-      return [{ key, builtins: [...builtins, ...matches.flat().flatMap((each) => each.builtins)] }];
-    });
+    }
   }
 
   private listRowEqualityRejected(
@@ -382,17 +391,23 @@ class CallRuleResolver {
     });
   }
 
-  private listOperationRejected(
-    scope: ExpressionScope,
-    condition: Node | undefined,
-  ): readonly RejectedKey[] {
-    const expression = ast.unwrap(condition, "A_Expr");
-    const kind = String(expression?.kind);
+  private listOperationRejected({
+    scope,
+    condition,
+    negated,
+  }: ListOperationRejectedOptions): readonly RejectedKey[] {
+    if (!scope.builtins.isBuiltinCast(scope, { arg: condition, typeName: BOOLEAN })) {
+      return [];
+    }
 
-    if (expression !== undefined && this.isRowEquality(expression)) {
+    const expression = ast.unwrap(condition, "A_Expr");
+
+    if (!negated && expression !== undefined && this.isRowEquality(expression)) {
       return this.listRowEqualityRejected(scope, expression);
     }
 
+    const written = String(expression?.kind);
+    const kind = negated ? (NEGATED_KINDS[written] ?? written) : written;
     const leftOnly = NULL_REJECTING_LEFT.has(kind);
     const everyOperand = NULL_REJECTING_EVERY_OPERAND.has(kind);
 
@@ -588,4 +603,26 @@ function toCaseCondition(arg: Node | undefined, when: CaseWhen | undefined): Nod
   return { A_Expr: { kind: "AEXPR_OP", name: EQUALS, lexpr: arg, rexpr: expr, location } };
 }
 
+const BOOLEAN = { names: ast.buildNames(["pg_catalog", "bool"]) };
 const EQUALS = [{ String: { sval: "=" } }];
+
+const NEGATED_KINDS: Readonly<Record<string, string>> = {
+  AEXPR_OP_ANY: "AEXPR_OP_ALL",
+  AEXPR_OP_ALL: "AEXPR_OP_ANY",
+  AEXPR_BETWEEN: "AEXPR_NOT_BETWEEN",
+  AEXPR_NOT_BETWEEN: "AEXPR_BETWEEN",
+};
+
+function listSharedKeys(branches: readonly (readonly RejectedKey[])[]): readonly RejectedKey[] {
+  const [first = [], ...rest] = branches;
+
+  return first.flatMap(({ key, builtins }) => {
+    const matches = rest.map((keys) => keys.filter((each) => each.key === key));
+
+    if (matches.some((match) => match.length === 0)) {
+      return [];
+    }
+
+    return [{ key, builtins: [...builtins, ...matches.flat().flatMap((each) => each.builtins)] }];
+  });
+}
