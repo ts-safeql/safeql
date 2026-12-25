@@ -56,10 +56,6 @@ export class NullParameterChecker {
   }
 
   private canPassWhenNull(param: ParamRef, condition: Node | undefined): boolean {
-    if (!this.isUsedIn(param, condition)) {
-      return true;
-    }
-
     const { boolop, args = [] } = ast.unwrap(condition, "BoolExpr") ?? {};
 
     switch (boolop) {
@@ -68,8 +64,16 @@ export class NullParameterChecker {
       case "OR_EXPR":
         return args.some((arg) => this.canPassWhenNull(param, arg));
       default:
-        return this.canTestPassWhenNull(param, condition);
+        return this.isUsedIn(param, condition)
+          ? this.canTestPassWhenNull(param, condition)
+          : !this.isNeverTrue(condition);
     }
+  }
+
+  private isNeverTrue(condition: Node | undefined): boolean {
+    const constant = ast.unwrap(condition, "A_Const");
+    const isFalse = constant?.boolval !== undefined && constant.boolval.boolval !== true;
+    return isFalse || ast.isNullConstant(condition);
   }
 
   private canTestPassWhenNull(param: ParamRef, condition: Node | undefined): boolean {

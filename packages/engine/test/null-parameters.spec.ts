@@ -123,6 +123,7 @@ describe("a parameter that can be null written into a NOT NULL column", () => {
   it.each([
     ["also tests the value", "where first_name is distinct from $1 and $1 is not null"],
     ["compares the value with NULL", "where $1 is distinct from null"],
+    ["has no other way to match", "where $1 is not null or false"],
   ])("should not report an UPDATE whose WHERE %s", (_, where) => {
     // ARRANGE
     const sql = `update member set first_name = $1 ${where}`;
