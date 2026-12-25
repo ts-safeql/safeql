@@ -13,6 +13,9 @@ CREATE TABLE member (
   notes text NOT NULL CHECK (validation.jsonb_matches_schema('{ "type": "array" }', notes::jsonb))
 );
 
+CREATE FUNCTION draft_members() RETURNS SETOF member
+LANGUAGE plpgsql AS $$ BEGIN RETURN QUERY VALUES (1, '{"draft": true}'::jsonb, '1'::jsonb, 'text'); END $$;
+
 INSERT INTO member VALUES (1, '"a"', '1', '[]');
 
 --# when a CHECK calls a function named like the one of pg_jsonschema
@@ -28,3 +31,7 @@ SELECT extra FROM member
 --# then a text column that holds JSON is a string inside built JSON
 SELECT jsonb_build_object('notes', notes) AS j FROM member
 --> { j: { notes: string } }
+
+--# then a row that a function returns was not checked, so profile is any
+SELECT d.profile, to_jsonb(d) AS j FROM draft_members() d
+--> { profile: any; j: { id: number | null; profile: any; extra: any; notes: string | null } }

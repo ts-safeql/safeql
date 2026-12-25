@@ -1776,10 +1776,14 @@ class ExpressionScopeBuilder {
     return { ...empty, namespace: items };
   }
 
-  private listCompositeFields({ catalog, snapshot }: ExpressionScope, type: CatalogType | null) {
-    const { relation = 0 } = type === null ? {} : catalog.findBaseType(type);
-    const columns = snapshot.relations.get(relation)?.columns;
-    return columns?.map((field) => [field.name, null, field] as const) ?? null;
+  private listCompositeFields(scope: ExpressionScope, type: CatalogType | null) {
+    const { relation = 0 } = type === null ? {} : scope.catalog.findBaseType(type);
+
+    const fields = scope.snapshot.relations.get(relation)?.columns.map((field) => {
+      return [field.name, this.toUnproven(scope, field.typeOid), field] as const;
+    });
+
+    return fields ?? null;
   }
 
   private isKeyedRows({ scope, call, name }: IsKeyedRowsOptions) {
