@@ -69,6 +69,27 @@ export function buildUnchangedColumns({
   return (column) => column.generation === null && !set.includes(column.name);
 }
 
+export interface ReturnedWrites {
+  readonly relation: CatalogRelation;
+  readonly updates: readonly ColumnFill[] | null;
+}
+
+export function findReturnedWrites(options: BuildStatementWritesOptions): ReturnedWrites | null {
+  const { catalog, kind, body } = options;
+  const relations = catalog.listWrittenRelations(body.relation, true);
+  const inPlace = relations.every((relation) => PLAIN_TABLES.has(relation.kind));
+  const { fills } = buildWritePlan(options);
+  const isUpsert = body.onConflictClause?.action === "ONCONFLICT_UPDATE";
+  const updated = isUpsert ? buildConflictFills(options) : fills;
+
+  if (!inPlace || fills === null || updated === null) {
+    return null;
+  }
+
+  const [updates] = updated.rows;
+  return { relation: fills.relation, updates: kind === "update" || isUpsert ? updates : null };
+}
+
 const PLAIN_TABLES = new Set<CatalogRelation["kind"]>(["table", "partitioned"]);
 
 export function isEveryRowInserted(catalog: CatalogSnapshotAccessor, insert: Query): boolean {

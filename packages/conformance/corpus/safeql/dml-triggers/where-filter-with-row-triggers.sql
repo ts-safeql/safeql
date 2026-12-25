@@ -70,3 +70,7 @@ delete from request where placed_at is not null returning id, placed_at
 --# then a row moved into a partition with an insert trigger keeps body nullable
 update note set kind = 'archived' where body is not null returning id, body
 --> { id: number; body: string | null }
+
+--# then a body written by the UPDATE that moves the row stays nullable
+update note set kind = 'archived', body = 'hello' where kind = 'live' returning id, body
+--> { id: number; body: string | null }
