@@ -432,12 +432,13 @@ export class CatalogBuiltinResolver {
       return null;
     }
 
-    const source = this.resolveType(scope, arg);
+    const type = this.resolveType(scope, arg);
+    const isConstant = ast.unwrap(arg, "A_Const") !== undefined;
+    const source = isConstant ? type : this.findCommonType([type]);
 
     const isCast =
-      isType(source) &&
-      ((this.canBeCast(call, [source]) && this.canRelabel(source, target)) ||
-        this.isCallOfCastFunction({ call, source, target }));
+      (this.canBeCast(call, [source]) && this.canConvert(source, target)) ||
+      (isType(source) && this.isCallOfCastFunction({ call, source, target }));
 
     return isCast ? { arg, typeName: { names: call.funcname }, location: call.location } : null;
   }
@@ -601,12 +602,7 @@ export class CatalogBuiltinResolver {
       return false;
     }
 
-    const rows = this.catalog.findFunctionRows(ast.getCalleeName(call) ?? "");
-    const single = rows.filter((row) => row.argTypes.length === 1);
-
-    return !single.some((row) => {
-      return isType(type) && row.argTypes.includes(type.oid) && this.catalog.isOnSearchPath(row);
-    });
+    return !isType(type) || !this.overloads.hasExactFunction(call, type);
   }
 
   private findCalledType(call: FuncCall): CatalogType | null {
@@ -795,15 +791,26 @@ export class CatalogBuiltinResolver {
     return others.length === 0 && this.catalog.findCastRows(from).some(isCalled);
   }
 
-  private canRelabel(source: CatalogType, target: CatalogType): boolean {
-    const base = this.catalog.resolveBaseTypeOid(target.oid);
-    const casts = this.catalog.findCastRows(source.oid);
+  private canConvert(source: ArgType, target: CatalogType): boolean {
+    if (source === null || target.kind === "composite") {
+      return false;
+    }
 
-    const isBinaryCast = (cast: CastRow) => {
-      return cast.sourceType === source.oid && cast.targetType === base && cast.method === "b";
-    };
+    if (source === "unknown-literal") {
+      return true;
+    }
 
-    return source.oid === base || casts.some(isBinaryCast);
+    const [from, to] = [source, target].map((type) => this.catalog.findBaseType(type));
+
+    const cast = this.catalog.findCastRows(from.oid).find((row) => {
+      return row.sourceType === from.oid && row.targetType === to.oid;
+    });
+
+    const isRowToText =
+      to.category === "S" && (from.kind === "composite" || from.name === "record");
+    const hasText = from.category === "S" || to.category === "S";
+    const method = cast?.method ?? (hasText ? "i" : "f");
+    return from.oid === to.oid || method === "b" || (method === "i" && !isRowToText);
   }
 
   private listCastRows(type: CatalogType): readonly CastRow[] {
