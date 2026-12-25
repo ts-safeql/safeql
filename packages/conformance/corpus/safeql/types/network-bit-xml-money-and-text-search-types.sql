@@ -44,12 +44,11 @@ FROM item r
 --> { name: string; rate: string; key: string }
 
 --# when built-in functions take bit, xml, money, network and search values
---# then to_tsvector() is a string; plainto_tsquery(), ts_rank() and @@ nullable
+--# then to_tsvector() and plainto_tsquery() are strings; ts_rank() and @@ nullable
 SELECT to_tsvector('english', b.member) AS doc, plainto_tsquery('english', b.member) AS q, ts_rank(r.search, b.query) AS rank, r.search @@ b.query AS hit
 FROM request b
 JOIN item r ON r.id = b.item_id
---> { doc: string; q: string | null; rank: number | null; hit: boolean | null }
---~ q is never null: plainto_tsquery() of the not-null member is never NULL
+--> { doc: string; q: string; rank: number | null; hit: boolean | null }
 
 --# then bits is a number and broadcast a string; the rest are nullable
 SELECT host(r.network) AS host, masklen(r.subnet) AS bits, r.network << r.subnet AS inside, broadcast(r.subnet) AS broadcast, family(r.network) AS family
