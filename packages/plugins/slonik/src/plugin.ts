@@ -202,9 +202,9 @@ class SlonikExpressionSqlBuilder {
       case "or":
         return this.buildBooleanSql(firstArg, "OR");
       case "list":
-        return this.buildListSql(firstArg, ", ");
+        return this.buildJoinedSql(firstArg, () => ", ");
       case "join":
-        return this.buildListSql(firstArg, this.buildGlueSql(secondArg));
+        return this.buildJoinedSql(firstArg, () => this.buildGlueSql(secondArg));
       default:
         return undefined;
     }
@@ -243,12 +243,12 @@ class SlonikExpressionSqlBuilder {
       : (this.buildExpressionSql(arg) ?? false);
   }
 
-  private buildListSql(list: Argument, glue: string | false): string | false {
-    const members = this.findMembers(list)?.map((member) => this.buildValueSql(member));
+  private buildJoinedSql(list: Argument, buildGlue: () => string | false): string | false {
+    const parts = this.findMembers(list)?.flatMap((member, index) => {
+      return index === 0 ? [this.buildValueSql(member)] : [buildGlue(), this.buildValueSql(member)];
+    });
 
-    return glue === false || !members?.length || members.includes(false)
-      ? false
-      : members.join(glue);
+    return !parts?.length || parts.includes(false) ? false : parts.join("");
   }
 
   private buildBooleanSql(list: Argument, operator: "AND" | "OR"): string | false {

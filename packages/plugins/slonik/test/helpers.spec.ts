@@ -55,6 +55,19 @@ describe("Slonik helpers that hold other SQL", () => {
   ruleTester.run("correct queries", rules["check-sql"], {
     valid: [
       accept(
+        "accept conditions joined by a glue that holds a value",
+        dedent`
+          export const find = (id: number, isListed: boolean, name: string, email: string) =>
+            sql.unsafe\`
+              SELECT id FROM customer
+              WHERE \${sql.join(
+                [sql.fragment\`id = \${id}\`, sql.fragment\`name = \${name}\`, sql.fragment\`email = \${email}\`],
+                sql.fragment\` AND \${isListed} AND \`,
+              )}
+            \`;
+        `,
+      ),
+      accept(
         "accept a search built with sql.and and sql.or",
         dedent`
           export function search(filter: { name?: string; ids: string; isAdmin: boolean }) {
