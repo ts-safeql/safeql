@@ -36,6 +36,17 @@ describe("the PGlite database", () => {
     expect(database.closed).toBe(true);
   });
 
+  it("should let its client end twice", async () => {
+    // ARRANGE
+    const { sql, database } = await openDatabase();
+
+    // ACT
+    await Promise.all([sql.end(), sql.end()]);
+
+    // ASSERT
+    expect(database.closed).toBe(true);
+  });
+
   it("should close when its client ends before the first query", async () => {
     // ARRANGE
     const { sql, database } = await openDatabase();

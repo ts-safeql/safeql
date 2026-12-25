@@ -12,6 +12,8 @@ Check your queries without a PostgreSQL server. SafeQL applies your [`migrations
 pnpm add -D @ts-safeql/plugin-pglite @electric-sql/pglite
 ```
 
+The plugin needs `@ts-safeql/eslint-plugin` 6.2 or later.
+
 ## Usage
 
 ```js

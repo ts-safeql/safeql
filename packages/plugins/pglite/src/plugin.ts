@@ -67,10 +67,13 @@ async function openDatabase(projectDir: string, packages: readonly string[]): Pr
 function closeWithClient(sql: Sql, database: PGlite): Sql {
   const endClient = sql.end;
 
-  const end: Sql["end"] = async (options) => {
+  let ending: Promise<void> | undefined;
+
+  const endBoth: Sql["end"] = async (options) => {
     await endClient(options);
     await database.close();
   };
 
+  const end: Sql["end"] = (options) => (ending ??= endBoth(options));
   return Object.assign(sql, { end });
 }
