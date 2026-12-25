@@ -549,7 +549,7 @@ export class DerivedNullabilityResolver implements DerivedNullability {
           return this.resolveSourceElements(source);
         }
 
-        return this.depths.resolveSourceDepth(inner, source) !== 0
+        return this.depths.resolveItemDepth(inner, source) !== 0
           ? this.resolveSourceElements(source)
           : scopes.resolveSourceNullability(inner, source);
       },
@@ -668,6 +668,12 @@ class ArrayDepthResolver {
     return rule === undefined ? 0 : rule({ scope, node });
   }
 
+  resolveItemDepth(scope: ExpressionScope, source: ColumnSource | null): Depth {
+    const type = scope.builtins.resolveSourceType(source);
+    const isDomain = isType(type) && type.kind === "domain";
+    return isDomain ? 0 : this.resolveSourceDepth(scope, source);
+  }
+
   private resolveCastDepth(scope: ExpressionScope, cast: TypeCast): Depth {
     const array = ast.unwrap(cast.arg, "A_ArrayExpr");
 
@@ -678,7 +684,7 @@ class ArrayDepthResolver {
     const items = (array.elements ?? []).map((arg) => {
       return isArrayValued(scope, arg)
         ? this.resolveCastDepth(scope, { ...cast, arg })
-        : this.resolveDepth(scope, arg);
+        : this.resolveItemDepth(scope, { kind: "expression", scope, node: arg });
     });
 
     return addLevel(mergeDepths(items));
@@ -702,14 +708,15 @@ class ArrayDepthResolver {
       : null;
   }
 
-  private resolveSubqueryDepth(scope: ExpressionScope, sublink: SubLink): Depth {
-    const { inner, source } = findSubqueryColumn(scope, sublink);
-    return this.resolveSourceDepth(inner, source);
-  }
-
   private buildDepthRules(): DepthRules {
     return {
-      A_ArrayExpr: ({ scope }, body) => addLevel(this.mergeNodeDepths(scope, body.elements ?? [])),
+      A_ArrayExpr: ({ scope }, body) => {
+        const items = (body.elements ?? []).map((node) => {
+          return this.resolveItemDepth(scope, { kind: "expression", scope, node });
+        });
+
+        return addLevel(mergeDepths(items));
+      },
       CoalesceExpr: ({ scope }, body) => this.mergeNodeDepths(scope, body.args ?? []),
       MinMaxExpr: ({ scope }, body) => this.mergeNodeDepths(scope, body.args ?? []),
       CollateClause: ({ scope }, body) => this.resolveDepth(scope, body.arg),
@@ -719,10 +726,14 @@ class ArrayDepthResolver {
       },
       SubLink: ({ scope }, body) => {
         switch (body.subLinkType) {
-          case "ARRAY_SUBLINK":
-            return addLevel(this.resolveSubqueryDepth(scope, body));
-          case "EXPR_SUBLINK":
-            return this.resolveSubqueryDepth(scope, body);
+          case "ARRAY_SUBLINK": {
+            const { inner, source } = findSubqueryColumn(scope, body);
+            return addLevel(this.resolveItemDepth(inner, source));
+          }
+          case "EXPR_SUBLINK": {
+            const { inner, source } = findSubqueryColumn(scope, body);
+            return this.resolveSourceDepth(inner, source);
+          }
           default:
             return 0;
         }

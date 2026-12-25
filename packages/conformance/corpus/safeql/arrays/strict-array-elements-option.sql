@@ -3,6 +3,7 @@
 --# setup
 
 CREATE DOMAIN handle AS text CHECK (VALUE ~ '^[a-z0-9_]+$');
+CREATE DOMAIN rating AS int;
 CREATE TYPE geo AS (lat double precision, lng double precision);
 
 CREATE TABLE member (
@@ -24,7 +25,8 @@ CREATE TABLE item (
   title text NOT NULL,
   body text,
   tags text[],
-  scores int[] NOT NULL DEFAULT '{}'
+  scores int[] NOT NULL DEFAULT '{}',
+  ratings rating[] NOT NULL DEFAULT '{}'
 );
 
 --# when the arrayElements option is strict
@@ -33,6 +35,11 @@ SELECT p.tags, p.scores, a.links
 FROM item p
 JOIN member a ON a.id = p.member_id
 --> { tags: (string | null)[] | null; scores: (number | null)[]; links: (string | null)[] }
+
+--# then the elements of a domain array column are nullable strings
+SELECT p.ratings
+FROM item p
+--> { ratings: (string | null)[] }
 
 --# then unnest() of an array column is nullable
 SELECT unnest(p.scores) AS score

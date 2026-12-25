@@ -100,6 +100,8 @@ interface TypeRendererOptions {
 
 type SqlTypeOf<Kind extends SqlType["kind"]> = Extract<SqlType, { kind: Kind }>;
 
+type BuiltKind = "scalar" | "array" | "json";
+
 type JsonShapeOf<Kind extends JsonShape["kind"]> = Extract<JsonShape, { kind: Kind }>;
 
 class TypeRenderer {
@@ -182,12 +184,20 @@ class TypeRenderer {
       this.findBuiltTypeOverride(type) ??
       (isEnumArray(type) ? this.findOverride("enum[]") : null) ?? {
         kind: "array",
-        value: applyNullability(type.elements, this.renderType(type.element)),
+        value: applyNullability(type.elements, this.renderElement(type.element)),
       }
     );
   }
 
-  private findBuiltTypeOverride(type: SqlTypeOf<"array" | "json">): TsType | null {
+  private renderElement(element: SqlType): TsType {
+    if (!isSentAsText(element)) {
+      return this.renderType(element);
+    }
+
+    return this.findBuiltTypeOverride(element) ?? LEAF_TYPES.string;
+  }
+
+  private findBuiltTypeOverride(type: SqlTypeOf<BuiltKind>): TsType | null {
     return this.findOverride(type.domain?.name) ?? this.findOverride(this.findTypeName(type.oid));
   }
 
@@ -398,6 +408,10 @@ function listTypeNames(type: TsType): readonly string[] {
 
 function isEnumArray({ element }: SqlTypeOf<"array">): boolean {
   return element.kind === "array" ? isEnumArray(element) : element.kind === "enum";
+}
+
+function isSentAsText(element: SqlType): element is SqlTypeOf<BuiltKind> {
+  return "domain" in element && element.domain !== null && element.kind !== "enum";
 }
 
 function applyNullability(nullability: Nullability, type: TsType): TsType {
