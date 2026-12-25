@@ -70,6 +70,12 @@ SELECT x.id FROM list_records() AS x(id member_id)
 SELECT s.id FROM member m LEFT JOIN (SELECT * FROM list_members_sql()) s ON s.id = m.inviter_id
 --> { id: MemberId | null }
 
+--# then a column of XMLTABLE() uses the override
+SELECT x.id
+FROM XMLTABLE('/rows/row' PASSING ('<rows><row id="1"/><row/></rows>'::xml)
+  COLUMNS id member_id PATH '@id') x
+--> { id: MemberId | null }
+
 --# when a function in FROM returns whole rows of a table
 --# then a column of the row uses the override
 SELECT x.inviter_id FROM list_rows() x

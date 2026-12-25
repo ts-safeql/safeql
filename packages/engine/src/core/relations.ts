@@ -17,6 +17,7 @@ import type {
   ResTarget,
   SubLink,
   TypeCast,
+  TypeName,
   WithClause,
 } from "@pgsql/types";
 import {
@@ -1339,9 +1340,12 @@ class ExpressionScopeBuilder {
 
     if (call !== undefined && defined.length > 0) {
       const names = defined.map(({ colname = null }) => colname);
-      const types = defined.map(({ typeName }) => scope.catalog.findCastType(typeName));
       const body = this.listBodyColumns({ scope, call, row, names });
-      return body ?? names.map((each, index) => [each, this.toUnproven(scope, types[index]?.oid)]);
+
+      return (
+        body ??
+        defined.map(({ colname = null, typeName }) => [colname, this.toDeclared(scope, typeName)])
+      );
     }
 
     if (node === undefined || call === undefined) {
@@ -1805,7 +1809,9 @@ class ExpressionScopeBuilder {
   private buildTableFunctionItem({ walk, body, place }: BuildTableFunctionItemOptions) {
     const { alias } = body;
 
-    const columns = this.listTableFunctionColumns(body).map(([name, source], index) => {
+    const produced = this.listTableFunctionColumns(walk.level, body);
+
+    const columns = produced.map(([name, source], index) => {
       return { ...this.buildColumn({ name, index, origin: "computed", source }), rowField: true };
     });
 
@@ -1813,34 +1819,52 @@ class ExpressionScopeBuilder {
     return this.buildLeaf({ walk, name: this.getAliasName(alias), alias, entry, place });
   }
 
-  private listTableFunctionColumns(body: TableFunction): Produced {
+  private listTableFunctionColumns(scope: ExpressionScope, body: TableFunction): Produced {
     return (body.columns ?? []).flatMap((node): Produced => {
       const [key, definition] = ast.getEntry(node);
 
       switch (key) {
         case "RangeTableFuncCol": {
-          const never = definition.for_ordinality === true || definition.is_not_null === true;
-          return [[String(definition.colname), never ? NEVER_NULL : null]];
+          const name = String(definition.colname);
+          const declared = this.toDeclared(scope, definition.typeName);
+
+          if (definition.for_ordinality === true) {
+            return [[name, ROW_NUMBER]];
+          }
+
+          const source = definition.is_not_null ? { ...declared, ...NEVER_NULL } : declared;
+          return [[name, source]];
         }
         case "JsonTableColumn":
-          return this.listJsonTableColumns(definition);
+          return this.listJsonTableColumns(scope, definition);
         default:
           return [];
       }
     });
   }
 
-  private listJsonTableColumns(definition: JsonTableColumn): Produced {
-    const type = definition.coltype;
+  private listJsonTableColumns(scope: ExpressionScope, definition: JsonTableColumn): Produced {
+    const name = String(definition.name);
+    const declared = this.toDeclared(scope, definition.typeName);
 
-    if (type === "JTC_NESTED") {
-      return this.listTableFunctionColumns(definition).map(([name]) => [name, null]);
+    switch (definition.coltype) {
+      case "JTC_NESTED":
+        return this.listTableFunctionColumns(scope, definition).map(([nested, source]) => {
+          return [nested, this.toPadded(scope, source)];
+        });
+      case "JTC_FOR_ORDINALITY":
+        return [[name, ROW_NUMBER]];
+      case "JTC_EXISTS": {
+        const canFail = definition.on_error?.btype === "JSON_BEHAVIOR_UNKNOWN";
+        return [[name, canFail ? declared : { ...declared, ...NEVER_NULL }]];
+      }
+      default:
+        return [[name, declared]];
     }
+  }
 
-    const failure = definition.on_error?.btype;
-    const exists = type === "JTC_EXISTS" && failure !== "JSON_BEHAVIOR_UNKNOWN";
-    const never = exists || type === "JTC_FOR_ORDINALITY";
-    return [[String(definition.name), never ? NEVER_NULL : null]];
+  private toDeclared(scope: ExpressionScope, typeName: TypeName | undefined) {
+    return this.toUnproven(scope, scope.catalog.findCastType(typeName)?.oid);
   }
 
   private buildLeaf({ walk, name, alias, entry, place }: BuildLeafOptions): NamespaceItem {
@@ -1906,6 +1930,7 @@ const NEVER_NULL = {
 } as const;
 
 const ORDINALITY = { ...NEVER_NULL, typeOid: 20 } as const;
+const ROW_NUMBER = { ...NEVER_NULL, typeOid: 23 } as const;
 const JSON_ELEMENTS = new Set(["json_array_elements", "jsonb_array_elements"]);
 const KEYED = new Set(["json_each", "jsonb_each", "json_each_text", "jsonb_each_text"]);
 const MODIFIES_RELATION = new Set<StatementKind>(["update", "delete", "insert"]);
