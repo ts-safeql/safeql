@@ -1,8 +1,6 @@
 import {
   type FunctionRule,
-  SET_RETURNING,
   aggregateRules,
-  functionRules,
   windowRules,
   type Nullability,
   buildCitedNonnull,
@@ -772,10 +770,6 @@ class AggregateNullabilityResolver {
 }
 
 export const aggregates = new AggregateNullabilityResolver();
-
-export const SINGLE_ROW: ReadonlySet<string | null> = new Set<string | null>(
-  functionRules.map((rule) => rule.name).filter((name) => !SET_RETURNING.has(name)),
-);
 
 const AGGREGATES = new Map(aggregateRules.map((rule) => [rule.name, rule]));
 
