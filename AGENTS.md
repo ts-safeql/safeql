@@ -23,6 +23,7 @@ Test suites connect through `SAFEQL_TEST_DATABASE_URL`, which defaults to the se
 If the person you work for isn't a SafeQL maintainer, follow [CONTRIBUTING.md](CONTRIBUTING.md):
 
 - Open a PR only for an issue labelled `help wanted`. If there is none, stop and suggest opening an issue.
+- If the change affects behavior, write the test first. Before you open the PR, take your change out, run the new test, paste its failure under "Failing test", and put the change back. If the test passes without the change, it doesn't test it.
 - Before you open an issue, show them the text and get their agreement. Before you open a PR, they must also read the change and run it.
 - Name yourself under "AI disclosure" in the PR, and list only checks that were really done.
 - Never tick the checkbox in the PR template for them.
