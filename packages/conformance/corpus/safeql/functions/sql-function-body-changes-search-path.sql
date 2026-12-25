@@ -21,6 +21,14 @@ CREATE FUNCTION configured_note_bodies()
 RETURNS SETOF text
 LANGUAGE sql AS $$ SELECT set_config('search_path', 'archive', true); SELECT body FROM note $$;
 
+CREATE FUNCTION use_archive()
+RETURNS void
+LANGUAGE plpgsql AS $$ BEGIN PERFORM set_config('search_path', 'archive', true); END $$;
+
+CREATE FUNCTION archived_note_bodies()
+RETURNS SETOF text
+LANGUAGE sql AS $$ SELECT use_archive(); SELECT body FROM note $$;
+
 INSERT INTO note VALUES (1, 'kept');
 INSERT INTO archive.note VALUES (1, NULL);
 
@@ -31,4 +39,8 @@ SELECT body FROM set_path_note_bodies() AS body
 
 --# then set_config() makes the columns nullable
 SELECT body FROM configured_note_bodies() AS body
+--> { body: string | null }
+
+--# then a call to a function that sets it makes the columns nullable
+SELECT body FROM archived_note_bodies() AS body
 --> { body: string | null }

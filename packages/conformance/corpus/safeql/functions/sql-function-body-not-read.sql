@@ -52,11 +52,17 @@ LANGUAGE sql STABLE AS $$ SELECT * FROM gone $$;
 
 CREATE FUNCTION lower_ids(p_id integer)
 RETURNS SETOF integer[]
-LANGUAGE sql AS $$ SELECT (SELECT ids FROM higher_ids(p_id - 1) AS h(ids))::integer[] WHERE p_id > 0 $$;
+LANGUAGE sql AS $$
+  SELECT (SELECT ids FROM higher_ids(p_id - 1) AS h(ids))::integer[] WHERE p_id > 0
+  UNION ALL SELECT '{1}' WHERE p_id > 0
+$$;
 
 CREATE FUNCTION higher_ids(p_id integer)
 RETURNS SETOF integer[]
-LANGUAGE sql AS $$ SELECT (SELECT ids FROM lower_ids(p_id - 1) AS l(ids))::integer[] WHERE p_id > 0 $$;
+LANGUAGE sql AS $$
+  SELECT (SELECT ids FROM lower_ids(p_id - 1) AS l(ids))::integer[] WHERE p_id > 0
+  UNION ALL SELECT '{1}' WHERE p_id > 0
+$$;
 
 RESET check_function_bodies;
 

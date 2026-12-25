@@ -1530,7 +1530,7 @@ class ExpressionScopeBuilder {
     const enclosingFunctions = [...scope.enclosingFunctions, row.oid];
     const inner = { ...base, enclosingFunctions, depth: base.depth + 1 };
     const outer = this.buildArgumentScope({ base: inner, row, body, args });
-    const last = this.buildLastStatement({ ...inner, outer, depth: outer.depth + 1 }, tree);
+    const last = this.buildLastStatement(outer, { ...inner, outer, depth: outer.depth + 1 }, tree);
     const canSkipRow = last === null || !(row.returnsSet || aggregates.hasExactlyOneRow(last));
     const output = canSkipRow ? null : this.buildOutputColumns(last);
 
@@ -1560,13 +1560,18 @@ class ExpressionScopeBuilder {
     return { columns: converted, value: columns.length > 1 ? RETURNED_ROW : value };
   }
 
-  private buildLastStatement(base: Base, tree: ParseResult): ExpressionScope | null {
+  private buildLastStatement(
+    outer: ExpressionScope,
+    base: Base,
+    tree: ParseResult,
+  ): ExpressionScope | null {
     const statements = (tree.stmts ?? []).map(({ stmt }) => ast.toStatement(stmt));
     const last = statements.at(-1);
     const hasCommand = statements.some(([kind]) => kind === "command");
 
-    const changesSettings = ast.collectNodes(tree, "FuncCall").some((call) => {
-      return ast.getCalleeName(call) === "set_config";
+    const changesSettings = ast.collectNodes(tree.stmts?.slice(0, -1), "FuncCall").some((call) => {
+      const called = outer.builtins.findCalledFunction(outer, call);
+      return called?.schema !== "pg_catalog" || called.name === "set_config";
     });
 
     return last === undefined || hasCommand || changesSettings ? null : this.buildScope(last, base);
@@ -1622,6 +1627,14 @@ class ExpressionScopeBuilder {
     const spread = row.variadicType !== 0 && call.func_variadic !== true;
     const defaults = this.listDefaultSources(scope, body);
     const firstDefault = row.argTypes.length - defaults.length;
+
+    const isConverted = row.argTypes.some((oid) => {
+      return scope.snapshot.types.get(oid)?.name.startsWith("anycompatible");
+    });
+
+    if (isConverted) {
+      return null;
+    }
 
     const bound = row.argTypes.map((oid, index): ColumnSource | null => {
       const name = body.argNames[index];
