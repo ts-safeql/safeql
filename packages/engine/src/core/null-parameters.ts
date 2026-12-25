@@ -85,7 +85,7 @@ export class NullParameterChecker {
     return (
       compared?.kind === "AEXPR_DISTINCT" &&
       sides.some((side) => this.isValueOf(param, side)) &&
-      sides.some((side) => !this.isUsedIn(param, side))
+      sides.some((side) => ast.unwrap(side, "ColumnRef") !== undefined)
     );
   }
 

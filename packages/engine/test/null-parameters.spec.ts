@@ -1,4 +1,3 @@
-import dedent from "dedent";
 import { describe, expect, it } from "vitest";
 import type { CatalogRelation } from "../src/index";
 import {
@@ -121,12 +120,12 @@ describe("a parameter that can be null written into a NOT NULL column", () => {
     expect(diagnostics).toHaveLength(1);
   });
 
-  it("should not report an UPDATE whose WHERE also skips a null value", () => {
+  it.each([
+    ["also tests the value", "where first_name is distinct from $1 and $1 is not null"],
+    ["compares the value with NULL", "where $1 is distinct from null"],
+  ])("should not report an UPDATE whose WHERE %s", (_, where) => {
     // ARRANGE
-    const sql = dedent`
-      update member set first_name = $1
-      where first_name is distinct from $1 and $1 is not null
-    `;
+    const sql = `update member set first_name = $1 ${where}`;
 
     // ACT
     const diagnostics = listDiagnostics({ sql });
