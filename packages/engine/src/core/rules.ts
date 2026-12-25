@@ -517,7 +517,7 @@ export const functionRules: readonly FunctionRule[] = [
   ...buildRuleSeries({
     result: "all-args",
     strict: true,
-    names: `regexp_split_to_array trim_array array_shuffle array_sample jsonb_pretty convert_to sha224 sha256 sha384 sha512 to_tsvector broadcast get_bit bit_count point`,
+    names: `regexp_split_to_array trim_array array_shuffle array_sample array_larger array_smaller jsonb_pretty convert_to sha224 sha256 sha384 sha512 to_tsvector broadcast get_bit bit_count point`,
   }),
   ...buildRuleSeries({
     result: "never-null",
