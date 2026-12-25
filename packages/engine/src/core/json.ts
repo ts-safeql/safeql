@@ -250,8 +250,6 @@ export class JsonShapeBuilder {
         return this.fromNode(source.scope, source.node);
       case "stored":
         return this.fromStoredColumn(scope, source);
-      case "known":
-        return this.fromType(scope, scope.snapshot.types.get(source.typeOid ?? 0));
       case "setop":
         return this.fromSetOperation(source);
       case "values": {
@@ -262,6 +260,8 @@ export class JsonShapeBuilder {
         const array = this.fromNode(source.scope, source.array);
         return array.kind === "array" && array.element.kind !== "array" ? array.element : ANY;
       }
+      case "known":
+        return this.fromSourceType(scope, source);
       case "recursive":
         return this.fromSourceType(source.scope, source);
       default:

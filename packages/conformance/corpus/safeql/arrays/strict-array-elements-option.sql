@@ -29,6 +29,9 @@ CREATE TABLE item (
   ratings rating[] NOT NULL DEFAULT '{}'
 );
 
+CREATE FUNCTION list_pairs() RETURNS SETOF int[]
+LANGUAGE plpgsql AS $$ BEGIN RETURN NEXT ARRAY[1, NULL]; RETURN NEXT ARRAY[3, 4]; END $$;
+
 --# when the arrayElements option is strict
 --# then the elements of array columns are nullable
 SELECT p.tags, p.scores, a.links
@@ -76,3 +79,7 @@ FROM member a
 SELECT jsonb_agg(p.scores) AS scores
 FROM item p
 --> { scores: (number | null)[][] | null }
+
+--# then ARRAY() of the arrays a function returns has nullable elements
+SELECT ARRAY(SELECT p FROM list_pairs() AS p) AS pairs, ARRAY(SELECT p[2] FROM list_pairs() AS p) AS seconds
+--> { pairs: (number | null)[][]; seconds: (number | null)[] }

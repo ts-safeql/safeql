@@ -50,7 +50,7 @@ FROM member m LEFT JOIN current_rate(m.id) WITH ORDINALITY AS r (code, value, pl
 
 --# then to_jsonb() of its row has a key per column
 SELECT to_jsonb(r) AS rate FROM current_rate(1) r
---> { rate: { currency: any; rate: any } }
+--> { rate: { currency: string | null; rate: number | null } }
 
 --# when the function's columns are INOUT and OUT parameters
 --# then first_name after them is non-null
@@ -77,11 +77,11 @@ SELECT p.*, m.first_name FROM member m, price_of(m.id) p
 --# then jsonb_agg() of the alias is an array of values, not of objects
 SELECT (SELECT jsonb_agg(label) FROM jsonb_array_elements_text(n.labels) AS label) AS labels
 FROM (VALUES ('["new"]'::jsonb), ('[]')) AS n (labels)
---> { labels: any[] | null }
+--> { labels: (string | null)[] | null }
 
 --# then to_jsonb() and json_build_object() of the alias take the value too
 SELECT to_jsonb(l) AS label, json_build_object('label', l) AS object FROM labels_of(1) AS l
---> { label: any; object: { label: any } }
+--> { label: string | null; object: { label: string | null } }
 
 --# when a named argument could belong to either overload
 --# then first_name is the function's nullable column, not the member's

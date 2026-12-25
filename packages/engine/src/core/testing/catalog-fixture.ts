@@ -260,6 +260,7 @@ export function buildFunctionRow(options: BuildFunctionRowOptions): FunctionRow 
     volatile: false,
     extension: null,
     resultColumns: null,
+    resultTypes: [result],
     body: null,
   };
 }
