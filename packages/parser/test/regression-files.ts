@@ -8,6 +8,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
+import { setTimeout } from "node:timers/promises";
 
 export async function readRegressionFiles(tag: string): Promise<Map<string, string>> {
   const directory = join(import.meta.dirname, `../node_modules/.cache/postgres/regress-${tag}`);
@@ -22,6 +23,7 @@ export async function readRegressionFiles(tag: string): Promise<Map<string, stri
 
 const SOURCE = "https://raw.githubusercontent.com/postgres/postgres";
 const DOWNLOADS_AT_ONCE = 8;
+const ATTEMPTS = 3;
 
 async function saveRegressionFiles(tag: string, directory: string): Promise<void> {
   mkdirSync(dirname(directory), { recursive: true });
@@ -44,11 +46,17 @@ async function saveRegressionFiles(tag: string, directory: string): Promise<void
 }
 
 async function readUrl(url: string): Promise<string> {
-  const response = await fetch(url);
+  for (let attempt = 1; ; attempt += 1) {
+    const response = await fetch(url);
 
-  if (!response.ok) {
-    throw new Error(`${url} answered ${response.status}`);
+    if (response.ok) {
+      return response.text();
+    }
+
+    if (attempt === ATTEMPTS) {
+      throw new Error(`${url} answered ${response.status}`);
+    }
+
+    await setTimeout(attempt * 1000);
   }
-
-  return response.text();
 }
