@@ -61,7 +61,11 @@ export class PluginContextBuilder {
   }
 
   buildUnstableTypeScriptAccess(node: TSESTree.Node): UnstableTypeScriptAccess {
-    return { checker: this.checker, tsNode: this.types.getTsNode(node) };
+    return {
+      checker: this.checker,
+      tsNode: this.types.getTsNode(node),
+      findExpression: (tsNode) => this.types.findExpression(tsNode),
+    };
   }
 }
 
@@ -114,6 +118,10 @@ export class PluginTypeFactsReader implements PluginTypeFacts {
   /** Returns the TypeScript node of an ESTree node, also when a plugin found it in another file. */
   getTsNode(node: TSESTree.Node): ts.Node {
     return this.nodes.getTsNode(node);
+  }
+
+  findExpression(node: ts.Expression): TSESTree.Expression | null {
+    return this.nodes.findEsTreeNode<TSESTree.Expression>(node);
   }
 
   getTypeText(node: TSESTree.Node): string {
@@ -175,7 +183,7 @@ export class PluginTypeFactsReader implements PluginTypeFacts {
       return null;
     }
 
-    return this.nodes.findEsTreeNode<TSESTree.Expression>(initializer);
+    return this.findExpression(initializer);
   }
 
   listDeclarations(node: TSESTree.Identifier): readonly TSESTree.Node[] {

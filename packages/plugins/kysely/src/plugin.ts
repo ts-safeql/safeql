@@ -16,7 +16,7 @@ import { kyselyRuntime } from "./builder-runtime";
 import { CamelCaseNames } from "./camel-case-names";
 import { isKyselyTag } from "./kysely-tag";
 import { runMigrations } from "./migrate";
-import { BOUND_PARAM_STUB, SqlFragmentReader } from "./sql-fragment-reader";
+import { BoundValue, SqlFragmentReader } from "./sql-fragment-reader";
 import { SqlTagUseFinder } from "./sql-tag-use";
 
 type KyselyPluginConfig = {
@@ -34,6 +34,12 @@ type MatchTargetParams = {
   camelCase: CamelCaseNames | undefined;
 };
 
+type CompileExpressionParams = {
+  node: TSESTree.Expression;
+  context: ExpressionContext;
+  plugins: KyselyPlugin[];
+};
+
 export default definePlugin({
   name: "kysely",
   package: "@ts-safeql/plugin-kysely",
@@ -44,7 +50,7 @@ export default definePlugin({
     const hooks: Omit<SafeQLPlugin, "name"> = {
       connectionDefaults: buildConnectionDefaults,
       onTarget: ({ node, context }) => matchTarget({ node, types: context.types, camelCase }),
-      onExpression: ({ context }) => compileExpression(context, plugins),
+      onExpression: ({ node, context }) => compileExpression({ node, context, plugins }),
       migrate: (context) => runMigrations(context, plugins),
     };
 
@@ -129,7 +135,7 @@ function matchTarget({
   return camelCase ? { renameFields: (row) => camelCase.renameFields(row) } : {};
 }
 
-function compileExpression(context: ExpressionContext, plugins: KyselyPlugin[]) {
+function compileExpression({ node, context, plugins }: CompileExpressionParams) {
   const program = context.unstable_typescript;
 
   if (program === null || !typescript.isExpression(program.tsNode)) {
@@ -138,7 +144,23 @@ function compileExpression(context: ExpressionContext, plugins: KyselyPlugin[]) 
 
   const value = new SqlFragmentReader(program.checker).read(program.tsNode);
 
-  return value === BOUND_PARAM_STUB
-    ? undefined
-    : (kyselyRuntime.compileFragment(value, plugins) ?? false);
+  if (value instanceof BoundValue) {
+    return undefined;
+  }
+
+  const fragment = kyselyRuntime.compileFragment(value, plugins);
+
+  if (fragment === undefined) {
+    return false;
+  }
+
+  const values = fragment.parameters.map((parameter) => {
+    const isWrittenHere =
+      parameter instanceof BoundValue &&
+      typescript.findAncestor(parameter.node, (parent) => parent === program.tsNode) !== undefined;
+
+    return (isWrittenHere ? program.findExpression?.(parameter.node) : null) ?? node;
+  });
+
+  return { sql: fragment.sql, values, canReplaceValues: true };
 }

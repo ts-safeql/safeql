@@ -4,7 +4,9 @@ import { kyselyRuntime } from "./builder-runtime";
 
 type KyselyHelperCall = { name: string; args: readonly ts.Expression[] };
 
-export const BOUND_PARAM_STUB = 1;
+export class BoundValue {
+  constructor(readonly node: ts.Expression) {}
+}
 
 export class SqlFragmentReader {
   private readonly checker: ts.TypeChecker;
@@ -29,7 +31,7 @@ export class SqlFragmentReader {
       return type.getProperty("toOperationNode") !== undefined;
     });
 
-    return isKyselyExpression ? ast.UNRESOLVED : BOUND_PARAM_STUB;
+    return isKyselyExpression ? ast.UNRESOLVED : new BoundValue(node);
   }
 
   findConstant(identifier: ts.Identifier): ts.Expression | undefined {
@@ -61,7 +63,8 @@ export class SqlFragmentReader {
     }
 
     if (typescript.isIdentifier(u)) {
-      return this.readVariable(u, openVariables);
+      const value = this.readVariable(u, openVariables);
+      return value instanceof BoundValue ? new BoundValue(expression) : value;
     }
 
     return this.readRuntimeValue(expression);
@@ -108,7 +111,8 @@ export class SqlFragmentReader {
     openVariables: ReadonlySet<ts.Symbol>,
   ): unknown {
     if (name === "val" || name === "value") {
-      return this.runtime.applySqlHelper(name, [BOUND_PARAM_STUB]);
+      const [value] = args;
+      return this.runtime.applySqlHelper(name, [new BoundValue(value)]);
     }
 
     const values = evaluateEach(args, (arg) => this.readHelperArgument(arg, openVariables));
