@@ -163,7 +163,9 @@ type WalkedStatement = {
 
 interface StatementRows {
   readonly old: NamespaceItem | null;
-  readonly returned: readonly NamespaceItem[];
+  readonly modified: readonly NamespaceItem[];
+  readonly updated: readonly NamespaceItem[];
+  readonly sources: readonly NamespaceItem[];
   readonly conflict: ConflictRows | null;
   readonly inserted: InsertedLookup | undefined;
 }
@@ -681,7 +683,7 @@ class ExpressionScopeBuilder {
     const old = returning.find(({ row }) => row === "OLD")?.item ?? null;
     const updated = returning.flatMap(({ row, item }) => (row === "NEW" ? [item] : []));
     const conflict = this.buildConflictRows(walk, body);
-    const rows = { old, returned: [...modified, ...updated], conflict, inserted };
+    const rows = { old, modified, updated, sources, conflict, inserted };
     return { namespace: [...taken, ...returning.map(({ item }) => item)], trees, rows };
   }
 

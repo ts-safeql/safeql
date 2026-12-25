@@ -227,6 +227,15 @@ class JoinNullingResolver {
     });
   }
 
+  keepMatchedRows(scope: ExpressionScope, joins: readonly JoinKey[]): ExpressionScope {
+    const joinTypes = new Map([
+      ...scope.joinTypes,
+      ...joins.map((join) => [join, { type: INNER, builtins: [], rejected: [] }] as const),
+    ]);
+
+    return { ...scope, joinTypes };
+  }
+
   isEitherSidePresent(scope: ExpressionScope, args: readonly Node[]): boolean {
     const present = args.flatMap((arg) => {
       const located = scopes.findLocated(scope, ast.unwrap(arg, "ColumnRef"));
@@ -458,12 +467,7 @@ class JoinNullingResolver {
   }
 
   private resolvePresentNullability({ scope, slot, joins }: ResolvePresentNullabilityOptions) {
-    const joinTypes = new Map([
-      ...scope.joinTypes,
-      ...joins.map((join) => [join, { type: INNER, builtins: [], rejected: [] }] as const),
-    ]);
-
-    return scopes.resolveSlotNullability({ ...scope, joinTypes }, slot)?.kind;
+    return scopes.resolveSlotNullability(this.keepMatchedRows(scope, joins), slot)?.kind;
   }
 
   private buildFullMergedTarget({ level, tree, keys }: BuildFullMergedTargetOptions) {
