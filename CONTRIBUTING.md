@@ -6,9 +6,9 @@ A clear issue helps more than a PR. Writing code is fast now, and reviewing it i
 
 ## Start with a failing test
 
-Write the test first, and watch it fail for the reason in the issue. Then write the smallest change that makes it pass.
+If your change affects behavior, write the test first, and watch it fail for the reason in the issue. Then write the smallest change that makes it pass.
 
-- **Show the failure.** Paste the failing output into the PR. A PR whose tests pass without the change is closed.
+- **Show the failure.** Paste the failing output into the PR. A PR whose new tests pass without the change is closed.
 - **Test what a user can hit.** One case that shows the bug is better than ten that repeat it. Coverage isn't a goal.
 - **Leave out what no test needs.** If you can remove a part of your change and every test still passes, remove it or add the case that needs it.
 
