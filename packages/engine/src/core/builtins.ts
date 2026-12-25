@@ -55,6 +55,12 @@ interface ResolveCastCallTypeOptions {
   readonly candidates: readonly Overload[];
 }
 
+interface IsCallOfCastFunctionOptions {
+  readonly call: FuncCall;
+  readonly source: CatalogType;
+  readonly target: CatalogType;
+}
+
 type RecordCallOptions = {
   scope: ExpressionScope;
   call: FuncCall;
@@ -418,16 +424,22 @@ export class CatalogBuiltinResolver {
     return CASTS_OF_INFINITY_TO_NULL.has(`${from} ${to}`);
   }
 
-  isFunctionCast(scope: ExpressionScope, call: FuncCall): boolean {
+  findFunctionCast(scope: ExpressionScope, call: FuncCall): TypeCast | null {
     const [arg, ...rest] = call.args ?? [];
     const target = this.findCalledType(call);
 
     if (target === null || rest.length > 0 || ast.hasAggregateSyntax(call)) {
-      return false;
+      return null;
     }
 
     const source = this.resolveType(scope, arg);
-    return isType(source) && this.canBeCast(call, [source]) && this.canRelabel(source, target);
+
+    const isCast =
+      isType(source) &&
+      ((this.canBeCast(call, [source]) && this.canRelabel(source, target)) ||
+        this.isCallOfCastFunction({ call, source, target }));
+
+    return isCast ? { arg, typeName: { names: call.funcname }, location: call.location } : null;
   }
 
   isNonVolatileCall(call: FuncCall): boolean {
@@ -765,6 +777,22 @@ export class CatalogBuiltinResolver {
     };
 
     return !casts.some(isUserCastBetween);
+  }
+
+  private isCallOfCastFunction({ call, source, target }: IsCallOfCastFunctionOptions): boolean {
+    const [called, ...others] = this.overloads.listFunctions(call, [source]);
+    const from = this.catalog.resolveBaseTypeOid(source.oid);
+
+    const isCalled = (cast: CastRow) => {
+      return (
+        !isUserCast(cast) &&
+        cast.sourceType === from &&
+        cast.targetType === target.oid &&
+        cast.functionOid === called?.row.oid
+      );
+    };
+
+    return others.length === 0 && this.catalog.findCastRows(from).some(isCalled);
   }
 
   private canRelabel(source: CatalogType, target: CatalogType): boolean {

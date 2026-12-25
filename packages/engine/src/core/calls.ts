@@ -295,6 +295,12 @@ class CallRuleResolver {
             )
           : [];
       case "FuncCall": {
+        const cast = scope.builtins.findFunctionCast(scope, body);
+
+        if (cast !== null) {
+          return this.listStrictInputs(scope, { TypeCast: cast });
+        }
+
         const rule = this.resolvePlainFunctionRule(scope, body);
 
         if (typeof rule === "string" || !rule.strict) {

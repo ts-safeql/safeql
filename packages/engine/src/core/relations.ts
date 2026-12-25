@@ -1396,7 +1396,7 @@ class ExpressionScopeBuilder {
     return (
       typeof callRules.resolvePlainFunctionRule(scope, call) !== "string" ||
       callRules.isNonnullExtensionCall(scope, call) ||
-      scope.builtins.isFunctionCast(scope, call)
+      scope.builtins.findFunctionCast(scope, call) !== null
     );
   }
 

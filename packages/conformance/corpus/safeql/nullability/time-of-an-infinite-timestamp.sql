@@ -14,6 +14,10 @@ INSERT INTO request VALUES (1, '2026-01-02 10:30', '2026-01-03 09:00+00'), (2, '
 SELECT placed_at::time AS placed, due_at::timetz AS due, CAST(due_at AS time) AS due_time FROM request
 --> { placed: string | null; due: string | null; due_time: string | null }
 
+--# then timetz() called by its name is nullable too
+SELECT timetz(due_at) AS due FROM request
+--> { due: string | null }
+
 --# then a cast to a domain over time is nullable too
 SELECT placed_at::clock_time AS placed FROM request
 --> { placed: string | null }
