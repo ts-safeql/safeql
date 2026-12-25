@@ -862,18 +862,7 @@ function listElementTypes({ scope, array, typeOf }: ListElementTypesOptions): re
 }
 
 function isNullTest(expression: A_Expr): boolean {
-  const sides = [expression.lexpr, expression.rexpr];
-  return isDistinctTest(expression) && sides.some((side) => ast.isNullConstant(side));
-}
-
-function isDistinctTest(expression: A_Expr): boolean {
-  switch (expression.kind) {
-    case "AEXPR_DISTINCT":
-    case "AEXPR_NOT_DISTINCT":
-      return true;
-    default:
-      return false;
-  }
+  return ast.findNullTest({ A_Expr: expression }) !== undefined;
 }
 
 function isImplicitUserCast(cast: CastRow): boolean {

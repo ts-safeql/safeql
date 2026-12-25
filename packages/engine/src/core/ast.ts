@@ -8,6 +8,8 @@ import type {
   LimitOption,
   MergeStmt,
   Node,
+  NullTest,
+  NullTestType,
   OnConflictClause,
   OverridingKind,
   ParseResult,
@@ -220,6 +222,21 @@ class ParseTreeAccessor {
     return this.unwrap(node, "A_Const")?.isnull === true;
   }
 
+  findNullTest(node: Node | undefined): NullTest | undefined {
+    const { kind, lexpr, rexpr } = this.unwrap(node, "A_Expr") ?? {};
+    const nulltesttype = NULL_TEST_TYPES[String(kind)];
+
+    if (nulltesttype === undefined) {
+      return this.unwrap(node, "NullTest");
+    }
+
+    if (this.isNullConstant(rexpr)) {
+      return { arg: lexpr, nulltesttype };
+    }
+
+    return this.isNullConstant(lexpr) ? { arg: rexpr, nulltesttype } : undefined;
+  }
+
   getIntegerConstant(node: Node | undefined): number | null {
     const cast = this.unwrap(node, "TypeCast");
 
@@ -326,6 +343,11 @@ class ParseTreeAccessor {
 }
 
 export const ast = new ParseTreeAccessor();
+
+const NULL_TEST_TYPES: Readonly<Record<string, NullTestType>> = {
+  AEXPR_DISTINCT: "IS_NOT_NULL",
+  AEXPR_NOT_DISTINCT: "IS_NULL",
+};
 
 const NO_ENTRY = [undefined, undefined] as const;
 
