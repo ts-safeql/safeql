@@ -142,7 +142,7 @@ export class PostgresDatabaseHost {
             columns: columns.length === 0 ? null : columns,
           };
         } catch (error) {
-          if (error instanceof postgres.PostgresError && !isServerStateError(error)) {
+          if (isServerError(error) && !isServerStateError(error)) {
             const reply = { kind: "error", error: toDatabaseError(error) } as const;
 
             return hasCodePrefix(error, TRANSIENT_CODE_PREFIXES)
@@ -160,25 +160,34 @@ export class PostgresDatabaseHost {
 const TRANSIENT_CODE_PREFIXES = ["40", "55P03", "57014"];
 const SERVER_STATE_CODE_PREFIXES = ["08", "53", "57", "58"];
 
-function isServerStateError(error: postgres.PostgresError): boolean {
+interface ServerError {
+  readonly message: string;
+  readonly code: string;
+  readonly position?: string;
+  readonly hint?: string;
+}
+
+function isServerError(error: unknown): error is ServerError {
+  return error instanceof Error && "severity" in error && "code" in error;
+}
+
+function isServerStateError(error: ServerError): boolean {
   return (
     hasCodePrefix(error, SERVER_STATE_CODE_PREFIXES) &&
     !hasCodePrefix(error, TRANSIENT_CODE_PREFIXES)
   );
 }
 
-function hasCodePrefix(error: postgres.PostgresError, prefixes: readonly string[]): boolean {
+function hasCodePrefix(error: ServerError, prefixes: readonly string[]): boolean {
   return prefixes.some((prefix) => error.code.startsWith(prefix));
 }
-
-type ServerError = Readonly<{ message: string; code?: string; position?: string; hint?: string }>;
 
 function toDatabaseError(error: ServerError): DatabaseError {
   const position = Number(error.position);
 
   return {
     message: error.message,
-    code: error.code ?? null,
+    code: error.code,
     position: Number.isInteger(position) && position > 0 ? position : null,
     hint: error.hint ?? null,
   };
