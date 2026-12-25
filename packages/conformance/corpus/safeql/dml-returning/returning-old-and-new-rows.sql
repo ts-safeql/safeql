@@ -39,6 +39,9 @@ create rule visitor_update as on update to visitor
   do instead update member set email = new.email where member.id = old.id
   returning member.id, member.email, null::text;
 
+create function current_rate() returns table (currency text, rate numeric)
+  language plpgsql as $$ begin return query select null::text, null::numeric; end $$;
+
 insert into member (email, display_name) values ('ann@example.com', null), ('lee@example.com', ' ');
 insert into visitor values (1, 'lee@example.com', 'Lee');
 
@@ -105,3 +108,8 @@ with changed as (
 )
 select count(*) as changed, sum(before - after) as saved from changed
 --> { changed: string; saved: string | null }
+
+--# then new_price after a DELETE is nullable beside a PL/pgSQL function's columns
+with removed as (delete from item returning id, new.price as new_price)
+select * from removed cross join current_rate()
+--> { id: number; new_price: string | null; currency: string | null; rate: string | null }

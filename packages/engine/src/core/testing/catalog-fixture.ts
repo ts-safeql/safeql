@@ -259,6 +259,7 @@ export function buildFunctionRow(options: BuildFunctionRowOptions): FunctionRow 
     returnsSet: false,
     volatile: false,
     extension: null,
+    resultColumns: null,
     body: null,
   };
 }

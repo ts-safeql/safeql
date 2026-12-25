@@ -62,11 +62,10 @@ SELECT f.tags FROM member m, LATERAL (SELECT tags FROM ROWS FROM (find_tags(m.id
 --> { tags: string[] | null }
 
 --# when one function in ROWS FROM returns a record
---# then every column is nullable
+--# then only the columns of the record are nullable
 SELECT n.a, n.b, n.c
 FROM member m, ROWS FROM (
   json_to_record(json_build_object('a', length(m.nickname), 'b', m.nickname)) AS (a integer, b text),
   upper('a')
 ) AS n (a, b, c)
---> { a: number | null; b: string | null; c: string | null }
---~ c is never null: upper('a') returns one non-null row next to the one record
+--> { a: number | null; b: string | null; c: string }

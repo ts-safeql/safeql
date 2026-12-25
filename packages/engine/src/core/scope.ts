@@ -661,7 +661,7 @@ class ScopeReferenceResolver {
   private findScalarFunctionSlot({ entry, slots: [only, ...rest] }: NamespaceItem): Slot | null {
     const functionLike = rest.length === 0 && entry?.body === null && entry.relation === null;
     const column = functionLike ? only?.target?.column : undefined;
-    const scalar = column?.origin === "computed" && column.source !== null && !column.rowField;
+    const scalar = column?.origin === "computed" && !column.rowField;
     return scalar ? (only ?? null) : null;
   }
 
