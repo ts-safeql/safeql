@@ -130,6 +130,19 @@ describe("check-sql", () => {
       {
         ...invalidQueryAt({
           code: normalizeIndent`
+            function run(name: string | null, id: number) {
+              return sql\`UPDATE member SET first_name = \${name} WHERE id = \${id} AND first_name IS DISTINCT FROM \${name}\`;
+            }
+          `,
+          error: buildError("first_name", "member"),
+          line: 2,
+          columns: [45, 52],
+        }),
+        name: "should report an UPDATE that changes only the rows that differ",
+      },
+      {
+        ...invalidQueryAt({
+          code: normalizeIndent`
             function run(name: string | null) {
               return sql<{ id: number }>\`
                 WITH added AS (INSERT INTO team (name) VALUES (\${name}) RETURNING id)

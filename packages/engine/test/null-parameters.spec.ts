@@ -105,6 +105,47 @@ describe("a parameter that can be null written into a NOT NULL column", () => {
     expect(diagnostics).toEqual([]);
   });
 
+  it.each([
+    ["changes only the rows that differ", "where first_name is distinct from $1"],
+    ["matches when the value is null", "where $1 is null"],
+    ["matches rows another way", "where id = 1 or $1 = 'a'"],
+  ])("should report an UPDATE whose WHERE %s", (_, where) => {
+    // ARRANGE
+    const sql = `update member set first_name = $1 ${where}`;
+
+    // ACT
+    const diagnostics = listDiagnostics({ sql });
+
+    // ASSERT
+    expect(diagnostics).toHaveLength(1);
+  });
+
+  it.each([
+    ["also tests the value", "where first_name is distinct from $1 and $1 is not null"],
+    ["compares the value with NULL", "where $1 is distinct from null"],
+    ["has no other way to match", "where $1 is not null or false"],
+  ])("should not report an UPDATE whose WHERE %s", (_, where) => {
+    // ARRANGE
+    const sql = `update member set first_name = $1 ${where}`;
+
+    // ACT
+    const diagnostics = listDiagnostics({ sql });
+
+    // ASSERT
+    expect(diagnostics).toEqual([]);
+  });
+
+  it("should report an INSERT ... SELECT that writes the value into two columns", () => {
+    // ARRANGE
+    const sql = "insert into member (first_name, nickname) select $1, $1";
+
+    // ACT
+    const diagnostics = listDiagnostics({ sql });
+
+    // ASSERT
+    expect(diagnostics).toHaveLength(1);
+  });
+
   it("should not report a column refused only by a CHECK constraint", () => {
     // ARRANGE
     const sql = "update member set first_name = $1";

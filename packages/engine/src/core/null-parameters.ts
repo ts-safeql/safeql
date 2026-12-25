@@ -1,4 +1,4 @@
-import type { ParamRef, ParseResult } from "@pgsql/types";
+import type { Node, ParamRef, ParseResult } from "@pgsql/types";
 import { ast } from "./ast";
 import type { CatalogSnapshotAccessor } from "./catalog";
 import { countCharacters, isConstrained, type Diagnostic } from "./diagnostics";
@@ -50,13 +50,62 @@ export class NullParameterChecker {
     });
   }
 
-  private isGuarded({ param, guards }: NullRefusal): boolean {
-    const source = this.findFacts(param)?.source;
+  private isGuarded({ param, filter, guards }: NullRefusal): boolean {
+    const isTestedElsewhere = guards.some((guard) => this.isSameValue(param, guard));
+    return isTestedElsewhere || !this.canPassWhenNull(param, filter);
+  }
 
-    return guards.some((guard) => {
-      const isSameSource = source !== undefined && this.findFacts(guard)?.source === source;
-      return guard.number === param.number || isSameSource;
-    });
+  private canPassWhenNull(param: ParamRef, condition: Node | undefined): boolean {
+    const { boolop, args = [] } = ast.unwrap(condition, "BoolExpr") ?? {};
+
+    switch (boolop) {
+      case "AND_EXPR":
+        return args.every((arg) => this.canPassWhenNull(param, arg));
+      case "OR_EXPR":
+        return args.some((arg) => this.canPassWhenNull(param, arg));
+      default:
+        return this.isUsedIn(param, condition)
+          ? this.canTestPassWhenNull(param, condition)
+          : !this.isNeverTrue(condition);
+    }
+  }
+
+  private isNeverTrue(condition: Node | undefined): boolean {
+    const constant = ast.unwrap(condition, "A_Const");
+    const isFalse = constant?.boolval !== undefined && constant.boolval.boolval !== true;
+    return isFalse || ast.isNullConstant(condition);
+  }
+
+  private canTestPassWhenNull(param: ParamRef, condition: Node | undefined): boolean {
+    const test = ast.unwrap(condition, "NullTest");
+
+    if (test !== undefined) {
+      return test.nulltesttype === "IS_NULL" && this.isValueOf(param, test.arg);
+    }
+
+    const compared = ast.unwrap(condition, "A_Expr");
+    const sides = [compared?.lexpr, compared?.rexpr];
+
+    return (
+      compared?.kind === "AEXPR_DISTINCT" &&
+      sides.some((side) => this.isValueOf(param, side)) &&
+      sides.some((side) => ast.unwrap(side, "ColumnRef") !== undefined)
+    );
+  }
+
+  private isValueOf(param: ParamRef, node: Node | undefined): boolean {
+    const value = ast.unwrap(ast.unwrap(node, "TypeCast")?.arg ?? node, "ParamRef");
+    return value !== undefined && this.isSameValue(param, value);
+  }
+
+  private isUsedIn(param: ParamRef, node: Node | undefined): boolean {
+    return ast.collectNodes(node, "ParamRef").some((found) => this.isSameValue(param, found));
+  }
+
+  private isSameValue(param: ParamRef, other: ParamRef): boolean {
+    const source = this.findFacts(param)?.source;
+    const isSameSource = source !== undefined && this.findFacts(other)?.source === source;
+    return other.number === param.number || isSameSource;
   }
 
   private findFacts({ number }: ParamRef): ParameterTypeFacts | undefined {
