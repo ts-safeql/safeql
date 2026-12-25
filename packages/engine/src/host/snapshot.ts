@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { Sql } from "postgres";
 import {
+  FIRST_USER_OID,
   buildRelationKey,
   type CastRow,
   type CatalogCheck,
@@ -361,7 +362,7 @@ function buildFunctions({ rows, printed }: BuildFunctionsOptions): FunctionRow[]
   return rows.map((row) => {
     const body = row.body && {
       row: row.body,
-      sql: atomicBodies.get(row.oid)?.replace(ATOMIC_WRAPPER, "$1") ?? row.body.sql,
+      sql: toStatements(atomicBodies.get(row.oid)) ?? row.body.sql,
       argDefaults: argDefaults.get(row.oid) ?? null,
     };
 
@@ -369,7 +370,9 @@ function buildFunctions({ rows, printed }: BuildFunctionsOptions): FunctionRow[]
   });
 }
 
-const ATOMIC_WRAPPER = /^BEGIN ATOMIC(.*)END$/s;
+function toStatements(atomicBody: string | undefined): string | undefined {
+  return atomicBody?.replace(/^BEGIN ATOMIC(.*)END$/s, "$1").replace(/^RETURN /, "SELECT ");
+}
 
 function toValuesByOwner<Value>(values: readonly OwnedValue<Value>[]): Map<Oid, Value> {
   return new Map(values.map(({ owner, value }) => [owner, value]));
@@ -469,13 +472,13 @@ ORDER BY d.adrelid, d.adnum`;
 const ATOMIC_BODIES_STATEMENT = `
 SELECT p.oid AS owner, pg_catalog.pg_get_function_sqlbody(p.oid) AS value
 FROM pg_catalog.pg_proc p
-WHERE p.proretset AND p.prosqlbody IS NOT NULL
+WHERE pg_catalog.oidge(p.oid, '${FIRST_USER_OID}'::pg_catalog.oid) AND p.prosqlbody IS NOT NULL
 ORDER BY p.oid`;
 
 const ARG_DEFAULTS_STATEMENT = `
 SELECT p.oid AS owner, pg_catalog.pg_get_expr(p.proargdefaults, '0'::pg_catalog.oid) AS value
 FROM pg_catalog.pg_proc p
-WHERE p.proretset AND p.proargdefaults IS NOT NULL
+WHERE pg_catalog.oidge(p.oid, '${FIRST_USER_OID}'::pg_catalog.oid) AND p.proargdefaults IS NOT NULL
 ORDER BY p.oid`;
 
 const CATALOG_SEARCH_PATH_STATEMENT = `
@@ -682,7 +685,7 @@ SELECT
   p.proretset AS "returnsSet",
   p.provolatile = 'v' AS volatile,
   e.extname AS extension,
-  CASE WHEN p.proretset AND l.lanname = 'sql' AND n.nspname NOT IN ('pg_catalog', 'information_schema')
+  CASE WHEN l.lanname = 'sql' AND p.prorettype <> 'void'::regtype::oid AND n.nspname NOT IN ('pg_catalog', 'information_schema')
     AND (p.proconfig IS NULL OR (p.proconfig[1] = path.setting AND p.proconfig[2] IS NULL))
   THEN pg_catalog.json_build_object(
     'sql', p.prosrc,

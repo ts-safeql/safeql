@@ -6,7 +6,7 @@ CREATE FUNCTION get_first(VARIADIC anyarray) RETURNS anyelement LANGUAGE sql AS 
 --# when a call passes its arguments as one VARIADIC array
 --# then the function that takes that array type is called
 SELECT jsonb_build_object('ints', pick(VARIADIC ARRAY[1, 2]), 'texts', pick(VARIADIC ARRAY['a'])) AS picked
---> { picked: { ints: number | null; texts: string | null } }
+--> { picked: { ints: number; texts: string } }
 
 --# then a polymorphic function returns an element of the array
 SELECT jsonb_build_object('array', get_first(VARIADIC ARRAY[1, 2]), 'list', get_first(1, 2)) AS firsts

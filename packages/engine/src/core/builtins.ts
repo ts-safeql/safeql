@@ -195,7 +195,7 @@ export class CatalogBuiltinResolver {
       case "FuncCall":
         return this.resolveCallType(scope, body);
       case "SubLink":
-        return body.subLinkType === "ARRAY_SUBLINK" ? this.resolveArrayType(scope, body) : null;
+        return this.resolveSublinkType(scope, body);
       default:
         return null;
     }
@@ -209,6 +209,19 @@ export class CatalogBuiltinResolver {
 
   resolveSourceType(given: ColumnSource | null): ArgType {
     return this.sourceTypes.resolve(given, (source) => this.buildSourceType(source));
+  }
+
+  private resolveSublinkType(scope: ExpressionScope, sublink: SubLink): ArgType {
+    switch (sublink.subLinkType) {
+      case "ARRAY_SUBLINK":
+        return this.resolveArrayType(scope, sublink);
+      case "EXISTS_SUBLINK":
+      case "ANY_SUBLINK":
+      case "ALL_SUBLINK":
+        return this.findBuiltinType("bool");
+      default:
+        return null;
+    }
   }
 
   private resolveArrayType(scope: ExpressionScope, sublink: SubLink): ArgType {
@@ -497,7 +510,11 @@ export class CatalogBuiltinResolver {
 
   private listCalledOids(scope: ExpressionScope, call: FuncCall): ReadonlySet<Oid> {
     const types = listArguments(call).map((arg) => this.resolveType(scope, arg));
-    return new Set(this.overloads.listFunctions(call, types).map(({ row }) => row.oid));
+    const isCast = this.canBeCast(call, types) && this.findCalledType(call)?.kind !== "composite";
+
+    return new Set(
+      isCast ? [] : this.overloads.listFunctions(call, types).map(({ row }) => row.oid),
+    );
   }
 
   private listVisibleFunctions(names: readonly (string | undefined)[]): readonly FunctionRow[] {

@@ -126,7 +126,14 @@ export class DerivedNullabilityResolver implements DerivedNullability {
   }
 
   resolve(source: DerivedSource): Nullability {
-    const found = this.known.get(source) ?? this.buildNullability(source);
+    const known = this.known.get(source);
+
+    if (known !== undefined) {
+      return known;
+    }
+
+    this.known.set(source, UNPROVEN);
+    const found = this.buildNullability(source);
     this.known.set(source, found);
     return found;
   }

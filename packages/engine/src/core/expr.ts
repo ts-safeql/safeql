@@ -33,6 +33,7 @@ import {
   listBuiltins,
   buildNullable,
   buildNotBuiltin,
+  removeBuiltins,
   FINITE_TIMESTAMP_FUNCTIONS,
   INFINITY_KEEPING_FUNCTIONS,
 } from "./rules";
@@ -238,7 +239,7 @@ class ExpressionNullabilityResolver {
     const rule = callRules.resolvePlainFunctionRule(scope, call);
 
     if (typeof rule === "string") {
-      return this.applyRule(rule, []);
+      return this.resolveReturnedNullability(scope, call) ?? this.applyRule(rule, []);
     }
 
     return this.mergeNullability({
@@ -249,6 +250,20 @@ class ExpressionNullabilityResolver {
           ? []
           : (call.args ?? []).map((arg) => this.resolveNullability(scope, arg)),
       builtins: scope.builtins.listCallBuiltins(scope, call),
+    });
+  }
+
+  private resolveReturnedNullability(scope: ExpressionScope, call: FuncCall): Nullability | null {
+    const value = scopeBuilder.findReturnedValue(scope, call);
+
+    if (value === null) {
+      return null;
+    }
+
+    return this.mergeNullability({
+      nullClass: "all-args",
+      rule: "sql-function-nonnull-with-nonnull-body",
+      inputs: [removeBuiltins(scopes.resolveSourceNullability(scope, value))],
     });
   }
 
