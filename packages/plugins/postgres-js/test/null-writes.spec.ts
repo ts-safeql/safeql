@@ -18,6 +18,7 @@ describe("postgres-js helpers that write a value that can be null", () => {
         email TEXT NOT NULL,
         bio TEXT
       );
+      CREATE TABLE event (payload JSONB NOT NULL);
     `,
   });
 
@@ -107,6 +108,14 @@ describe("postgres-js helpers that write a value that can be null", () => {
         dedent`
           function rename(name: string | null) {
             return sql\`UPDATE member SET \${sql({ name } as { name: string })}\`;
+          }
+        `,
+      ),
+      accept(
+        "an object sent as one JSON value",
+        dedent`
+          function log(name: string | null, email: string) {
+            return sql\`INSERT INTO event (payload) VALUES \${sql([{ name, email }])}\`;
           }
         `,
       ),

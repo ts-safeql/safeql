@@ -108,7 +108,9 @@ class PostgresExpressionSqlBuilder {
     }
 
     const [written, ...columnArgs] = call.arguments;
-    const rows = getObjectRows(this.values.getStaticValue(written));
+    const value = this.values.getStaticValue(written);
+    const expandsRows = getLastPositionedHelperKeyword(precedingSQL) === "insert";
+    const rows = Array.isArray(value) && !expandsRows ? undefined : getObjectRows(value);
     const columnNames = this.findColumnNames(columnArgs);
     const sql = this.buildExpressionSQL(call, precedingSQL);
 
