@@ -126,10 +126,10 @@ export class CatalogBuiltinResolver {
       return remembered;
     }
 
-    const [defining, defined] = expressionNullability.findDefiningNode(scope, node);
+    const defining = expressionNullability.findDefiningSource(scope, node);
 
-    if (defined !== undefined) {
-      const found = this.resolveType(defining, defined);
+    if (defining !== null) {
+      const found = this.resolveSourceType(defining);
 
       if (found !== null) {
         this.expressionTypes.set(node, found);
@@ -225,8 +225,6 @@ export class CatalogBuiltinResolver {
     switch (sublink.subLinkType) {
       case "ARRAY_SUBLINK":
         return this.resolveArrayType(scope, sublink);
-      case "EXPR_SUBLINK":
-        return this.resolveSubqueryType(scope, sublink);
       case "EXISTS_SUBLINK":
       case "ANY_SUBLINK":
       case "ALL_SUBLINK":
@@ -236,15 +234,10 @@ export class CatalogBuiltinResolver {
     }
   }
 
-  private resolveSubqueryType(scope: ExpressionScope, sublink: SubLink): ArgType {
-    const inner = scopeBuilder.getSubqueryTarget(scope, sublink).inner();
-    const [column] = scopeBuilder.buildOutputColumns(inner).columns;
-    const type = this.resolveSourceType(column?.source ?? null);
-    return type === "unknown-literal" ? this.findBuiltinType("text") : type;
-  }
-
   private resolveArrayType(scope: ExpressionScope, sublink: SubLink): ArgType {
-    const element = this.resolveSubqueryType(scope, sublink);
+    const { source } = scopeBuilder.findSubqueryColumn(scope, sublink);
+    const type = this.resolveSourceType(source);
+    const element = type === "unknown-literal" ? this.findBuiltinType("text") : type;
 
     if (!isType(element)) {
       return null;

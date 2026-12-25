@@ -2,7 +2,7 @@ import { aggregates } from "./aggregates";
 import type { CatalogSnapshotAccessor, CatalogType } from "./catalog";
 import { scopeBuilder } from "./relations";
 import { joins } from "./joins";
-import { type ArgType, type ExpressionScope, isType, scopes } from "./scope";
+import { type ArgType, type ColumnSource, type ExpressionScope, isType, scopes } from "./scope";
 import { callRules } from "./calls";
 import type {
   A_Const,
@@ -129,15 +129,11 @@ class ExpressionNullabilityResolver {
     }
   }
 
-  findDefiningNode(
-    scope: ExpressionScope,
-    node: Node | undefined,
-  ): readonly [ExpressionScope, Node | undefined] {
+  findDefiningSource(scope: ExpressionScope, node: Node | undefined): ColumnSource | null {
     const sublink = ast.unwrap(node, "SubLink");
-    const { select, value, single, inner } = scopeBuilder.getSubqueryTarget(scope, sublink);
 
-    if (sublink?.subLinkType === "EXPR_SUBLINK" && single && !ast.isSetOperation(select)) {
-      return [inner(), value];
+    if (sublink?.subLinkType === "EXPR_SUBLINK") {
+      return scopeBuilder.findSubqueryColumn(scope, sublink).source;
     }
 
     const call = ast.unwrap(node, "FuncCall");
@@ -146,10 +142,12 @@ class ExpressionNullabilityResolver {
       const [projected] = call.args ?? [];
       const row = ast.unwrap(projected, "ColumnRef")?.fields ?? [];
       const fields = [...row, ...(call.funcname ?? []).slice(-1)];
-      return [scope, row.length === 1 ? { ColumnRef: { fields } } : undefined];
+      return row.length === 1
+        ? { kind: "expression", scope, node: { ColumnRef: { fields } } }
+        : null;
     }
 
-    return [scope, undefined];
+    return null;
   }
 
   resolveNullability(scope: ExpressionScope, node: Node | undefined): Nullability {
