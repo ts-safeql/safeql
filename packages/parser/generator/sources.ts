@@ -15,7 +15,7 @@ export function readInput(input: Input): string {
 
   if (!existsSync(file)) {
     const url = `https://raw.githubusercontent.com/postgres/postgres/${POSTGRES_TAG}/${input.path}`;
-    const body = execFileSync("curl", ["-sfL", url]);
+    const body = execFileSync("curl", ["-sfL", "--retry", "3", url]);
     mkdirSync(path.dirname(file), { recursive: true });
     writeFileSync(file, body);
   }
