@@ -65,6 +65,7 @@ export interface ExpressionScope {
   readonly grouped: ReadonlySet<string>;
   readonly windowInput: ExpressionScope | null;
   readonly joinTypes: JoinTypes;
+  readonly rejectedByWhere: readonly RejectedKey[];
   readonly aggregateInputOf: Query | null;
   readonly countedGroup: Query | null;
   readonly enclosingFunctions: readonly Oid[];
@@ -112,7 +113,7 @@ type Reference =
       readonly type: CatalogType | undefined;
     }
   | { readonly kind: "row"; readonly nullability: Nullability }
-  | { readonly kind: "unresolved" };
+  | { readonly kind: "unresolved"; readonly type: CatalogType | undefined };
 
 interface AddNarrowedKeysOptions {
   readonly scope: ExpressionScope;
@@ -396,13 +397,13 @@ class ScopeReferenceResolver {
     }
 
     const nullability = this.resolveTargetNullability(located.scope, target);
+    const type = this.findColumnType(scope.catalog, target.column);
 
     if (nullability === null) {
-      return UNRESOLVED;
+      return { kind: "unresolved", type };
     }
 
     const key = this.toTargetKey(target);
-    const type = this.findColumnType(scope.catalog, target.column);
 
     return {
       kind: "column",
@@ -552,7 +553,7 @@ class ScopeReferenceResolver {
     }
 
     const reference = this.resolveReference(scope, ast.unwrap(node, "ColumnRef"));
-    return reference.kind === "column" ? (reference.type ?? null) : null;
+    return reference.kind === "row" ? null : (reference.type ?? null);
   }
 
   private buildSystemSlot(entry: RangeEntry, name: string): Slot {
@@ -958,7 +959,7 @@ const SYSTEM_VALUE = {
   nullability: buildNonnull("system-column-never-null"),
 } as const;
 
-const UNRESOLVED: Reference = { kind: "unresolved" };
+const UNRESOLVED: Reference = { kind: "unresolved", type: undefined };
 const INPUT_FILTERS: ReadonlySet<NarrowedBy> = new Set(["where", "join-on"]);
 
 const ROW: Reference = { kind: "row", nullability: UNPROVEN };

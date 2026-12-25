@@ -8,11 +8,14 @@ import {
   buildComputedColumn,
   buildDescribedReply,
   buildFunctionRow,
+  buildOperatorRow,
   buildRelation,
 } from "../src/core/testing/catalog-fixture";
-import { createEngine, type DescribedColumn } from "../src";
+import { type CatalogSnapshot, createEngine, type DescribedColumn } from "../src";
 import { ast } from "../src/core/ast";
 import { parseTree, resolveAnalysis } from "../src/core/testing/engine";
+
+const MEMBERS = "SELECT m.id FROM member m";
 
 describe("analysis work", () => {
   it("should scale linearly with the depth of nested JSON constructors", () => {
@@ -80,6 +83,24 @@ describe("analysis work", () => {
     expect(large).toBeLessThanOrEqual(2.1 * small);
   });
 
+  it.each([
+    ["EXISTS in WHERE", (query: string) => `${MEMBERS} WHERE m.id > 0 AND EXISTS (${query})`],
+    ["EXISTS in ON", (query: string) => `${MEMBERS} JOIN team t ON m.id > 0 AND EXISTS (${query})`],
+    ["a compared value in WHERE", (query: string) => `${MEMBERS} WHERE m.id = (${query})`],
+    ["a compared value in ON", (query: string) => `${MEMBERS} JOIN team t ON m.id = (${query})`],
+    [
+      "a selected value",
+      (query: string) => `SELECT (${MEMBERS} WHERE m.id = (${query})) AS id FROM member m`,
+    ],
+  ])("should scale linearly with the depth of subqueries nested as %s", (_, nest) => {
+    // ACT
+    const small = countSubqueryReads(4, nest);
+    const large = countSubqueryReads(8, nest);
+
+    // ASSERT
+    expect(large).toBeLessThanOrEqual(2.1 * small);
+  });
+
   it("should keep one copy of a literal that each WITH query reads twice", () => {
     // ARRANGE
     const main = buildDescribedReply(buildComputedColumn("value", OID.text));
@@ -117,9 +138,10 @@ interface CountReadsOptions {
   readonly sql: string;
   readonly columns: DescribedColumn[];
   readonly read: "args" | "lexpr";
+  readonly snapshot?: CatalogSnapshot;
 }
 
-function countReads({ sql, columns, read }: CountReadsOptions) {
+function countReads({ sql, columns, read, snapshot = SNAPSHOT }: CountReadsOptions) {
   const tree = parseTree(sql);
   const nodes = ast.collectNodes(tree, read === "args" ? "FuncCall" : "A_Expr");
   let reads = 0;
@@ -141,7 +163,7 @@ function countReads({ sql, columns, read }: CountReadsOptions) {
   const analysis = engine.resolveAnalysis({
     parsedUnit,
     options: OPTIONS,
-    snapshot: SNAPSHOT,
+    snapshot,
     replies: new Map([[`main:${sql}`, buildDescribedReply(...columns)]]),
   });
 
@@ -153,6 +175,18 @@ function countReads({ sql, columns, read }: CountReadsOptions) {
 function countOperatorReads(length: number) {
   const sql = `SELECT jsonb_build_object('a', ${Array(length).fill("m.id").join(" + ")}) AS c0 FROM member m`;
   return countReads({ sql, columns: [buildComputedColumn("c0", OID.json)], read: "lexpr" });
+}
+
+function countSubqueryReads(depth: number, nest: (query: string) => string) {
+  const sql = Array.from({ length: depth }).reduce<string>(nest, `${MEMBERS} WHERE m.id = 1`);
+  const equals = { name: "=", schema: "public", left: OID.text, right: OID.text, result: OID.bool };
+
+  return countReads({
+    sql,
+    columns: [buildComputedColumn("id", OID.int4)],
+    read: "lexpr",
+    snapshot: buildCatalog({ operators: [buildOperatorRow({ ...equals, oid: 73_000 })] }),
+  });
 }
 
 function countTableReads(depth: number) {

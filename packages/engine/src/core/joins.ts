@@ -23,7 +23,14 @@ interface AddNullingOptions {
   readonly side: JoinSide;
 }
 
-type JoinDecision = Readonly<{ type: string; builtins: readonly BuiltinCall[] }>;
+type RejectedKeys = readonly RejectedKey[];
+
+interface JoinDecision {
+  readonly type: string;
+  readonly builtins: readonly BuiltinCall[];
+  readonly rejected: RejectedKeys;
+}
+
 export type JoinTypes = ReadonlyMap<JoinKey, JoinDecision>;
 
 export type JoinTree =
@@ -39,8 +46,6 @@ export type JoinTree =
       readonly right: JoinTree;
     };
 
-type RejectedKeys = readonly RejectedKey[];
-
 export type JoinNode = Extract<JoinTree, { readonly kind: "join" }>;
 
 type RejectedBy = (join: JoinNode) => RejectedKeys;
@@ -54,7 +59,6 @@ interface TightenJoinTypesOptions {
 interface CollectInnerJoinRejectedOptions {
   readonly trees: readonly JoinTree[];
   readonly joinTypes: JoinTypes;
-  readonly rejectedBy: RejectedBy;
 }
 
 interface ResolvePassedDownKeysOptions {
@@ -121,32 +125,28 @@ class JoinNullingResolver {
     return reduced;
   }
 
-  collectInnerJoinRejected({
-    trees,
-    joinTypes,
-    rejectedBy,
-  }: CollectInnerJoinRejectedOptions): RejectedKeys {
+  collectInnerJoinRejected({ trees, joinTypes }: CollectInnerJoinRejectedOptions): RejectedKeys {
     return trees.flatMap((tree): RejectedKeys => {
       if (tree.kind === "leaf") {
         return [];
       }
 
-      const type = joinTypes.get(tree.join)?.type ?? tree.type;
+      const decision = joinTypes.get(tree.join);
+      const type = decision?.type ?? tree.type;
       const sides = (["left", "right"] as const).filter((s) => !NULLED_SIDES[type]?.includes(s));
 
       const below = this.collectInnerJoinRejected({
         trees: sides.map((side) => tree[side]),
         joinTypes,
-        rejectedBy,
       });
 
       if (type !== INNER) {
         return below;
       }
 
-      const kept = joinTypes.get(tree.join)?.builtins ?? [];
+      const { builtins: kept = [], rejected = [] } = decision ?? {};
 
-      const local = rejectedBy(tree).map(({ key, builtins }) => ({
+      const local = rejected.map(({ key, builtins }) => ({
         key,
         builtins: [...new Set([...kept, ...builtins])],
       }));
@@ -166,7 +166,9 @@ class JoinNullingResolver {
       walk(tree.left);
       walk(tree.right);
 
-      if (joinTypes.get(tree.join)?.type !== LEFT) {
+      const decision = joinTypes.get(tree.join);
+
+      if (decision?.type !== LEFT) {
         return;
       }
 
@@ -175,7 +177,7 @@ class JoinNullingResolver {
       if (this.isEveryRowMatched(on, tree)) {
         const equality = ast.unwrap(tree.quals, "A_Expr");
         const builtins = equality ? scope.builtins.listOperationBuiltins(on, equality) : [];
-        joinTypes.set(tree.join, { type: INNER, builtins });
+        joinTypes.set(tree.join, { ...decision, type: INNER, builtins });
       }
     };
 
@@ -286,8 +288,8 @@ class JoinNullingResolver {
             ...(tree.type === RIGHT ? [] : (rightRejected?.builtins ?? [])),
           ];
 
-    reduced.set(tree.join, { type, builtins });
     const local = type === FULL ? [] : rejectedBy(tree);
+    reduced.set(tree.join, { type, builtins, rejected: local });
     const [left, right] = this.resolvePassedDownKeys({ type, upper, local });
     this.tightenTree({ tree: tree.left, upper: left, rejectedBy, reduced });
     this.tightenTree({ tree: tree.right, upper: right, rejectedBy, reduced });
@@ -458,7 +460,7 @@ class JoinNullingResolver {
   private resolvePresentNullability({ scope, slot, joins }: ResolvePresentNullabilityOptions) {
     const joinTypes = new Map([
       ...scope.joinTypes,
-      ...joins.map((join) => [join, { type: INNER, builtins: [] }] as const),
+      ...joins.map((join) => [join, { type: INNER, builtins: [], rejected: [] }] as const),
     ]);
 
     return scopes.resolveSlotNullability({ ...scope, joinTypes }, slot)?.kind;

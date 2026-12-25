@@ -583,6 +583,7 @@ class ExpressionScopeBuilder {
       grouped: new Set<string>(),
       windowInput: null,
       joinTypes: new Map(),
+      rejectedByWhere: [],
       aggregateInputOf: base.aggregateInputOf ?? null,
       countedGroup: base.countedGroup ?? null,
       enclosingFunctions: base.enclosingFunctions ?? [],
@@ -696,13 +697,13 @@ class ExpressionScopeBuilder {
 
     const reduced = {
       ...scope,
+      rejectedByWhere: where,
       joinTypes: joins.resolveSelfMatchedJoinTypes({ ...scope, joinTypes }, trees),
     };
 
     const joined = joins.collectInnerJoinRejected({
       trees,
       joinTypes: reduced.joinTypes,
-      rejectedBy: listKeysRejectedBy,
     });
 
     const matched = scopes.addNarrowedKeys({ scope: reduced, keys: joined, by: "join-on" });

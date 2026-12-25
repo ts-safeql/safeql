@@ -110,12 +110,6 @@ export class CatalogBuiltinResolver {
       return this.catalog.snapshot.types.get(this.params[param - 1] ?? 0) ?? null;
     }
 
-    const [defining, defined] = expressionNullability.findDefiningNode(scope, node);
-
-    if (defined !== undefined) {
-      return this.resolveType(defining, defined);
-    }
-
     if (node === undefined) {
       return null;
     }
@@ -124,6 +118,18 @@ export class CatalogBuiltinResolver {
 
     if (remembered !== undefined) {
       return remembered;
+    }
+
+    const [defining, defined] = expressionNullability.findDefiningNode(scope, node);
+
+    if (defined !== undefined) {
+      const found = this.resolveType(defining, defined);
+
+      if (found !== null) {
+        this.expressionTypes.set(node, found);
+      }
+
+      return found;
     }
 
     const type = this.resolveExpressionType(scope, node);
