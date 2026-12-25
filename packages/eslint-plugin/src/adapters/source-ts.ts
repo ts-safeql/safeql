@@ -1,5 +1,5 @@
 import type { ParameterTypeFacts, QuerySourceMapEntry, QueryUnit } from "@ts-safeql/engine";
-import { quoteLiteral, type ExpressionSql, type SafeQLPlugin } from "@ts-safeql/plugin-utils";
+import { ast, quoteLiteral, type ExpressionSql, type SafeQLPlugin } from "@ts-safeql/plugin-utils";
 import type { TSESLint, TSESTree } from "@typescript-eslint/utils";
 import type { Parameter, ParameterFacts, TsTypeFactsResolver } from "./typefacts-ts";
 
@@ -71,6 +71,7 @@ export class TemplateQueryBuilder {
     };
 
     const parameters: Parameter[] = [];
+    const written = ast.estree.listDescendants(expression);
 
     for (const value of values) {
       const parameter = this.resolveParameter(value, options);
@@ -79,7 +80,7 @@ export class TemplateQueryBuilder {
         return { kind: "invalid", message: parameter.error, node: expression };
       }
 
-      parameters.push(parameter);
+      parameters.push(written.includes(value) ? parameter : allowLaterNullCheck(parameter));
     }
 
     this.drafts.forEach((draft) => draft.addFragment({ original, sql, parameters }));
@@ -138,6 +139,10 @@ export class TemplateQueryBuilder {
 
     return undefined;
   }
+}
+
+function allowLaterNullCheck(parameter: Parameter): Parameter {
+  return parameter.nullable === "yes" ? { ...parameter, nullable: "unknown" } : parameter;
 }
 
 interface AddFragmentOptions {

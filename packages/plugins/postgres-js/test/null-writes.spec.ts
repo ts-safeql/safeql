@@ -104,6 +104,16 @@ describe("postgres-js helpers that write a value that can be null", () => {
         `,
       ),
       accept(
+        "a typed value in a variable that is checked before the write",
+        dedent`
+          function add(name: string | null, email: string) {
+            const typed = sql.typed(name, 25);
+            if (name === null) return;
+            return sql\`INSERT INTO member (name, email) VALUES (\${typed}, \${email})\`;
+          }
+        `,
+      ),
+      accept(
         "a row asserted to have no null",
         dedent`
           function rename(name: string | null) {
