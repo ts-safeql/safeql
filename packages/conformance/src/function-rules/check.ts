@@ -16,10 +16,8 @@ interface Overload {
   readonly variadic: string | null;
 }
 
-interface Operator {
-  readonly name: string;
-  readonly target: string;
-  readonly strict: boolean;
+interface Operator extends Overload {
+  readonly operator: string;
 }
 
 interface Violation {
@@ -66,13 +64,31 @@ export async function checkFunctionRules({
       const run = await runOverload({ sql, rule, overload });
       checked++;
       sampled += run.ran;
-      violations.push(...listOverloadViolations({ rule, overload, run }));
+      const target = formatSignature(overload);
+      violations.push(...listOverloadViolations({ rule, overload, target, run }));
     }
   }
 
   const operatorNames = operatorRules.flatMap((rule) => rule.names);
-  const operators = await sql.unsafe<Operator[]>(OPERATORS_STATEMENT, [operatorNames]);
-  violations.push(...listOperatorViolations(operatorRules, operators));
+  const operators = await sql.unsafe<Operator[]>(OPERATORS_STATEMENT, [
+    operatorNames,
+    UNSUPPORTED_OPERATOR_FUNCTIONS,
+  ]);
+
+  for (const operator of operators) {
+    const rule = findOperatorRule(operatorRules, operator);
+
+    if (rule === undefined) {
+      continue;
+    }
+
+    const run = await runOverload({ sql, rule, overload: operator });
+    checked++;
+    sampled += run.ran;
+    const target = formatOperator(operator);
+    violations.push(...listOverloadViolations({ rule, overload: operator, target, run }));
+  }
+
   return { overloads: checked, samples: sampled, violations };
 }
 
@@ -99,10 +115,23 @@ function listMissingOverloads(rule: FunctionRule, covered: readonly Overload[]):
     .map((args) => formatSignature({ name: rule.name, args }));
 }
 
+function findOperatorRule(
+  rules: readonly OperatorRule[],
+  { operator, args }: Operator,
+): OperatorRule | undefined {
+  return rules.find(({ names, operandTypes }) => {
+    return names.includes(operator) && args.every((arg) => operandTypes?.includes(arg) ?? true);
+  });
+}
+
 type Signature = { readonly name: string; readonly args: readonly string[] };
 
 function formatSignature(overload: Signature): string {
   return `${overload.name}(${overload.args.join(", ")})`;
+}
+
+function formatOperator({ operator, args }: Operator): string {
+  return [...args.slice(0, -1), operator, ...args.slice(-1)].join(" ");
 }
 
 function listCallShapes(overload: Overload): readonly (readonly string[])[] {
@@ -209,7 +238,8 @@ interface OverloadRun {
   readonly untyped: readonly string[];
 }
 
-type RunOverloadOptions = { sql: Sql; rule: FunctionRule; overload: Overload };
+type CheckedRule = Pick<FunctionRule, "id" | "result" | "strict" | "fields">;
+type RunOverloadOptions = { sql: Sql; rule: CheckedRule; overload: Overload };
 
 async function runOverload({ sql, rule, overload }: RunOverloadOptions): Promise<OverloadRun> {
   let ran = 0;
@@ -243,14 +273,19 @@ async function runOverload({ sql, rule, overload }: RunOverloadOptions): Promise
   return { ran, nulls, untyped: [...new Set(untyped)] };
 }
 
-type ListOverloadViolationsOptions = { rule: FunctionRule; overload: Overload; run: OverloadRun };
+type ListOverloadViolationsOptions = {
+  rule: CheckedRule;
+  overload: Overload;
+  target: string;
+  run: OverloadRun;
+};
 
 function listOverloadViolations({
   rule,
   overload,
+  target,
   run,
 }: ListOverloadViolationsOptions): Violation[] {
-  const target = formatSignature(overload);
   const buildViolation = (problem: string): Violation => ({ rule: rule.id, target, problem });
   const found: Violation[] = [];
 
@@ -278,8 +313,7 @@ function listOverloadViolations({
 const MAJOR_VERSION_STATEMENT =
   "select current_setting('server_version_num')::int / 10000 as major";
 
-const OVERLOADS_STATEMENT = `
-select
+const OVERLOAD_COLUMNS = `
   p.proname::text as name,
   coalesce(array(
     select t.typname::text
@@ -291,31 +325,19 @@ select
   p.proretset as "returnsSet",
   case when p.provariadic = 0 then null
        when p.provariadic = '"any"'::regtype then 'any'
-       else (select t.typname::text from pg_type t where t.oid = p.provariadic) end as variadic
+       else (select t.typname::text from pg_type t where t.oid = p.provariadic) end as variadic`;
+
+const OVERLOADS_STATEMENT = `
+select ${OVERLOAD_COLUMNS}
 from pg_proc p
 where p.pronamespace = 'pg_catalog'::regnamespace and p.prokind = 'f' and p.proname = any($1)
 order by p.proname, p.oid`;
 
+const UNSUPPORTED_OPERATOR_FUNCTIONS = ["aclinsert", "aclremove"];
+
 const OPERATORS_STATEMENT = `
-select o.oprname::text as name,
-       format('%s %s %s', o.oprleft::regtype, o.oprname, o.oprright::regtype) as target,
-       p.proisstrict as strict
+select o.oprname::text as operator, ${OVERLOAD_COLUMNS}
 from pg_operator o
 join pg_proc p on p.oid = o.oprcode
-where o.oprnamespace = 'pg_catalog'::regnamespace and o.oprname = any($1)
+where o.oprnamespace = 'pg_catalog'::regnamespace and o.oprname = any($1) and p.proname <> all($2)
 order by o.oprname, o.oid`;
-
-function listOperatorViolations(
-  rules: readonly OperatorRule[],
-  operators: readonly Operator[],
-): Violation[] {
-  return rules.flatMap((rule) => {
-    return operators
-      .filter((operator) => rule.names.includes(operator.name) && rule.strict && !operator.strict)
-      .map((operator) => ({
-        rule: rule.id,
-        target: operator.target,
-        problem: "marked strict, but its function is not proisstrict",
-      }));
-  });
-}
