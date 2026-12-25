@@ -86,7 +86,6 @@ interface FunctionBodyRow {
   readonly atomic: boolean;
   readonly strict: boolean;
   readonly argNames: readonly string[];
-  readonly resultColumns: readonly (string | null)[] | null;
   readonly resultTypes: readonly Oid[];
   readonly searchPath: string | null;
   readonly definer: string | null;
@@ -103,6 +102,7 @@ interface FunctionArgumentsRow {
   readonly returnsSet: boolean;
   readonly volatile: boolean;
   readonly extension: string | null;
+  readonly resultColumns: readonly (string | null)[] | null;
   readonly body: FunctionBodyRow | null;
 }
 
@@ -685,6 +685,11 @@ SELECT
   p.proretset AS "returnsSet",
   p.provolatile = 'v' AS volatile,
   e.extname AS extension,
+  CASE WHEN p.proargmodes IS NOT NULL THEN (
+    SELECT pg_catalog.json_agg(NULLIF(a.name, '') ORDER BY a.number)
+    FROM ROWS FROM (pg_catalog.unnest(p.proargnames), pg_catalog.unnest(p.proargmodes)) WITH ORDINALITY AS a (name, mode, number)
+    WHERE a.mode IN ('o', 'b', 't')
+  ) END AS "resultColumns",
   CASE WHEN l.lanname = 'sql' AND p.prorettype <> 'void'::regtype::oid AND n.nspname NOT IN ('pg_catalog', 'information_schema')
     AND (p.proconfig IS NULL OR (p.proconfig[1] = path.setting AND p.proconfig[2] IS NULL))
   THEN pg_catalog.json_build_object(
@@ -696,14 +701,6 @@ SELECT
       FROM ROWS FROM (pg_catalog.unnest(p.proargnames), pg_catalog.unnest(p.proargmodes)) WITH ORDINALITY AS a (name, mode, number)
       WHERE COALESCE(a.mode, 'i') IN ('i', 'b', 'v')
     ), '[]'::json),
-    'resultColumns', COALESCE(
-      (SELECT pg_catalog.json_agg(a.name ORDER BY a.number)
-        FROM ROWS FROM (pg_catalog.unnest(p.proargnames), pg_catalog.unnest(p.proargmodes)) WITH ORDINALITY AS a (name, mode, number)
-        WHERE a.mode IN ('o', 'b', 't')),
-      (SELECT pg_catalog.json_agg(a.attname ORDER BY a.attnum)
-        FROM pg_type t JOIN pg_attribute a ON a.attrelid = t.typrelid
-        WHERE t.oid = p.prorettype AND a.attnum > int2 '0' AND NOT a.attisdropped)
-    ),
     'resultTypes', COALESCE(
       (SELECT pg_catalog.json_agg(a.type::int8 ORDER BY a.number)
         FROM ROWS FROM (pg_catalog.unnest(p.proallargtypes), pg_catalog.unnest(p.proargmodes)) WITH ORDINALITY AS a (type, mode, number)

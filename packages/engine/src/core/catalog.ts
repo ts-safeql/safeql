@@ -76,7 +76,6 @@ export interface FunctionBody {
   readonly strict: boolean;
   readonly argNames: readonly string[];
   readonly argDefaults: string | null;
-  readonly resultColumns: readonly (string | null)[] | null;
   readonly resultTypes: readonly Oid[];
   readonly searchPath: readonly string[] | null;
   readonly definer: string | null;
@@ -93,6 +92,7 @@ export interface FunctionRow {
   readonly returnsSet: boolean;
   readonly volatile: boolean;
   readonly extension: string | null;
+  readonly resultColumns: readonly (string | null)[] | null;
   readonly body: FunctionBody | null;
 }
 
