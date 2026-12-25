@@ -143,11 +143,7 @@ class TypeRenderer {
           return this.renderShape(type.shape);
         }
 
-        return (
-          this.findOverride(type.domain?.name) ??
-          this.findOverride(this.findTypeName(type.oid)) ??
-          ANY_TYPE
-        );
+        return this.findBuiltTypeOverride(type) ?? ANY_TYPE;
       case "null":
         return NULL_TYPE;
       case "record":
@@ -183,7 +179,7 @@ class TypeRenderer {
 
   private renderArray(type: SqlTypeOf<"array">): TsType {
     return (
-      this.findArrayOverride(type) ??
+      this.findBuiltTypeOverride(type) ??
       (isEnumArray(type) ? this.findOverride("enum[]") : null) ?? {
         kind: "array",
         value: applyNullability(type.elements, this.renderType(type.element)),
@@ -191,12 +187,12 @@ class TypeRenderer {
     );
   }
 
-  private findArrayOverride(type: SqlTypeOf<"array">): TsType | null {
+  private findBuiltTypeOverride(type: SqlTypeOf<"array" | "json">): TsType | null {
     return this.findOverride(type.domain?.name) ?? this.findOverride(this.findTypeName(type.oid));
   }
 
   private renderShape(shape: JsonShape): TsType {
-    const source = "from" in shape ? this.findJsonSource(shape.from) : null;
+    const source = shape.kind === "union" ? null : this.findJsonSource(shape.from);
 
     if (source !== null) {
       return source;
@@ -237,8 +233,9 @@ class TypeRenderer {
       return ANY_TYPE;
     }
 
-    const kept = types.filter((_, index) => {
-      return !this.listLiteralNames(members[index]).some((name) => names.has(name));
+    const kept = types.filter((type, index) => {
+      const isLiteral = type.kind === "literal";
+      return !isLiteral || !this.listLiteralNames(members[index]).some((name) => names.has(name));
     });
 
     const [only] = kept;
@@ -250,23 +247,30 @@ class TypeRenderer {
       return [];
     }
 
-    const from = shape.type === null ? null : { type: shape.type, column: null };
+    const from = shape.type === null ? undefined : { type: shape.type, column: null };
     const source = this.findJsonSource(from);
     const known = source === null ? [] : listTypeNames(source);
     return [formatLiteral(shape.value), LEAF_TYPES[toJsonLeaf(shape.value)].value, ...known];
   }
 
-  private findJsonSource(from: SqlSource | null): TsType | null {
-    return from !== null && this.isSameInJson(from.type) ? this.findSource(from) : null;
+  private findJsonSource(from: SqlSource | undefined): TsType | null {
+    return from !== undefined && this.isSameInJson(from.type) ? this.findSource(from) : null;
   }
 
   private findSource(from: SqlSource): TsType | null {
-    const type = this.catalog.resolveSqlType(from.type, this.arrayElements);
+    return this.findColumnOverride(from.column) ?? this.findTypeSource(from.type);
+  }
 
-    return (
-      this.findColumnOverride(from.column) ??
-      (type.kind === "array" ? this.findArrayOverride(type) : this.renderType(type))
-    );
+  private findTypeSource(oid: Oid): TsType | null {
+    const type = this.catalog.resolveSqlType(oid, this.arrayElements);
+
+    switch (type.kind) {
+      case "array":
+      case "json":
+        return this.findBuiltTypeOverride(type);
+      default:
+        return this.renderType(type);
+    }
   }
 
   private isSameInJson(oid: Oid): boolean {

@@ -966,13 +966,16 @@ class ExpressionScopeBuilder {
         ? resolveRuleReturning({ scope: level, relation, inserted: place.inserted })
         : null;
 
+    const isReplaced = instead && ruled === null;
+    const output = isReplaced ? null : viewed;
+
     const columns =
       relation === null
         ? []
-        : this.buildStoredColumns({ level, relation, inherited, output: viewed, place, ruled });
+        : this.buildStoredColumns({ level, relation, inherited, output, place, ruled });
 
     const entry = { relation, columns, complete: relation !== null, body: null };
-    const nulledBy = instead && ruled === null ? ABSENT_ROW : place.nulledBy;
+    const nulledBy = isReplaced ? ABSENT_ROW : place.nulledBy;
     return this.buildLeaf({ walk, name, alias, entry, place: { ...place, nulledBy } });
   }
 

@@ -84,7 +84,6 @@ export type GroupResult =
   | {
       readonly groupId: string;
       readonly status: "skipped";
-      readonly cause: "server-version" | "missing-extension";
       readonly reason: string;
     }
   | { readonly groupId: string; readonly status: "failed"; readonly problem: string }
@@ -116,14 +115,17 @@ export class CorpusRunHandle {
 
   async checkGroup(group: Group): Promise<GroupResult> {
     const groupId = group.id;
-    const minVersion = group.minVersion ?? 0;
+    const { minVersion, maxVersion } = group;
+    const isTooOld = minVersion !== null && this.serverVersion < minVersion;
+    const isTooNew = maxVersion !== null && this.serverVersion > maxVersion;
 
-    if (this.serverVersion < minVersion) {
+    if (isTooOld || isTooNew) {
       return {
         groupId,
         status: "skipped",
-        cause: "server-version",
-        reason: `needs server_version_num ${minVersion}`,
+        reason: isTooOld
+          ? `needs server_version_num ${minVersion} or later`
+          : `needs server_version_num ${maxVersion} or earlier`,
       };
     }
 
@@ -160,13 +162,6 @@ export class CorpusRunHandle {
         const setup = await db.runSetup(group.setup);
 
         switch (setup.kind) {
-          case "missing-extension":
-            return {
-              groupId,
-              status: "skipped",
-              cause: "missing-extension",
-              reason: setup.message,
-            };
           case "failed":
             return { groupId, status: "failed", problem: `setup failed: ${setup.message}` };
           case "ready":
@@ -201,7 +196,7 @@ export class CorpusRunHandle {
       })),
     );
 
-    const snapshot = await loadSnapshot(db.sql, { checkUnions: false });
+    const snapshot = await loadSnapshot(db.sql);
     const references = await new ReferenceOriginReader(db, snapshot).checkReferences(units);
 
     const analysis = await new PostgresAnalysisReader(db).checkStatements(

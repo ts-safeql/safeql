@@ -114,7 +114,7 @@ describe("checkReferences", { skip: SERVER_URL === undefined }, () => {
       name: "reference-check-test",
       setup: "create table member (id int primary key, first_name text not null);",
       use: async (db) => {
-        const snapshot = await loadSnapshot(db.sql, { checkUnions: false });
+        const snapshot = await loadSnapshot(db.sql);
         await db.sql.unsafe("alter table member drop column first_name");
         await db.sql.unsafe("alter table member add column first_name text");
         return new ReferenceOriginReader(db, snapshot).checkReferences([{ id: "stmt", sql }]);
@@ -138,7 +138,7 @@ function runCheckReferences(sql: string) {
     name: "reference-check-test",
     setup: `create table member (id int primary key, first_name text not null); create table team (id int primary key, name text not null);`,
     use: async (db) => {
-      const snapshot = await loadSnapshot(db.sql, { checkUnions: false });
+      const snapshot = await loadSnapshot(db.sql);
       return new ReferenceOriginReader(db, snapshot).checkReferences([{ id: "stmt", sql }]);
     },
   });

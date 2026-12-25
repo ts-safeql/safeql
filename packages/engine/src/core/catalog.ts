@@ -430,6 +430,11 @@ export class CatalogSnapshotAccessor {
     }
   }
 
+  isCheckEnforced(relation: CatalogRelation): boolean {
+    const inheritors = relation.inheritors.map((oid) => this.snapshot.relations.get(oid));
+    return [relation, ...inheritors].every((each) => each && ENFORCING_KINDS.has(each.kind));
+  }
+
   toTypeName(type: CatalogType): string {
     const shadowsBuiltin = !isBuiltinType(type) && this.builtinTypeNames.has(type.name);
     return shadowsBuiltin ? `${type.schema}.${type.name}` : type.name;

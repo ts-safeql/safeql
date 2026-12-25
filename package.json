@@ -21,9 +21,9 @@
     "release": "pnpm build --filter='./packages/**' -- --declaration && pnpm publint && changeset publish",
     "version": "changeset version && pnpm i --frozen-lockfile=false",
     "setup": "pnpm run --parallel setup",
-    "db:up": "docker compose up -d --wait",
+    "db:up": "docker compose up -d --build --wait",
     "db:down": "docker compose down",
-    "db:reset": "docker compose up -d --wait --force-recreate",
+    "db:reset": "docker compose up -d --build --wait --force-recreate",
     "corpus:verify": "pnpm --filter @ts-safeql/conformance corpus:verify"
   },
   "workspaces": [

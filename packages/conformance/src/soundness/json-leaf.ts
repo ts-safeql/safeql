@@ -4,22 +4,22 @@ export const NON_FINITE_NUMBERS: readonly string[] = ["NaN", "Infinity", "-Infin
 
 export function getLeafShape(typeName: string): JsonShape {
   if (typeName === "bool") {
-    return { kind: "leaf", leaf: "boolean", from: null };
+    return { kind: "leaf", leaf: "boolean" };
   }
 
   if (NUMBER_TYPES.includes(typeName)) {
-    return { kind: "leaf", leaf: "number", from: null };
+    return { kind: "leaf", leaf: "number" };
   }
 
   if (STRING_TYPES.includes(typeName)) {
-    return { kind: "leaf", leaf: "string", from: null };
+    return { kind: "leaf", leaf: "string" };
   }
 
   if (OBJECT_TYPES.includes(typeName)) {
-    return { kind: "record", value: { kind: "any", from: null } };
+    return { kind: "record", value: { kind: "any" } };
   }
 
-  return { kind: "any", from: null };
+  return { kind: "any" };
 }
 
 const NUMBER_TYPES = ["int2", "int4", "int8", "float4", "float8", "numeric"];
