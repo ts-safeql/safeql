@@ -1,3 +1,4 @@
+import dedent from "dedent";
 import { describe, expect, it } from "vitest";
 import type { CatalogRelation } from "../src/index";
 import {
@@ -97,6 +98,35 @@ describe("a parameter that can be null written into a NOT NULL column", () => {
   it("should not report an UPDATE whose WHERE tests the same parameter", () => {
     // ARRANGE
     const sql = "update member set first_name = $1 where $1 is not null";
+
+    // ACT
+    const diagnostics = listDiagnostics({ sql });
+
+    // ASSERT
+    expect(diagnostics).toEqual([]);
+  });
+
+  it.each([
+    ["changes only the rows that differ", "where first_name is distinct from $1"],
+    ["matches when the value is null", "where $1 is null"],
+    ["matches rows another way", "where id = 1 or $1 = 'a'"],
+  ])("should report an UPDATE whose WHERE %s", (_, where) => {
+    // ARRANGE
+    const sql = `update member set first_name = $1 ${where}`;
+
+    // ACT
+    const diagnostics = listDiagnostics({ sql });
+
+    // ASSERT
+    expect(diagnostics).toHaveLength(1);
+  });
+
+  it("should not report an UPDATE whose WHERE also skips a null value", () => {
+    // ARRANGE
+    const sql = dedent`
+      update member set first_name = $1
+      where first_name is distinct from $1 and $1 is not null
+    `;
 
     // ACT
     const diagnostics = listDiagnostics({ sql });

@@ -88,6 +88,7 @@ export interface NullRefusal {
   readonly param: ParamRef;
   readonly relation: CatalogRelation;
   readonly column: CatalogRelationColumn;
+  readonly filter: Node | undefined;
   readonly guards: readonly ParamRef[];
 }
 
@@ -108,6 +109,7 @@ interface ValueFills {
   readonly relation: CatalogRelation;
   readonly rows: readonly (readonly ColumnFill[])[];
   readonly inherited: boolean;
+  readonly filter: Node | undefined;
   readonly guards: readonly (object | undefined)[];
 }
 
@@ -138,8 +140,9 @@ function buildUpdatePlan({ catalog, kind, body }: BuildStatementWritesOptions): 
   const relations = catalog.listWrittenRelations(body.relation, inherited);
   const changeable = relations.some(canTriggerChange);
   const rows = [listSetFills(body.targetList)];
-  const guards = [body.whereClause, body.fromClause, body.withClause];
-  const fills = findValueFills({ relation, kind, changeable, inherited, rows, guards });
+  const filter = body.whereClause;
+  const guards = [body.fromClause, body.withClause];
+  const fills = findValueFills({ relation, kind, changeable, inherited, rows, filter, guards });
   return { writes: buildUpdateWrites(changeable, body.targetList), fills, returnsWrittenRow: true };
 }
 
@@ -151,8 +154,10 @@ function buildInsertPlan({ catalog, kind, body }: BuildStatementWritesOptions): 
   const inserted = changeable ? () => "row" as const : buildInsertWrites(catalog, body);
   const rows = listInsertFills(catalog, body);
   const select = ast.unwrap(body.selectStmt, "SelectStmt");
-  const guards = select?.valuesLists === undefined ? [body.selectStmt, body.withClause] : [];
-  const fills = findValueFills({ relation, kind, changeable, inherited, rows, guards });
+  const filter = select?.whereClause;
+  const rest = [{ ...select, whereClause: undefined }, body.withClause];
+  const guards = select?.valuesLists === undefined ? rest : [];
+  const fills = findValueFills({ relation, kind, changeable, inherited, rows, filter, guards });
 
   if (conflict?.action !== "ONCONFLICT_UPDATE") {
     return { writes: inserted, fills, returnsWrittenRow: true };
@@ -182,8 +187,9 @@ function buildConflictFills({ catalog, kind, body }: BuildStatementWritesOptions
   const relations = catalog.listWrittenRelations(body.relation, inherited);
   const changeable = relations.some(canTriggerChange);
   const rows = [listSetFills(conflict.targetList)];
-  const guards = [conflict.whereClause, body.selectStmt, body.withClause];
-  return findValueFills({ relation, kind, changeable, inherited, rows, guards });
+  const filter = conflict.whereClause;
+  const guards = [body.selectStmt, body.withClause];
+  return findValueFills({ relation, kind, changeable, inherited, rows, filter, guards });
 }
 
 interface FindValueFillsOptions {
@@ -192,20 +198,24 @@ interface FindValueFillsOptions {
   readonly changeable: boolean;
   readonly inherited: boolean;
   readonly rows: readonly (readonly ColumnFill[])[];
+  readonly filter: Node | undefined;
   readonly guards: readonly (object | undefined)[];
 }
 
 function findValueFills(options: FindValueFillsOptions): ValueFills | null {
-  const { relation, kind, changeable, inherited, rows, guards } = options;
+  const { relation, kind, changeable, inherited, rows, filter, guards } = options;
   const isRuled = relation?.insteadOf.includes(kind) === true;
-  return relation === null || changeable || isRuled ? null : { relation, rows, inherited, guards };
+
+  return relation === null || changeable || isRuled
+    ? null
+    : { relation, rows, inherited, filter, guards };
 }
 
 function listFillRefusals(
   { catalog, body }: BuildStatementWritesOptions,
   fills: ValueFills,
 ): readonly NullRefusal[] {
-  const { relation, rows, guards } = fills;
+  const { relation, rows, filter, guards } = fills;
 
   return rows.flat().flatMap(({ name, value }) => {
     const param = findWrittenParam(value);
@@ -218,7 +228,7 @@ function listFillRefusals(
     const others = ast.collectNodes(guards, "ParamRef").filter((found) => found !== param);
 
     return isColumnNullRefused({ catalog, body, fills, column })
-      ? [{ param, relation, column, guards: others }]
+      ? [{ param, relation, column, filter, guards: others }]
       : [];
   });
 }
