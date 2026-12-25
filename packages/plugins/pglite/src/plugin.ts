@@ -3,7 +3,7 @@ import { definePlugin } from "@ts-safeql/plugin-utils";
 import fs from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
-import postgres from "postgres";
+import postgres, { type Sql } from "postgres";
 import { PGliteSocket } from "./pglite-socket";
 
 export type PGlitePluginConfig = {
@@ -18,25 +18,9 @@ export default definePlugin<PGlitePluginConfig>({
   name: "pglite",
   package: "@ts-safeql/plugin-pglite",
   setup: ({ extensions: packages = [] }) => ({
-    async createShadowDatabase({ projectDir }) {
-      const { PGlite } = await import("@electric-sql/pglite");
-      const projectRequire = createRequire(path.resolve(projectDir, "package.json"));
-
-      const extensions = {
-        ...loadExtensions(require, listBundledExtensions()),
-        ...loadExtensions(projectRequire, packages),
-      };
-
-      const database = await PGlite.create({ extensions });
-
-      const options = {
-        socket: () => new PGliteSocket(database),
-        max: 1,
-        fetch_types: false,
-        onnotice: () => {},
-      };
-
-      return postgres(options);
+    createShadowDatabase: {
+      cacheKey: `pglite:${packages.join()}`,
+      handler: ({ projectDir }) => openDatabase(projectDir, packages),
     },
   }),
 });
@@ -57,4 +41,25 @@ function loadExtensions(load: NodeJS.Require, modules: readonly string[]): Exten
 function isExtensionEntry(entry: [string, unknown]): entry is [string, Extension] {
   const [, value] = entry;
   return typeof value === "object" && value !== null && "setup" in value;
+}
+
+async function openDatabase(projectDir: string, packages: readonly string[]): Promise<Sql> {
+  const { PGlite } = await import("@electric-sql/pglite");
+  const projectRequire = createRequire(path.resolve(projectDir, "package.json"));
+
+  const extensions = {
+    ...loadExtensions(require, listBundledExtensions()),
+    ...loadExtensions(projectRequire, packages),
+  };
+
+  const database = await PGlite.create({ extensions });
+
+  const options = {
+    socket: () => new PGliteSocket(database),
+    max: 1,
+    fetch_types: false,
+    onnotice: () => {},
+  };
+
+  return postgres(options);
 }

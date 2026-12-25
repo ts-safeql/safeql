@@ -309,6 +309,28 @@ describe("ConnectionOpener", () => {
     expect(replies.get("0")).toMatchObject({ kind: "described" });
   });
 
+  it("should keep a server's and a plugin's database of one migrations folder apart", async () => {
+    // ARRANGE
+    const { databaseName, plugin } = await createPluginDatabase();
+    const migrationsDir = writeMigrations({ "1.sql": "CREATE TABLE member (id int)" });
+    const connection = buildMigrationsConnection(migrationsDir);
+    const onServer = buildWorkerRequest(projectDir(), connection);
+    const onPlugin = buildWorkerRequest(projectDir(), { ...connection, plugins: [plugin] });
+    const opener = new ConnectionOpener();
+
+    // ACT
+    await opener.open(onServer);
+    await opener.open(onPlugin);
+    await opener.close(onServer);
+    await opener.close(onPlugin);
+    const members = await readRows(databaseName, "SELECT * FROM member");
+    const sessions = await listSessions(databaseName);
+
+    // ASSERT
+    expect(members).toEqual([]);
+    expect(sessions).toEqual([]);
+  });
+
   it("should close a plugin's database when a migration fails", async () => {
     // ARRANGE
     const { databaseName, plugin } = await createPluginDatabase();
@@ -407,7 +429,10 @@ describe("ConnectionOpener", () => {
 
     const plugin = writePlugin({
       name: databaseName,
-      hooks: `createShadowDatabase: async () => postgres(${JSON.stringify(database.url)}, { max: 1 })`,
+      hooks: `createShadowDatabase: {
+        cacheKey: "${databaseName}",
+        handler: async () => postgres(${JSON.stringify(database.url)}, { max: 1 }),
+      }`,
     });
 
     return { databaseName, plugin };

@@ -21,6 +21,7 @@ export type ResolvedMigrate = {
 
 export type ResolvedShadowDatabase = {
   pluginName: string;
+  cacheKey: string;
   handler: (context: ShadowDatabaseContext) => Promise<Sql>;
 };
 
@@ -38,11 +39,7 @@ export class PluginManager {
     descriptors: PluginDescriptor[],
     projectDir: string,
   ): ResolvedConnection | undefined {
-    const plugins = descriptors
-      .map((d) => this.pluginCache.get(this.getCacheKey(d, projectDir)))
-      .filter((p): p is SafeQLPlugin => p !== undefined);
-
-    return this.pickLastConnection(plugins);
+    return this.pickLastConnection(this.getCachedPlugins(descriptors, projectDir));
   }
 
   resolveMigrate(descriptors: PluginDescriptor[], projectDir: string): ResolvedMigrate | undefined {
@@ -56,6 +53,13 @@ export class PluginManager {
     return this.pickLastShadowDatabase(this.resolvePluginsSync(descriptors, projectDir));
   }
 
+  getCachedShadowDatabase(
+    descriptors: PluginDescriptor[],
+    projectDir: string,
+  ): ResolvedShadowDatabase | undefined {
+    return this.pickLastShadowDatabase(this.getCachedPlugins(descriptors, projectDir));
+  }
+
   resolvePluginsSync(descriptors: PluginDescriptor[], projectDir: string): SafeQLPlugin[] {
     return descriptors.map((d) => this.resolveOneSync(d, projectDir));
   }
@@ -64,6 +68,12 @@ export class PluginManager {
     for (const descriptor of descriptors) {
       this.pluginCache.delete(this.getCacheKey(descriptor, projectDir));
     }
+  }
+
+  private getCachedPlugins(descriptors: PluginDescriptor[], projectDir: string): SafeQLPlugin[] {
+    return descriptors
+      .map((d) => this.pluginCache.get(this.getCacheKey(d, projectDir)))
+      .filter((p): p is SafeQLPlugin => p !== undefined);
   }
 
   private pickLastConnection(plugins: SafeQLPlugin[]): ResolvedConnection | undefined {
@@ -99,7 +109,7 @@ export class PluginManager {
 
     for (const plugin of plugins) {
       if (plugin.createShadowDatabase) {
-        result = { pluginName: plugin.name, handler: plugin.createShadowDatabase.bind(plugin) };
+        result = { pluginName: plugin.name, ...plugin.createShadowDatabase };
       }
     }
 

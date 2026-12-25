@@ -198,7 +198,11 @@ export interface SafeQLPlugin {
    * Opens an empty database that SafeQL applies the `.sql` files of `migrationsDir` to, in place of
    * a shadow database on a PostgreSQL server. SafeQL ends the connection when it is done with it.
    */
-  createShadowDatabase?(context: ShadowDatabaseContext): Promise<Sql>;
+  createShadowDatabase?: {
+    /** Connections with the same key and `migrationsDir` share a database. */
+    cacheKey: string;
+    handler(context: ShadowDatabaseContext): Promise<Sql>;
+  };
 
   /** Applies project migrations to the shadow database, replacing the built-in `.sql` runner. Throw to surface failures. */
   migrate?(context: MigrateContext): Promise<void>;
