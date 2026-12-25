@@ -176,7 +176,14 @@ describe("expression nullability", () => {
         kind: "nonnull",
         proof: { kind: "rule", rule: "window-value-nonnull-with-nonnull-args", builtins: [] },
       },
-      { kind: "nullable", reason: { kind: "rule", rule: "unlisted-function-can-be-null" } },
+      {
+        kind: "nonnull",
+        proof: {
+          kind: "rule",
+          rule: "pg_column_size-nonnull-with-nonnull-args",
+          builtins: [{ location: 7, id: null }],
+        },
+      },
       { kind: "nullable", reason: { kind: "rule", rule: "column-projection-can-be-null" } },
     ]);
   });

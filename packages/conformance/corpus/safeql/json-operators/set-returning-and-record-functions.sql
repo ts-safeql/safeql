@@ -44,11 +44,10 @@ SELECT p.id, jsonb_array_elements_text(p.meta -> 'keywords') AS keyword
 FROM item p
 --> { id: number; keyword: string | null }
 
---# then jsonb_object_keys() in SELECT is a nullable string
+--# then jsonb_object_keys() in SELECT is a non-null string
 SELECT DISTINCT jsonb_object_keys(a.settings) AS key
 FROM member a
---> { key: string | null }
---~ key is never null: an object key is never NULL
+--> { key: string }
 
 --# then jsonb_path_query() in SELECT is any
 SELECT a.id, jsonb_path_query(a.settings, '$.tags[*]') AS tag
