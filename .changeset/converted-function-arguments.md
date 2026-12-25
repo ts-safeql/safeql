@@ -10,4 +10,4 @@ Built-in functions no longer add a `null` that can't happen when PostgreSQL conv
 sql`SELECT substring(name FROM 1 FOR 2) AS initials FROM item`; // name varchar(50) NOT NULL
 ```
 
-`WHERE` on such a call also makes its nullable argument non-null.
+A comparison with such a call in `WHERE` also makes its nullable argument non-null.
