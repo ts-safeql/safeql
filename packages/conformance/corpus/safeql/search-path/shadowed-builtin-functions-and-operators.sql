@@ -17,6 +17,7 @@ RETURNS TABLE (loud_suffix text) LANGUAGE sql STABLE AS $$ SELECT suffix $$;
 CREATE SCHEMA shadow;
 CREATE FUNCTION shadow.upper(t text) RETURNS text LANGUAGE sql IMMUTABLE AS $$ SELECT NULL::text $$;
 CREATE FUNCTION shadow.length(t text) RETURNS integer LANGUAGE sql IMMUTABLE AS $$ SELECT NULL::integer $$;
+CREATE FUNCTION shadow.date(at timestamptz) RETURNS date LANGUAGE sql STABLE AS $$ SELECT NULL::date $$;
 CREATE FUNCTION shadow.text_eq(a text, b text) RETURNS boolean LANGUAGE sql IMMUTABLE AS $$ SELECT NULL::boolean $$;
 CREATE OPERATOR shadow.= (LEFTARG = text, RIGHTARG = text, FUNCTION = shadow.text_eq);
 CREATE FUNCTION shadow.text_cat(a text, b text) RETURNS text LANGUAGE sql IMMUTABLE AS $$ SELECT NULL::text $$;
@@ -31,6 +32,10 @@ SELECT upper(first_name) AS u FROM member
 --# then length() resolves to the shadow function and is nullable
 SELECT length(first_name) AS n FROM member
 --> { n: number | null }
+
+--# then date() of a timestamptz resolves to the shadow function and is nullable
+SELECT date(now()) AS today
+--> { today: Date | null }
 
 --# then pg_catalog.upper() is the built-in and non-null
 SELECT pg_catalog.upper(first_name) AS u FROM member

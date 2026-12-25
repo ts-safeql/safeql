@@ -260,6 +260,7 @@ export const expressionClasses: ReadonlyMap<string, NullClass> = new Map([
   ...buildClassEntries("any-arg", [
     "coalesce-nonnull-with-any-nonnull-arg",
     "greatest-least-nonnull-with-any-nonnull-arg",
+    "xmlconcat-nonnull-with-any-nonnull-arg",
   ]),
 ]);
 
