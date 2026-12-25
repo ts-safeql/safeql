@@ -448,9 +448,15 @@ class ExpressionScopeBuilder {
   }
 
   findSubqueryColumn(scope: ExpressionScope, sublink: SubLink) {
+    const { inner, sources } = this.listSubqueryColumns(scope, sublink);
+    const [source = null] = sources;
+    return { inner, source };
+  }
+
+  listSubqueryColumns(scope: ExpressionScope, sublink: SubLink) {
     const inner = this.getSubqueryTarget(scope, sublink).inner();
-    const [column] = this.buildOutputColumns(inner).columns;
-    return { inner, source: column?.source ?? null };
+    const sources = this.buildOutputColumns(inner).columns.map((column) => column.source);
+    return { inner, sources };
   }
 
   buildOutputColumns(scope: ExpressionScope): Output {

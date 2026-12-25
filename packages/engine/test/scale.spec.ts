@@ -111,6 +111,10 @@ describe("analysis work", () => {
       "a selected value",
       (query: string) => `SELECT (${MEMBERS} WHERE m.id = (${query})) AS id FROM member m`,
     ],
+    [
+      "a selected IN test",
+      (query: string) => `SELECT (m.id > 0 AND m.id IN (${query}))::int AS id FROM member m`,
+    ],
   ])("should scale linearly with the depth of subqueries nested as %s", (_, nest) => {
     // ACT
     const small = countSubqueryReads(4, nest);
