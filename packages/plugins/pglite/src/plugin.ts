@@ -1,4 +1,4 @@
-import type { Extension, Extensions } from "@electric-sql/pglite";
+import type { Extension, Extensions, PGlite } from "@electric-sql/pglite";
 import { definePlugin } from "@ts-safeql/plugin-utils";
 import fs from "node:fs";
 import { createRequire } from "node:module";
@@ -61,5 +61,16 @@ async function openDatabase(projectDir: string, packages: readonly string[]): Pr
     onnotice: () => {},
   };
 
-  return postgres(options);
+  return closeWithClient(postgres(options), database);
+}
+
+function closeWithClient(sql: Sql, database: PGlite): Sql {
+  const endClient = sql.end;
+
+  const end: Sql["end"] = async (options) => {
+    await endClient(options);
+    await database.close();
+  };
+
+  return Object.assign(sql, { end });
 }

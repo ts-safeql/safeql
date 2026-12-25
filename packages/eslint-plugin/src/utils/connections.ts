@@ -115,10 +115,28 @@ export class ConnectionOpener {
           return this.plugins.resolveShadowDatabase([...connection.plugins], request.projectDir);
         });
 
-        return pluginDatabase === undefined
-          ? this.resolveMigrationsOpening(request, connection)
-          : this.resolvePluginDatabaseOpening({ request, connection, pluginDatabase });
+        if (pluginDatabase === undefined) {
+          return this.resolveMigrationsOpening(request, connection);
+        }
+
+        const params = { request, connection, pluginDatabase };
+        this.rejectPluginMigrations(params);
+        return this.resolvePluginDatabaseOpening(params);
       }
+    }
+  }
+
+  private rejectPluginMigrations(params: PluginDatabaseParams): void {
+    const { request, connection, pluginDatabase } = params;
+
+    const pluginMigrate = runWithPluginError("unknown", () => {
+      return this.plugins.resolveMigrate([...connection.plugins], request.projectDir);
+    });
+
+    if (pluginMigrate !== undefined) {
+      const { pluginName: plugin } = pluginMigrate;
+      const error = `The database of ${pluginDatabase.pluginName} takes only .sql migrations, so this plugin can't run its own on it.`;
+      throw new FatalWorkerError(buildPluginFatalError({ plugin, error }));
     }
   }
 
@@ -215,23 +233,11 @@ export class ConnectionOpener {
   }
 
   private async openPluginDatabase(
-    { request, connection, pluginDatabase }: PluginDatabaseParams,
+    { request, pluginDatabase }: PluginDatabaseParams,
     migrationsPath: string,
   ): Promise<Sql> {
-    const { projectDir } = request;
-
-    const pluginMigrate = runWithPluginError("unknown", () => {
-      return this.plugins.resolveMigrate([...connection.plugins], projectDir);
-    });
-
-    if (pluginMigrate !== undefined) {
-      const { pluginName: plugin } = pluginMigrate;
-      const error = `The database of ${pluginDatabase.pluginName} takes only .sql migrations, so this plugin can't run its own on it.`;
-      throw new FatalWorkerError(buildPluginFatalError({ plugin, error }));
-    }
-
     const sql = await runWithFatalError(
-      () => pluginDatabase.handler({ projectDir }),
+      () => pluginDatabase.handler({ projectDir: request.projectDir }),
       (error) => buildPluginFatalError({ plugin: pluginDatabase.pluginName, error }),
     );
 

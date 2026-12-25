@@ -359,6 +359,24 @@ describe("ConnectionOpener", () => {
     expect(failure).toMatchObject({ fatal: { kind: "plugin", plugin: "migrating" } });
   });
 
+  it("should name that plugin when the database is already open for another request", async () => {
+    // ARRANGE
+    const { plugin } = await createPluginDatabase();
+    const migrating = writePlugin({ name: "migrating", hooks: "async migrate() {}" });
+    const migrationsDir = writeMigrations({});
+    const request = buildPluginDatabaseRequest(migrationsDir, [plugin]);
+    const mixedRequest = buildPluginDatabaseRequest(migrationsDir, [plugin, migrating]);
+    const opener = new ConnectionOpener();
+
+    // ACT
+    await opener.open(request);
+    const failure = await opener.open(mixedRequest).catch((error: unknown) => error);
+    await opener.close(request);
+
+    // ASSERT
+    expect(failure).toMatchObject({ fatal: { kind: "plugin", plugin: "migrating" } });
+  });
+
   function writeMigrations(files: Record<string, string>): string {
     const migrationsDir = `migrations-${crypto.randomUUID()}`;
     fs.mkdirSync(path.join(projectDir(), migrationsDir));

@@ -19,15 +19,11 @@ export class PGliteSocket extends Duplex {
   }
 
   override _final(callback: WriteCallback) {
-    this.closeDatabase().then(() => callback(), callback);
+    this.destroy();
+    callback();
   }
 
   private async sendMessages(messages: Buffer): Promise<void> {
     this.push(await this.database.execProtocolRaw(messages));
-  }
-
-  private async closeDatabase(): Promise<void> {
-    await this.database.close();
-    this.destroy();
   }
 }
