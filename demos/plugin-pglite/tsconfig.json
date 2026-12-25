@@ -1,0 +1,8 @@
+{
+  "extends": "../../tsconfig.node.json",
+  "compilerOptions": {
+    "checkJs": true,
+    "outDir": "./dist"
+  },
+  "exclude": ["dist", "node_modules"]
+}

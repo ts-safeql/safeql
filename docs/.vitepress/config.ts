@@ -79,7 +79,10 @@ export default defineConfig({
       },
       {
         text: "Official Plugins",
-        items: [{ text: "AWS Auth", link: "/plugins/auth-aws" }],
+        items: [
+          { text: "AWS Auth", link: "/plugins/auth-aws" },
+          { text: "PGlite", link: "/plugins/pglite" },
+        ],
       },
       {
         text: "@ts-safeql/sql-tag",

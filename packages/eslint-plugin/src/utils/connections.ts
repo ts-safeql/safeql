@@ -28,10 +28,18 @@ type MigrationsTarget = Readonly<{
   projectDir: string;
 }>;
 
+type PluginMigrate = ReturnType<PluginManager["resolveMigrate"]>;
+
 type ApplyMigrationsParams = {
   sql: Sql;
   target: MigrationsTarget;
-  pluginMigrate: ReturnType<PluginManager["resolveMigrate"]>;
+  pluginMigrate: PluginMigrate;
+};
+
+type OpenPluginDatabaseParams = {
+  target: MigrationsTarget;
+  pluginDatabase: NonNullable<ReturnType<PluginManager["resolveShadowDatabase"]>>;
+  pluginMigrate: PluginMigrate;
 };
 
 /** How to open a database, and the key that tells whether it is already open. */
@@ -161,14 +169,20 @@ export class ConnectionOpener {
     const migrationsPath = path.join(projectDir, migrationsDir);
 
     const connect = async () => {
-      const pluginMigrate = runWithPluginError("unknown", () => {
-        return this.plugins.resolveMigrate([...connection.plugins], projectDir);
-      });
+      const plugins = [...connection.plugins];
+
+      const { pluginMigrate, pluginDatabase } = runWithPluginError("unknown", () => ({
+        pluginMigrate: this.plugins.resolveMigrate(plugins, projectDir),
+        pluginDatabase: this.plugins.resolveShadowDatabase(plugins, projectDir),
+      }));
 
       const target = { connectionUrl, database, databaseUrl, migrationsPath, projectDir };
-      await this.buildDatabase(target, pluginMigrate);
 
-      const sql = connectToMigrations(databaseUrl);
+      const sql =
+        pluginDatabase === undefined
+          ? await this.openServerDatabase(target, pluginMigrate)
+          : await this.openPluginDatabase({ target, pluginDatabase, pluginMigrate });
+
       const hostOptions = { key: databaseUrl, sql, checkCatalogChanges: false };
       return { host: new PostgresDatabaseHost(hostOptions) };
     };
@@ -176,10 +190,38 @@ export class ConnectionOpener {
     return { key: buildConnectionKey(databaseUrl, request), connect };
   }
 
-  private async buildDatabase(
+  private async openPluginDatabase({
+    target,
+    pluginDatabase,
+    pluginMigrate,
+  }: OpenPluginDatabaseParams): Promise<Sql> {
+    if (pluginMigrate !== undefined) {
+      const { pluginName: plugin } = pluginMigrate;
+      const error = `The database of ${pluginDatabase.pluginName} takes only .sql migrations, so this plugin can't run its own on it.`;
+      throw new FatalWorkerError(buildPluginFatalError({ plugin, error }));
+    }
+
+    const sql = await runWithFatalError(
+      () => pluginDatabase.handler({ projectDir: target.projectDir }),
+      (error) => buildPluginFatalError({ plugin: pluginDatabase.pluginName, error }),
+    );
+
+    sql.options.prepare = false;
+
+    try {
+      await this.runSqlMigrations(sql, target.migrationsPath);
+      await sql.unsafe("DISCARD ALL");
+      return sql;
+    } catch (error) {
+      await sql.end().catch(() => undefined);
+      throw error;
+    }
+  }
+
+  private async openServerDatabase(
     target: MigrationsTarget,
-    pluginMigrate: ApplyMigrationsParams["pluginMigrate"],
-  ): Promise<void> {
+    pluginMigrate: PluginMigrate,
+  ): Promise<Sql> {
     await this.createDatabase(target.connectionUrl, target.database);
     const sql = connectToMigrations(target.databaseUrl);
 
@@ -188,6 +230,8 @@ export class ConnectionOpener {
     } finally {
       await sql.end();
     }
+
+    return connectToMigrations(target.databaseUrl);
   }
 
   private async createDatabase(connectionUrl: string, database: string): Promise<void> {

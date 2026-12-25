@@ -173,6 +173,10 @@ export interface MigrateContext {
   projectDir: string;
 }
 
+export interface ShadowDatabaseContext {
+  projectDir: string;
+}
+
 /** The object a plugin's `setup` returns (plus `name`); each property is an optional pipeline hook. */
 export interface SafeQLPlugin {
   name: string;
@@ -189,6 +193,12 @@ export interface SafeQLPlugin {
     cacheKey: string;
     handler(): Promise<Sql>;
   };
+
+  /**
+   * Opens an empty database that SafeQL applies the `.sql` files of `migrationsDir` to, in place of
+   * a shadow database on a PostgreSQL server. SafeQL ends the connection when it is done with it.
+   */
+  createShadowDatabase?(context: ShadowDatabaseContext): Promise<Sql>;
 
   /** Applies project migrations to the shadow database, replacing the built-in `.sql` runner. Throw to surface failures. */
   migrate?(context: MigrateContext): Promise<void>;

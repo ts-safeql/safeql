@@ -18,6 +18,10 @@
 
 Custom database connection strategy. Returns a `postgres` Sql instance.
 
+### `createShadowDatabase({ projectDir })`
+
+Opens an empty database for `migrationsDir`, in place of a shadow database on a PostgreSQL server. Returns a `postgres` Sql instance. SafeQL applies the migrations to it and ends it, so never return a connection to a database that holds data.
+
 ### `connectionDefaults`
 
 Default config values merged under user config. Use for library-specific type overrides. Use a function when they depend on the linted project: it receives `project.listImportedNames(moduleName)`.

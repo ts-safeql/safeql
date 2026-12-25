@@ -1,0 +1,60 @@
+import type { Extension, Extensions } from "@electric-sql/pglite";
+import { definePlugin } from "@ts-safeql/plugin-utils";
+import fs from "node:fs";
+import { createRequire } from "node:module";
+import path from "node:path";
+import postgres from "postgres";
+import { PGliteSocket } from "./pglite-socket";
+
+export type PGlitePluginConfig = {
+  /**
+   * Packages of extensions that don't come with `@electric-sql/pglite`, such as
+   * `"@electric-sql/pglite-pgvector"`. The ones it comes with need no configuration.
+   */
+  extensions?: string[];
+};
+
+export default definePlugin<PGlitePluginConfig>({
+  name: "pglite",
+  package: "@ts-safeql/plugin-pglite",
+  setup: ({ extensions: packages = [] }) => ({
+    async createShadowDatabase({ projectDir }) {
+      const { PGlite } = await import("@electric-sql/pglite");
+      const projectRequire = createRequire(path.resolve(projectDir, "package.json"));
+
+      const extensions = {
+        ...loadExtensions(require, listBundledExtensions()),
+        ...loadExtensions(projectRequire, packages),
+      };
+
+      const database = await PGlite.create({ extensions });
+
+      const options = {
+        socket: () => new PGliteSocket(database),
+        max: 1,
+        fetch_types: false,
+        onnotice: () => {},
+      };
+
+      return postgres(options);
+    },
+  }),
+});
+
+const require = createRequire(import.meta.url);
+
+function listBundledExtensions(): string[] {
+  const directory = path.join(path.dirname(require.resolve("@electric-sql/pglite")), "contrib");
+  const files = fs.readdirSync(directory).filter((file) => file.endsWith(".cjs"));
+  return files.map((file) => path.join(directory, file));
+}
+
+function loadExtensions(load: NodeJS.Require, modules: readonly string[]): Extensions {
+  const exported = modules.flatMap((module) => Object.entries<unknown>(load(module)));
+  return Object.fromEntries(exported.filter(isExtensionEntry));
+}
+
+function isExtensionEntry(entry: [string, unknown]): entry is [string, Extension] {
+  const [, value] = entry;
+  return typeof value === "object" && value !== null && "setup" in value;
+}
