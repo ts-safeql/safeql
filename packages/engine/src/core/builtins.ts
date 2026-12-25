@@ -163,8 +163,12 @@ export class CatalogBuiltinResolver {
       case "CoalesceExpr":
       case "MinMaxExpr":
         return this.resolveCommonType(scope, body.args ?? []);
-      case "CaseExpr":
-        return this.resolveCommonType(scope, ast.listCaseResults(body));
+      case "CaseExpr": {
+        const types = ast.listCaseResults(body).map((node) => this.resolveType(scope, node));
+        return this.findCommonType(
+          body.defresult === undefined ? [...types, "unknown-literal"] : types,
+        );
+      }
       case "CollateClause":
         return this.resolveType(scope, body.arg);
       case "A_Indirection":
