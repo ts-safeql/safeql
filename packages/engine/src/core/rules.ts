@@ -253,6 +253,7 @@ export const expressionClasses: ReadonlyMap<string, NullClass> = new Map([
     "pattern-match-nonnull-with-nonnull-args",
     "between-nonnull-with-nonnull-args",
     "any-all-array-nonnull-with-nonnull-args",
+    "any-all-subquery-nonnull-with-nonnull-args",
     "case-nonnull-with-nonnull-results",
     "collate-nonnull-with-nonnull-input",
     "json-serialize-nonnull-with-nonnull-input",

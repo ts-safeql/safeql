@@ -75,6 +75,11 @@ interface ReplaceUserCastArmsOptions {
   readonly target?: ArgType;
 }
 
+interface ListComparedBuiltinsOptions {
+  readonly expression: A_Expr;
+  readonly operands: readonly (readonly ArgType[])[];
+}
+
 interface HasNoUserCastsOptions {
   readonly casts: readonly CastRow[];
   readonly source: CatalogType;
@@ -318,7 +323,13 @@ export class CatalogBuiltinResolver {
 
     const resolveFromCatalog: TypeOf = (node) => this.resolveType(scope, node);
     const comparisons = listComparisons({ scope, expression, typeOf: resolveFromCatalog });
+    return this.listOperatorBuiltins(expression, comparisons);
+  }
 
+  private listOperatorBuiltins(
+    expression: A_Expr,
+    comparisons: readonly OperatorCheck[],
+  ): readonly BuiltinCall[] {
     const ids = comparisons.map(([name, types]) => {
       return findOnlyBuiltin(
         this.overloads.listOperators({ names: expression.name, name: name ?? "", types }),
@@ -372,6 +383,16 @@ export class CatalogBuiltinResolver {
     return listComparisons({ scope, expression, typeOf }).every((check) => {
       return this.isBuiltinOperator(check, expression.name);
     });
+  }
+
+  listComparedBuiltins({
+    expression,
+    operands,
+  }: ListComparedBuiltinsOptions): readonly BuiltinCall[] | null {
+    const name = ast.getOperatorName(expression);
+    const comparisons = operands.map((types): OperatorCheck => [name, types]);
+    const isBuiltin = comparisons.every((each) => this.isBuiltinOperator(each, expression.name));
+    return isBuiltin ? this.listOperatorBuiltins(expression, comparisons) : null;
   }
 
   isBuiltinEquality(types: readonly ArgType[]): boolean {
