@@ -625,7 +625,7 @@ export class JsonShapeBuilder {
   }
 
   private fromSublink(scope: ExpressionScope, sublink: SubLink): JsonShape {
-    const { select, value, single, inner } = scopeBuilder.getSubqueryTarget(scope, sublink);
+    const { select, single } = scopeBuilder.getSubqueryTarget(scope, sublink);
     const kind = String(sublink.subLinkType);
 
     if (/^(EXISTS|ANY|ALL)_SUBLINK$/.test(kind)) {
@@ -636,9 +636,19 @@ export class JsonShapeBuilder {
       return ANY;
     }
 
-    const nested = inner();
-    const shape = this.fromNode(nested, value);
-    return kind === "EXPR_SUBLINK" ? shape : listOf(shape, this.resolveNullability(nested, value));
+    const { inner, source } = scopeBuilder.findSubqueryColumn(scope, sublink);
+    const shape = this.fromSource(inner, source);
+
+    if (kind === "EXPR_SUBLINK") {
+      return shape;
+    }
+
+    const elements =
+      source?.kind === "expression"
+        ? this.resolveNullability(source.scope, source.node)
+        : scopes.resolveSourceNullability(inner, source);
+
+    return listOf(shape, elements);
   }
 
   private fromStandard(scope: ExpressionScope, built: StandardConstructor): JsonShape {

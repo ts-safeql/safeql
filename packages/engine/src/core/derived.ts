@@ -1,5 +1,5 @@
 import { aggregates } from "./aggregates";
-import type { ColumnRef, FuncCall, Node, SubLink, TypeCast, TypeName } from "@pgsql/types";
+import type { ColumnRef, FuncCall, Node, TypeCast, TypeName } from "@pgsql/types";
 import { ast, type NodeHandlers } from "./ast";
 import {
   type Constant,
@@ -273,7 +273,7 @@ export class DerivedNullabilityResolver implements DerivedNullability {
         return this.collectSourceConstants(findReferencedSource(scope, body));
       case "SubLink":
         return body.subLinkType === "EXPR_SUBLINK"
-          ? this.collectSourceConstants(findSubqueryColumn(scope, body).source)
+          ? this.collectSourceConstants(scopeBuilder.findSubqueryColumn(scope, body).source)
           : null;
       case "FuncCall": {
         const source = scopeBuilder.resolveFunctionSource(scope, body);
@@ -297,7 +297,7 @@ export class DerivedNullabilityResolver implements DerivedNullability {
         return this.collectElementConstants(findReferencedSource(scope, body));
       case "SubLink":
         return body.subLinkType === "EXPR_SUBLINK"
-          ? this.collectElementConstants(findSubqueryColumn(scope, body).source)
+          ? this.collectElementConstants(scopeBuilder.findSubqueryColumn(scope, body).source)
           : null;
       case "A_ArrayExpr":
         return mergeConstants(
@@ -543,7 +543,7 @@ export class DerivedNullabilityResolver implements DerivedNullability {
         return this.mergeElements({ scope, nodes: items, each: resolveItem });
       },
       SubLink: (scope, sublink) => {
-        const { inner, source } = findSubqueryColumn(scope, sublink);
+        const { inner, source } = scopeBuilder.findSubqueryColumn(scope, sublink);
 
         if (sublink.subLinkType !== "ARRAY_SUBLINK") {
           return this.resolveSourceElements(source);
@@ -729,11 +729,11 @@ class ArrayDepthResolver {
       SubLink: ({ scope }, body) => {
         switch (body.subLinkType) {
           case "ARRAY_SUBLINK": {
-            const { inner, source } = findSubqueryColumn(scope, body);
+            const { inner, source } = scopeBuilder.findSubqueryColumn(scope, body);
             return addLevel(this.resolveItemDepth(inner, source));
           }
           case "EXPR_SUBLINK": {
-            const { inner, source } = findSubqueryColumn(scope, body);
+            const { inner, source } = scopeBuilder.findSubqueryColumn(scope, body);
             return this.resolveSourceDepth(inner, source);
           }
           default:
@@ -949,12 +949,6 @@ function isSameColumn(column: RecursiveColumn, other: RecursiveColumn | undefine
     column.elements.kind === other.elements.kind &&
     Object.is(column.depth, other.depth)
   );
-}
-
-function findSubqueryColumn(scope: ExpressionScope, sublink: SubLink) {
-  const inner = scopeBuilder.getSubqueryTarget(scope, sublink).inner();
-  const [column] = scopeBuilder.buildOutputColumns(inner).columns;
-  return { inner, source: column?.source ?? null };
 }
 
 function findReferencedSource(scope: ExpressionScope, reference: ColumnRef): ColumnSource | null {
