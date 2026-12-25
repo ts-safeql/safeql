@@ -30,22 +30,20 @@ SELECT first_name(m) AS fn FROM member m
 --> { fn: string }
 
 --# when a STRICT user function takes a column
---# then shout() of first_name and of last_name are both nullable
+--# then only shout() of the nullable last_name is nullable
 SELECT shout(first_name) AS a, shout(last_name) AS b FROM member
---> { a: string | null; b: string | null }
---~ a is never null: shout() returns NULL only for a NULL argument, and first_name is not null
+--> { a: string; b: string | null }
 
 --# then shout() of a left joined column is nullable
 SELECT t.name, shout(m.first_name) AS lead FROM team t LEFT JOIN member m ON m.id = t.lead_id
 --> { name: string; lead: string | null }
 
 --# when a user function is called inside a UNION in a WITH query
---# then the union column is nullable
+--# then the union column of not-null columns is non-null
 WITH names AS (
   SELECT shout(first_name) AS n FROM member
   UNION
   SELECT name FROM team
 )
 SELECT n FROM names
---> { n: string | null }
---~ n is never null: first_name and team.name are not null, and shout() keeps a value
+--> { n: string }

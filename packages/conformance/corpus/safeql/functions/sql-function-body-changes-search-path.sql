@@ -1,0 +1,34 @@
+--# min_version 180000
+
+--# setup
+CREATE SCHEMA archive;
+
+CREATE TABLE note (
+  id integer PRIMARY KEY,
+  body text NOT NULL
+);
+
+CREATE TABLE archive.note (
+  id integer,
+  body text
+);
+
+CREATE FUNCTION set_path_note_bodies()
+RETURNS SETOF text
+LANGUAGE sql AS $$ SET LOCAL search_path = archive; SELECT body FROM note $$;
+
+CREATE FUNCTION configured_note_bodies()
+RETURNS SETOF text
+LANGUAGE sql AS $$ SELECT set_config('search_path', 'archive', true); SELECT body FROM note $$;
+
+INSERT INTO note VALUES (1, 'kept');
+INSERT INTO archive.note VALUES (1, NULL);
+
+--# when a SQL function's body changes the search_path before its last statement
+--# then SET makes the columns nullable
+SELECT body FROM set_path_note_bodies() AS body
+--> { body: string | null }
+
+--# then set_config() makes the columns nullable
+SELECT body FROM configured_note_bodies() AS body
+--> { body: string | null }

@@ -11,12 +11,12 @@ CREATE TABLE item (day date NOT NULL);
 --# when several operators or functions fit an untyped constant
 --# then it is read as the type of the other argument
 SELECT jsonb_build_object('days', i.day - '2020-01-01', 'picked', pick(i.day, NULL)) AS read FROM item i
---> { read: { days: number; picked: string | null } }
+--> { read: { days: number; picked: string } }
 
 --# then all the untyped constants are read together
 SELECT jsonb_build_object('mixed', mix('1', '1', 1)) AS read
---> { read: { mixed: number[] | null } }
+--> { read: { mixed: number[] } }
 
 --# then a COALESCE or GREATEST of untyped constants is text
 SELECT jsonb_build_object('filled', label(COALESCE('1', '2')), 'most', label(greatest('1', '2'))) AS read
---> { read: { filled: string | null; most: string | null } }
+--> { read: { filled: string; most: string } }

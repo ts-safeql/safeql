@@ -78,7 +78,7 @@ SELECT jsonb_build_object(
   'near', m.id <~> 3
 ) AS called
 FROM member m
---> { called: { rank: number | null; code: number | null; label: string | null; same: number | null; near: boolean | null } }
+--> { called: { rank: number; code: number; label: string; same: number; near: boolean | null } }
 
 --# then an array element, a composite field and a range bound keep their types
 SELECT jsonb_build_object(

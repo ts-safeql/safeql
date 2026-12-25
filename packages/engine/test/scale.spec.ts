@@ -13,6 +13,7 @@ import {
 } from "../src/core/testing/catalog-fixture";
 import { type CatalogSnapshot, createEngine, type DescribedColumn } from "../src";
 import { ast } from "../src/core/ast";
+import type { FunctionRow } from "../src/core/catalog";
 import { parseTree, resolveAnalysis } from "../src/core/testing/engine";
 
 const MEMBERS = "SELECT m.id FROM member m";
@@ -76,8 +77,26 @@ describe("analysis work", () => {
 
   it("should scale linearly with SQL functions that each call the one below twice", () => {
     // ACT
-    const small = countFunctionReads(10);
-    const large = countFunctionReads(20);
+    const small = countFunctionReads("SELECT x FROM layer_10(1)", buildSetLayers(10));
+    const large = countFunctionReads("SELECT x FROM layer_20(1)", buildSetLayers(20));
+
+    // ASSERT
+    expect(large).toBeLessThanOrEqual(2.1 * small);
+  });
+
+  it("should scale linearly with SQL functions that each return the one below twice", () => {
+    // ACT
+    const small = countFunctionReads("SELECT layer_10(1) AS x", buildValueLayers(10));
+    const large = countFunctionReads("SELECT layer_20(1) AS x", buildValueLayers(20));
+
+    // ASSERT
+    expect(large).toBeLessThanOrEqual(2.1 * small);
+  });
+
+  it("should scale linearly with SQL functions that each call both functions below", () => {
+    // ACT
+    const small = countFunctionReads("SELECT layer_10(1) AS x", buildPairedLayers(5));
+    const large = countFunctionReads("SELECT layer_20(1) AS x", buildPairedLayers(10));
 
     // ASSERT
     expect(large).toBeLessThanOrEqual(2.1 * small);
@@ -227,7 +246,7 @@ function countTableReads(depth: number) {
   return reads;
 }
 
-function countFunctionReads(depth: number) {
+function countFunctionReads(sql: string, functions: readonly FunctionRow[]) {
   const id = buildColumn({ number: 1, name: "id", typeOid: OID.int4 });
   let reads = 0;
 
@@ -243,42 +262,61 @@ function countFunctionReads(depth: number) {
   );
 
   const analysis = resolveAnalysis({
-    sql: `SELECT x FROM layer_${depth}(1)`,
+    sql,
     main: buildDescribedReply(buildComputedColumn("x", OID.int4)),
-    settings: { snapshot: buildCatalog({ relations: [table], functions: buildLayers(depth) }) },
+    settings: { snapshot: buildCatalog({ relations: [table], functions }) },
   });
 
   expect(analysis.columns).toMatchObject([{ nullability: { kind: "nonnull" } }]);
   return reads;
 }
 
-function buildLayers(depth: number) {
+function buildSetLayers(depth: number) {
   return Array.from({ length: depth + 1 }, (_, index) => {
     const below = `layer_${index - 1}`;
     const read = `SELECT a.x FROM ${below}(p) a, ${below}(p) b`;
-
-    return {
-      ...buildFunctionRow({
-        name: `layer_${index}`,
-        schema: "public",
-        oid: 72_001 + index,
-        args: [OID.int4],
-        result: OID.int4,
-      }),
-      returnsSet: true,
-      body: {
-        sql: index === 0 ? "SELECT id AS x FROM layer_member WHERE id > p" : read,
-        atomic: false,
-        strict: false,
-        argNames: ["p"],
-        argDefaults: null,
-        resultColumns: ["x"],
-        resultTypes: [OID.int4],
-        searchPath: null,
-        definer: null,
-      },
-    };
+    const sql = index === 0 ? "SELECT id AS x FROM layer_member WHERE id > p" : read;
+    return { ...buildLayer(index, sql), returnsSet: true };
   });
+}
+
+function buildValueLayers(depth: number) {
+  return Array.from({ length: depth + 1 }, (_, index) => {
+    const below = `layer_${index - 1}`;
+    const read = `SELECT coalesce(${below}(p), ${below}(coalesce(p, 1)))`;
+    return buildLayer(index, index === 0 ? "SELECT count(id)::int4 FROM layer_member" : read);
+  });
+}
+
+function buildPairedLayers(depth: number) {
+  return Array.from({ length: 2 * depth + 2 }, (_, index) => {
+    const below = index - (index % 2) - 2;
+    const read = `SELECT coalesce(layer_${below}(p), layer_${below + 1}(p))`;
+    return buildLayer(index, below < 0 ? "SELECT count(id)::int4 FROM layer_member" : read);
+  });
+}
+
+function buildLayer(index: number, sql: string): FunctionRow {
+  return {
+    ...buildFunctionRow({
+      name: `layer_${index}`,
+      schema: "public",
+      oid: 72_001 + index,
+      args: [OID.int4],
+      result: OID.int4,
+    }),
+    body: {
+      sql,
+      atomic: false,
+      strict: false,
+      argNames: ["p"],
+      argDefaults: null,
+      resultColumns: ["x"],
+      resultTypes: [OID.int4],
+      searchPath: null,
+      definer: null,
+    },
+  };
 }
 
 function buildNestedObject(depth: number): string {

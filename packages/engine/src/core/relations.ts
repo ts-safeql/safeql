@@ -293,7 +293,12 @@ interface ListBodyColumnsOptions {
   readonly defined: readonly string[];
 }
 
-type FunctionRead = readonly (ColumnSource | null)[] | null;
+interface FunctionResult {
+  readonly columns: readonly (ColumnSource | null)[];
+  readonly value: ColumnSource | null;
+}
+
+type FunctionRead = FunctionResult | null;
 
 interface ReadFunctionOptions {
   readonly scope: ExpressionScope;
@@ -302,12 +307,25 @@ interface ReadFunctionOptions {
   readonly body: FunctionBody;
 }
 
-interface ListResultSourcesOptions {
+interface BuildFunctionReadOptions {
   readonly scope: ExpressionScope;
   readonly row: FunctionRow;
   readonly body: FunctionBody;
-  readonly tree: ParseResult;
   readonly args: readonly ColumnSource[];
+}
+
+interface BuildFunctionResultOptions {
+  readonly scope: ExpressionScope;
+  readonly row: FunctionRow;
+  readonly body: FunctionBody;
+  readonly args: readonly ColumnSource[];
+  readonly tree: ParseResult;
+}
+
+interface BuildReadKeyOptions {
+  readonly scope: ExpressionScope;
+  readonly row: FunctionRow;
+  readonly args: unknown;
 }
 
 interface ListWholeRowFieldsOptions {
@@ -1179,7 +1197,7 @@ class ExpressionScopeBuilder {
       return UNPROVEN;
     }
 
-    const base = { ...level, outer: null, depth: level.depth + 1, ctes: [] };
+    const base = { ...level, parser: null, outer: null, depth: level.depth + 1, ctes: [] };
     const scope = this.buildScope(ast.getFirstStatement(tree), base);
     const [found] = this.buildOutputColumns(scope).columns;
     return scopes.resolveSourceNullability(scope, found?.source ?? null);
@@ -1368,11 +1386,11 @@ class ExpressionScopeBuilder {
 
     const { body } = row;
     const names = body.resultColumns ?? (defined.length > 0 ? defined : [name]);
-    const sources = this.readFunction({ scope, call, row, body });
+    const sources = this.readFunction({ scope, call, row, body })?.columns;
     const declared = scope.snapshot.types.get(row.resultType) ?? null;
     const fields = this.listCompositeFields(scope, declared);
 
-    if (sources === null || sources.length !== names.length) {
+    if (sources?.length !== names.length) {
       return null;
     }
 
@@ -1381,21 +1399,53 @@ class ExpressionScopeBuilder {
     });
   }
 
-  private readFunction(options: ReadFunctionOptions): FunctionRead {
-    const key = this.toReadKey(options);
+  findReturnedValue(scope: ExpressionScope, call: FuncCall): ColumnSource | null {
+    const row = scope.builtins.findCalledFunction(scope, call);
 
-    if (key === null) {
-      return this.buildFunctionRead(options);
+    if (scope.parser === null || row === null || row.body === null || row.returnsSet) {
+      return null;
     }
 
-    const reads = FUNCTION_READS.get(options.scope.derived) ?? new Map<string, FunctionRead>();
-    FUNCTION_READS.set(options.scope.derived, reads);
+    return this.readFunction({ scope, call, row, body: row.body })?.value ?? null;
+  }
+
+  private readFunction(options: ReadFunctionOptions): FunctionRead {
+    const { scope, row, body } = options;
+    const sources = this.listArgumentSources(options);
+
+    if (sources === null || scope.enclosingFunctions.includes(row.oid)) {
+      return null;
+    }
+
+    const args = row.returnsSet ? sources : this.listPassedValues(scope, sources);
+
+    if (!row.returnsSet && body.strict && args.some(isNullableValue)) {
+      return null;
+    }
+
+    const key = row.returnsSet ? this.toReadKey(options) : this.buildReadKey({ scope, row, args });
+
+    if (key === null) {
+      return this.buildFunctionRead({ scope, row, body, args });
+    }
+
+    const reads = FUNCTION_READS.get(scope.derived) ?? new Map<string, FunctionRead>();
+    FUNCTION_READS.set(scope.derived, reads);
 
     if (!reads.has(key)) {
-      reads.set(key, this.buildFunctionRead(options));
+      reads.set(key, this.buildFunctionRead({ scope, row, body, args }));
     }
 
     return reads.get(key) ?? null;
+  }
+
+  private listPassedValues(scope: ExpressionScope, sources: readonly ColumnSource[]) {
+    return sources.map((source): ColumnSource => {
+      const nullability = scopes.resolveSourceNullability(scope, source);
+      const type = scope.builtins.resolveSourceType(source);
+      const typeOid = isType(type) ? type.oid : undefined;
+      return { kind: "known", nullability: PASSED[nullability.kind], typeOid };
+    });
   }
 
   private toReadKey({ scope, call, row }: ReadFunctionOptions): string | null {
@@ -1422,7 +1472,12 @@ class ExpressionScopeBuilder {
       return reference ?? (UNCOMPARED.test(field) ? undefined : value);
     });
 
-    const path = [scope.searchPath, scope.catalog.snapshot.searchPath, scope.enclosingFunctions];
+    return this.buildReadKey({ scope, row, args: [scope.enclosingFunctions, args] });
+  }
+
+  private buildReadKey({ scope, row, args }: BuildReadKeyOptions): string {
+    const { searchPath, searchPathSetting, user, catalog } = scope;
+    const path = [searchPath, searchPathSetting, user, catalog.snapshot.searchPath];
     return JSON.stringify([row.oid, path, args]);
   }
 
@@ -1439,16 +1494,15 @@ class ExpressionScopeBuilder {
     return JSON.stringify([OBJECT_NUMBERS.find(traced), reference.nullability]);
   }
 
-  private buildFunctionRead({ scope, call, row, body }: ReadFunctionOptions): FunctionRead {
+  private buildFunctionRead({ scope, row, body, args }: BuildFunctionReadOptions): FunctionRead {
     const tree = this.parseDefinition(scope, body.sql);
-    const args = this.listArgumentSources({ scope, call, row, body });
 
-    if (scope.enclosingFunctions.includes(row.oid) || tree === null || args === null) {
+    if (tree === null) {
       return null;
     }
 
     const ambiguous = body.atomic && ast.listRangeNames(tree).includes(row.name);
-    return ambiguous ? null : this.listResultSources({ scope, row, body, tree, args });
+    return ambiguous ? null : this.buildFunctionResult({ scope, row, body, tree, args });
   }
 
   private buildRunScope(scope: ExpressionScope, body: FunctionBody): ExpressionScope {
@@ -1470,23 +1524,26 @@ class ExpressionScopeBuilder {
     return { ...run, params: [], outer: null, ctes: [] };
   }
 
-  private listResultSources({ scope, row, body, tree, args }: ListResultSourcesOptions) {
+  private buildFunctionResult({ scope, row, body, tree, args }: BuildFunctionResultOptions) {
     const base = this.buildRunScope(scope, body);
     const { builtins } = base;
     const enclosingFunctions = [...scope.enclosingFunctions, row.oid];
     const inner = { ...base, enclosingFunctions, depth: base.depth + 1 };
     const outer = this.buildArgumentScope({ base: inner, row, body, args });
-    const output = this.buildDefinedOutput({ ...inner, outer, depth: outer.depth + 1 }, tree);
+    const last = this.buildLastStatement({ ...inner, outer, depth: outer.depth + 1 }, tree);
+    const canSkipRow = last === null || !(row.returnsSet || aggregates.hasExactlyOneRow(last));
+    const output = canSkipRow ? null : this.buildOutputColumns(last);
 
     if (output?.complete !== true) {
       return null;
     }
 
     const columns = output.columns.map((column) => column.source);
+    const declaredResult = scope.snapshot.types.get(row.resultType) ?? null;
     const sources = this.listWholeRowFields({ scope: base, row, body, columns }) ?? columns;
     const results = this.buildNumberedScope({ base, name: row.name, names: [], sources });
 
-    return sources.map((source, index): ColumnSource | null => {
+    const converted = sources.map((source, index): ColumnSource | null => {
       const declared = body.resultTypes[index] ?? 0;
       const type = builtins.resolveSourceType(source);
 
@@ -1498,6 +1555,21 @@ class ExpressionScopeBuilder {
       const node = this.toTypeCast({ scope: results, node: column, oid: declared });
       return { kind: "expression", scope: results, node };
     });
+
+    const [value = null] = this.isRowType(base, declaredResult) ? columns : converted;
+    return { columns: converted, value: columns.length > 1 ? RETURNED_ROW : value };
+  }
+
+  private buildLastStatement(base: Base, tree: ParseResult): ExpressionScope | null {
+    const statements = (tree.stmts ?? []).map(({ stmt }) => ast.toStatement(stmt));
+    const last = statements.at(-1);
+    const hasCommand = statements.some(([kind]) => kind === "command");
+
+    const changesSettings = ast.collectNodes(tree, "FuncCall").some((call) => {
+      return ast.getCalleeName(call) === "set_config";
+    });
+
+    return last === undefined || hasCommand || changesSettings ? null : this.buildScope(last, base);
   }
 
   private listWholeRowFields({ scope, row, body, columns }: ListWholeRowFieldsOptions) {
@@ -1506,17 +1578,12 @@ class ExpressionScopeBuilder {
     const type = scope.builtins.resolveSourceType(only ?? null);
     const node = only?.kind === "expression" ? only.node : undefined;
 
-    const isRowType = (each: ArgType) => {
-      const base = isType(each) ? scope.catalog.findBaseType(each) : null;
-      return base?.kind === "composite" || base?.name === "record";
-    };
-
-    const value = isRowType(type) ? (ast.unwrap(node, "TypeCast")?.arg ?? node) : node;
+    const value = this.isRowType(scope, type) ? (ast.unwrap(node, "TypeCast")?.arg ?? node) : node;
     const built = ast.unwrap(value, "RowExpr");
-    const isRowValue = built !== undefined || isRowType(type);
+    const isRowValue = built !== undefined || this.isRowType(scope, type);
     const isOnlyColumn = only !== undefined && only !== null && rest.length === 0;
 
-    if (!isOnlyColumn || !isRowType(declared) || !isRowValue) {
+    if (!isOnlyColumn || !this.isRowType(scope, declared) || !isRowValue) {
       return null;
     }
 
@@ -1529,6 +1596,11 @@ class ExpressionScopeBuilder {
     return fields.map((field): ColumnSource => {
       return { kind: "expression", scope: only.scope, node: field };
     });
+  }
+
+  private isRowType({ catalog }: Base, type: ArgType): boolean {
+    const base = isType(type) ? catalog.findBaseType(type) : null;
+    return base?.kind === "composite" || base?.name === "record";
   }
 
   private buildStoredBase(level: ExpressionScope): Base {
@@ -1838,6 +1910,10 @@ function resolveSublinkName(body: SubLink): FiguredName {
   return ast.isSetOperation(select) ? null : resolveTargetName(ast.unwrap(target, "ResTarget"));
 }
 
+function isNullableValue(source: ColumnSource): boolean {
+  return source.kind === "known" && source.nullability.kind === "nullable";
+}
+
 class ObjectNumbers {
   private readonly numbers = new WeakMap<object, number>();
   private count = 0;
@@ -1848,6 +1924,17 @@ class ObjectNumbers {
     return known;
   }
 }
+
+const PASSED = {
+  nonnull: buildNonnull("sql-function-argument-never-null"),
+  assumed: { kind: "assumed", policy: "array-elements" },
+  nullable: UNPROVEN,
+} as const satisfies Record<Nullability["kind"], Nullability>;
+
+const RETURNED_ROW = {
+  kind: "known",
+  nullability: buildNonnull("sql-function-row-never-null"),
+} as const;
 
 const FUNCTION_READS = new WeakMap<DerivedNullability, Map<string, FunctionRead>>();
 const OBJECT_NUMBERS = new ObjectNumbers();
