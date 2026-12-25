@@ -148,6 +148,25 @@ describe("postgres-js helpers that write a value that can be null", () => {
         `,
         column: "email",
       }),
+      report({
+        name: "a row checked with satisfies",
+        code: dedent`
+          type Member = { name: string | null; email: string };
+          function add(name: string | null, email: string) {
+            return sql\`INSERT INTO member \${sql({ name, email } satisfies Member)}\`;
+          }
+        `,
+        column: "name",
+      }),
+      report({
+        name: "rows written as const",
+        code: dedent`
+          function add(name: string | null) {
+            return sql\`INSERT INTO member \${sql([{ name, email: "ann@example.com" }] as const)}\`;
+          }
+        `,
+        column: "name",
+      }),
     ],
   });
 });

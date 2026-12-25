@@ -116,7 +116,8 @@ class PostgresExpressionSqlBuilder {
       return undefined;
     }
 
-    const literals = written.type === "ArrayExpression" ? written.elements : [written];
+    const literal = unwrapRow(written);
+    const literals = literal?.type === "ArrayExpression" ? literal.elements : [literal];
 
     const values = literals.flatMap((row) => {
       return getWrittenColumns(rows, columnNames).map((name) => findRowValue(row, name) ?? call);
@@ -630,7 +631,23 @@ function getLiteralValue(literal: TSESTree.Literal): StaticValue | typeof unreso
   return literal.value;
 }
 
-function findRowValue(row: TSESTree.Node | null, column: string): TSESTree.Expression | undefined {
+function unwrapRow(node: TSESTree.Node | null): TSESTree.Node | null {
+  return node?.type === "TSSatisfiesExpression" || isConstAssertion(node)
+    ? unwrapRow(node.expression)
+    : node;
+}
+
+function isConstAssertion(node: TSESTree.Node | null): node is TSESTree.TSAsExpression {
+  if (node?.type !== "TSAsExpression" || node.typeAnnotation.type !== "TSTypeReference") {
+    return false;
+  }
+
+  const { typeName } = node.typeAnnotation;
+  return typeName.type === "Identifier" && typeName.name === "const";
+}
+
+function findRowValue(node: TSESTree.Node | null, column: string): TSESTree.Expression | undefined {
+  const row = unwrapRow(node);
   const properties = row?.type === "ObjectExpression" ? row.properties : [];
 
   const value = properties
