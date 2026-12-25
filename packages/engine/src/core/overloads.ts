@@ -109,7 +109,7 @@ export class OverloadResolver {
       return only;
     }
 
-    return isType(first) ? first : null;
+    return isType(first) ? this.catalog.findBaseType(first) : null;
   }
 
   findCommonType(types: readonly ArgType[]): ArgType {

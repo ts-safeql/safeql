@@ -831,7 +831,9 @@ class ExpressionScopeBuilder {
       names,
     });
 
-    const columns = recursive
+    const reads = recursive ? ast.collectNodes(definition?.ctequery, "RangeVar") : [];
+
+    const columns = reads.some(({ schemaname, relname }) => !schemaname && relname === name)
       ? this.buildRecursiveQueryColumns({ name, body, named, rebuild: build })
       : named;
 

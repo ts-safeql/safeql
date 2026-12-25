@@ -1061,7 +1061,8 @@ function buildNestedArray(leaf: Extract<SqlType, { kind: "array" }>, depth: numb
     return leaf;
   }
 
-  return { ...leaf, element: buildNestedArray(leaf, depth - 1), elements: SUBARRAYS };
+  const element = buildNestedArray({ ...leaf, domain: null }, depth - 1);
+  return { ...leaf, element, elements: SUBARRAYS };
 }
 
 function addLevel(depth: Depth) {
