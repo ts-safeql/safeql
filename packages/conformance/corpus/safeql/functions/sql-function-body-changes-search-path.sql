@@ -39,7 +39,7 @@ LANGUAGE sql AS $$ SELECT NULL $$;
 
 CREATE FUNCTION read_title(path text)
 RETURNS text
-LANGUAGE sql AS $$ SELECT title() $$;
+LANGUAGE sql AS $$ SELECT 1; SELECT title() $$;
 
 CREATE FUNCTION archived_title()
 RETURNS text
