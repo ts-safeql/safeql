@@ -2,7 +2,7 @@ import dedent from "dedent";
 import fs from "fs";
 import os from "os";
 import path from "path";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { type TestDatabaseHandle, TestDatabaseProvisioner } from "@ts-safeql/test-utils";
 import postgres, { type Sql } from "postgres";
 import plugin from "../src/index";
@@ -24,6 +24,7 @@ describe("the migrate hook", () => {
   });
 
   afterEach(async () => {
+    vi.unstubAllEnvs();
     for (const folder of folders.splice(0)) fs.rmSync(folder, { recursive: true, force: true });
     await sql.end();
     await testDatabase.sql.unsafe("drop schema public cascade; create schema public;");
@@ -187,6 +188,52 @@ describe("the migrate hook", () => {
         note: null,
       },
     ]);
+  });
+
+  it("should store a date without a time zone in local time, like node-postgres", async () => {
+    // ARRANGE
+    vi.stubEnv("TZ", "America/New_York");
+
+    const migrationsDir = createFolder({
+      "0001_first.ts": dedent`
+        import { sql } from "kysely";
+
+        export async function up(db) {
+          await sql\`create table visit (visited_at timestamp)\`.execute(db);
+          await db.insertInto("visit").values({ visited_at: new Date("2026-01-02T03:04:05Z") }).execute();
+        }
+      `,
+    });
+
+    // ACT
+    await runMigrations(migrationsDir);
+    const visits = await sql`select visited_at::text from visit`;
+
+    // ASSERT
+    expect(visits).toEqual([{ visited_at: "2026-01-01 22:04:05" }]);
+  });
+
+  it("should let a migration read an array and write a value with `toPostgres`", async () => {
+    // ARRANGE
+    const migrationsDir = createFolder({
+      "0001_first.ts": dedent`
+        import { sql } from "kysely";
+
+        export async function up(db) {
+          await sql\`create table counter (total int)\`.execute(db);
+          const { rows } = await sql\`select array[1, 2] as ids\`.execute(db);
+          const total = rows[0].ids.reduce((sum, id) => sum + id, 0);
+          await db.insertInto("counter").values({ total: { toPostgres: () => total } }).execute();
+        }
+      `,
+    });
+
+    // ACT
+    await runMigrations(migrationsDir);
+    const counters = await sql`select total from counter`;
+
+    // ASSERT
+    expect(counters).toEqual([{ total: 3 }]);
   });
 
   it("should leave its connection usable when a migration fails", async () => {

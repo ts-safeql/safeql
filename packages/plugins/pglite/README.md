@@ -14,14 +14,18 @@ npm install --save-dev @ts-safeql/plugin-pglite @electric-sql/pglite
 // eslint.config.js
 import safeql from "@ts-safeql/eslint-plugin/config";
 import pglite from "@ts-safeql/plugin-pglite";
+import { defineConfig } from "eslint/config";
 
-export default [
+export default defineConfig(
+  // ...
   safeql.configs.connections({
     migrationsDir: "./migrations",
     plugins: [pglite()],
     targets: [{ tag: "sql" }],
   }),
-];
+);
 ```
+
+Keep all your SafeQL packages on the same version, 6.2 or later.
 
 Read the docs at https://safeql.dev/plugins/pglite.html.

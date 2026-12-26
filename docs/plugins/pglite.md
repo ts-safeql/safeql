@@ -12,21 +12,23 @@ Check your queries without a PostgreSQL server. SafeQL applies your [`migrations
 pnpm add -D @ts-safeql/plugin-pglite @electric-sql/pglite
 ```
 
-The plugin needs `@ts-safeql/eslint-plugin` 6.2 or later.
+Keep all your SafeQL packages on the same version, 6.2 or later.
 
 ## Usage
 
 ```js
 import safeql from "@ts-safeql/eslint-plugin/config";
 import pglite from "@ts-safeql/plugin-pglite";
+import { defineConfig } from "eslint/config";
 
-export default [
+export default defineConfig(
+  // ...
   safeql.configs.connections({
     migrationsDir: "./migrations",
     plugins: [pglite()],
     targets: [{ tag: "sql" }],
   }),
-];
+);
 ```
 
 The database lives in memory. SafeQL builds it again when a migration changes, unless you turn off [`watchMode`](/api/#connections-watchmode-optional).

@@ -1,8 +1,11 @@
 import type { MigrateContext } from "@ts-safeql/plugin-utils";
 import type { PostgresCursor, PostgresPool, PostgresPoolClient, PostgresQueryResult } from "kysely";
+import types from "pg-types";
 
 type Sql = MigrateContext["sql"];
 type ReservedSql = Awaited<ReturnType<Sql["reserve"]>>;
+
+type PostgresValue = { toPostgres(encode: (value: unknown) => string | null): unknown };
 
 const UNKNOWN_TYPE = 705;
 
@@ -43,9 +46,21 @@ class SqlPoolClient implements PostgresPoolClient {
 
   private async runQuery(text: string, values: readonly unknown[]) {
     const parameters = values.map((value) => this.sql.typed(encodeValue(value), UNKNOWN_TYPE));
-    const result = await this.sql.unsafe(text, parameters);
-    return { command: result.command, rowCount: result.count, rows: [...result] };
+    const result = await this.sql.unsafe(text, parameters).raw();
+    const { columns = [] } = result;
+
+    const rows = result.map((fields) => {
+      return Object.fromEntries(
+        columns.map(({ name, type }, index) => [name, decodeField(fields[index], type)]),
+      );
+    });
+
+    return { command: result.command, rowCount: result.count, rows };
   }
+}
+
+function decodeField(field: Buffer | null, type: number): unknown {
+  return field === null ? null : types.getTypeParser(type, "text")(field.toString());
 }
 
 function encodeValue(value: unknown): string | null {
@@ -54,7 +69,7 @@ function encodeValue(value: unknown): string | null {
   }
 
   if (value instanceof Date) {
-    return value.toISOString();
+    return encodeLocalDate(value);
   }
 
   if (ArrayBuffer.isView(value)) {
@@ -66,7 +81,22 @@ function encodeValue(value: unknown): string | null {
     return `{${value.map(encodeElement).join()}}`;
   }
 
-  return typeof value === "object" ? JSON.stringify(value) : String(value);
+  if (typeof value !== "object") {
+    return String(value);
+  }
+
+  return hasToPostgres(value) ? encodeValue(value.toPostgres(encodeValue)) : JSON.stringify(value);
+}
+
+function encodeLocalDate(date: Date): string {
+  const minutes = -date.getTimezoneOffset();
+  const local = new Date(date.getTime() + minutes * 60_000).toISOString().slice(0, -1);
+  const offset = new Date(Math.abs(minutes) * 60_000).toISOString().slice(11, 16);
+  return `${local}${minutes < 0 ? "-" : "+"}${offset}`;
+}
+
+function hasToPostgres(value: object): value is PostgresValue {
+  return "toPostgres" in value && typeof value.toPostgres === "function";
 }
 
 function encodeElement(element: unknown): string {

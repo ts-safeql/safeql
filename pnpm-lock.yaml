@@ -980,6 +980,9 @@ importers:
       '@ts-safeql/plugin-utils':
         specifier: workspace:*
         version: link:../../plugin-utils
+      pg-types:
+        specifier: ^2.2.0
+        version: 2.2.0
     devDependencies:
       '@ts-safeql/eslint-plugin':
         specifier: workspace:*

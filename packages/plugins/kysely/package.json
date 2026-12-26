@@ -60,7 +60,8 @@
     }
   },
   "dependencies": {
-    "@ts-safeql/plugin-utils": "workspace:*"
+    "@ts-safeql/plugin-utils": "workspace:*",
+    "pg-types": "^2.2.0"
   },
   "engines": {
     "node": ">=22.12.0"
