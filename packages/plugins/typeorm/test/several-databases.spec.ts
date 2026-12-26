@@ -559,6 +559,15 @@ describe("a data source file that doesn't run", () => {
         ),
       },
       {
+        name: "should not stop a query that isn't TypeORM's",
+        options: [{ connections: [broken, billing] }],
+        code: toSource(dedent`
+          class Report {}
+          declare const client: { create(): Report; query(text: string): void };
+          client.query("SELECT id FROM report");
+        `),
+      },
+      {
         name: "should not stop a query whose entity another data source lists",
         options: [{ connections: [broken, billing] }],
         code: toSource(`db.getRepository(Invoice).${INVOICE_QUERY};`),
