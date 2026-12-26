@@ -1,5 +1,18 @@
 # @ts-safeql/plugin-auth-aws
 
+## 6.2.0
+
+### Patch Changes
+
+- Updated dependencies [5886f20]
+- Updated dependencies [2242840]
+- Updated dependencies [77fef5e]
+- Updated dependencies [34fe937]
+- Updated dependencies [1219ba4]
+- Updated dependencies [e4bbf51]
+- Updated dependencies [2187e51]
+  - @ts-safeql/plugin-utils@6.2.0
+
 ## 6.1.0
 
 ### Patch Changes

@@ -1,5 +1,406 @@
 # @ts-safeql/eslint-plugin
 
+## 6.2.0
+
+### Minor Changes
+
+- 5886f20: Postgres.js queries that choose a fragment with `? :`, such as an optional filter, are now checked. Before, they were reported as invalid.
+
+  ```ts
+  sql<{ id: number }[]>`
+    SELECT id FROM users ${name ? sql`WHERE name = ${name}` : sql``}
+  `;
+  ```
+
+  SafeQL checks every version the query can have. An error in only some of them says when it happens: ``column "nam" does not exist (when `name`)``.
+
+  Plugins can set `checksChoices: true` to get the same.
+
+- 9154ecf: Postgres.js queries that choose a fragment with `&&`, `||` or `??` are now checked in every version, as with `? :`:
+
+  ```ts
+  sql`INSERT INTO users (name, role) VALUES (${name}, ${role ?? sql`DEFAULT`})`;
+  ```
+
+  A value helper that may be left out works too, such as `${tags ? sql.array(tags) : null}`.
+
+- 2f6f2e3: A `json` or `jsonb` column that the database checks against a JSON Schema is now typed from that schema instead of `any`. There is nothing to configure: SafeQL reads the `CHECK` constraint that the [pg_jsonschema](https://github.com/supabase/pg_jsonschema) extension enforces.
+
+  ```sql
+  CREATE TABLE member (
+    profile jsonb NOT NULL CHECK (jsonb_matches_schema('{
+      "type": "object",
+      "properties": { "name": { "type": "string" }, "age": { "type": "integer" } },
+      "required": ["name"]
+    }', profile))
+  );
+  ```
+
+  ```ts
+  // before: { profile: any }
+  // after:  { profile: { name: string; age?: number } }
+  sql`SELECT profile FROM member`;
+  ```
+
+  If your database already has such a constraint, an annotation of that column that differs from the schema is now reported, with the schema's type offered as the fix. `overrides.columns` keeps a type of your own.
+
+- 2242840: Kysely projects that use `CamelCasePlugin` can now have their builder chains checked. Set `camelCase: true`, and SafeQL names tables and columns the way the plugin does.
+
+  ```ts
+  // eslint.config.js: plugins: [kysely({ builder: true, camelCase: true })]
+
+  db.selectFrom("person")
+    .select(["firstName", sql<string>`upper(first_name)`.as("loudName")])
+    .execute();
+  ```
+
+  The option also applies to raw `sql` queries and Kysely migrations. Without it, builder chains in these projects are still skipped.
+
+- 1219ba4: A `null` that a Postgres.js fragment writes to a `NOT NULL` column is now reported, as it already was outside a fragment:
+
+  ```ts
+  sql`UPDATE users SET ${sql`name = ${name}`} WHERE id = ${id}`; // name: string | null
+  ```
+
+  Other errors in a fragment point to the exact place in it. A result type that lists a `null` the query never returns is reported too, as in ``sql`coalesce(email, ${"none"})` ``.
+
+  Plugins can return a nested template as `template` from `onExpression` to get the same.
+
+- 72819eb: Conditions that ask the same thing in different ways now switch a query's fragments together. In this query, `teams.name` is only selected when `teams` is joined, so no error is reported:
+
+  ```ts
+  sql`
+    SELECT users.id ${mode === "full" ? sql`, teams.name` : sql``}
+    FROM users ${mode !== "full" ? sql`` : sql`JOIN teams ON teams.id = users.team_id`}
+  `;
+  ```
+
+  SafeQL understands `===`, `==`, `!`, `&&`, `||`, `Boolean(...)` and checks for `null`. An error lists only the conditions it needs, such as ``(when `name` and `exact`)``.
+
+- 5ec3591: The result type of a Postgres.js query with an optional column is now checked. It is a union with a type for each version of the query:
+
+  ```ts
+  sql<{ id: number }[] | { id: number; name: string }[]>`
+    SELECT id ${full ? sql`, name` : sql``} FROM users
+  `;
+  ```
+
+  You can also write it as one type with an optional field: `{ id: number; name?: string }[]`.
+
+### Patch Changes
+
+- 0161167: An array collected from a function in `FROM`, such as `jsonb_array_elements_text()` or your own PL/pgSQL function, now has a typed element instead of `unknown`, so you can use its items without a cast.
+
+  ```ts
+  // before: { tags: unknown[] | null }
+  // after:  { tags: (string | null)[] | null }
+  sql`SELECT array_agg(tag) AS tags FROM item, jsonb_array_elements_text(item.tags) AS tag`;
+  ```
+
+  The items are non-null when `WHERE` removes the nulls.
+
+- 7981c32: Taking the nulls out of an array with `array_remove(xs, NULL)` now gives an array without `null`, so you don't have to filter it again in your code.
+
+  ```ts
+  // before: { teams: (number | null)[] }
+  // after:  { teams: number[] }
+  sql`SELECT array_remove(array_agg(team_id), NULL) AS teams FROM member GROUP BY name`;
+  ```
+
+- fc135c9: An array of a domain now has the type the `postgres` driver returns, so code that passes lint no longer fails on real rows. The driver can't parse these arrays, so each element arrives as text.
+
+  ```ts
+  // CREATE DOMAIN rating AS int
+  // before: { ratings: number[] }
+  // after:  { ratings: string[] }
+  sql`SELECT ratings FROM member`; // ["4", "5"]
+  ```
+
+  To get numbers, cast the array to its base type: `ratings::int[]`. An override for the domain or its base type still applies.
+
+- 0a8e8dd: More PostgreSQL functions return a non-null type when their arguments can't be null, so you don't have to handle a `null` that never comes. This covers `format`, `position`, `make_interval`, `age`, `AT TIME ZONE`, `jsonb_array_length`, `ts_rank`, `set_config` and many others.
+
+  ```ts
+  // before: { label: string | null; utc: Date | null }
+  // after:  { label: string; utc: Date }
+  sql`SELECT format('#%s', id) AS label, joined_at AT TIME ZONE 'UTC' AS utc FROM member`;
+  ```
+
+- 9a82269: Comparing `citext` columns no longer adds a `null` that can't happen, so you don't have to handle it or cast to `text`.
+
+  ```ts
+  // before: { match: boolean | null }
+  // after:  { match: boolean }
+  sql`SELECT email = 'ann@example.com' AS match FROM member`;
+  ```
+
+  A nullable `citext` column is also non-null when `WHERE` or an inner join requires it to match.
+
+- 0ffaeee: Converting a column with a function such as `date()` or `int4()` no longer adds a `null` that can't happen, so it gives the same type as the cast.
+
+  ```ts
+  // before: { day: Date | null; members: string }
+  // after:  { day: Date; members: string }
+  sql`SELECT date(created_at) AS day, count(*) AS members FROM member GROUP BY date(created_at)`;
+  ```
+
+  `xmlconcat()` of a `NOT NULL` column is also non-null.
+
+- f0e62c9: Built-in functions no longer add a `null` that can't happen when PostgreSQL converts their arguments, such as `substring()` of a `varchar` or `trunc()` of a `real`.
+
+  ```ts
+  // before: { initials: string | null }
+  // after:  { initials: string }
+  sql`SELECT substring(name FROM 1 FOR 2) AS initials FROM item`; // name varchar(50) NOT NULL
+  ```
+
+  A comparison with such a call in `WHERE` also makes its nullable argument non-null.
+
+- 4b46442: Arrays of enums in Kysely and Slonik projects, and `numeric[]` in Kysely projects, now have the type `node-postgres` returns, so code that passes lint no longer fails on real rows.
+
+  ```ts
+  // moods is a mood[] column, which node-postgres returns as "{sad,happy}"
+  sql<{ moods: string }>`SELECT moods FROM review`;
+  ```
+
+  - An array of an enum is a `string` with Slonik and with Kysely's `PostgresDialect`.
+  - `numeric[]` is `number[]` with Kysely's `PostgresDialect`.
+  - If you use `pg` directly, set the new `"enum[]": "string"` key in `overrides.types`.
+  - If you registered your own parser for an array of an enum, its queries are reported until you set that array's type in `overrides.types`, such as `"_mood": "Mood[]"`.
+
+- a2a716b: Linting is faster: SafeQL's own work on each query takes a little over half the time it did. It now looks up which function or operator a query means once per database, instead of every time a query uses it.
+- 0b160f6: `IN (SELECT ...)`, `NOT IN (SELECT ...)`, and `ANY` or `ALL` over a subquery no longer add a `null` that can't happen, so you don't have to handle it or wrap the test in `COALESCE`.
+
+  ```ts
+  // before: { id: number; leads: boolean | null }
+  // after:  { id: number; leads: boolean }
+  sql`SELECT m.id, m.id IN (SELECT t.lead_id FROM team t WHERE t.lead_id IS NOT NULL) AS leads FROM member m`;
+  ```
+
+  The test stays nullable when the value or the subquery's column can be null.
+
+- 1c54f84: JSON built from a row that a function in `FROM` returns now has the type of each field instead of `any`, so a typo or a missing null check in your code is caught.
+
+  ```ts
+  // before: { member: { id: any; name: any } }
+  // after:  { member: { id: number | null; name: string | null } }
+  sql`SELECT to_jsonb(m) AS member FROM list_members() m`;
+  ```
+
+  This covers functions that return a table's rows or a composite type and whose body SafeQL doesn't read, such as PL/pgSQL functions. A `WHERE` that compares a column of such a row, as in `WHERE m.id = 1`, now also makes that column non-null.
+
+- e00c893: Arrays and JSON built from the columns of `JSON_TABLE` or `XMLTABLE` now have the types you declared in the query, instead of `unknown` or `any`.
+
+  ```ts
+  // before: { quantities: unknown[] | null; lines: { qty: any }[] | null }
+  // after:  { quantities: (number | null)[] | null; lines: { qty: number | null }[] | null }
+  sql`
+    SELECT array_agg(j.qty) AS quantities, jsonb_agg(j) AS lines
+    FROM item i, JSON_TABLE(i.payload, '$[*]' COLUMNS (qty int PATH '$.qty')) j
+  `;
+  ```
+
+  A column declared with a domain now also uses the domain's override, and a `WHERE` that compares a column, as in `WHERE j.qty > 0`, makes it non-null.
+
+- 5c8cad4: `MERGE ... RETURNING` no longer adds a `null` to a nullable column when every action writes a non-null value to it, as `INSERT` and `UPDATE` already do.
+
+  ```ts
+  // before: { nickname: string | null }
+  // after:  { nickname: string }
+  sql`
+    MERGE INTO member m USING member_import s ON m.id = s.id
+    WHEN MATCHED THEN UPDATE SET nickname = s.name
+    WHEN NOT MATCHED THEN INSERT (id, nickname) VALUES (s.id, s.name)
+    RETURNING m.nickname
+  `;
+  ```
+
+- 4a79418: A column compared inside `NOT (...)` no longer keeps a `null` that can't happen, the same as without the `NOT`.
+
+  ```ts
+  // before: { nickname: string | null }
+  // after:  { nickname: string }
+  sql`SELECT nickname FROM member WHERE NOT (nickname = 'al')`;
+  ```
+
+- 2e18050: A column checked with `NOT (x IS NULL)` or `x IS DISTINCT FROM NULL` no longer keeps a `null` that can't happen, the same as with `x IS NOT NULL`.
+
+  ```ts
+  // before: { nickname: string | null }
+  // after:  { nickname: string }
+  sql`SELECT nickname FROM member WHERE NOT (nickname IS NULL)`;
+  ```
+
+- 2a363bd: Queries with nested subqueries, such as an ORM's nested relation filters, no longer slow down your editor. Each extra level of `EXISTS` or `id = (SELECT ...)` could double the time to check the query, or worse.
+
+  ```ts
+  // before: 16 levels like this took about 4 seconds
+  // after:  about 10 milliseconds
+  sql`
+    SELECT id FROM team t WHERE EXISTS (
+      SELECT 1 FROM member m WHERE m.team_id = t.id AND EXISTS (
+        SELECT 1 FROM note n WHERE n.member_id = m.id AND EXISTS (...)
+      )
+    )
+  `;
+  ```
+
+  A nullable column is also non-null in more queries that compare it with the rows of a function.
+
+- ae111e8: A value that can be `null` written into a `NOT NULL` column is now an error in your editor, instead of a failure when the query runs.
+
+  ```ts
+  const name: string | null = form.name;
+
+  // null value in column "name" of relation "member" violates not-null constraint
+  sql`INSERT INTO member (name) VALUES (${name})`;
+  ```
+
+  A few more results also lose their `| null`: `RETURNING` columns joined with `ON` in `UPDATE ... FROM`, `DELETE ... USING` and `MERGE`, and the functions `array_positions()`, `string_to_array()`, `array_shuffle()`, `array_sample()` and `json_agg_strict()`.
+
+- 34fe937: Writing a value that can be `null` into a `NOT NULL` column is now also an error in your editor when it goes through a Postgres.js or Kysely helper, instead of a failure when the query runs.
+
+  ```ts
+  function addMember(name: string | null) {
+    // null value in column "name" of relation "member" violates not-null constraint
+    return sql`INSERT INTO member ${sql({ name })}`;
+  }
+  ```
+
+  This covers rows written inside `sql(...)` with Postgres.js, and `sql.val(value)` and values inside nested `sql` fragments with Kysely.
+
+- 42e996f: A subquery that selects `*` from a single column now has that column's type inside JSON, so the type matches the value you get back.
+
+  ```ts
+  // before: { stats: { latest: { id: number } | null } }
+  // after:  { stats: { latest: number | null } }
+  sql`
+    WITH latest AS (SELECT id FROM item ORDER BY id DESC LIMIT 1)
+    SELECT jsonb_build_object('latest', (SELECT * FROM latest)) AS stats
+  `;
+  ```
+
+  The same goes for the items of `ARRAY(SELECT t.* ...)`.
+
+- 30aaa4f: An override for a domain now also applies to the columns of a function in `FROM`, so the ids it returns keep the type you gave them.
+
+  ```ts
+  // CREATE DOMAIN member_id AS int
+  // overrides: { types: { member_id: "MemberId" } }
+  // before: { id: number | null }
+  // after:  { id: MemberId | null }
+  sql`SELECT x.id FROM list_members() x`;
+  ```
+
+  The same goes for other results that PostgreSQL keeps in the domain, such as a `UNION`, a scalar subquery, `COALESCE` or a cast to it. With `checkUnions`, a text domain's columns also get the values its `CHECK` allows.
+
+- 2d3527c: A nullable column is non-null in `RETURNING` when the statement itself sets it to a value that can't be null, so you don't have to handle a `null` that can't come back.
+
+  ```ts
+  // before: { deleted_at: Date | null }
+  // after:  { deleted_at: Date }
+  sql`UPDATE member SET deleted_at = now() WHERE id = ${id} RETURNING deleted_at`;
+  ```
+
+  This covers `INSERT`, `UPDATE` and `ON CONFLICT DO UPDATE`, and `WITH` queries that read their rows.
+
+- 7cf7bcd: `COALESCE`, `GREATEST`, `LEAST` and `CAST` in `FROM` no longer add a `null` that can't happen.
+
+  ```ts
+  // before: { shown: string | null }
+  // after:  { shown: string }
+  sql`SELECT shown FROM member m, coalesce(m.nickname, m.name) AS shown`;
+  ```
+
+  The same goes for `ROWS FROM (...)` when every function in it returns one value.
+
+- 2187e51: Slonik queries built from optional filters, lists and other queries are now checked, instead of being reported as invalid or skipped.
+
+  ```ts
+  // before: The type "BooleanExpressionSqlToken" has no corresponding PostgreSQL type
+  // now: the query and its schema are checked
+  sql.type(z.object({ id: z.number() }))`
+    SELECT id FROM customer
+    WHERE ${sql.and([name !== undefined && sql.fragment`name = ${name}`])}
+  `;
+  ```
+
+  The same goes for `sql.or`, `sql.list`, `sql.join` and a query inside a query. A query whose filter or list comes from elsewhere, such as a function parameter, is skipped instead of reported.
+
+  Queries with a plain value inside a `sql.fragment` are now checked as well, so you may see new errors. A value whose type differs from its column's, such as a `string` for a `uuid` column, is reported as it already is outside a fragment, and so are the query's Zod schema and null values. Use a helper or a cast: `${sql.uuid(id)}` or `${id}::uuid`.
+
+- 5422380: A call to your own `LANGUAGE sql` function that returns one value no longer adds a `null` that can't happen.
+
+  ```ts
+  // CREATE FUNCTION member_count() RETURNS bigint
+  // LANGUAGE sql AS $$ SELECT count(*) FROM member $$;
+
+  // before: { total: string | null }
+  // after:  { total: string }
+  sql`SELECT member_count() AS total`;
+  ```
+
+  The value stays nullable when the function can find no row, or when an argument you pass can make it `NULL`.
+
+- 094864d: Calling a type name such as `date()` or `text()` to convert text, a literal or any other value no longer adds a `null` that can't happen, so you don't have to rewrite it as a cast.
+
+  ```ts
+  // before: { first_day: Date | null; code: string | null }
+  // after:  { first_day: Date; code: string }
+  sql`SELECT date('2024-01-01') AS first_day, text(id) AS code FROM member`;
+  ```
+
+  A nullable column is also non-null when `WHERE` compares its converted value.
+
+- 49f5877: Text search matches and distances no longer add a `null` that can't happen, so you don't have to handle it.
+
+  ```ts
+  // before: { matches: boolean | null }
+  // after:  { matches: boolean }
+  sql`SELECT search @@ to_tsquery('english', 'cat') AS matches FROM note`;
+  ```
+
+  The same goes for `<->` between points, `^@` on text, `-|-`, `&<` and `&>` on ranges, and `<<=` and `>>=` on network addresses. A nullable column is also non-null when `WHERE` requires it to match.
+
+- 4b5f07d: A `UNION`, `INTERSECT`, `EXCEPT` or `VALUES` subquery inside JSON now has a type instead of `any`, so mistakes in how you use its value show up in your editor.
+
+  ```ts
+  // before: { names: any }
+  // after:  { names: string[] }
+  sql`SELECT to_jsonb(ARRAY(SELECT title FROM item UNION ALL SELECT label FROM tag)) AS names`;
+  ```
+
+  A `UNION` with a plain `NULL` also keeps the type of the other side inside JSON.
+
+- b2f4100: An outer join to a PL/pgSQL, extension or built-in function that returns several columns no longer makes your table's `NOT NULL` columns nullable in `SELECT *`, so you don't have to handle a `null` that can't happen. The same goes for a subquery or CTE with such a join inside.
+
+  ```ts
+  // before: { id: number | null; name: string | null; currency: string | null; rate: string | null }
+  // after:  { id: number; name: string; currency: string | null; rate: string | null }
+  sql`SELECT m.*, r.* FROM member m LEFT JOIN current_rate(m.id) r ON true`;
+  ```
+
+  It also fixes a few columns that were typed non-null and could be `null`: the source's columns in `MERGE ... WHEN NOT MATCHED BY SOURCE ... RETURNING *` when the source calls such a function, and `old` and `new` columns read next to one on PostgreSQL 18.
+
+- a60d80c: You can check a value for `null` after you put it in a Slonik fragment. The new error for a `null` written into a `NOT NULL` column leaves out fragments held in a variable, because SafeQL can't tell whether you checked the value in between.
+
+  ```ts
+  const values = sql.fragment`(${name})`; // name: string | null
+  if (name === null) return;
+  await pool.query(sql.unsafe`INSERT INTO member (name) VALUES ${values}`); // no error
+  ```
+
+  A value written directly in the query, or in a fragment inside it, is still reported.
+
+- Updated dependencies [5886f20]
+- Updated dependencies [2242840]
+- Updated dependencies [77fef5e]
+- Updated dependencies [34fe937]
+- Updated dependencies [1219ba4]
+- Updated dependencies [e4bbf51]
+- Updated dependencies [2187e51]
+  - @ts-safeql/plugin-utils@6.2.0
+
 ## 6.1.0
 
 ### Minor Changes
