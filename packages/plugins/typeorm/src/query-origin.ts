@@ -11,7 +11,11 @@ export type QueryOrigin = Readonly<{
   entity?: EntityClass;
 }>;
 
-type Step = Readonly<{ injection?: Injection }>;
+type Step = Readonly<{
+  names?: readonly DataSourceName[];
+  injection?: Injection;
+  next?: readonly ts.Expression[];
+}>;
 
 type DataSourceOwner = ts.ParameterDeclaration | ts.PropertyDeclaration;
 
@@ -25,13 +29,24 @@ export class QueryOriginReader {
   }
 
   read(query: ts.Node): QueryOrigin[] {
-    return this.findRunner(query).map((runner) => {
-      return {
-        ...this.readStep(runner),
-        names: this.listNames(runner),
-        entity: this.findEntity(runner),
-      };
-    });
+    return this.findRunner(query).flatMap((runner) => this.listOrigins(runner, []));
+  }
+
+  private listOrigins(node: ts.Expression, path: readonly ts.Expression[]): QueryOrigin[] {
+    const { next = [], names = [], injection } = this.readStep(node);
+    const ahead = next.filter((expression) => ![...path, node].includes(expression));
+
+    const origins: QueryOrigin[] =
+      ahead.length > 0
+        ? ahead.flatMap((expression) => this.listOrigins(expression, [...path, node]))
+        : [{ names: [] }];
+
+    return origins.map((origin) => ({
+      ...origin,
+      names: [...names, ...origin.names],
+      injection: injection ?? origin.injection,
+      entity: this.findEntity(node) ?? origin.entity,
+    }));
   }
 
   private findRunner(query: ts.Node): ts.Expression[] {
@@ -55,23 +70,87 @@ export class QueryOriginReader {
   private readStep(expression: ts.Expression): Step {
     const node = this.symbols.unwrap(expression);
 
-    if (TS.isPropertyAccessExpression(node) || TS.isIdentifier(node)) {
-      return this.readDeclaration(node);
+    if (TS.isConditionalExpression(node)) {
+      return { next: [node.whenTrue, node.whenFalse] };
     }
 
-    return {};
+    if (TS.isBinaryExpression(node) && isFallback(node.operatorToken)) {
+      return { next: [node.left, node.right] };
+    }
+
+    if (TS.isNewExpression(node)) {
+      return { next: this.findDataSource(node.arguments) };
+    }
+
+    if (TS.isCallExpression(node)) {
+      return this.readCall(node);
+    }
+
+    if (TS.isPropertyAccessExpression(node) && this.isTypeormMember(node)) {
+      return { next: [node.expression] };
+    }
+
+    if (TS.isPropertyAccessExpression(node) || TS.isIdentifier(node)) {
+      return { names: this.listNames(node), ...this.readDeclaration(node) };
+    }
+
+    return { names: this.listNames(node) };
+  }
+
+  private readCall(call: ts.CallExpression): Step {
+    const token = call.arguments.find(isInjection);
+
+    if (token !== undefined) {
+      return { injection: this.readInjection(token) };
+    }
+
+    if (this.isTypeormMember(call.expression)) {
+      return { next: findObject(call.expression) };
+    }
+
+    return { names: this.listNames(call) };
   }
 
   private readDeclaration(node: ts.PropertyAccessExpression | ts.Identifier): Step {
     const name = TS.isIdentifier(node) ? node : node.name;
-    const declaration = this.findSymbol(name)?.valueDeclaration;
+    const symbol = this.findSymbol(name);
+    const declaration = symbol?.valueDeclaration;
 
-    if (declaration === undefined || !isDataSourceOwner(declaration)) {
+    if (symbol === undefined || declaration === undefined) {
       return {};
     }
 
-    const decorator = this.findDecorator(declaration);
-    return decorator ? { injection: this.readInjection(decorator) } : {};
+    if (TS.isBindingElement(declaration)) {
+      return this.readBinding(declaration);
+    }
+
+    if (!isDataSourceOwner(declaration) && !TS.isVariableDeclaration(declaration)) {
+      return {};
+    }
+
+    const decorator = isDataSourceOwner(declaration) ? this.findDecorator(declaration) : undefined;
+
+    if (decorator !== undefined) {
+      return { injection: this.readInjection(decorator) };
+    }
+
+    const value =
+      declaration.initializer ?? this.findAssignedValue(symbol, declaration.getSourceFile());
+
+    return value ? { next: [value] } : {};
+  }
+
+  private readBinding(element: ts.BindingElement): Step {
+    const { propertyName, initializer, parent } = element;
+
+    const { names = [], next = [] } = TS.isBindingElement(parent.parent)
+      ? this.readBinding(parent.parent)
+      : { next: parent.parent.initializer ? [parent.parent.initializer] : [] };
+
+    return {
+      names: [...(propertyName ? [{ text: propertyName.getText() }] : []), ...names],
+      next: initializer ? [...next, initializer] : next,
+    };
   }
 
   private readInjection({ expression, arguments: args }: ts.CallExpression): Injection {
@@ -120,12 +199,32 @@ export class QueryOriginReader {
     return { text: expression.getText(), value: type.isStringLiteral() ? type.value : undefined };
   }
 
+  private findDataSource(args: readonly ts.Expression[] | undefined): ts.Expression[] {
+    return (args ?? []).filter((argument) => this.isDataSource(argument));
+  }
+
   private isDataSource(node: ts.Node): boolean {
     return this.isTypeormSymbol(this.readType(node).getProperty("query"));
   }
 
   private readType(node: ts.Node): ts.Type {
     return this.checker.getNonNullableType(this.checker.getTypeAtLocation(node));
+  }
+
+  private findAssignedValue(symbol: ts.Symbol, file: ts.SourceFile): ts.Expression | undefined {
+    const find = (node: ts.Node): ts.Expression | undefined => {
+      if (
+        TS.isBinaryExpression(node) &&
+        node.operatorToken.kind === TS.SyntaxKind.EqualsToken &&
+        this.findSymbol(node.left) === symbol
+      ) {
+        return node.right;
+      }
+
+      return TS.forEachChild(node, find);
+    };
+
+    return find(file);
   }
 
   private findEntity(node: ts.Expression): EntityClass | undefined {
@@ -159,6 +258,10 @@ function findObject(callee: ts.Expression): ts.Expression[] {
   return TS.isPropertyAccessExpression(callee) ? [callee.expression] : [];
 }
 
+function isFallback({ kind }: ts.BinaryOperatorToken): boolean {
+  return kind === TS.SyntaxKind.QuestionQuestionToken || kind === TS.SyntaxKind.BarBarToken;
+}
+
 function isMethodArgument(node: ts.Node): boolean {
   const { parent } = node;
 
@@ -178,6 +281,9 @@ const NAME_POSITIONS = new Map([
   ["InjectDataSource", 0],
   ["InjectEntityManager", 0],
   ["InjectRepository", 1],
+  ["getDataSourceToken", 0],
+  ["getEntityManagerToken", 0],
+  ["getRepositoryToken", 1],
 ]);
 
 function isInjection(node: ts.Expression): node is ts.CallExpression {
