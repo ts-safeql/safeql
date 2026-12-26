@@ -9,10 +9,13 @@ process.once("message", async (job: BuildJob) => {
 });
 
 async function runJob(job: BuildJob): Promise<BuildAnswer> {
+  let builder: DatabaseBuilder | undefined;
+
   try {
-    return { sources: await new DatabaseBuilder(job).build() };
+    builder = new DatabaseBuilder(job);
+    return { sources: await builder.build() };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    return { error: message };
+    return { error: message, failedSources: builder?.describeSources() };
   }
 }

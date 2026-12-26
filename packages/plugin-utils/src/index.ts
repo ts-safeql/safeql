@@ -202,7 +202,7 @@ export interface DatabaseBuilder<Sources = unknown> {
   version?: string;
   /** Names what the database is built from, so connections with the same key share it. */
   cacheKey(projectDir: string): string;
-  /** Fills the empty database. */
+  /** Fills the empty database. Add `sources` to an error it throws, so that not every linted file repeats the build. */
   handler(context: BuildDatabaseContext): Promise<Sources>;
   /** Returns the absolute path of every file the database depends on, with the ones added since. */
   listFiles(sources: Sources): readonly string[];

@@ -115,7 +115,7 @@ When `databaseUrl` or `migrationsDir` is specified, `createConnection` is ignore
 Fills the lint database of a connection that has no `databaseUrl` or `migrationsDir`, from files the plugin finds itself.
 
 - `cacheKey` — names what the database is built from. Connections with the same key share a database.
-- `handler` — fills the empty database, and returns what it was built from.
+- `handler` — fills the empty database, and returns what it was built from. When it throws, add the same data to the error as `sources`. SafeQL then waits for one of the files to change, for up to a minute, before it builds again. Without `sources`, every linted file repeats a build that fails.
 - `listFiles` — returns every file the database depends on, with the ones added since. SafeQL builds the database again when one of them changes, or when the list does.
 - `version` — changes when the plugin can build something else from the same files. The version of your package is enough. Without it, every ESLint process builds the database again.
 

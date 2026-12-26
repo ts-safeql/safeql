@@ -423,4 +423,32 @@ describe("the data source file", () => {
       "tsconfig.json",
     ]);
   });
+
+  it.each([
+    { failure: "throws", source: 'throw new Error("no host");', name: "src/settings.ts" },
+    { failure: "can't be parsed", source: "export const = 1;", name: "src/settings.ts" },
+    {
+      failure: "lists a migration that fails",
+      source: toMigration("Broken1700000000002", 'await queryRunner.query("oops");'),
+      name: "src/migrations/3-broken.ts",
+    },
+  ])("should name the files of a failed build when it $failure", async ({ source, name }) => {
+    // ARRANGE
+    const project = projects.create({
+      "src/settings.ts": "",
+      "src/data-source.ts": toDataSource(
+        'migrations: ["src/migrations/*.ts"]',
+        'import "./settings";',
+      ),
+      [name]: source,
+    });
+
+    // ACT
+    const build = projects.build(project);
+
+    // ASSERT
+    const sources = await build.then(null, (error: { sources: unknown }) => error.sources);
+    const files = projects.listFiles(project, sources);
+    expect(files).toEqual(expect.arrayContaining(["src/data-source.ts", name]));
+  });
 });
