@@ -38,7 +38,7 @@ function toShadowDatabaseOptions(connection: ShadowDatabaseConfig) {
 
 const DEFAULT_CONNECTION_URL = "postgres://postgres:postgres@localhost:5432/postgres";
 
-function listPluginEntries(connection: RuleOptionConnection) {
+export function listPluginEntries(connection: RuleOptionConnection) {
   return (connection.plugins ?? []).map((plugin) => ({
     package: plugin.package,
     config: plugin.config ?? {},

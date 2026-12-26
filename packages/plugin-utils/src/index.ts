@@ -196,6 +196,12 @@ export interface BuildDatabaseContext {
   projectDir: string;
 }
 
+/** A class that an ORM maps to a table, and the file that declares it. */
+export interface EntityClass {
+  name: string;
+  file: string;
+}
+
 /** Builds a lint database from `Sources`, which SafeQL stores with it as JSON for the next ESLint process. */
 export interface DatabaseBuilder<Sources = unknown> {
   /** Changes when the same files can build something else. Without it, every ESLint process builds the database again. */
@@ -206,12 +212,18 @@ export interface DatabaseBuilder<Sources = unknown> {
   handler(context: BuildDatabaseContext): Promise<Sources>;
   /** Returns the absolute path of every file the database depends on, with the ones added since. */
   listFiles(sources: Sources): readonly string[];
+  /** Returns whether the project maps the class to a table of this database. */
+  hasEntity?(sources: Sources, entity: EntityClass): boolean;
+  /** Returns the same sources without a build, for `hasEntity` on a connection that has a `databaseUrl`. */
+  readSources?(projectDir: string): Promise<Sources>;
 }
 
 /** A connection that `chooseConnection` can choose. */
 export interface PluginConnection<TConfig> {
   /** The options the user gave the plugin on this connection. */
   config: TConfig;
+  /** Asks the `hasEntity` of `buildDatabase`, which can build every database first, so call it last. */
+  hasEntity(entity: EntityClass): boolean;
 }
 
 export interface ChooseConnectionParams<TConfig> {

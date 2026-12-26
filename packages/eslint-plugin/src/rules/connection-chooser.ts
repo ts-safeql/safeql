@@ -1,10 +1,14 @@
 import type {
   ChooseConnectionParams,
+  EntityClass,
   PluginConnection,
   SafeQLPlugin,
 } from "@ts-safeql/plugin-utils";
 import { TsTypeFactsResolver } from "../adapters/typefacts-ts";
+import { workers } from "../workers";
+import type { EntityResponse } from "../workers/check-sql.messages";
 import type { ResolvedConnection } from "./check-sql.rule";
+import { listPluginEntries, toConnectionDescriptor } from "./connection-descriptor";
 
 type PluginConfig = Record<string, unknown>;
 
@@ -16,8 +20,12 @@ type Choosable = Readonly<{
 export class ConnectionChooser {
   private readonly plugin: SafeQLPlugin | undefined;
   private readonly choosable: readonly Choosable[];
+  private readonly answers = new Map<string, readonly EntityResponse[]>();
 
-  constructor(private readonly connections: readonly ResolvedConnection[]) {
+  constructor(
+    private readonly connections: readonly ResolvedConnection[],
+    private readonly projectDir: string,
+  ) {
     this.plugin = connections
       .flatMap(({ plugins }) => plugins.plugins)
       .find(({ chooseConnection }) => chooseConnection !== undefined);
@@ -62,8 +70,45 @@ export class ConnectionChooser {
 
     const pluginConnection = {
       config: resolved.connection.plugins?.[index].config ?? {},
+      hasEntity: (entity: EntityClass) => this.hasEntity(resolved, entity),
     };
 
     return [{ resolved, pluginConnection }];
   }
+
+  private hasEntity(resolved: ResolvedConnection, entity: EntityClass): boolean {
+    const answers = this.requestAnswers(entity);
+    const isListed = answers.some((answer) => answer.kind === "answer" && answer.hasEntity);
+    const failure = answers.find((answer) => answer.kind === "fatal");
+
+    if (failure !== undefined && !isListed) {
+      throw new EntityLookupError(failure.error.message);
+    }
+
+    const own = answers[this.choosable.findIndex((each) => each.resolved === resolved)];
+    return own.kind === "answer" && own.hasEntity;
+  }
+
+  private requestAnswers(entity: EntityClass): readonly EntityResponse[] {
+    const key = JSON.stringify(entity);
+    const known = this.answers.get(key);
+
+    if (known !== undefined) {
+      return known;
+    }
+
+    const requests = this.choosable.map(({ resolved: { connection } }) => ({
+      projectDir: this.projectDir,
+      connection: toConnectionDescriptor(connection),
+      plugins: listPluginEntries(connection),
+      keepAlive: connection.keepAlive ?? true,
+      entity,
+    }));
+
+    const answers = workers.hasEntity(requests);
+    this.answers.set(key, answers);
+    return answers;
+  }
 }
+
+export class EntityLookupError extends Error {}

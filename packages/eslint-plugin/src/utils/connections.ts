@@ -1,8 +1,9 @@
 import { connectDatabaseHost, PostgresDatabaseHost } from "@ts-safeql/engine";
 import type {
+  ConnectionDescriptor,
+  EntityRequest,
   MigrationsConnection,
   PluginsConnection,
-  WorkerRequest,
 } from "../workers/check-sql.messages";
 import { PluginManager, type ResolvedDatabaseBuild } from "@ts-safeql/plugin-utils";
 import { buildDatabaseInitializationFatalError, buildPluginFatalError } from "@ts-safeql/shared";
@@ -13,6 +14,7 @@ import { BuildFailures } from "./build-failures";
 import { FatalWorkerError, runWithFatalError } from "./fatal-worker-error";
 import { PluginMigrations, SqlMigrations } from "./migrations";
 import { PluginDatabase } from "./plugin-database";
+import { PluginSourcesReader } from "./plugin-sources";
 import { buildShadowDatabaseUrl, ShadowDatabase } from "./shadow-database";
 import type { SourceSnapshot } from "./source-snapshot";
 
@@ -20,6 +22,11 @@ export type Connection = Readonly<{
   host: PostgresDatabaseHost;
   pluginName?: string;
   isReplaced?: () => Promise<boolean>;
+}>;
+
+type ConnectionRequest = Readonly<{
+  connection: ConnectionDescriptor;
+  projectDir: string;
 }>;
 
 type ReopenReason = "outdated" | "replaced";
@@ -31,7 +38,7 @@ type Opening = Readonly<{
 }>;
 
 type BuildOpeningParams = Readonly<{
-  request: WorkerRequest;
+  request: ConnectionRequest;
   connection: PluginsConnection;
   build: ResolvedDatabaseBuild;
 }>;
@@ -43,12 +50,13 @@ export class ConnectionOpener {
   private readonly outdated = new Set<string>();
   private readonly snapshots = new Map<string, SourceSnapshot | undefined>();
   private readonly failures = new BuildFailures();
+  private readonly sources = new PluginSourcesReader();
 
   constructor(options?: Readonly<{ watchFolder?: typeof fs.watch }>) {
     this.watcher = new DirectoryWatcher(options?.watchFolder ?? fs.watch);
   }
 
-  async open(request: WorkerRequest): Promise<Connection> {
+  async open(request: ConnectionRequest): Promise<Connection> {
     const { connection, projectDir } = request;
     const { key, connect } = this.resolveOpening(request);
 
@@ -73,7 +81,10 @@ export class ConnectionOpener {
     return await this.saveConnection(key, this.connections.get(key) ?? connect());
   }
 
-  async run<T>(request: WorkerRequest, work: (connection: Connection) => Promise<T>): Promise<T> {
+  async run<T>(
+    request: ConnectionRequest,
+    work: (connection: Connection) => Promise<T>,
+  ): Promise<T> {
     let connection = await this.open(request);
 
     for (let run = 1; run <= MAX_RUNS; run++) {
@@ -100,7 +111,7 @@ export class ConnectionOpener {
     throw new FatalWorkerError(buildDatabaseInitializationFatalError(error));
   }
 
-  async close(request: WorkerRequest): Promise<void> {
+  async close(request: ConnectionRequest): Promise<void> {
     const key = this.findConnectionKey(request);
 
     if (request.connection.kind === "plugins") {
@@ -112,7 +123,25 @@ export class ConnectionOpener {
     }
   }
 
-  private async openAgain(request: WorkerRequest, reason: ReopenReason): Promise<Connection> {
+  async hasEntity({ entity, plugins, ...request }: EntityRequest): Promise<boolean> {
+    const { connection, projectDir } = request;
+    const entries = [...plugins];
+
+    const { connected, build } = runWithPluginError("plugin-resolution", () => ({
+      connected: this.plugins.resolveConnection(entries, projectDir),
+      build: this.plugins.resolveDatabaseBuild(entries, projectDir),
+    }));
+
+    if (connection.kind === "plugins" && connected === undefined) {
+      await this.open(request);
+      return this.snapshots.get(this.resolveOpening(request).key)?.hasEntity(entity) ?? false;
+    }
+
+    const snapshot = build && (await this.sources.read(build, projectDir));
+    return snapshot?.hasEntity(entity) ?? false;
+  }
+
+  private async openAgain(request: ConnectionRequest, reason: ReopenReason): Promise<Connection> {
     const { key, connect } = this.resolveOpening(request);
     const pending = this.closeConnection(key).then(() => connect(reason));
     return await this.saveConnection(key, pending);
@@ -134,7 +163,7 @@ export class ConnectionOpener {
     await connected?.host.close().catch(() => undefined);
   }
 
-  private resolveOpening(request: WorkerRequest): Opening {
+  private resolveOpening(request: ConnectionRequest): Opening {
     const { connection } = request;
 
     switch (connection.kind) {
@@ -153,7 +182,7 @@ export class ConnectionOpener {
     }
   }
 
-  private findConnectionKey(request: WorkerRequest): string | undefined {
+  private findConnectionKey(request: ConnectionRequest): string | undefined {
     const { connection, projectDir } = request;
 
     if (connection.kind !== "plugins") {
@@ -171,7 +200,7 @@ export class ConnectionOpener {
     return build && buildConnectionKey(findPluginDatabase(connection, build).databaseUrl, request);
   }
 
-  private resolvePluginOpening(request: WorkerRequest, connection: PluginsConnection): Opening {
+  private resolvePluginOpening(request: ConnectionRequest, connection: PluginsConnection): Opening {
     const { projectDir } = request;
     const entries = [...connection.plugins];
 
@@ -234,7 +263,7 @@ export class ConnectionOpener {
   }
 
   private resolveMigrationsOpening(
-    request: WorkerRequest,
+    request: ConnectionRequest,
     connection: MigrationsConnection,
   ): Opening {
     const { projectDir } = request;
@@ -390,7 +419,7 @@ function listLinkedFolders(folder: string, seen: Set<string>): string[] {
   });
 }
 
-function buildConnectionKey(database: string, { connection }: WorkerRequest): string {
+function buildConnectionKey(database: string, { connection }: ConnectionRequest): string {
   return JSON.stringify([connection.kind, database]);
 }
 

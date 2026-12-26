@@ -5,7 +5,7 @@ import type {
   RenderOptions,
   Rendered,
 } from "@ts-safeql/engine";
-import type { StatementKind } from "@ts-safeql/plugin-utils";
+import type { EntityClass, StatementKind } from "@ts-safeql/plugin-utils";
 
 export type PluginEntry = Readonly<{ package: string; config: Readonly<Record<string, unknown>> }>;
 
@@ -38,6 +38,18 @@ export interface WorkerRequest {
   readonly renderOptions: RenderOptions;
   readonly units: readonly QueryUnit[];
 }
+
+export interface EntityRequest {
+  readonly projectDir: string;
+  readonly connection: ConnectionDescriptor;
+  readonly plugins: readonly PluginEntry[];
+  readonly keepAlive: boolean;
+  readonly entity: EntityClass;
+}
+
+export type EntityResponse = Readonly<
+  { kind: "answer"; hasEntity: boolean } | { kind: "fatal"; error: FatalError }
+>;
 
 export type FatalError = Readonly<
   | { kind: "invalid-migrations-path" | "database-initialization" | "internal"; message: string }
