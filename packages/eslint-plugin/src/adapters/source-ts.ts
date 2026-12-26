@@ -216,7 +216,7 @@ export class TemplateQueryBuilder {
     const { template } = expression;
     const [start, end] = expression.range;
     const [nodeStart, nodeEnd] = node.range;
-    const isPresent = node === choice.presentValue;
+    const isPresent = expression.isPresent || node === choice.presentValue;
 
     const version = draft.createFork(outcome.conditions);
     version.addSkipped(this.getOriginal([start, nodeStart], template));

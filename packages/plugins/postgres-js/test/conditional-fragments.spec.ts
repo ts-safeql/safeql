@@ -207,6 +207,14 @@ describe("postgres-js queries that choose between fragments", () => {
         `,
       ),
       accept(
+        "a fallback for a fragment that is only used with a value",
+        dedent`
+          function rename(name: string | null) {
+            return sql\`UPDATE member SET name = \${(name && sql\`lower(\${name})\`) || sql\`'a'\`}\`;
+          }
+        `,
+      ),
+      accept(
         "a fallback for one of two values that may be missing",
         dedent`
           function find(first: boolean, name?: string, other?: string) {
