@@ -174,6 +174,13 @@ onTarget({ node, context }) {
 }
 ```
 
+### `onWrapper`
+
+- **Type:** `(params: { node; context }) => ResultTransform | undefined`
+- **Kind:** `sync`
+
+Called for a call that a `wrapper` target names. Returns how the library turns the row type into its result, such as `"{type}[]"`, or `undefined` to defer. The target's own `transform` wins.
+
 ### `resolveQuery`
 
 - **Type:** `(context: ResolveQueryContext) => ResolvedQuery | "skip"`

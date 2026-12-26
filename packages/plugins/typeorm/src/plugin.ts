@@ -8,6 +8,7 @@ export default definePlugin({
     return {
       connectionDefaults: { overrides: { types: NODE_POSTGRES_TYPES } },
       onTarget: ({ node, context }) => new TypeormQueryReader(context.types).matchTag(node),
+      onWrapper: ({ node, context }) => new TypeormQueryReader(context.types).matchWrapper(node),
       onExpression: ({ node, context }) => {
         return new TypeormQueryReader(context.types).matchValue({ node, context });
       },

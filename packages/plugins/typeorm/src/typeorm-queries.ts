@@ -5,6 +5,7 @@ import {
   type QuerySourceMapEntry,
   type ResolvedQuery,
   type ResolveQueryContext,
+  type ResultTransform,
   type StatementKind,
   type TargetMatch,
 } from "@ts-safeql/plugin-utils";
@@ -24,6 +25,10 @@ export class TypeormQueryReader {
 
   matchTag(node: TSESTree.TaggedTemplateExpression): TargetMatch | undefined {
     return this.isMethod(node.tag, "sql") ? { transform: toResult } : undefined;
+  }
+
+  matchWrapper({ callee }: TSESTree.CallExpression): ResultTransform | undefined {
+    return isMember(callee, "query") ? toResult : undefined;
   }
 
   matchValue({ node, context }: MatchValueParams) {
