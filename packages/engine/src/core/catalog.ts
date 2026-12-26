@@ -145,12 +145,6 @@ interface StoredColumnState {
   readonly write?: ColumnWrite;
 }
 
-interface ResolveDescribedTypeOptions {
-  readonly describedOid: Oid;
-  readonly stored: StoredColumn | null;
-  readonly policy: ArrayElementPolicy;
-}
-
 interface ResolveBaseSqlTypeOptions {
   readonly oid: Oid;
   readonly type: CatalogType;
@@ -275,13 +269,8 @@ export class CatalogSnapshotAccessor {
     }
   }
 
-  resolveDescribedType({ describedOid, stored, policy }: ResolveDescribedTypeOptions): SqlType {
-    const declared = stored === null ? null : this.snapshot.types.get(stored.column.typeOid);
-
-    const declaredIsDomainOfDescribed =
-      declared?.kind === "domain" && this.resolveBaseTypeOid(declared.oid) === describedOid;
-
-    return this.resolveSqlType(declaredIsDomainOfDescribed ? declared.oid : describedOid, policy);
+  resolveDescribedOid(describedOid: Oid, declaredOid: Oid): Oid {
+    return this.resolveBaseTypeOid(declaredOid) === describedOid ? declaredOid : describedOid;
   }
 
   findStoredColumn(origin: ColumnOrigin | null): StoredColumn | null {

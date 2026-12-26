@@ -5,8 +5,11 @@ import type {
   ColumnRef,
   FuncCall,
   IntoClause,
+  JoinExpr,
   LimitOption,
+  MergeMatchKind,
   MergeStmt,
+  MergeWhenClause,
   Node,
   NullTest,
   NullTestType,
@@ -71,6 +74,11 @@ export interface Query {
 }
 
 export type Statement = readonly [StatementKind, Query];
+
+export interface MergeAction {
+  readonly matchKind: MergeMatchKind | undefined;
+  readonly statement: Statement;
+}
 
 type OutsideSubqueryNode = readonly ["ColumnRef", ColumnRef] | readonly ["SubLink", SubLink];
 
@@ -296,6 +304,19 @@ class ParseTreeAccessor {
     }
   }
 
+  listMergeActions({ relation, mergeWhenClauses }: Query): readonly MergeAction[] {
+    return this.collectNodes(mergeWhenClauses, "MergeWhenClause").flatMap((clause) => {
+      const statement = toActionStatement(relation, clause);
+      return statement === null ? [] : [{ matchKind: clause.matchKind, statement }];
+    });
+  }
+
+  findOptionalSource({ fromClause }: Query): JoinExpr | undefined {
+    const [from] = fromClause ?? [];
+    const join = this.unwrap(from, "JoinExpr");
+    return join?.larg === NO_ROW_SOURCE ? join : undefined;
+  }
+
   getFirstStatement(tree: ParseResult): Statement {
     return this.toStatement(this.getFirstStatementNode(tree));
   }
@@ -449,14 +470,28 @@ function walkObjects(value: unknown): readonly object[] {
   return found;
 }
 
-function hasUnmatchedTargetAction(merge: MergeStmt): boolean {
-  return (merge.mergeWhenClauses ?? []).some((node) => {
-    const clause = ast.unwrap(node, "MergeWhenClause");
+function toActionStatement(
+  relation: RangeVar | undefined,
+  { commandType, targetList, values }: MergeWhenClause,
+): Statement | null {
+  switch (commandType) {
+    case "CMD_INSERT": {
+      const row = { SelectStmt: { valuesLists: [{ List: { items: values } }] } };
+      const selectStmt = values === undefined ? undefined : row;
+      return ["insert", { relation, cols: targetList, selectStmt }];
+    }
+    case "CMD_UPDATE":
+      return ["update", { relation, targetList }];
+    case "CMD_DELETE":
+      return ["delete", { relation }];
+    default:
+      return null;
+  }
+}
 
-    return (
-      clause?.matchKind === "MERGE_WHEN_NOT_MATCHED_BY_SOURCE" &&
-      clause.commandType !== "CMD_NOTHING"
-    );
+function hasUnmatchedTargetAction(merge: MergeStmt): boolean {
+  return ast.listMergeActions(merge).some(({ matchKind }) => {
+    return matchKind === "MERGE_WHEN_NOT_MATCHED_BY_SOURCE";
   });
 }
 

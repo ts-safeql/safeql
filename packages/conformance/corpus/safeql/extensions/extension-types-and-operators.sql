@@ -58,6 +58,10 @@ SELECT email = 'A@B.C' AS same, alias = email AS alias_same FROM member
 SELECT email IN ('ann@example.com', 'bob@example.com') AS listed, email LIKE 'ann%' AS matched FROM member
 --> { listed: boolean; matched: boolean }
 
+--# then IN (subquery) on a not-null citext column is non-null
+SELECT m.email IN (SELECT x.email FROM member x) AS listed FROM member m
+--> { listed: boolean }
+
 --# then a citext key of an inner join is non-null
 SELECT a.alias FROM member a JOIN member b ON a.alias = b.alias
 --> { alias: string }

@@ -16,6 +16,12 @@ CREATE TABLE member (
   visits bigint NOT NULL
 );
 
+CREATE FUNCTION list_members() RETURNS SETOF member
+LANGUAGE plpgsql AS $$ BEGIN
+  RETURN QUERY SELECT 1, 'a'::member_code, gen_random_uuid(), 2, '{}'::jsonb, '{}'::jsonb, '[]'::jsonb, ARRAY['b'], current_date, 3::bigint;
+  RETURN NEXT NULL;
+END $$;
+
 --# when a built object holds columns that have overrides
 --# then a column override types the leaf
 SELECT jsonb_build_object('team_id', team_id, 'settings', settings) AS j FROM member
@@ -78,3 +84,8 @@ SELECT jsonb_build_object('codes', ARRAY[code, 'x']) AS j FROM member
 --# then a JSON column with a JSON default takes the type override
 SELECT jsonb_build_object('draft', coalesce(draft, '{}')) AS j FROM member
 --> { j: { draft: Json } }
+
+--# when built JSON reads a row that a function returns
+--# then its fields take the type overrides, not the table's column overrides
+SELECT to_jsonb(m) AS j FROM list_members() m
+--> { j: { id: number | null; code: MemberCode | null; key: Uuid | null; team_id: number | null; settings: Json | null; draft: Json | null; extra: Json | null; tags: string[] | null; born: string | null; visits: number | null } }

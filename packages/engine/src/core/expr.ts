@@ -2,7 +2,7 @@ import { aggregates } from "./aggregates";
 import type { CatalogSnapshotAccessor, CatalogType } from "./catalog";
 import { scopeBuilder } from "./relations";
 import { joins } from "./joins";
-import { type ArgType, type ExpressionScope, isType, scopes } from "./scope";
+import { type ArgType, type ColumnSource, type ExpressionScope, isType, scopes } from "./scope";
 import { callRules } from "./calls";
 import type {
   A_Const,
@@ -15,6 +15,7 @@ import type {
   MinMaxExpr,
   Node,
   ParseResult,
+  SubLink,
   TypeCast,
   TypeName,
 } from "@pgsql/types";
@@ -129,15 +130,11 @@ class ExpressionNullabilityResolver {
     }
   }
 
-  findDefiningNode(
-    scope: ExpressionScope,
-    node: Node | undefined,
-  ): readonly [ExpressionScope, Node | undefined] {
+  findDefiningSource(scope: ExpressionScope, node: Node | undefined): ColumnSource | null {
     const sublink = ast.unwrap(node, "SubLink");
-    const { select, value, single, inner } = scopeBuilder.getSubqueryTarget(scope, sublink);
 
-    if (sublink?.subLinkType === "EXPR_SUBLINK" && single && !ast.isSetOperation(select)) {
-      return [inner(), value];
+    if (sublink?.subLinkType === "EXPR_SUBLINK") {
+      return scopeBuilder.findSubqueryColumn(scope, sublink).source;
     }
 
     const call = ast.unwrap(node, "FuncCall");
@@ -146,10 +143,12 @@ class ExpressionNullabilityResolver {
       const [projected] = call.args ?? [];
       const row = ast.unwrap(projected, "ColumnRef")?.fields ?? [];
       const fields = [...row, ...(call.funcname ?? []).slice(-1)];
-      return [scope, row.length === 1 ? { ColumnRef: { fields } } : undefined];
+      return row.length === 1
+        ? { kind: "expression", scope, node: { ColumnRef: { fields } } }
+        : null;
     }
 
-    return [scope, undefined];
+    return null;
   }
 
   resolveNullability(scope: ExpressionScope, node: Node | undefined): Nullability {
@@ -394,6 +393,43 @@ class ExpressionNullabilityResolver {
     });
   }
 
+  private evaluateAnyAllSubquery(scope: ExpressionScope, sublink: SubLink): Nullability {
+    const { operName: name = ast.buildNames(["="]), testexpr, location } = sublink;
+    const expression: A_Expr = { kind: "AEXPR_OP", name, location };
+    const rule = callRules.findOperatorRule(scope, expression);
+    const tested = ast.unwrap(testexpr, "RowExpr")?.args ?? [testexpr];
+    const values = tested.map((node) => this.resolveNullability(scope, node));
+
+    if (rule?.result !== "all-args" || values.some((value) => value.kind === "nullable")) {
+      return buildNullable("any-all-subquery-nonnull-with-nonnull-args");
+    }
+
+    const { inner, sources } = scopeBuilder.listSubqueryColumns(scope, sublink);
+
+    if (sources.length !== tested.length) {
+      return buildNullable("any-all-subquery-nonnull-with-nonnull-args");
+    }
+
+    const operands = tested.map((node, index) => {
+      const type = scope.builtins.resolveSourceType(sources[index]);
+      return [scope.builtins.resolveType(scope, node), scope.builtins.findCommonType([type])];
+    });
+
+    const builtins = scope.builtins.listComparedBuiltins({ expression, operands });
+
+    if (builtins === null) {
+      return buildNotBuiltin(rule.names.join(" "));
+    }
+
+    const columns = sources.map((source) => scopes.resolveSourceNullability(inner, source));
+
+    return this.applyCitedRule({
+      rule: "any-all-subquery-nonnull-with-nonnull-args",
+      inputs: [...values, ...columns],
+      builtins,
+    });
+  }
+
   private evaluateAExpr(scope: ExpressionScope, expression: A_Expr): Nullability {
     const kind = String(expression.kind);
 
@@ -582,12 +618,19 @@ class ExpressionNullabilityResolver {
       },
       CaseExpr: (scope, body) => this.evaluateCase(scope, body),
       SubLink: (scope, body) => {
-        if (body.subLinkType === "EXPR_SUBLINK") {
-          return aggregates.resolveScalarSubquery(scope, body);
+        switch (body.subLinkType) {
+          case "EXPR_SUBLINK":
+            return aggregates.resolveScalarSubquery(scope, body);
+          case "EXISTS_SUBLINK":
+            return this.applyRule("exists-never-null", []);
+          case "ARRAY_SUBLINK":
+            return this.applyRule("array-subquery-never-null", []);
+          case "ANY_SUBLINK":
+          case "ALL_SUBLINK":
+            return this.evaluateAnyAllSubquery(scope, body);
+          default:
+            return UNPROVEN;
         }
-
-        const rule = SUBLINK_RULES[String(body.subLinkType)];
-        return rule === undefined ? UNPROVEN : this.applyRule(rule, []);
       },
       MergeSupportFunc: () => buildNonnull("merge-action-never-null"),
       A_ArrayExpr: () => this.applyRule("array-constructor-never-null", []),
@@ -829,11 +872,4 @@ const A_EXPR_RULES: Readonly<Record<string, string>> = {
   AEXPR_NOT_BETWEEN: "between-nonnull-with-nonnull-args",
   AEXPR_BETWEEN_SYM: "between-nonnull-with-nonnull-args",
   AEXPR_NOT_BETWEEN_SYM: "between-nonnull-with-nonnull-args",
-};
-
-const SUBLINK_RULES: Readonly<Record<string, string>> = {
-  EXISTS_SUBLINK: "exists-never-null",
-  ARRAY_SUBLINK: "array-subquery-never-null",
-  ANY_SUBLINK: "any-all-subquery-can-be-null",
-  ALL_SUBLINK: "any-all-subquery-can-be-null",
 };

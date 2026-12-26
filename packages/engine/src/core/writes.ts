@@ -348,7 +348,7 @@ function listSetFills(targets: readonly Node[] | undefined): readonly ColumnFill
   return plain.map((set) => ({ name: set?.name, value: findAssignedValue(set?.val) }));
 }
 
-function listInsertFills(
+export function listInsertFills(
   catalog: CatalogSnapshotAccessor,
   insert: Query,
 ): readonly (readonly ColumnFill[])[] {
