@@ -6,7 +6,9 @@ import {
   setupCheckSqlRuleTester,
 } from "../src/rules/check-sql/check-sql.test-utils";
 
-const { connections, invalidQueryAt } = setupCheckSqlRuleTester();
+const { connections, withConnection, invalidQueryAt } = setupCheckSqlRuleTester();
+
+const looseFixtureDir = path.resolve(__dirname, "../src/rules/ts-fixture-loose");
 
 const driverConnection = {
   ...connections.base,
@@ -18,6 +20,40 @@ const driverConnection = {
 };
 
 describe("check-sql", () => {
+  ruleTester.run("values that a driver sends", checkSqlRule, {
+    valid: [
+      ...["object", "{ theme: string } & { size: number }"].map((type) => ({
+        name: `should take ${type} as JSON`,
+        options: withConnection(driverConnection),
+        code: `db.run(\`UPDATE test_jsonb SET jsonb_col = $1\`, [value]); declare const value: ${type};`,
+      })),
+      {
+        name: "should take a list of different objects as a list of JSON",
+        options: withConnection(driverConnection),
+        code: `
+          declare const values: ({ team: string } | { member: number })[];
+          db.run(\`UPDATE test_jsonb SET jsonb_col = to_jsonb($1)\`, [values]);
+        `,
+      },
+      {
+        name: "should take an empty list without strictNullChecks",
+        options: withConnection(driverConnection),
+        languageOptions: { parserOptions: { tsconfigRootDir: looseFixtureDir } },
+        code: "db.run(`DELETE FROM member WHERE id = ANY($1)`, [[]]);",
+      },
+    ],
+    invalid: [
+      "{ theme: string } | { theme: string }[]",
+      "[string, { theme: string }]",
+      "() => object",
+    ].map((type) => ({
+      name: `should report ${type}, which is not always sent as JSON`,
+      options: withConnection(driverConnection),
+      code: `db.run(\`UPDATE test_jsonb SET jsonb_col = $1\`, [value]); declare const value: ${type};`,
+      errors: [{ messageId: "invalidQuery" }],
+    })),
+  });
+
   ruleTester.run("where an error of a query with values is reported", checkSqlRule, {
     valid: [],
     invalid: [
