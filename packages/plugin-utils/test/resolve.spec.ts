@@ -45,7 +45,7 @@ describe("PluginManager hook selection", () => {
       "first.cjs",
       `{ factory: ${buildPluginFactory(
         "first",
-        `migrate: async () => {}, createConnection: { cacheKey: "first", handler: async () => {} }`,
+        `migrate: async () => {}, createConnection: { cacheKey: "first", handler: async () => {} }, buildDatabase: { cacheKey() { throw new Error("first") }, handler: async () => {} }`,
       )} }`,
     );
 
@@ -53,7 +53,7 @@ describe("PluginManager hook selection", () => {
       "second.cjs",
       `{ factory: ${buildPluginFactory(
         "second",
-        `migrate: async () => {}, createConnection: { cacheKey: "second", handler: async () => {} }`,
+        `migrate: async () => {}, createConnection: { cacheKey: "second", handler: async () => {} }, buildDatabase: { cacheKey: () => "second", handler: async () => {} }`,
       )} }`,
     );
 
@@ -85,6 +85,17 @@ describe("PluginManager hook selection", () => {
 
     // ASSERT
     assert.equal(connection?.pluginName, "second");
+  });
+
+  it("should pick the last plugin declaring buildDatabase, without asking the others", () => {
+    // ARRANGE
+    const manager = new PluginManager();
+
+    // ACT
+    const build = manager.resolveDatabaseBuild(descriptors, projectDir);
+
+    // ASSERT
+    assert.equal(build?.cacheKey, "second");
   });
 });
 

@@ -105,19 +105,19 @@ export class PluginManager {
     plugins: SafeQLPlugin[],
     projectDir: string,
   ): ResolvedDatabaseBuild | undefined {
-    let result: ResolvedDatabaseBuild | undefined;
+    const plugin = plugins.findLast(({ buildDatabase }) => buildDatabase !== undefined);
 
-    for (const { name, buildDatabase } of plugins) {
-      if (buildDatabase) {
-        result = {
-          pluginName: name,
-          cacheKey: buildDatabase.cacheKey(projectDir),
-          builder: buildDatabase,
-        };
-      }
+    if (plugin?.buildDatabase === undefined) {
+      return undefined;
     }
 
-    return result;
+    const { name, buildDatabase } = plugin;
+
+    return {
+      pluginName: name,
+      cacheKey: buildDatabase.cacheKey(projectDir),
+      builder: buildDatabase,
+    };
   }
 
   private getCacheKey(descriptor: PluginDescriptor, projectDir: string): string {
