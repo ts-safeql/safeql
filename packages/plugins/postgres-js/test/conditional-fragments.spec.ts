@@ -1,0 +1,242 @@
+import { rules } from "@ts-safeql/eslint-plugin";
+import { createPluginRuleTester, usePluginTestDatabase } from "@ts-safeql/test-utils/rule-tester";
+import dedent from "dedent";
+import path from "path";
+import { describe } from "vitest";
+import { createQueryCases, toSource } from "./query-cases";
+
+const ruleTester = createPluginRuleTester(path.resolve(__dirname, "./ts-fixture"));
+
+describe("postgres-js queries that choose between fragments", () => {
+  const withConnection = usePluginTestDatabase({
+    plugins: [{ package: "@ts-safeql/plugin-postgres-js", config: {} }],
+    schema: `
+      CREATE TYPE mood AS ENUM ('sad', 'happy');
+      CREATE TABLE team (id INTEGER PRIMARY KEY, title TEXT NOT NULL, tags TEXT[]);
+      CREATE TABLE member (
+        id INTEGER PRIMARY KEY,
+        name TEXT NOT NULL,
+        email TEXT,
+        mood mood NOT NULL,
+        team_id INTEGER NOT NULL REFERENCES team (id)
+      );
+    `,
+  });
+
+  const { accept, report } = createQueryCases(withConnection);
+
+  ruleTester.run("check-sql", rules["check-sql"], {
+    valid: [
+      accept(
+        "an optional filter, which keeps the result type",
+        dedent`
+          function find(name: string | undefined) {
+            return sql<{ id: number }[]>\`
+              SELECT id FROM member \${name ? sql\`WHERE name = \${name}\` : sql\`\`}
+            \`;
+          }
+        `,
+      ),
+      accept(
+        "an order picked from a list of columns",
+        dedent`
+          function list(order: "name" | "email" | "id") {
+            return sql<{ id: number }[]>\`
+              SELECT id FROM member
+              ORDER BY \${order === "name" ? sql\`name\` : order === "email" ? sql\`email\` : sql\`id\`}
+            \`;
+          }
+        `,
+      ),
+      accept(
+        "a choice with a type assertion",
+        dedent`
+          function find(first: boolean) {
+            return sql<{ id: number }[]>\`
+              SELECT id FROM member
+              \${(first ? sql\`WHERE id = 1\` : sql\`\`) as postgres.PendingQuery<postgres.Row[]>}
+            \`;
+          }
+        `,
+      ),
+      accept(
+        "a choice inside a fragment",
+        dedent`
+          function find(name: string | undefined, exact: boolean) {
+            return sql<{ id: number }[]>\`
+              SELECT id FROM member
+              \${name ? sql\`WHERE name \${exact ? sql\`=\` : sql\`LIKE\`} \${name}\` : sql\`\`}
+            \`;
+          }
+        `,
+      ),
+      accept(
+        "a choice between plain values, which is one value",
+        dedent`
+          function find(old: boolean) {
+            return sql<{ id: number }[]>\`SELECT id FROM member WHERE id = \${old ? 1 : 2}\`;
+          }
+        `,
+      ),
+      accept(
+        "a join and a filter behind the same condition",
+        dedent`
+          function find(city: string | undefined) {
+            return sql<{ id: number }[]>\`
+              SELECT member.id FROM member
+              \${city ? sql\`JOIN team ON team.id = member.team_id\` : sql\`\`}
+              WHERE true \${!city ? sql\`\` : sql\`AND team.title = \${city}\`}
+            \`;
+          }
+        `,
+      ),
+      accept(
+        "any result type when the versions return different columns",
+        dedent`
+          function find(full: boolean) {
+            return sql<{ any: string }[]>\`
+              SELECT id \${full ? sql\`, name\` : sql\`\`} FROM member
+            \`;
+          }
+        `,
+      ),
+      accept(
+        "a query with more than 64 versions, which is skipped",
+        dedent`
+          function find(a: boolean, b: boolean, c: boolean, d: boolean, e: boolean, f: boolean, g: boolean) {
+            return sql\`
+              SELECT id FROM member
+              WHERE true
+              \${a ? sql\`AND id > 1\` : sql\`\`}
+              \${b ? sql\`AND id > 2\` : sql\`\`}
+              \${c ? sql\`AND id > 3\` : sql\`\`}
+              \${d ? sql\`AND id > 4\` : sql\`\`}
+              \${e ? sql\`AND id > 5\` : sql\`\`}
+              \${f ? sql\`AND id > 6\` : sql\`\`}
+              \${g ? sql\`AND id > 7\` : sql\`\`}
+            \`;
+          }
+        `,
+      ),
+    ],
+    invalid: [
+      {
+        ...accept("", toFilters("string")),
+        name: "should report a wrong type in a query with several filters",
+        errors: [
+          {
+            messageId: "incorrectTypeAnnotations",
+            data: {
+              diff: dedent`
+                Type annotation doesn't match the query (- annotation, + query):
+
+                  {
+                -   id: string;
+                +   id: number;
+                  }[]
+              `,
+            },
+          },
+        ],
+        output: toSource(toFilters("number")),
+      },
+      report(
+        "a wrong column in a fragment, with the condition that adds it",
+        dedent`
+          function find(name: string, full: boolean, old: boolean) {
+            return sql<{ id: number }[]>\`
+              SELECT id FROM member
+              WHERE true
+              \${full ? sql\`AND nam = \${name}\` : sql\`\`}
+              \${old ? sql\`AND id < 10\` : sql\`\`}
+            \`;
+          }
+        `,
+        {
+          at: "nam =",
+          error: dedent`
+            column "nam" does not exist (when \`full\`)
+            Hint: Perhaps you meant to reference the column "member.name".
+          `,
+        },
+      ),
+      report(
+        "an error outside the fragments once and without a condition",
+        dedent`
+          function find(name: string | undefined, old: boolean) {
+            return sql<{ id: number }[]>\`
+              SELECT idd FROM member
+              WHERE true
+              \${name ? sql\`AND name = \${name}\` : sql\`\`}
+              \${old ? sql\`AND id < 10\` : sql\`\`}
+            \`;
+          }
+        `,
+        {
+          at: "idd",
+          error: dedent`
+            column "idd" does not exist
+            Hint: Perhaps you meant to reference the column "member.id".
+          `,
+        },
+      ),
+      report(
+        "a join that makes a column ambiguous",
+        dedent`
+          function find(withTeam: boolean) {
+            return sql<{ id: number }[]>\`
+              SELECT id FROM member
+              \${withTeam ? sql\`JOIN team ON team.id = member.team_id\` : sql\`\`}
+            \`;
+          }
+        `,
+        { at: "id FROM", error: 'column reference "id" is ambiguous (when `withTeam`)' },
+      ),
+      report(
+        "a null value that a fragment writes to a NOT NULL column",
+        dedent`
+          function rename(name: string | null, all: boolean) {
+            return sql\`UPDATE member SET id = id \${all ? sql\`, name = \${name}\` : sql\`\`}\`;
+          }
+        `,
+        {
+          at: "${name}",
+          error: dedent`
+            null value in column "name" of relation "member" violates not-null constraint (when \`all\`)
+            Hint: PostgreSQL prepares this statement but refuses it when this value is null (23502).
+          `,
+        },
+      ),
+      report(
+        "a wrong column name in the helper of one version",
+        dedent`
+          function find(full: boolean) {
+            return sql\`SELECT \${full ? sql(["name"]) : sql(["nam"])} FROM member\`;
+          }
+        `,
+        {
+          at: 'nam"])',
+          error: dedent`
+            column "nam" does not exist (when \`!full\`)
+            Hint: Perhaps you meant to reference the column "member.name".
+          `,
+        },
+      ),
+    ],
+  });
+});
+
+function toFilters(idType: string) {
+  return dedent`
+    function find(a?: number | null, b?: string | null, c?: string | null, d?: number | null) {
+      return sql<{ id: ${idType} }[]>\`
+        SELECT id FROM member
+        WHERE true
+        \${a != null ? sql\`AND id = \${a}\` : sql\`\`}
+        \${b != null ? sql\`AND name = \${b}\` : sql\`\`}
+        \${c != null ? sql\`AND email = \${c}\` : sql\`\`}
+        \${d != null ? sql\`AND team_id = \${d}\` : sql\`\`}
+      \`;
+    }
+  `;
+}

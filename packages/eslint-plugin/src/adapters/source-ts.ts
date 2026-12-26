@@ -1,8 +1,8 @@
-import type { QueryUnit } from "@ts-safeql/engine";
 import { ast, type ExpressionSql, type SafeQLPlugin } from "@ts-safeql/plugin-utils";
 import type { TSESLint, TSESTree } from "@typescript-eslint/utils";
-import { QueryDraft, UNTYPED_PARAMETER, type Original } from "./query-draft";
+import { ConditionReader, type Choice, type ConditionOutcome } from "./conditions";
 import type { Parameter, TsTypeFactsResolver } from "./typefacts-ts";
+import { UNTYPED_PARAMETER, VersionDraft, type Original, type QueryVersion } from "./query-draft";
 
 interface SourceContext {
   readonly facts: TsTypeFactsResolver | null;
@@ -12,13 +12,7 @@ interface SourceContext {
 }
 
 export type SourceQuery =
-  | {
-      kind: "query";
-      sql: QueryUnit["sql"];
-      params: QueryUnit["params"];
-      sourcemaps: QueryUnit["sourcemaps"];
-      sent: QueryUnit["sent"];
-    }
+  | { kind: "query"; versions: readonly QueryVersion[] }
   | { kind: "skip" }
   | { kind: "invalid"; message: string; node: TSESTree.Expression };
 
@@ -47,110 +41,189 @@ interface TemplateText {
   readonly template: TemplateContext;
 }
 
+interface NestedTemplate {
+  readonly template: TSESTree.TemplateLiteral;
+  readonly expression: InterpolatedExpression;
+}
+
+interface FragmentChoice {
+  readonly choice: Choice;
+  readonly expression: InterpolatedExpression;
+}
+
+interface ChosenBranch {
+  readonly choice: Choice;
+  readonly expression: InterpolatedExpression;
+  readonly outcome: ConditionOutcome;
+}
+
 interface ResolvedExpression {
   readonly fragment: ExpressionSql | undefined;
   readonly expression: InterpolatedExpression;
 }
 
 export class TemplateQueryBuilder {
-  private readonly checked = new QueryDraft("checked");
-  private readonly sent = new QueryDraft("sent");
-  private readonly drafts = [this.checked, this.sent];
+  private readonly conditions: ConditionReader | null;
+  private stopped: StoppedQuery | null = null;
 
   constructor(
     private readonly quasi: TSESTree.TemplateLiteral,
     private readonly context: SourceContext,
-  ) {}
+  ) {
+    const checksChoices = context.plugins.some((plugin) => plugin.checksChoices);
+    this.conditions = checksChoices && context.facts ? new ConditionReader(context.facts) : null;
+  }
 
   build(): SourceQuery {
-    const stopped = this.addTemplate({
+    const drafts = this.addTemplate(new VersionDraft([]), {
       template: this.quasi,
       context: { start: 0, isNested: false, usedAt: null, openVariables: [] },
     });
 
-    if (stopped !== null) {
-      return stopped;
+    if (this.stopped !== null) {
+      return this.stopped;
     }
 
-    const checked = this.checked.build();
-    const sent = this.sent.build();
-    const isSame = this.context.sendsTypes || sent.sql === checked.sql;
-    return { kind: "query", ...checked, sent: isSame ? undefined : sent };
+    return {
+      kind: "query",
+      versions: drafts.map((draft) => draft.build(this.context.sendsTypes)),
+    };
   }
 
-  private addTemplate({
-    template: { quasis, expressions },
-    context,
-  }: AddTemplateOptions): StoppedQuery | null {
+  private addTemplate(
+    draft: VersionDraft,
+    { template: { quasis, expressions }, ...options }: AddTemplateOptions,
+  ): readonly VersionDraft[] {
     const [head, ...rest] = quasis;
-    const template = { ...context, start: this.checked.sql.length };
-    this.addText({ element: head, template });
+    const template = { ...options.context, start: draft.sql.length };
+    this.addText(draft, { element: head, template });
+    let drafts: readonly VersionDraft[] = [draft];
 
     for (const [index, element] of rest.entries()) {
       const range = getInterpolationRange(quasis[index], element);
-      const stopped = this.addExpression({ node: expressions[index], range, template });
+      const expression = { node: expressions[index], range, template };
+      drafts = drafts.flatMap((each) => this.addExpression(each, expression));
+      drafts.forEach((each) => this.addText(each, { element, template }));
 
-      if (stopped !== null) {
-        return stopped;
+      if (drafts.length > MAX_VERSIONS) {
+        return this.stop({ kind: "skip" });
       }
-
-      this.addText({ element, template });
     }
 
-    return null;
+    return drafts;
   }
 
-  private addText({ element, template }: TemplateText) {
+  private addText(draft: VersionDraft, { element, template }: TemplateText) {
     const { raw, cooked } = element.value;
     const text = template.isNested ? (cooked ?? raw) : raw;
 
     if (template.usedAt === null && text === raw) {
-      return this.drafts.forEach((draft) => draft.addSource(text));
+      return draft.addSource(text);
     }
 
     const [start, end] = element.range;
     const original = this.getOriginal([start + 1, end - (element.tail ? 1 : 2)], template);
-    this.drafts.forEach((draft) => draft.addFragment({ original, sql: text, parameters: [] }));
+    draft.addFragment({ original, sql: text, parameters: [] });
   }
 
-  private addExpression(expression: InterpolatedExpression): StoppedQuery | null {
-    const fragment = this.resolvePluginFragment(expression);
-
-    if (fragment === false) {
-      return { kind: "skip" };
+  private addExpression(
+    draft: VersionDraft,
+    expression: InterpolatedExpression,
+  ): readonly VersionDraft[] {
+    if (this.stopped !== null) {
+      return [];
     }
 
-    return fragment?.template === undefined
-      ? this.addFragment({ expression, fragment })
-      : this.addNestedTemplate(fragment.template, expression);
+    const fragment = this.resolvePluginFragment(draft, expression);
+
+    if (fragment) {
+      return fragment.template === undefined
+        ? this.addFragment(draft, { expression, fragment })
+        : this.addNestedTemplate(draft, { expression, template: fragment.template });
+    }
+
+    const choice = this.findFragmentChoice(draft, expression);
+
+    if (choice !== null) {
+      return this.addChoice(draft, { choice, expression });
+    }
+
+    return fragment === false
+      ? this.stop({ kind: "skip" })
+      : this.addFragment(draft, { expression, fragment });
   }
 
   private addNestedTemplate(
-    template: TSESTree.TemplateLiteral,
-    expression: InterpolatedExpression,
-  ): StoppedQuery | null {
+    draft: VersionDraft,
+    { template, expression }: NestedTemplate,
+  ): readonly VersionDraft[] {
     const { template: context, range } = expression;
 
     if (!isWithin(template, expression.node)) {
       return context.openVariables.includes(template)
-        ? this.addFragment({ expression, fragment: undefined })
-        : this.addTemplate({ template, context: toVariableContext(expression, template) });
+        ? this.addFragment(draft, { expression, fragment: undefined })
+        : this.addTemplate(draft, { template, context: toVariableContext(expression, template) });
     }
 
     const [start, end] = range;
     const [templateStart, templateEnd] = template.range;
-    this.addSkipped([start, templateStart + 1], context);
-    const stopped = this.addTemplate({ template, context: { ...context, isNested: true } });
-    this.addSkipped([templateEnd - 1, end], context);
-    return stopped;
+    draft.addSkipped(this.getOriginal([start, templateStart + 1], context));
+    const drafts = this.addTemplate(draft, { template, context: { ...context, isNested: true } });
+    drafts.forEach((each) => each.addSkipped(this.getOriginal([templateEnd - 1, end], context)));
+    return drafts;
   }
 
-  private addSkipped(range: TSESTree.Range, template: TemplateContext) {
-    const original = this.getOriginal(range, template);
-    this.drafts.forEach((draft) => draft.addFragment({ original, sql: "", parameters: [] }));
+  private findFragmentChoice(
+    draft: VersionDraft,
+    expression: InterpolatedExpression,
+  ): Choice | null {
+    const choice = this.conditions?.readChoice(expression.node) ?? null;
+
+    if (choice === null) {
+      return null;
+    }
+
+    const isChosen = [choice.whenTrue, choice.whenFalse]
+      .map((node) => ({ ...expression, node }))
+      .some((branch) => {
+        return (
+          isFragment(this.resolvePluginFragment(draft, branch)) ||
+          this.findFragmentChoice(draft, branch) !== null
+        );
+      });
+
+    return isChosen ? choice : null;
   }
 
-  private addFragment({ expression, fragment }: ResolvedExpression): StoppedQuery | null {
+  private addChoice(
+    draft: VersionDraft,
+    { choice, expression }: FragmentChoice,
+  ): readonly VersionDraft[] {
+    return choice.listOutcomes(draft.conditions).flatMap((outcome) => {
+      return this.addBranch(draft, { choice, expression, outcome });
+    });
+  }
+
+  private addBranch(
+    draft: VersionDraft,
+    { choice, expression, outcome }: ChosenBranch,
+  ): readonly VersionDraft[] {
+    const node = outcome.holds ? choice.whenTrue : choice.whenFalse;
+    const { template } = expression;
+    const [start, end] = expression.range;
+    const [nodeStart, nodeEnd] = node.range;
+
+    const version = draft.createFork(outcome.conditions);
+    version.addSkipped(this.getOriginal([start, nodeStart], template));
+    const drafts = this.addExpression(version, { node, range: node.range, template });
+    drafts.forEach((each) => each.addSkipped(this.getOriginal([nodeEnd, end], template)));
+    return drafts;
+  }
+
+  private addFragment(
+    draft: VersionDraft,
+    { expression, fragment }: ResolvedExpression,
+  ): readonly VersionDraft[] {
     const { node, range, template } = expression;
 
     const { sql, values, ...options }: ExpressionSql = fragment ?? {
@@ -166,15 +239,19 @@ export class TemplateQueryBuilder {
       const parameter = this.resolveParameter(value, options);
 
       if ("error" in parameter) {
-        return { kind: "invalid", message: parameter.error, node };
+        return this.stop({ kind: "invalid", message: parameter.error, node });
       }
 
       parameters.push(written.includes(value) ? parameter : toCheckedLater(parameter));
     }
 
-    const original = this.getOriginal(range, template);
-    this.drafts.forEach((draft) => draft.addFragment({ original, sql, parameters }));
-    return null;
+    draft.addFragment({ original: this.getOriginal(range, template), sql, parameters });
+    return [draft];
+  }
+
+  private stop(stopped: StoppedQuery): readonly VersionDraft[] {
+    this.stopped ??= stopped;
+    return [];
   }
 
   private resolveParameter(
@@ -204,17 +281,17 @@ export class TemplateQueryBuilder {
     return { start: start - queryStart, end: end - queryStart, text };
   }
 
-  private resolvePluginFragment({
-    node,
-    template,
-  }: InterpolatedExpression): ExpressionSql | false | undefined {
+  private resolvePluginFragment(
+    draft: VersionDraft,
+    { node, template }: InterpolatedExpression,
+  ): ExpressionSql | false | undefined {
     const { facts, plugins } = this.context;
 
     if (facts === null || plugins.length === 0) {
       return undefined;
     }
 
-    const precedingSQL = this.checked.sql.slice(template.start);
+    const precedingSQL = draft.sql.slice(template.start);
     const context = facts.contexts.buildExpressionContext(node, precedingSQL);
 
     for (const plugin of plugins) {
@@ -245,6 +322,17 @@ function isWithin(inner: TSESTree.Node, outer: TSESTree.Node): boolean {
   const { parent } = inner;
   return inner === outer || (parent ? isWithin(parent, outer) : false);
 }
+
+function isFragment(fragment: ExpressionSql | false | undefined): boolean {
+  if (fragment === undefined || fragment === false) {
+    return fragment === false;
+  }
+
+  return fragment.template !== undefined || !VALUE_WITH_CAST.test(fragment.sql);
+}
+
+const MAX_VERSIONS = 64;
+const VALUE_WITH_CAST = /^\$N(::[\w".]+(\[\])*)?$/;
 
 function getInterpolationRange(
   before: TSESTree.TemplateElement,

@@ -182,6 +182,8 @@ Called for each interpolated expression inside a matched template.
 - `false` — skip the entire query (too dynamic to analyze)
 - `undefined` — use SafeQL default behavior
 
+Set `checksChoices: true` on the plugin when an expression can [choose between fragments](/compatibility/postgres.js#choosing-between-fragments). SafeQL then calls `onExpression` for each side of `? :` and checks every version of the query.
+
 ```ts
 interface ExpressionSql {
   sql: string;

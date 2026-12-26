@@ -11,26 +11,7 @@ type PersonRow = {
   mood: Mood;
 };
 
-const shouldFilterCaptain = true;
-const captainId = 1 as number | undefined;
-
 section("Unsupported postgres.js fragments", () => {
-  example("conditional fragment selection", () => {
-    void sql<PersonRow[]>`
-      SELECT *
-      FROM person
-      WHERE name IS NOT NULL ${shouldFilterCaptain ? sql`AND id > ${1}` : sql``}
-    `;
-  });
-
-  example("inline dynamic filter", () => {
-    void sql<PersonRow[]>`
-      SELECT *
-      FROM person
-      ${captainId ? sql`WHERE id = ${captainId}` : sql``}
-    `;
-  });
-
   const fallbackId = undefined as number | undefined;
 
   example("sql function fallback", () => {

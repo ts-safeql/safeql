@@ -16,6 +16,7 @@ export default definePlugin({
       connectionDefaults: {
         targets: [{ tag: "sql", transform: "{type}[]" }],
       },
+      checksChoices: true,
       onTarget: ({ node, context }) => {
         const tags = new PostgresTagResolver(context.types);
 
@@ -561,7 +562,20 @@ class StaticValueReader {
 }
 
 function isNestedFragment(node: TSESTree.TaggedTemplateExpression): boolean {
-  return node.parent?.type === "TemplateLiteral";
+  return getOutermostChoice(node).parent?.type === "TemplateLiteral";
+}
+
+function getOutermostChoice(node: TSESTree.Node): TSESTree.Node {
+  const { parent } = node;
+
+  if (parent?.type === "ConditionalExpression" && parent.test !== node) {
+    return getOutermostChoice(parent);
+  }
+
+  const isTypeAssertion =
+    parent && parent.type !== "AwaitExpression" && estree.unwrap(parent) !== parent;
+
+  return isTypeAssertion ? getOutermostChoice(parent) : node;
 }
 
 function buildTypedPlaceholder(type: string | undefined): string {
