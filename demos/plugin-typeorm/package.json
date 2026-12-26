@@ -1,0 +1,23 @@
+{
+  "name": "@ts-safeql-demos/plugin-typeorm",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc",
+    "lint": "eslint src"
+  },
+  "devDependencies": {
+    "@eslint/js": "catalog:",
+    "@types/node": "catalog:",
+    "eslint": "catalog:",
+    "typescript": "catalog:",
+    "typescript-eslint": "catalog:"
+  },
+  "dependencies": {
+    "@ts-safeql/eslint-plugin": "workspace:*",
+    "@ts-safeql/plugin-typeorm": "workspace:*",
+    "pg": "^8.23.1",
+    "typeorm": "1.1.2"
+  }
+}

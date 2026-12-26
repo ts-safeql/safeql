@@ -93,7 +93,7 @@ plugins: [myPlugin({ /* plugin-specific options */ })],
 ::: info
 
 - can be used alongside [`databaseUrl`](#connections-databaseurl) or [`migrationsDir`](#connections-migrationsdir) — non-connection hooks apply to the connection, while `createConnection` is only used when no other connection method is specified
-- can be used with only [`connectionUrl`](#connections-connectionurl-optional) when a plugin builds the database itself
+- can be used with only [`connectionUrl`](#connections-connectionurl-optional) when a plugin builds the database itself, as the [TypeORM plugin](/compatibility/typeorm) does
 - see the [Plugin API](/guide/plugins) guide for usage and authoring details
 
 :::

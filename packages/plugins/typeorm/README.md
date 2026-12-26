@@ -33,3 +33,5 @@ const members = await dataSource.query<{ id: number; first_name: string }[]>(
   [id],
 );
 ```
+
+Read the docs at https://safeql.dev/compatibility/typeorm.html.

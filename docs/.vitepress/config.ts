@@ -68,6 +68,7 @@ export default defineConfig({
           { text: "Kysely", link: "/compatibility/kysely" },
           { text: "node-postgres (pg)", link: "/compatibility/node-postgres" },
           { text: "Sequelize", link: "/compatibility/sequelize" },
+          { text: "TypeORM", link: "/compatibility/typeorm" },
         ],
       },
       {
