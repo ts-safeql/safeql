@@ -249,7 +249,7 @@ const CREATE_RUNS_FUNCTION = `
   begin
     execute statement;
     return true;
-  exception when others then
+  exception when others or assert_failure or query_canceled then
     return false;
   end $$`;
 
