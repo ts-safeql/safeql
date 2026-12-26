@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { buildMigrationsDatabaseUrl, buildShadowDatabaseName } from "../utils/connections";
+import { buildShadowDatabaseName } from "../utils/connections";
+import { buildShadowDatabaseUrl } from "../utils/shadow-database";
 
 describe("connection descriptor", () => {
   it("should build the migrations database url with an encoded password", () => {
@@ -8,7 +9,7 @@ describe("connection descriptor", () => {
     const databaseName = "safeql_migrations";
 
     // ACT
-    const databaseUrl = buildMigrationsDatabaseUrl(connectionUrl, databaseName);
+    const databaseUrl = buildShadowDatabaseUrl(connectionUrl, databaseName);
 
     // ASSERT
     expect(databaseUrl).toBe("postgres://u:p%40ss%3A%2F@localhost:5432/safeql_migrations");

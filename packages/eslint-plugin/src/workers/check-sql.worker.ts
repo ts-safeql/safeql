@@ -9,7 +9,8 @@ import {
 } from "@ts-safeql/engine";
 import { buildInternalFatalError, buildPluginFatalError } from "@ts-safeql/shared";
 import { ParseError, parse } from "@ts-safeql/parser";
-import { ConnectionOpener, FatalWorkerError } from "../utils/connections";
+import { ConnectionOpener } from "../utils/connections";
+import { FatalWorkerError } from "../utils/fatal-worker-error";
 import { handleSyncCalls } from "./sync-call";
 import type { FatalError, QueryOutcome, WorkerRequest, WorkerResponse } from "./check-sql.messages";
 
