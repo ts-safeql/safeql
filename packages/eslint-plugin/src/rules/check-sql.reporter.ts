@@ -26,12 +26,19 @@ type DiagnosticError = {
   hint: string | null;
   position: number | null;
   sourcemaps: readonly QuerySourceMapEntry[];
+  note?: string;
 };
 
 interface PositionedDiagnosticError {
   readonly message: string;
   readonly position: number;
   readonly sourcemaps: readonly QuerySourceMapEntry[];
+}
+
+interface ErrorText {
+  readonly message: string;
+  readonly hint?: string | null;
+  readonly note?: string;
 }
 
 interface InvalidQueryParams {
@@ -62,6 +69,7 @@ type DiagnosticsFinding = {
   tag: TSESTree.Node;
   diagnostics: readonly Diagnostic[];
   sourcemaps: readonly QuerySourceMapEntry[];
+  note?: string;
 };
 
 type TypeCheckFinding = {
@@ -135,8 +143,8 @@ export class CheckSqlReporter {
   }
 
   private reportBaseError(params: BaseErrorParams) {
-    const { tag, error, hint = null } = params;
-    const data = { error: formatError(error.message, hint) };
+    const { tag, error, hint } = params;
+    const data = { error: formatError({ message: error.message, hint }) };
     this.context.report({ node: tag, messageId: "error", data });
   }
 
@@ -161,7 +169,11 @@ export class CheckSqlReporter {
       case "internal":
         return this.reportBaseError({ tag: params.tag, error: diagnostic });
       default:
-        return this.reportDiagnostic(params.tag, { ...diagnostic, sourcemaps: params.sourcemaps });
+        return this.reportDiagnostic(params.tag, {
+          ...diagnostic,
+          sourcemaps: params.sourcemaps,
+          note: params.note,
+        });
     }
   }
 
@@ -224,7 +236,7 @@ export class CheckSqlReporter {
 
   private reportDiagnostic(tag: TSESTree.Node, error: DiagnosticError) {
     const { position } = error;
-    const data = { error: formatError(error.message, error.hint) };
+    const data = { error: formatError(error) };
 
     if (position === null) {
       return this.context.report({ node: tag, messageId: "invalidQuery", data });
@@ -266,8 +278,8 @@ export class CheckSqlReporter {
   }
 }
 
-function formatError(message: string, hint: string | null): string {
-  return [message, hint && `Hint: ${hint}`].filter(Boolean).join("\n");
+function formatError({ message, hint, note }: ErrorText): string {
+  return [message, hint && `Hint: ${hint}`, note].filter(Boolean).join("\n");
 }
 
 function getNodeStartOffset(node: TSESTree.Node) {

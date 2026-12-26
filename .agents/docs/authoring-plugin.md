@@ -22,6 +22,10 @@ Custom database connection strategy. Returns a `postgres` Sql instance.
 
 Fills the lint database of a connection that has no `databaseUrl` or `migrationsDir`. `handler` returns what it was built from as plain JSON data, which SafeQL stores with the database for the next ESLint process. `listFiles` turns it into the files to watch, and must list everything the database depends on. Set `version` to the package's version, or every process builds the database again.
 
+### `chooseConnection({ node, context, connections })`
+
+Chooses the one connection a query belongs to, when several use the plugin. Passed to `definePlugin` next to `setup`, not returned from it. Return `{ connection, note }`, or `undefined` to let every connection decide for itself.
+
 ### `connectionDefaults`
 
 Default config values merged under user config. Use for library-specific type overrides. Use a function when they depend on the linted project: it receives `project.listImportedNames(moduleName)`.

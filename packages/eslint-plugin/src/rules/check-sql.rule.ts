@@ -57,6 +57,7 @@ import {
   type RuleContext,
   type RuleMessage,
 } from "./check-sql.reporter";
+import { ConnectionChooser } from "./connection-chooser";
 import z from "zod";
 
 const checkSql: TSESLint.RuleModule<RuleMessage, RuleOptions> = {
@@ -131,11 +132,12 @@ interface PluginContext {
 
 type TypeFactsLookup = TsTypeFactsResolver | "linter-without-types" | "parser-without-program";
 
-interface ResolvedConnection {
+export interface ResolvedConnection {
   readonly plugins: ConnectionPluginsAccessor;
   readonly connection: RuleOptionConnection;
   readonly facts: TypeFactsLookup;
   readonly annotations: AnnotationResolver;
+  readonly note?: string;
 }
 
 interface SiteDraft {
@@ -159,6 +161,7 @@ interface QuerySite {
   wrapperTransform?: ResultTransform;
   connection: RuleOptionConnection;
   annotations: AnnotationResolver;
+  note?: string;
   facts: TsTypeFactsResolver | null;
   sql: string;
   params: QueryUnit["params"];
@@ -186,6 +189,7 @@ class QuerySiteCollector {
   readonly callSelectors: readonly QueryNodeSelector[];
   private readonly projectDir: string;
   private readonly connections: readonly ResolvedConnection[];
+  private readonly chooser: ConnectionChooser;
   private readonly sites: QuerySite[] = [];
 
   constructor(private readonly context: RuleContext) {
@@ -205,17 +209,34 @@ class QuerySiteCollector {
       return this.resolveConnection(connection);
     });
 
+    this.chooser = new ConnectionChooser(this.connections);
+
     this.callSelectors = this.connections.flatMap(({ plugins }) => {
       return plugins.listCallSelectors();
     });
   }
 
   collectTag(tag: TSESTree.TaggedTemplateExpression): CheckSqlFinding[] {
-    const isNamed = this.connections.some(({ connection }) => {
+    return this.collectTagOn(tag, this.chooser.listConnections(tag));
+  }
+
+  collectCall(node: TSESTree.CallExpression): CheckSqlFinding[] {
+    if (!this.callSelectors.some((selector) => matchesQueryNodeSelector(node, selector))) {
+      return [];
+    }
+
+    return this.collectCallOn(node, this.chooser.listConnections(node));
+  }
+
+  private collectTagOn(
+    tag: TSESTree.TaggedTemplateExpression,
+    connections: readonly ResolvedConnection[],
+  ): CheckSqlFinding[] {
+    const isNamed = connections.some(({ connection }) => {
       return this.listNamingTargets(tag, connection).length > 0;
     });
 
-    return this.connections.flatMap((resolved) => {
+    return connections.flatMap((resolved) => {
       const { plugins, connection, facts } = resolved;
       const targetMatch = plugins.matchTarget(tag, facts);
       const pluginCtx: PluginContext = { plugins: plugins.plugins, targetMatch };
@@ -239,39 +260,6 @@ class QuerySiteCollector {
         return this.checkConnection({ tag, resolved, target, pluginCtx });
       });
     });
-  }
-
-  collectCall(node: TSESTree.CallExpression): CheckSqlFinding[] {
-    if (!this.callSelectors.some((selector) => matchesQueryNodeSelector(node, selector))) {
-      return [];
-    }
-
-    for (const resolved of this.connections) {
-      if (!resolved.plugins.hasCallSelector(node)) {
-        continue;
-      }
-
-      const { facts } = resolved;
-
-      if (!(facts instanceof TsTypeFactsResolver)) {
-        continue;
-      }
-
-      const query = resolved.plugins.resolveQuery(node, facts);
-
-      if (query !== undefined) {
-        return this.collectSite({
-          tag: node,
-          resolved,
-          target: ANY_TAG,
-          baseNode: node.callee,
-          typeParameter: node.typeArguments,
-          query,
-        });
-      }
-    }
-
-    return [];
   }
 
   private listNamingTargets(
@@ -302,6 +290,38 @@ class QuerySiteCollector {
 
     const text = this.context.sourceCode.getText(call.callee).replace(/^this\./, "");
     return doesMatchPattern({ pattern: wrapper, text }) ? call : undefined;
+  }
+
+  private collectCallOn(
+    node: TSESTree.CallExpression,
+    connections: readonly ResolvedConnection[],
+  ): CheckSqlFinding[] {
+    for (const resolved of connections) {
+      if (!resolved.plugins.hasCallSelector(node)) {
+        continue;
+      }
+
+      const { facts } = resolved;
+
+      if (!(facts instanceof TsTypeFactsResolver)) {
+        continue;
+      }
+
+      const query = resolved.plugins.resolveQuery(node, facts);
+
+      if (query !== undefined) {
+        return this.collectSite({
+          tag: node,
+          resolved,
+          target: ANY_TAG,
+          baseNode: node.callee,
+          typeParameter: node.typeArguments,
+          query,
+        });
+      }
+    }
+
+    return [];
   }
 
   groupSites(): SiteGroup[] {
@@ -427,7 +447,7 @@ class QuerySiteCollector {
 
   private collectSite({ resolved, ...draft }: SiteDraft): CheckSqlFinding[] {
     const { tag } = draft;
-    const { connection, facts, annotations } = resolved;
+    const { connection, facts, annotations, note } = resolved;
 
     if (fatalError !== undefined) {
       const hint = isInEditorEnv()
@@ -460,6 +480,7 @@ class QuerySiteCollector {
         ...draft,
         connection,
         annotations,
+        note,
         facts: typedFacts,
         ...query,
         sourcemaps: [...query.sourcemaps],
@@ -680,7 +701,7 @@ function listPluginEntries(connection: RuleOptionConnection) {
   }));
 }
 
-class ConnectionPluginsAccessor {
+export class ConnectionPluginsAccessor {
   constructor(readonly plugins: readonly SafeQLPlugin[]) {}
 
   hasCallSelector(node: TSESTree.CallExpression): boolean {
@@ -834,10 +855,10 @@ class QueryOutcomeChecker {
   }
 
   private checkOutcome(site: QuerySite, outcome: QueryOutcome): CheckSqlFinding[] {
-    const { tag, facts, sourcemaps } = site;
+    const { tag, facts, sourcemaps, note } = site;
 
     if (outcome.kind === "diagnostics") {
-      return [{ kind: "diagnostics", tag, sourcemaps, diagnostics: outcome.diagnostics }];
+      return [{ kind: "diagnostics", tag, sourcemaps, diagnostics: outcome.diagnostics, note }];
     }
 
     const { typeCheck, renameFields } = site.pluginCtx?.targetMatch || {};

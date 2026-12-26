@@ -4,6 +4,9 @@ import { definePlugin, type QuerySourceMapEntry } from "@ts-safeql/plugin-utils"
 export default definePlugin({
   name: "driver-test",
   package: "./src/rules/ts-fixture/driver-plugin.ts",
+  chooseConnection({ connections: [connection] }) {
+    return { connection, note: "Checked by the first connection." };
+  },
   setup() {
     return {
       onTarget({ node }) {
