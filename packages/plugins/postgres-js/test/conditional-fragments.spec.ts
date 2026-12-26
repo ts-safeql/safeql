@@ -197,12 +197,12 @@ describe("postgres-js queries that choose between fragments", () => {
         `,
       ),
       accept(
-        "any result type above the limit, or when the query is skipped",
+        "any result type above the limit when two fragments change it, or when the query is skipped",
         dedent`
-          function find(full: boolean) {
+          function find(full: boolean, contact: boolean) {
             return sql<{ any: string }[]>\`
               -- @safeql maxQueryVersions=1
-              SELECT id \${full ? sql\`, name\` : sql\`\`} FROM member
+              SELECT id \${full ? sql\`, name\` : sql\`\`} \${contact ? sql\`, email\` : sql\`\`} FROM member
             \`;
           }
           function skip(full: boolean) {

@@ -19,7 +19,7 @@ export class RowTypeMerger {
     return members.length > 1 ? { kind: "union", value: members } : first;
   }
 
-  private hasType(wide: ComparableType, narrow: ComparableType): boolean {
+  hasType(wide: ComparableType, narrow: ComparableType): boolean {
     if (this.toText(wide) === this.toText(narrow)) {
       return true;
     }

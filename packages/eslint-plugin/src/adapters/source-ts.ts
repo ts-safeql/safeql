@@ -23,6 +23,7 @@ interface SourceContext {
 
 export interface QueryVersion {
   readonly conditions: Conditions;
+  readonly path: Conditions;
   readonly sql: QueryUnit["sql"];
   readonly params: QueryUnit["params"];
   readonly sourcemaps: QueryUnit["sourcemaps"];
@@ -358,14 +359,18 @@ export class TemplateQueryBuilder {
       });
     }
 
-    const [outcome] = outcomes;
     const { template } = expression;
 
     const paths = choice.listOutcomes(template.conditions).map(({ conditions }) => conditions);
     paths.forEach((path) => this.paths?.set(formatConditions(path), path));
-    const conditions = paths.find((path) => canHold(path, outcome.conditions)) ?? [];
-    const branch = { ...expression, template: { ...template, conditions } };
-    return this.addBranch(draft, { choice, expression: branch, outcome });
+
+    const drafts = outcomes.flatMap((outcome) => {
+      const conditions = paths.find((path) => canHold(path, outcome.conditions)) ?? [];
+      const branch = { ...expression, template: { ...template, conditions } };
+      return this.addBranch(draft, { choice, expression: branch, outcome });
+    });
+
+    return drafts.toSorted((first, second) => first.sql.length - second.sql.length).slice(0, 1);
   }
 
   private addBranch(
@@ -533,14 +538,17 @@ class VersionDraft {
   private readonly checked = new QueryDraft("checked");
   private readonly sent = new QueryDraft("sent");
 
-  constructor(readonly conditions: Conditions) {}
+  constructor(
+    readonly conditions: Conditions,
+    private readonly path = conditions,
+  ) {}
 
   get sql(): string {
     return this.checked.sql;
   }
 
   createFork(conditions: Conditions): VersionDraft {
-    const fork = new VersionDraft(conditions);
+    const fork = new VersionDraft(conditions, this.path);
     fork.checked.addDraft(this.checked);
     fork.sent.addDraft(this.sent);
     return fork;
@@ -550,7 +558,8 @@ class VersionDraft {
     const checked = this.checked.build();
     const sent = this.sent.build();
     const isSame = sendsTypes || sent.sql === checked.sql;
-    return { conditions: this.conditions, ...checked, sent: isSame ? undefined : sent };
+    const { conditions, path } = this;
+    return { conditions, path, ...checked, sent: isSame ? undefined : sent };
   }
 
   addSource(text: string) {

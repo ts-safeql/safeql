@@ -26,6 +26,7 @@ import { deepMergeDefaults, doesMatchPattern, InvalidConfigError } from "@ts-saf
 import type { TSESLint, TSESTree } from "@typescript-eslint/utils";
 import type { JSONSchema4 } from "@typescript-eslint/utils/json-schema";
 import { AnnotationResolver, UnresolvedTypeReference } from "../adapters/annotation-ts";
+import { canHold } from "../adapters/conditions";
 import { TemplateQueryBuilder, type QueryVersion, type SourceQuery } from "../adapters/source-ts";
 import { TsTypeFactsResolver } from "../adapters/typefacts-ts";
 import { isInEditorEnv } from "../utils/is-in-editor";
@@ -440,7 +441,7 @@ class QuerySiteCollector {
 
     if (query !== undefined) {
       const { text: sql, sourcemaps } = query;
-      const version = { conditions: [], sql, params: [], sourcemaps, sent: undefined };
+      const version = { conditions: [], path: [], sql, params: [], sourcemaps, sent: undefined };
       return { kind: "query", versions: [version], hasEveryVersion: true };
     }
 
@@ -694,6 +695,23 @@ type CheckCallTypesOptions = {
   getComparableString: GetComparableString;
 };
 
+function hasEveryResult(
+  versions: readonly QueryVersion[],
+  rows: readonly (ComparableType | null)[],
+  merger: RowTypeMerger,
+): boolean {
+  const [plain] = rows;
+
+  const changes = versions.filter((_, index) => {
+    const row = rows[index];
+    return row !== null && (plain === null || !merger.hasType(plain, row));
+  });
+
+  return changes.every(({ path }) => {
+    return changes.filter((other) => canHold(path, other.path)).length === 1;
+  });
+}
+
 class QueryOutcomeChecker {
   constructor(private readonly sourceCode: Readonly<TSESLint.SourceCode>) {}
 
@@ -746,10 +764,6 @@ class QueryOutcomeChecker {
       return [{ kind: "diagnostics", tag, failures, accepted }];
     }
 
-    if (!site.hasEveryVersion) {
-      return [];
-    }
-
     const { typeCheck, renameFields } = site.pluginCtx?.targetMatch || {};
 
     const rows = outcomes.map((outcome) => {
@@ -763,7 +777,13 @@ class QueryOutcomeChecker {
     });
 
     const getComparableString = (target: ComparableType) => comparer.toComparableText(target);
-    const output = new RowTypeMerger(getComparableString).merge(rows);
+    const merger = new RowTypeMerger(getComparableString);
+
+    if (!site.hasEveryVersion && !hasEveryResult(versions, rows, merger)) {
+      return [];
+    }
+
+    const output = merger.merge(rows);
 
     if (typeCheck && output && facts && tag.type === "TaggedTemplateExpression") {
       return this.checkTargetTypes({ site, tag, facts, output, typeCheck, getComparableString });
