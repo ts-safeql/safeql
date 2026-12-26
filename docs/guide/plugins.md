@@ -165,7 +165,7 @@ export default definePlugin({
 });
 ```
 
-- `connections` — the connections that use the plugin, in the user's order. Each has the plugin's `config`, and `hasEntity({ name, file })`, which asks the `hasEntity` of [`buildDatabase`](#builddatabase). It builds the databases that no query has needed yet, so call it only when nothing cheaper decides. A database that can't be built counts as `false` when another one has the entity, and is reported when none has.
+- `connections` — the connections that use the plugin and can check the query, in the user's order. Each has the plugin's `config`, and `hasEntity({ name, file })`, which asks the `hasEntity` of [`buildDatabase`](#builddatabase). It builds the databases that no query has needed yet, so call it only when nothing cheaper decides. A database that can't be built counts as `false` when another one has the entity, and is reported when none has.
 - `note` — added when the SQL has an error, to say which database was used.
 
 Connections without the plugin still check the query. Return `undefined` to let every connection decide for itself. If multiple plugins provide this hook, the first one is used.

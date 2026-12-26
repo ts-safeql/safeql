@@ -17,6 +17,11 @@ type Choosable = Readonly<{
   pluginConnection: PluginConnection<PluginConfig>;
 }>;
 
+export type ListConnectionsParams = Readonly<{
+  node: ChooseConnectionParams<PluginConfig>["node"];
+  canCheck: (resolved: ResolvedConnection) => boolean;
+}>;
+
 export class ConnectionChooser {
   private readonly plugin: SafeQLPlugin | undefined;
   private readonly choosable: readonly Choosable[];
@@ -33,17 +38,23 @@ export class ConnectionChooser {
     this.choosable = connections.flatMap((resolved) => this.toChoosable(resolved));
   }
 
-  listConnections(node: ChooseConnectionParams<PluginConfig>["node"]) {
+  listConnections({ node, canCheck }: ListConnectionsParams): readonly ResolvedConnection[] {
     const [first] = this.choosable;
 
     if (this.choosable.length < 2 || !(first.resolved.facts instanceof TsTypeFactsResolver)) {
       return this.connections;
     }
 
+    const candidates = this.choosable.filter(({ resolved }) => canCheck(resolved));
+
+    if (candidates.length < 2) {
+      return this.connections;
+    }
+
     const choice = this.plugin?.chooseConnection?.({
       node,
       context: first.resolved.facts.contexts.buildTargetContext(node),
-      connections: this.choosable.map(({ pluginConnection }) => pluginConnection),
+      connections: candidates.map(({ pluginConnection }) => pluginConnection),
     });
 
     if (choice === undefined) {

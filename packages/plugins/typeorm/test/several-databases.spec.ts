@@ -7,9 +7,12 @@ import { afterAll, beforeAll, describe } from "vitest";
 
 type Database = "catalog" | "billing";
 
-type ConnectionOptions = { names?: string[] };
+type TagTarget = { tag: string; skipTypeAnnotations?: boolean };
+
+type ConnectionOptions = { names?: string[]; targets?: TagTarget[] };
 
 const PLUGIN_PACKAGE = path.resolve(__dirname, "../src/index.ts");
+const SQL_TARGETS = [{ tag: "sql", skipTypeAnnotations: true }];
 
 const ruleTester = createPluginRuleTester(path.resolve(__dirname, "./ts-fixture"));
 const provisioner = new TestDatabaseProvisioner();
@@ -20,8 +23,8 @@ const databaseNames = {
   broken: provisioner.generateDatabaseName(),
 };
 
-const catalog = toConnection("catalog", { names: ["catalog"] });
-const billing = toConnection("billing", { names: ["billing"] });
+const catalog = toConnection("catalog", { names: ["catalog"], targets: SQL_TARGETS });
+const billing = toConnection("billing", { names: ["billing"], targets: SQL_TARGETS });
 
 const defaultCatalog = toConnection("catalog", { names: ["default", "catalog"] });
 
@@ -322,6 +325,60 @@ describe("the database a query belongs to", () => {
       },
     ],
   });
+
+  ruleTester.run("check-sql on a tag of the project", rules["check-sql"], {
+    valid: [
+      accept(
+        "use the database of the call that runs the tag",
+        dedent`
+          billingDb.query(...sql\`SELECT id FROM invoice\`);
+          catalogDb.query(...sql\`SELECT id FROM team\`);
+          db.getRepository(Invoice).query(...sql\`SELECT id FROM invoice\`);
+        `,
+      ),
+      accept(
+        "use the first connection when nothing runs the tag",
+        "export const [text] = sql`SELECT id FROM team`;",
+      ),
+      {
+        name: "should leave the connections without the plugin as they are",
+        options: [
+          {
+            connections: [
+              {
+                databaseUrl: provisioner.buildDatabaseUrl(databaseNames.catalog),
+                targets: [{ tag: "catalogSql", skipTypeAnnotations: true }],
+              },
+              billing,
+              catalog,
+            ],
+          },
+        ],
+        code: toSource(dedent`
+          declare const catalogSql: typeof sql;
+          billingDb.query(...catalogSql\`SELECT id FROM team\`);
+          catalogDb.query(...sql\`SELECT id FROM team\`);
+          db.${INVOICE_QUERY};
+        `),
+      },
+    ],
+    invalid: [
+      {
+        name: "should report a table of the other database",
+        options: CATALOG_FIRST,
+        code: toSource("billingDb.query(...sql`SELECT id FROM team`);"),
+        errors: toMissing("team", 'Checked against "billing": the query runs on billingDb.'),
+      },
+      {
+        name: "should use the only database whose targets list the tag",
+        options: [
+          { connections: [toConnection("catalog", { names: ["catalog"], targets: [] }), billing] },
+        ],
+        code: toSource("export const [text] = sql`SELECT id FROM team`;"),
+        errors: [{ messageId: "invalidQuery" }],
+      },
+    ],
+  });
 });
 
 describe("the entities of ready databases", () => {
@@ -413,6 +470,7 @@ function toConnection(database: Database, options?: ConnectionOptions) {
     connectionUrl: provisioner.serverUrl,
     databaseName: databaseNames[database],
     plugins: [toPlugin(database, options?.names)],
+    targets: options?.targets,
   };
 }
 
@@ -428,7 +486,9 @@ function toSource(code: string) {
     import { Team } from "./catalog/team.entity";
 
     declare const db: DataSource;
+    declare const catalogDb: DataSource;
     declare const billingDb: DataSource;
+    declare function sql(text: TemplateStringsArray, ...values: unknown[]): [string, unknown[]];
 
     ${code}
   `;

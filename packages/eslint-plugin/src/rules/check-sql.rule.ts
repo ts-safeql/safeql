@@ -51,7 +51,11 @@ import {
   type RuleContext,
   type RuleMessage,
 } from "./check-sql.reporter";
-import { ConnectionChooser, EntityLookupError } from "./connection-chooser";
+import {
+  ConnectionChooser,
+  EntityLookupError,
+  type ListConnectionsParams,
+} from "./connection-chooser";
 import { toConnectionDescriptor } from "./connection-descriptor";
 import z from "zod";
 
@@ -180,6 +184,10 @@ type ConnectionCheck<T extends ConnectionTarget> = {
   pluginCtx: PluginContext;
 };
 
+type ChosenParams = ListConnectionsParams & {
+  collect: (connections: readonly ResolvedConnection[]) => CheckSqlFinding[];
+};
+
 class QuerySiteCollector {
   readonly callSelectors: readonly QueryNodeSelector[];
   private readonly projectDir: string;
@@ -212,7 +220,11 @@ class QuerySiteCollector {
   }
 
   collectTag(tag: TSESTree.TaggedTemplateExpression): CheckSqlFinding[] {
-    return this.collectOnChosen(tag, (connections) => this.collectTagOn(tag, connections));
+    return this.collectOnChosen({
+      node: tag,
+      canCheck: (resolved) => this.canCheckTag(tag, resolved),
+      collect: (connections) => this.collectTagOn(tag, connections),
+    });
   }
 
   collectCall(node: TSESTree.CallExpression): CheckSqlFinding[] {
@@ -220,15 +232,16 @@ class QuerySiteCollector {
       return [];
     }
 
-    return this.collectOnChosen(node, (connections) => this.collectCallOn(node, connections));
+    return this.collectOnChosen({
+      node,
+      canCheck: ({ plugins }) => plugins.hasCallSelector(node),
+      collect: (connections) => this.collectCallOn(node, connections),
+    });
   }
 
-  private collectOnChosen(
-    node: TSESTree.TaggedTemplateExpression | TSESTree.CallExpression,
-    collect: (connections: readonly ResolvedConnection[]) => CheckSqlFinding[],
-  ): CheckSqlFinding[] {
+  private collectOnChosen({ node, canCheck, collect }: ChosenParams): CheckSqlFinding[] {
     try {
-      return collect(this.chooser.listConnections(node));
+      return collect(this.chooser.listConnections({ node, canCheck }));
     } catch (error) {
       if (!(error instanceof EntityLookupError)) {
         throw error;
@@ -236,6 +249,17 @@ class QuerySiteCollector {
 
       return [{ kind: "base-error", error, tag: node }];
     }
+  }
+
+  private canCheckTag(
+    tag: TSESTree.TaggedTemplateExpression,
+    { plugins, connection, facts }: ResolvedConnection,
+  ): boolean {
+    const match = plugins.matchTarget(tag, facts);
+
+    return match === undefined
+      ? this.listNamingTargets(tag, connection).length > 0
+      : match !== false;
   }
 
   private collectTagOn(

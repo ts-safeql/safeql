@@ -43,7 +43,13 @@ export class QueryOriginReader {
       return findObject(query.tag);
     }
 
-    return [];
+    const argument = TS.findAncestor(query, (node) => {
+      return TS.isStatement(node) ? "quit" : isMethodArgument(node);
+    });
+
+    return argument && TS.isCallExpression(argument.parent)
+      ? findObject(argument.parent.expression)
+      : [];
   }
 
   private readStep(expression: ts.Expression): Step {
@@ -151,6 +157,16 @@ export class QueryOriginReader {
 
 function findObject(callee: ts.Expression): ts.Expression[] {
   return TS.isPropertyAccessExpression(callee) ? [callee.expression] : [];
+}
+
+function isMethodArgument(node: ts.Node): boolean {
+  const { parent } = node;
+
+  return (
+    TS.isCallExpression(parent) &&
+    parent.expression !== node &&
+    TS.isPropertyAccessExpression(parent.expression)
+  );
 }
 
 function isDataSourceOwner(node: ts.Node): node is DataSourceOwner {
