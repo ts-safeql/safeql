@@ -9,18 +9,22 @@ import type { StatementKind } from "@ts-safeql/plugin-utils";
 
 type PluginEntry = Readonly<{ package: string; config: Readonly<Record<string, unknown>> }>;
 
-export type ConnectionDescriptor = Readonly<
-  | { kind: "databaseUrl"; databaseUrl: string }
-  | {
-      kind: "migrations";
-      migrationsDir: string;
-      connectionUrl: string;
-      databaseName: string | null;
-      watchMode: boolean;
-      plugins: readonly PluginEntry[];
-    }
-  | { kind: "plugins"; plugins: readonly PluginEntry[] }
->;
+export interface MigrationsConnection {
+  readonly kind: "migrations";
+  readonly migrationsDir: string;
+  readonly connectionUrl: string;
+  readonly databaseName: string | null;
+  readonly watchMode: boolean;
+  readonly plugins: readonly PluginEntry[];
+}
+
+export interface PluginsConnection {
+  readonly kind: "plugins";
+  readonly plugins: readonly PluginEntry[];
+}
+
+export type ConnectionDescriptor =
+  Readonly<{ kind: "databaseUrl"; databaseUrl: string }> | MigrationsConnection | PluginsConnection;
 
 export interface WorkerRequest {
   readonly version: 2;
