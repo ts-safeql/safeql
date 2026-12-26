@@ -114,6 +114,10 @@ export class ShadowDatabase {
   }
 
   private async writeRecord(transaction: TransactionSql, record: BuildRecord): Promise<void> {
+    if (record.sources === undefined) {
+      return;
+    }
+
     const comment = quoteLiteral(JSON.stringify(record));
 
     await transaction

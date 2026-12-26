@@ -20,7 +20,7 @@ Custom database connection strategy. Returns a `postgres` Sql instance.
 
 ### `buildDatabase`
 
-Fills the lint database of a connection that has no `databaseUrl` or `migrationsDir`.
+Fills the lint database of a connection that has no `databaseUrl` or `migrationsDir`. `handler` returns what it was built from as plain JSON data, which SafeQL stores with the database for the next ESLint process. `listFiles` turns it into the files to watch, and must list everything the database depends on. Set `version` to the package's version, or every process builds the database again.
 
 ### `connectionDefaults`
 

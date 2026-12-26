@@ -123,7 +123,7 @@ The path to the directory where your [database migrations](https://www.prisma.io
 ### `connections.watchMode` (Optional)
 
 Whether or not to recreate the shadow database when a migration file is changed. This option is only
-relevant when [`migrationsDir`](#connections-migrationsdir) is used.
+relevant when [`migrationsDir`](#connections-migrationsdir) is used, or a plugin builds the database.
 
 If no value is provided, then it will default to `true`.
 
@@ -139,7 +139,7 @@ If no value is provided, then it will default to `true`.
 
 ::: info
 
-- this option **must** be used with [`migrationsDir`](#connections-migrationsdir).
+- this option **must** be used with [`migrationsDir`](#connections-migrationsdir), or with a plugin that builds the database.
 - this option **can** be used with [`connectionUrl`](#connections-connectionurl-optional).
 - this option **can** be used with [`databaseName`](#connections-databasename-optional).
 - this option **cannot** be used with [`databaseUrl`](#connections-databaseurl).

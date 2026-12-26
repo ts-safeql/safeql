@@ -14,9 +14,15 @@ import {
 import { ConnectionOpener } from "./connections";
 import { buildShadowDatabaseUrl } from "./shadow-database";
 
-type PluginSource = Readonly<{ name: string; hooks: string }>;
+type PluginSource = Readonly<{ name: string; file?: string; hooks: string }>;
 
-type DatabasePluginOptions = Readonly<{ name: string; source: string }>;
+type DatabasePluginOptions = Readonly<{
+  name: string;
+  source: string;
+  version?: string;
+  filesKey?: string;
+  afterBuild?: string;
+}>;
 
 describe("ConnectionOpener", () => {
   const projectDir = useWorkerProjectDir();
@@ -435,6 +441,33 @@ describe("ConnectionOpener", () => {
     await server.remove();
   });
 
+  it("should build again when another version stored what the plugin can't read", async () => {
+    // ARRANGE
+    const source = path.join(projectDir(), "versions.txt");
+    fs.writeFileSync(source, "CREATE TABLE badge (id INT)");
+    const connection = buildDatabasePlugin({ name: "versions", source });
+
+    const { plugins } = buildDatabasePlugin({
+      name: "versions",
+      source,
+      version: "2",
+      filesKey: "paths",
+    });
+
+    const request = buildWorkerRequest(projectDir(), connection);
+    const nextRequest = buildWorkerRequest(projectDir(), { ...connection, plugins });
+    const [editor, terminal] = [new ConnectionOpener(), new ConnectionOpener()];
+    await editor.open(request);
+    await terminal.open(nextRequest);
+
+    // ACT
+    const answer = await editor.run(request, ({ host }) => describeBadge(host));
+
+    // ASSERT
+    expect(answer).toBe("described");
+    await Promise.all([editor.close(request), terminal.close(nextRequest)]);
+  });
+
   it("should ask for another name when two folders keep replacing one database", async () => {
     // ARRANGE
     const connection = buildMigrationsConnection(writeMigrations({ "1.sql": "SELECT 1" }));
@@ -549,6 +582,82 @@ describe("ConnectionOpener", () => {
     expect(failure).toMatchObject({ fatal: { kind: "plugin", plugin: "throwing" } });
   });
 
+  it("should build a plugin's database once, until a file it was built from changes", async () => {
+    // ARRANGE
+    const source = path.join(projectDir(), "tables.txt");
+    fs.writeFileSync(source, "CREATE TABLE before_edit ()");
+    const connection = buildDatabasePlugin({ name: "watched", source });
+    const request = buildWorkerRequest(projectDir(), connection);
+    const opener = new ConnectionOpener();
+    const { host: built } = await opener.open(request);
+    const { host: unchanged } = await opener.open(request);
+
+    // ACT
+    fs.writeFileSync(source, "CREATE TABLE after_the_edit ()");
+    const { host: rebuilt } = await opener.open(request);
+
+    // ASSERT
+    const tables = await readRows(
+      connection.databaseName,
+      "SELECT relname AS name FROM pg_class WHERE relnamespace = 'public'::regnamespace",
+    );
+
+    expect(unchanged).toBe(built);
+    expect(rebuilt).not.toBe(built);
+    expect(tables).toEqual([{ name: "after_the_edit" }]);
+    await opener.close(request);
+  });
+
+  it("should build a plugin's database again when its version changes", async () => {
+    // ARRANGE
+    const source = path.join(projectDir(), "updated.txt");
+    fs.writeFileSync(source, "CREATE TABLE team ()");
+    const connection = buildDatabasePlugin({ name: "updated", source });
+    const { plugins } = buildDatabasePlugin({ name: "updated", source, version: "2" });
+    const request = buildWorkerRequest(projectDir(), connection);
+    const nextRequest = buildWorkerRequest(projectDir(), { ...connection, plugins });
+    const [first, second] = [new ConnectionOpener(), new ConnectionOpener()];
+    const { isReplaced } = await first.open(request);
+
+    // ACT
+    await second.open(nextRequest);
+
+    // ASSERT
+    const wasReplaced = await isReplaced?.();
+    expect(wasReplaced).toBe(true);
+    await Promise.all([first.close(request), second.close(nextRequest)]);
+  });
+
+  it.each([
+    { edit: "edited", change: 'fs.appendFileSync(source, ";")' },
+    { edit: "removed", change: "fs.rmSync(source)" },
+  ])(
+    "should build a plugin's database again when a file was $edit during the build",
+    async ({ edit, change }) => {
+      // ARRANGE
+      const source = path.join(projectDir(), `during-${edit}.txt`);
+      fs.writeFileSync(source, "CREATE TABLE team ()");
+
+      const connection = buildDatabasePlugin({
+        name: `during-${edit}`,
+        source,
+        afterBuild: `const fs = require("node:fs"); const source = ${JSON.stringify(source)}; ${change};`,
+      });
+
+      const request = buildWorkerRequest(projectDir(), connection);
+      const [first, second] = [new ConnectionOpener(), new ConnectionOpener()];
+      const { isReplaced } = await first.open(request);
+
+      // ACT
+      await second.open(request).catch(() => undefined);
+
+      // ASSERT
+      const wasReplaced = await isReplaced?.();
+      expect(wasReplaced).toBe(true);
+      await Promise.all([first.close(request), second.close(request)]);
+    },
+  );
+
   it("should share a plugin's database between packages with the same files", async () => {
     // ARRANGE
     const source = path.join(projectDir(), "shared.txt");
@@ -594,16 +703,27 @@ describe("ConnectionOpener", () => {
     return name;
   }
 
-  function buildDatabasePlugin({ name, source }: DatabasePluginOptions) {
+  function buildDatabasePlugin(options: DatabasePluginOptions) {
+    const { name, source, version = "1", filesKey = "files", afterBuild = "" } = options;
     const databaseName = generateDatabaseName();
 
     const plugin = writePlugin({
       name,
+      file: `${name}-${version}`,
       hooks: `buildDatabase: {
+        version: ${JSON.stringify(version)},
         cacheKey: () => ${JSON.stringify(source)},
         async handler({ sql }) {
-          await sql.unsafe(require("node:fs").readFileSync(${JSON.stringify(source)}, "utf8"));
+          const sources = await this.readSources();
+          await sql.unsafe(sources.text);
+          ${afterBuild}
+          return sources;
         },
+        async readSources() {
+          const files = [${JSON.stringify(source)}];
+          return { ${filesKey}: files, text: require("node:fs").readFileSync(files[0], "utf8") };
+        },
+        listFiles: ({ ${filesKey}: files }) => [...files],
       }`,
     });
 
@@ -611,6 +731,7 @@ describe("ConnectionOpener", () => {
       ...buildPluginsConnection([plugin]),
       connectionUrl: provisioner.serverUrl,
       databaseName,
+      watchMode: true,
     };
   }
 
@@ -687,15 +808,15 @@ describe("ConnectionOpener", () => {
     } as const;
   }
 
-  function writePlugin({ name, hooks }: PluginSource) {
-    const file = path.join(projectDir(), `${name}.ts`);
+  function writePlugin({ name, file = name, hooks }: PluginSource) {
+    const packageFile = path.join(projectDir(), `${file}.ts`);
 
     fs.writeFileSync(
-      file,
+      packageFile,
       `import postgres from "postgres"; export default { factory: () => ({ name: "${name}", ${hooks} }) };`,
     );
 
-    return { package: file, config: {} };
+    return { package: packageFile, config: {} };
   }
 
   async function describeBadge(host: PostgresDatabaseHost): Promise<string | undefined> {

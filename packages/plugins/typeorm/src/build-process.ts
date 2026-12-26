@@ -18,7 +18,10 @@ export type BuildJob = Readonly<{
   databaseUrl?: string;
 }>;
 
-export type BuildSources = Readonly<{ patterns: readonly string[] }>;
+export type BuildSources = Readonly<{
+  files: readonly string[];
+  patterns: readonly string[];
+}>;
 
 export type BuildAnswer = Readonly<{ sources: BuildSources } | { error: string }>;
 
@@ -91,6 +94,10 @@ export class DatabaseBuildProcess {
       ? new Error(`SafeQL couldn't run your migration files: ${reason}`)
       : buildDataSourceError({ file: dataSource, reason });
   }
+}
+
+export function listFiles({ files, patterns }: BuildSources): string[] {
+  return [...files, ...patterns.flatMap(listSourceFiles)];
 }
 
 const BUILD_FILE = fileURLToPath(new URL("../dist/build-database.mjs", import.meta.url));

@@ -196,12 +196,16 @@ export interface BuildDatabaseContext {
   projectDir: string;
 }
 
-/** Builds a lint database. */
-export interface DatabaseBuilder {
+/** Builds a lint database from `Sources`, which SafeQL stores with it as JSON for the next ESLint process. */
+export interface DatabaseBuilder<Sources = unknown> {
+  /** Changes when the same files can build something else. Without it, every ESLint process builds the database again. */
+  version?: string;
   /** Names what the database is built from, so connections with the same key share it. */
   cacheKey(projectDir: string): string;
   /** Fills the empty database. */
-  handler(context: BuildDatabaseContext): Promise<unknown>;
+  handler(context: BuildDatabaseContext): Promise<Sources>;
+  /** Returns the absolute path of every file the database depends on, with the ones added since. */
+  listFiles(sources: Sources): readonly string[];
 }
 
 /** The object a plugin's `setup` returns (plus `name`); each property is an optional pipeline hook. */

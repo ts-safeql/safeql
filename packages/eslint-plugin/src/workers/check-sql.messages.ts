@@ -22,6 +22,7 @@ export interface PluginsConnection {
   readonly kind: "plugins";
   readonly connectionUrl: string;
   readonly databaseName: string | null;
+  readonly watchMode: boolean;
   readonly plugins: readonly PluginEntry[];
 }
 

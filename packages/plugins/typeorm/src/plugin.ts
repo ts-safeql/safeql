@@ -1,6 +1,6 @@
 import path from "path";
 import { type DatabaseBuilder, definePlugin, NODE_POSTGRES_TYPES } from "@ts-safeql/plugin-utils";
-import { type BuildConfig, DatabaseBuildProcess } from "./build-process";
+import { type BuildConfig, DatabaseBuildProcess, listFiles } from "./build-process";
 import { TypeormQueryReader } from "./typeorm-queries";
 
 type TypeORMPluginConfig = {
@@ -60,6 +60,7 @@ function createDatabaseBuilder(config: TypeORMPluginConfig): DatabaseBuilder | u
   return {
     cacheKey: (projectDir) => JSON.stringify(toBuildConfig(config, projectDir)),
     handler: ({ databaseUrl, projectDir }) => createProcess(projectDir).build(databaseUrl),
+    listFiles,
   };
 }
 

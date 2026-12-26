@@ -31,6 +31,7 @@ export function buildPluginsConnection(plugins: PluginsConnection["plugins"]): P
     kind: "plugins",
     connectionUrl: "postgres://postgres:postgres@localhost:5432/postgres",
     databaseName: null,
+    watchMode: false,
     plugins,
   };
 }
