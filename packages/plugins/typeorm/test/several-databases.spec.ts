@@ -294,6 +294,16 @@ describe("the database a query belongs to", () => {
 
             return source.${TEAM_QUERY};
           };
+
+          export const runDestructured = (isArchived: boolean) => {
+            let { manager } = billingDb;
+
+            if (!isArchived) {
+              manager = catalogDb.manager;
+            }
+
+            return manager.${TEAM_QUERY};
+          };
         `,
       ),
       accept(

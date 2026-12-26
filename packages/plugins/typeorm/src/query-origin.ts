@@ -130,7 +130,8 @@ export class QueryOriginReader {
     }
 
     if (TS.isBindingElement(declaration)) {
-      return this.readBinding(declaration);
+      const { next = [], ...step } = this.readBinding(declaration);
+      return { ...step, next: [...next, ...this.listLaterValues(symbol, node)] };
     }
 
     if (!isDataSourceOwner(declaration) && !TS.isVariableDeclaration(declaration)) {
@@ -144,8 +145,7 @@ export class QueryOriginReader {
     }
 
     const { initializer } = declaration;
-    const isConstant = TS.getCombinedNodeFlags(declaration) & TS.NodeFlags.Const;
-    const assigned = isConstant ? [] : this.listAssignedValues(symbol, node.getSourceFile());
+    const assigned = this.listLaterValues(symbol, node);
     const next = initializer ? [initializer, ...assigned] : assigned;
     return { next };
   }
@@ -219,6 +219,15 @@ export class QueryOriginReader {
 
   private readType(node: ts.Node): ts.Type {
     return this.checker.getNonNullableType(this.checker.getTypeAtLocation(node));
+  }
+
+  private listLaterValues(symbol: ts.Symbol, node: ts.Node): ts.Expression[] {
+    const { valueDeclaration } = symbol;
+
+    const isConstant =
+      valueDeclaration && TS.getCombinedNodeFlags(valueDeclaration) & TS.NodeFlags.Const;
+
+    return isConstant ? [] : this.listAssignedValues(symbol, node.getSourceFile());
   }
 
   private listAssignedValues(symbol: ts.Symbol, node: ts.Node): ts.Expression[] {
