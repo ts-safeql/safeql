@@ -20,6 +20,7 @@ export interface Group {
   readonly id: string;
   readonly notes: string;
   readonly minVersion: number | null;
+  readonly maxVersion: number | null;
   readonly options: Readonly<Record<string, unknown>> | null;
   readonly setup: string;
   readonly cases: readonly Case[];
@@ -96,6 +97,7 @@ function buildHeaderLines(group: Group): string[] {
   return [
     ...toTextLines(group.notes).map(formatNote),
     ...(group.minVersion === null ? [] : [formatDirective("min_version", group.minVersion)]),
+    ...(group.maxVersion === null ? [] : [formatDirective("max_version", group.maxVersion)]),
     ...(group.options === null ? [] : [formatDirective("options", JSON.stringify(group.options))]),
   ];
 }
@@ -104,7 +106,7 @@ type OpenCase = {
   -readonly [K in keyof Case]: Case[K] extends readonly (infer T)[] ? T[] : Case[K];
 };
 
-type Header = { -readonly [K in "minVersion" | "options"]: Group[K] };
+type Header = { -readonly [K in "minVersion" | "maxVersion" | "options"]: Group[K] };
 
 type Directive = { keyword: string; value: string };
 
@@ -126,7 +128,7 @@ export function buildCaseAddress(group: Group, entry: Case): string {
 }
 
 class GroupFileParser {
-  private readonly header: Header = { minVersion: null, options: null };
+  private readonly header: Header = { minVersion: null, maxVersion: null, options: null };
   private readonly notes: string[] = [];
   private readonly bodies = new Map<OpenCase, string[]>();
   private readonly cases: OpenCase[] = [];
@@ -319,6 +321,9 @@ class GroupFileParser {
     switch (keyword) {
       case "min_version":
         this.header.minVersion = this.parseNumber(value);
+        return;
+      case "max_version":
+        this.header.maxVersion = this.parseNumber(value);
         return;
       case "options": {
         const parsed = parseObject(parseJson(value));

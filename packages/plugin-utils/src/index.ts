@@ -21,7 +21,8 @@ export type QuerySourceMapEntry = {
 export type Unresolved = { readonly unresolved: true };
 
 export interface IsImportedFromOptions {
-  node: TSESTree.Identifier;
+  /** An identifier, or the property of a member expression. */
+  node: TSESTree.Node;
   moduleName: string;
   exportName?: string;
 }
@@ -30,10 +31,12 @@ export interface IsImportedFromOptions {
 export interface PluginTypeFacts {
   getTypeText(node: TSESTree.Node): string;
   getApparentTypeText(node: TSESTree.Node): string;
+  /** Returns the property names of the node's type, and of every member when the type is a union. */
   listPropertyNames(node: TSESTree.Node): readonly string[];
   listBaseTypeNames(node: TSESTree.Node): readonly string[];
   getArrayElementTypeText(node: TSESTree.Node): string | null;
   listTupleElementTypeTexts(node: TSESTree.Node): readonly string[] | null;
+  /** Returns whether the node names something imported from `moduleName` or declared in it. */
   isImportedFrom(options: IsImportedFromOptions): boolean;
   /** Returns the expression an identifier is bound to, following it across files of the program. */
   resolveInitializer(node: TSESTree.Identifier): TSESTree.Expression | null;
@@ -56,6 +59,8 @@ export interface PluginProjectFacts {
 export interface UnstableTypeScriptAccess {
   readonly checker: ts.TypeChecker;
   readonly tsNode: ts.Node;
+  /** Returns the ESTree node of a TypeScript expression, or `null` when it has none. Missing when SafeQL is older than the plugin. */
+  findExpression?(tsNode: ts.Expression): TSESTree.Expression | null;
 }
 
 export interface ExpressionContext {
@@ -65,10 +70,14 @@ export interface ExpressionContext {
   unstable_typescript: UnstableTypeScriptAccess | null;
 }
 
-/** SQL for one interpolated expression, with the expression sent for each `$N`, so the check covers the ones that can be null. */
+/** SQL for one interpolated expression. `values` has the expression sent for each `$N`, in order, so the check covers the ones that can be null. */
 export interface ExpressionSql {
   sql: string;
   values: readonly TSESTree.Expression[];
+  /** The `values` that SafeQL gives a type, as it does for a plain `${value}` in the query. The others have only the type `sql` casts them to. */
+  plainValues?: readonly TSESTree.Expression[];
+  /** Set it when the library can send something else than a value's type says, such as SQL or a replacement for `undefined`. SafeQL then uses only that a value can be `null`. */
+  canReplaceValues?: boolean;
 }
 
 export interface TargetContext {
@@ -302,6 +311,8 @@ export interface TypeCheckReport {
 
 export interface TargetMatch {
   skipTypeAnnotations?: boolean;
+  /** Returns the row type with its fields named as the library returns them. Replaces the target's `fieldTransform`. */
+  renameFields?: (row: PluginResolvedTarget) => PluginResolvedTarget;
   /** When set, SafeQL delegates type comparison to the plugin. */
   typeCheck?: (ctx: TypeCheckContext) => TypeCheckReport | undefined;
 }

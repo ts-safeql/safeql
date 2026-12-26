@@ -21,13 +21,12 @@ CREATE TABLE item (
 INSERT INTO member (handle, profile) VALUES ('a', '{"links": [1]}');
 
 --# when a jsonb processing function is called
---# then jsonb_typeof() is a string and jsonb_array_length() is nullable
+--# then the type and length of the filtered column are non-null
 SELECT jsonb_typeof(a.settings) AS kind, jsonb_typeof(p.meta) AS meta_kind, jsonb_array_length(p.meta) AS meta_length
 FROM item p
 JOIN member a ON a.id = p.member_id
 WHERE jsonb_typeof(p.meta) = 'array'
---> { kind: string; meta_kind: string; meta_length: number | null }
---~ meta_length is never null: WHERE keeps only the rows whose meta is an array
+--> { kind: string; meta_kind: string; meta_length: number }
 
 --# then json_typeof() and json_array_length() of a nullable column are nullable
 SELECT json_typeof(a.profile) AS kind, json_array_length(a.profile -> 'links') AS links
@@ -72,8 +71,7 @@ FROM member a
 --~ has_beta is never null: exists on a not-null settings document is true or false
 --~ beta_match is never null: exists on a not-null settings document is true or false
 
---# then jsonb_array_length() and jsonb_typeof() of built values are nullable
+--# then only the kind of the nullable column is nullable
 SELECT jsonb_array_length(jsonb_build_array(p.id, p.title)) AS n, jsonb_typeof(to_jsonb(p.rating)) AS rating_kind
 FROM item p
---> { n: number | null; rating_kind: string | null }
---~ n is never null: jsonb_build_array() always builds an array
+--> { n: number; rating_kind: string | null }

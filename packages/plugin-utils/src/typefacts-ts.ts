@@ -61,7 +61,11 @@ export class PluginContextBuilder {
   }
 
   buildUnstableTypeScriptAccess(node: TSESTree.Node): UnstableTypeScriptAccess {
-    return { checker: this.checker, tsNode: this.types.getTsNode(node) };
+    return {
+      checker: this.checker,
+      tsNode: this.types.getTsNode(node),
+      findExpression: (tsNode) => this.types.findExpression(tsNode),
+    };
   }
 }
 
@@ -116,6 +120,10 @@ export class PluginTypeFactsReader implements PluginTypeFacts {
     return this.nodes.getTsNode(node);
   }
 
+  findExpression(node: ts.Expression): TSESTree.Expression | null {
+    return this.nodes.findEsTreeNode<TSESTree.Expression>(node);
+  }
+
   getTypeText(node: TSESTree.Node): string {
     return this.checker.typeToString(this.getType(node));
   }
@@ -125,7 +133,11 @@ export class PluginTypeFactsReader implements PluginTypeFacts {
   }
 
   listPropertyNames(node: TSESTree.Node): readonly string[] {
-    return this.checker.getPropertiesOfType(this.getType(node)).map((p) => p.name);
+    const type = this.getType(node);
+    const members = type.isUnion() ? type.types : [type];
+    const properties = members.flatMap((member) => this.checker.getPropertiesOfType(member));
+
+    return [...new Set(properties.map((property) => property.name))];
   }
 
   listBaseTypeNames(node: TSESTree.Node): readonly string[] {
@@ -171,7 +183,7 @@ export class PluginTypeFactsReader implements PluginTypeFacts {
       return null;
     }
 
-    return this.nodes.findEsTreeNode<TSESTree.Expression>(initializer);
+    return this.findExpression(initializer);
   }
 
   listDeclarations(node: TSESTree.Identifier): readonly TSESTree.Node[] {
@@ -226,7 +238,7 @@ export class PluginTypeFactsReader implements PluginTypeFacts {
     return this.checker.isTupleType(type);
   }
 
-  private findSymbol(node: TSESTree.Identifier): ts.Symbol | undefined {
+  private findSymbol(node: TSESTree.Node): ts.Symbol | undefined {
     return this.symbols.getSymbol(this.nodes.getTsNode(node));
   }
 

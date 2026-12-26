@@ -69,8 +69,7 @@ select unnest(array['a']) as v, public.two_rows() as n
 
 --# then a user function that returns one value adds no rows
 select unnest(array['a']) as v, next_rank() as rank from item order by random()
---> { v: 'a'; rank: number | null }
---~ rank is never null: a user function's body is not read
+--> { v: 'a'; rank: number }
 
 --# when set-returning calls are grouped
 --# then a longer series in GROUP BY pads the grouped elements with a null

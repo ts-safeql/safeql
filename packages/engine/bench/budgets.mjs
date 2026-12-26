@@ -43,10 +43,7 @@ async function main() {
 async function benchHostStatements(database, queries) {
   const proxy = await startProxy({ targetPort: database.port });
 
-  const host = connectDatabaseHost({
-    databaseUrl: database.buildUrlThrough(proxy.port),
-    checkUnions: false,
-  });
+  const host = connectDatabaseHost({ databaseUrl: database.buildUrlThrough(proxy.port) });
 
   await host.resolveRequests(buildDescribeRequests(queries, "file"));
   const describeStatements = countStatements(await proxy.getStats());
@@ -66,14 +63,14 @@ async function benchSnapshotRoundTrips(database) {
   });
 
   const load = await measureRoundTrips(database, async (url) => {
-    const host = connectDatabaseHost({ databaseUrl: url, checkUnions: true });
+    const host = connectDatabaseHost({ databaseUrl: url });
     const ms = await timed(() => host.getSnapshot());
     await host.close();
     return ms;
   });
 
   const check = await measureRoundTrips(database, async (url) => {
-    const host = connectDatabaseHost({ databaseUrl: url, checkUnions: true });
+    const host = connectDatabaseHost({ databaseUrl: url });
     await host.getSnapshot();
     const ms = await timed(() => host.getSnapshot());
     await host.close();
@@ -114,7 +111,7 @@ async function benchDescribeLatency(database, queries) {
   const url = database.buildUrlThrough(proxy.port);
   const pool = postgres(url, { max: DEFAULT_POOL_SIZE, onnotice: () => {} });
   await Promise.all(Array.from({ length: DEFAULT_POOL_SIZE }, () => pool`SELECT 1`));
-  const host = connectDatabaseHost({ databaseUrl: url, checkUnions: false });
+  const host = connectDatabaseHost({ databaseUrl: url });
   await host.resolveRequests(buildDescribeRequests(queries, "warm"));
   const poolTimings = [];
   const hostTimings = [];

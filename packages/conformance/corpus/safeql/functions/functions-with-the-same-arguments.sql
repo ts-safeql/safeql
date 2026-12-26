@@ -14,11 +14,11 @@ CREATE TABLE item (id int NOT NULL);
 --# when two functions take the same arguments
 --# then the one without VARIADIC is called
 SELECT jsonb_build_object('one', score(1), 'small', score(1::smallint), 'many', score(1, 2)) AS scores
---> { scores: { one: number | null; small: number | null; many: string | null } }
+--> { scores: { one: number; small: number; many: string } }
 
 --# then the one earlier on the search path is called
 SELECT jsonb_build_object('exact', label(1::bigint), 'cast', label(1), 'named', tools.label(1)) AS labels
---> { labels: { exact: number | null; cast: number | null; named: string | null } }
+--> { labels: { exact: number; cast: number; named: string } }
 
 --# then the built-in one is called before a user function
 SELECT to_jsonb(i) AS j FROM item i

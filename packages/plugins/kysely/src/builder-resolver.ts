@@ -7,6 +7,7 @@ import {
 import type * as ts from "typescript";
 import { kyselyRuntime } from "./builder-runtime";
 import { BuilderFragmentTypeChecker, type TypedBuilderFragment } from "./builder-type-check";
+import type { CamelCaseNames } from "./camel-case-names";
 import { evaluateEach, SqlFragmentReader } from "./sql-fragment-reader";
 
 const kyselyBuilderTypeNames = new Set([
@@ -41,11 +42,18 @@ const singleBoundParamOperators = new Set([
 
 type MethodCall = { receiver: ts.Expression; name: string; call: ts.CallExpression };
 
+type KyselyBuilderResolverParams = {
+  checker: ts.TypeChecker;
+  sourceFile: ts.SourceFile;
+  camelCase: CamelCaseNames | undefined;
+};
+
 type SourceSpan = { start: number; end: number };
 
 export class KyselyBuilderResolver {
   private readonly checker: ts.TypeChecker;
   private readonly sourceFile: ts.SourceFile;
+  private readonly camelCase: CamelCaseNames | undefined;
   private readonly symbols: ast.TypeScriptSymbolResolver;
   private readonly runtime = kyselyRuntime;
   private readonly fragments: SourceSpan[] = [];
@@ -53,12 +61,18 @@ export class KyselyBuilderResolver {
   private readonly typeChecker: BuilderFragmentTypeChecker;
   private readonly fragmentReader: SqlFragmentReader;
 
-  constructor(checker: ts.TypeChecker, sourceFile: ts.SourceFile) {
+  constructor({ checker, sourceFile, camelCase }: KyselyBuilderResolverParams) {
     this.checker = checker;
     this.sourceFile = sourceFile;
+    this.camelCase = camelCase;
     this.symbols = new ast.TypeScriptSymbolResolver(checker);
     this.fragmentReader = new SqlFragmentReader(checker);
-    this.typeChecker = new BuilderFragmentTypeChecker(this.typedFragments, checker);
+
+    this.typeChecker = new BuilderFragmentTypeChecker({
+      fragments: this.typedFragments,
+      checker,
+      camelCase,
+    });
   }
 
   resolve(tsNode: ts.Node): ResolvedQuery | "skip" {
@@ -214,7 +228,7 @@ export class KyselyBuilderResolver {
   }
 
   private evaluateDatabase(root: ts.Node): unknown {
-    const database = this.runtime.createCompilerDatabase();
+    const database = this.runtime.createCompilerDatabase(this.camelCase ? [this.camelCase] : []);
     const schemaCall = this.findSchemaCall(root);
 
     if (schemaCall === undefined) {

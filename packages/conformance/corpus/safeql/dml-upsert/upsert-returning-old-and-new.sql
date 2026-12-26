@@ -27,12 +27,11 @@ create table item_stock (
 );
 
 --# when an upsert returns old and new rows
---# then old columns are nullable and new.id is a number
+--# then old columns are nullable, and new ones are not when both writes set them
 insert into member (email, display_name) values ('ann@example.com', 'Ann')
 on conflict (email) do update set display_name = excluded.display_name
 returning old.id as old_id, old.display_name as old_name, new.id as new_id, new.display_name as new_name
---> { old_id: number | null; old_name: string | null; new_id: number; new_name: string | null }
---~ new_name is never null: both the insert and the update write 'Ann'
+--> { old_id: number | null; old_name: string | null; new_id: number; new_name: string }
 
 --# then old.* after DO NOTHING makes every column nullable
 insert into item (sku, title, price) values ('A-1', 'Lamp', 10)

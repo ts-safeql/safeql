@@ -197,24 +197,46 @@ no build step required.
 
 ## CamelCasePlugin
 
-If you use Kysely's `CamelCasePlugin` (camelCase in TypeScript, snake_case in the database), tell
-SafeQL to camelCase the inferred column names with a `fieldTransform` target:
+If you create your database with Kysely's `CamelCasePlugin` (camelCase in TypeScript, snake_case in the
+database), set `camelCase: true`:
 
 ```js
 safeql.configs.connections({
   databaseUrl: "postgres://user:pass@localhost:5432/db",
-  plugins: [kysely()],
-  targets: [{ tag: "sql", fieldTransform: "camel" }],
+  plugins: [kysely({ builder: true, camelCase: true })],
 });
 ```
+
+If you give options to `CamelCasePlugin`, give the same ones here, such as
+`camelCase: { underscoreBeforeDigits: true }`.
+
+**With the option**, `CamelCasePlugin` itself renames the names in builder chains, in `sql.ref()`,
+`sql.id()` and `sql.table()`, in your Kysely migrations and in the results. The text of a `sql` tag is
+sent as you wrote it, so it keeps the database's names:
 
 ```typescript
 // first_name (DB) → firstName (TypeScript)
 const rows = await sql<{ firstName: string }>`SELECT first_name FROM person`.execute(db);
+
+db.selectFrom("person")
+  .select(["firstName", sql<string>`upper(first_name)`.as("loudName")])
+  .execute();
+
+// Caught — the text of a sql tag is not renamed:
+db.selectFrom("person")
+  .select(sql<string>`upper("firstName")`.as("loudName"))
+  .execute();
+//                                          ~~~~~~~~~~~~~~~~~~~~~~~ column "firstName" does not exist
 ```
 
-Builder mode doesn't apply the plugin's renaming, so when a file of your TypeScript project imports
-`CamelCasePlugin`, builder chains are skipped. Raw `sql` queries are still checked.
+It applies to every Kysely query of the connection, however the database reaches it. The result of a
+raw query run on `db.withoutPlugins()` is still expected in camelCase. Don't set it for a database
+without `CamelCasePlugin`: correct snake_case row types would be reported.
+
+For Kysely queries, the option replaces a `fieldTransform` set in `targets`.
+
+**Without the option**, builder chains are skipped when a file of your TypeScript project imports
+`CamelCasePlugin`, because their names don't match the database. Raw `sql` queries are still checked.
 
 ## Types your driver parses
 

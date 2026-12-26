@@ -12,10 +12,9 @@ CREATE FUNCTION label_of(p_id integer) RETURNS text
 INSERT INTO item VALUES (1, 'Lamp', NULL);
 
 --# when a string function returns rows in FROM
---# then regexp_matches() gives a nullable text array per match
+--# then regexp_matches() gives a text array with nullable elements per match
 SELECT m FROM item e, regexp_matches(e.name, '([a-z]+)', 'g') AS m
---> { m: (string | null)[] | null }
---~ m is never null: regexp_matches() returns one array per match
+--> { m: (string | null)[] }
 
 --# then regexp_split_to_table() gives non-null text parts
 SELECT part FROM item e, regexp_split_to_table(e.name, '\s+') AS part

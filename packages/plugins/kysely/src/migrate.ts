@@ -2,9 +2,13 @@ import { createRequire } from "module";
 import fs from "fs";
 import path from "path";
 import type { MigrateContext } from "@ts-safeql/plugin-utils";
+import type { KyselyPlugin } from "kysely";
 import type { Migration, MigrationProvider } from "kysely/migration";
 
-export async function runMigrations({ databaseUrl, migrationsDir }: MigrateContext): Promise<void> {
+export async function runMigrations(
+  { databaseUrl, migrationsDir }: MigrateContext,
+  plugins: KyselyPlugin[],
+): Promise<void> {
   const { Kysely, PostgresDialect } = await loadForMigrations("kysely", () => import("kysely"));
   const { Migrator } = await loadKyselyMigration((specifier) => import(specifier));
   const { Pool } = await loadForMigrations("pg", () => import("pg"));
@@ -12,7 +16,7 @@ export async function runMigrations({ databaseUrl, migrationsDir }: MigrateConte
   const pool = new Pool({ connectionString: databaseUrl });
 
   try {
-    const db = new Kysely<unknown>({ dialect: new PostgresDialect({ pool }) });
+    const db = new Kysely<unknown>({ dialect: new PostgresDialect({ pool }), plugins });
 
     const migrator = new Migrator({
       db,

@@ -96,6 +96,26 @@ describe("the migrate hook", () => {
     expect(tables).toEqual([{ log: "log" }]);
   });
 
+  it("should create camelCase names in snake_case with the camelCase option", async () => {
+    // ARRANGE
+    const migrationsDir = createFolder({
+      "0001_first.ts": dedent`
+        export async function up(db) {
+          await db.schema.createTable("userLog").addColumn("firstName", "text").execute();
+        }
+      `,
+    });
+
+    // ACT
+    await runMigrations(migrationsDir, { camelCase: true });
+
+    const columns =
+      await sql`select column_name from information_schema.columns where table_name = 'user_log'`;
+
+    // ASSERT
+    expect(columns).toEqual([{ column_name: "first_name" }]);
+  });
+
   it("should fail on a missing folder, like the built-in .sql runner", async () => {
     // ARRANGE
     const migrationsDir = path.join(createFolder({}), "does-not-exist");
@@ -170,8 +190,8 @@ describe("the migrate hook", () => {
     return folder;
   }
 
-  function runMigrations(migrationsDir: string) {
-    const hooks = plugin.factory({});
+  function runMigrations(migrationsDir: string, config?: { camelCase: boolean }) {
+    const hooks = plugin.factory(config ?? {});
     return hooks.migrate?.({ databaseUrl, sql, migrationsDir, projectDir: process.cwd() });
   }
 

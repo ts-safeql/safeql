@@ -107,6 +107,18 @@ describe.skipIf(SERVER_URL === undefined)("runSetup against a server", () => {
     // ASSERT
     expect(searchPath).toBe("extra, pg_catalog");
   });
+
+  it("should fail on an extension the server lacks and say how to get it", async () => {
+    // ACT
+    const result = runWithSetupDatabase({
+      name: "setup-test",
+      setup: "create extension missing_extension",
+      use: async () => undefined,
+    });
+
+    // ASSERT
+    await expect(result).rejects.toThrow(/missing_extension.*\n.*pnpm db:up/);
+  });
 });
 
 describe.skipIf(SERVER_URL === undefined)("runInSavepoint", () => {

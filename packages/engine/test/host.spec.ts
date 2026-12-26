@@ -18,7 +18,6 @@ describe("reply", () => {
     // ACT
     const { result: replies, stats } = await runThroughProxy({
       database: database(),
-      checkUnions: false,
       run: (host) => host.resolveRequests(requests),
     });
 
@@ -35,7 +34,6 @@ describe("reply", () => {
     // ACT
     const { stats } = await runThroughProxy({
       database: database(),
-      checkUnions: false,
       run: async (host) => {
         await host.resolveRequests([request]);
         await host.resolveRequests([request]);
@@ -57,7 +55,6 @@ describe("reply", () => {
     // ACT
     const { stats } = await runThroughProxy({
       database: database(),
-      checkUnions: false,
       run: async (host) => {
         await host.resolveRequests([request]);
         await host.resolveRequests(newer);
@@ -78,7 +75,6 @@ describe("reply", () => {
 
     const host = connectDatabaseHost({
       databaseUrl: `${database().databaseUrl}?lock_timeout=5`,
-      checkUnions: false,
     });
 
     // ACT
@@ -99,7 +95,7 @@ describe("reply", () => {
   it("should stop a statement that outlasts the five minutes a lint waits for", async () => {
     // ARRANGE
     const sql = postgres(database().databaseUrl, { prepare: false });
-    const host = new PostgresDatabaseHost({ key: "bounded", sql, checkUnions: false });
+    const host = new PostgresDatabaseHost({ key: "bounded", sql });
 
     // ACT
     const settings = await sql`SHOW statement_timeout`;
@@ -113,7 +109,7 @@ describe("reply", () => {
     // ARRANGE
     await database().sql.unsafe("CREATE TABLE reply_profile (id int)");
     const request = buildDescribeRequest("a", "SELECT * FROM reply_profile");
-    const host = connectDatabaseHost({ databaseUrl: database().databaseUrl, checkUnions: false });
+    const host = connectDatabaseHost({ databaseUrl: database().databaseUrl });
     await host.getSnapshot();
     const before = await host.resolveRequests([request]);
 
@@ -145,7 +141,6 @@ describe("reply", () => {
 
       const host = connectDatabaseHost({
         databaseUrl: `${database().databaseUrl}${setting}`,
-        checkUnions: false,
         poolSize: 1,
       });
 
@@ -175,7 +170,7 @@ describe("snapshot", () => {
   it("should reuse the loaded snapshot until the catalog changes", async () => {
     // ARRANGE
     await database().sql.unsafe("CREATE TABLE snapshot_profile (id int)");
-    const host = connectDatabaseHost({ databaseUrl: database().databaseUrl, checkUnions: false });
+    const host = connectDatabaseHost({ databaseUrl: database().databaseUrl });
     const before = await host.getSnapshot();
 
     // ACT
@@ -193,7 +188,7 @@ describe("snapshot", () => {
     // ARRANGE
     const sql = postgres(database().databaseUrl, { prepare: false });
     onTestFinished(() => sql.end());
-    const host = new PostgresDatabaseHost({ key: "shared", sql, checkUnions: false });
+    const host = new PostgresDatabaseHost({ key: "shared", sql });
     const loaded = await host.getSnapshot();
 
     const readStatement = sql.unsafe.bind(sql);
@@ -226,7 +221,7 @@ describe("PostgresDatabaseHost", () => {
     const sql = postgres(database().databaseUrl);
 
     // ACT
-    const create = () => new PostgresDatabaseHost({ key: "prepared", sql, checkUnions: false });
+    const create = () => new PostgresDatabaseHost({ key: "prepared", sql });
 
     // ASSERT
     expect(create).toThrow(/prepare: false/);

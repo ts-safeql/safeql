@@ -29,7 +29,12 @@ import {
   type CastRow,
   type FunctionRow,
 } from "./catalog";
-import { CASTS_OF_INFINITY_TO_NULL, type BuiltinCall, type Nullability } from "./rules";
+import {
+  CASTS_OF_INFINITY_TO_NULL,
+  STRICT_OPERATOR_EXTENSIONS,
+  type BuiltinCall,
+  type Nullability,
+} from "./rules";
 import type { Oid, ResolvedCall } from "./types";
 
 type Oids = readonly Oid[];
@@ -48,6 +53,12 @@ interface ResolveCastCallTypeOptions {
   readonly call: FuncCall;
   readonly types: readonly ArgType[];
   readonly candidates: readonly Overload[];
+}
+
+interface IsCallOfCastFunctionOptions {
+  readonly call: FuncCall;
+  readonly source: CatalogType;
+  readonly target: CatalogType;
 }
 
 type RecordCallOptions = {
@@ -105,12 +116,6 @@ export class CatalogBuiltinResolver {
       return this.catalog.snapshot.types.get(this.params[param - 1] ?? 0) ?? null;
     }
 
-    const [defining, defined] = expressionNullability.findDefiningNode(scope, node);
-
-    if (defined !== undefined) {
-      return this.resolveType(defining, defined);
-    }
-
     if (node === undefined) {
       return null;
     }
@@ -119,6 +124,18 @@ export class CatalogBuiltinResolver {
 
     if (remembered !== undefined) {
       return remembered;
+    }
+
+    const [defining, defined] = expressionNullability.findDefiningNode(scope, node);
+
+    if (defined !== undefined) {
+      const found = this.resolveType(defining, defined);
+
+      if (found !== null) {
+        this.expressionTypes.set(node, found);
+      }
+
+      return found;
     }
 
     const type = this.resolveExpressionType(scope, node);
@@ -146,8 +163,12 @@ export class CatalogBuiltinResolver {
       case "CoalesceExpr":
       case "MinMaxExpr":
         return this.resolveCommonType(scope, body.args ?? []);
-      case "CaseExpr":
-        return this.resolveCommonType(scope, ast.listCaseResults(body));
+      case "CaseExpr": {
+        const types = ast.listCaseResults(body).map((node) => this.resolveType(scope, node));
+        return this.findCommonType(
+          body.defresult === undefined ? [...types, "unknown-literal"] : types,
+        );
+      }
       case "CollateClause":
         return this.resolveType(scope, body.arg);
       case "A_Indirection":
@@ -184,7 +205,7 @@ export class CatalogBuiltinResolver {
       case "FuncCall":
         return this.resolveCallType(scope, body);
       case "SubLink":
-        return body.subLinkType === "ARRAY_SUBLINK" ? this.resolveArrayType(scope, body) : null;
+        return this.resolveSublinkType(scope, body);
       default:
         return null;
     }
@@ -198,6 +219,19 @@ export class CatalogBuiltinResolver {
 
   resolveSourceType(given: ColumnSource | null): ArgType {
     return this.sourceTypes.resolve(given, (source) => this.buildSourceType(source));
+  }
+
+  private resolveSublinkType(scope: ExpressionScope, sublink: SubLink): ArgType {
+    switch (sublink.subLinkType) {
+      case "ARRAY_SUBLINK":
+        return this.resolveArrayType(scope, sublink);
+      case "EXISTS_SUBLINK":
+      case "ANY_SUBLINK":
+      case "ALL_SUBLINK":
+        return this.findBuiltinType("bool");
+      default:
+        return null;
+    }
   }
 
   private resolveArrayType(scope: ExpressionScope, sublink: SubLink): ArgType {
@@ -375,6 +409,13 @@ export class CatalogBuiltinResolver {
     return this.canCastSafely(() => this.resolveType(scope, arg), target);
   }
 
+  canAssignSafely(given: ArgType, typeOid: Oid): boolean {
+    const source = given === "unknown-literal" ? this.findBuiltinType("text") : given;
+    const target = this.catalog.snapshot.types.get(typeOid) ?? null;
+    const isBuiltin = source !== null && this.canCastSafely(() => source, target);
+    return isBuiltin && !this.canCastInfinityToNull(source, target);
+  }
+
   canCastInfinityToNull(source: ArgType, target: CatalogType | null): boolean {
     if (!isType(source) || target === null) {
       return false;
@@ -387,16 +428,23 @@ export class CatalogBuiltinResolver {
     return CASTS_OF_INFINITY_TO_NULL.has(`${from} ${to}`);
   }
 
-  isFunctionCast(scope: ExpressionScope, call: FuncCall): boolean {
+  findFunctionCast(scope: ExpressionScope, call: FuncCall): TypeCast | null {
     const [arg, ...rest] = call.args ?? [];
     const target = this.findCalledType(call);
 
     if (target === null || rest.length > 0 || ast.hasAggregateSyntax(call)) {
-      return false;
+      return null;
     }
 
-    const source = this.resolveType(scope, arg);
-    return isType(source) && this.canBeCast(call, [source]) && this.canRelabel(source, target);
+    const type = this.resolveType(scope, arg);
+    const isConstant = ast.unwrap(arg, "A_Const") !== undefined;
+    const source = isConstant ? type : this.findCommonType([type]);
+
+    const isCast =
+      (this.canBeCast(call, [source]) && this.canConvert(source, target)) ||
+      (isType(source) && this.isCallOfCastFunction({ call, source, target }));
+
+    return isCast ? { arg, typeName: { names: call.funcname }, location: call.location } : null;
   }
 
   isNonVolatileCall(call: FuncCall): boolean {
@@ -429,9 +477,8 @@ export class CatalogBuiltinResolver {
   canReturnSet(scope: ExpressionScope, call: FuncCall): boolean {
     const visible = this.listVisibleFunctions(ast.listNames(call.funcname));
     const returning = visible.filter((row) => row.returnsSet);
-    const isNamed = call.args?.some((arg) => ast.unwrap(arg, "NamedArgExpr") !== undefined);
 
-    if (returning.length === 0 || isNamed === true) {
+    if (returning.length === 0 || hasNamedArguments(call)) {
       return returning.length > 0;
     }
 
@@ -455,9 +502,36 @@ export class CatalogBuiltinResolver {
     return others.length === 0 ? only : null;
   }
 
+  findCalledSignature(scope: ExpressionScope, call: FuncCall): readonly string[] | null {
+    if (hasNamedArguments(call)) {
+      return null;
+    }
+
+    const types = listArguments(call).map((arg) => this.resolveType(scope, arg));
+    const [only, ...others] = this.overloads.listFunctions(call, types);
+    const settled = only !== undefined && others.length === 0 && isTrusted(only);
+    return settled && !this.canBeCast(call, types) ? this.listArgumentNames(only) : null;
+  }
+
+  listOperatorSignatures(
+    scope: ExpressionScope,
+    expression: A_Expr,
+  ): readonly (readonly string[])[] {
+    const { candidates } = this.listOperatorCandidates(scope, expression);
+    return candidates.map((candidate) => this.listArgumentNames(candidate));
+  }
+
+  private listArgumentNames({ args }: Overload): readonly string[] {
+    return args.map((arg) => this.catalog.snapshot.types.get(arg)?.name ?? "");
+  }
+
   private listCalledOids(scope: ExpressionScope, call: FuncCall): ReadonlySet<Oid> {
     const types = listArguments(call).map((arg) => this.resolveType(scope, arg));
-    return new Set(this.overloads.listFunctions(call, types).map(({ row }) => row.oid));
+    const isCast = this.canBeCast(call, types) && this.findCalledType(call)?.kind !== "composite";
+
+    return new Set(
+      isCast ? [] : this.overloads.listFunctions(call, types).map(({ row }) => row.oid),
+    );
   }
 
   private listVisibleFunctions(names: readonly (string | undefined)[]): readonly FunctionRow[] {
@@ -532,12 +606,7 @@ export class CatalogBuiltinResolver {
       return false;
     }
 
-    const rows = this.catalog.findFunctionRows(ast.getCalleeName(call) ?? "");
-    const single = rows.filter((row) => row.argTypes.length === 1);
-
-    return !single.some((row) => {
-      return isType(type) && row.argTypes.includes(type.oid) && this.catalog.isOnSearchPath(row);
-    });
+    return !isType(type) || !this.overloads.hasExactFunction(call, type);
   }
 
   private findCalledType(call: FuncCall): CatalogType | null {
@@ -710,15 +779,42 @@ export class CatalogBuiltinResolver {
     return !casts.some(isUserCastBetween);
   }
 
-  private canRelabel(source: CatalogType, target: CatalogType): boolean {
-    const base = this.catalog.resolveBaseTypeOid(target.oid);
-    const casts = this.catalog.findCastRows(source.oid);
+  private isCallOfCastFunction({ call, source, target }: IsCallOfCastFunctionOptions): boolean {
+    const [called, ...others] = this.overloads.listFunctions(call, [source]);
+    const from = this.catalog.resolveBaseTypeOid(source.oid);
 
-    const isBinaryCast = (cast: CastRow) => {
-      return cast.sourceType === source.oid && cast.targetType === base && cast.method === "b";
+    const isCalled = (cast: CastRow) => {
+      return (
+        !isUserCast(cast) &&
+        cast.sourceType === from &&
+        cast.targetType === target.oid &&
+        cast.functionOid === called?.row.oid
+      );
     };
 
-    return source.oid === base || casts.some(isBinaryCast);
+    return others.length === 0 && this.catalog.findCastRows(from).some(isCalled);
+  }
+
+  private canConvert(source: ArgType, target: CatalogType): boolean {
+    if (source === null || target.kind === "composite") {
+      return false;
+    }
+
+    if (source === "unknown-literal") {
+      return true;
+    }
+
+    const [from, to] = [source, target].map((type) => this.catalog.findBaseType(type));
+
+    const cast = this.catalog.findCastRows(from.oid).find((row) => {
+      return row.sourceType === from.oid && row.targetType === to.oid;
+    });
+
+    const isRowToText =
+      to.category === "S" && (from.kind === "composite" || from.name === "record");
+    const hasText = from.category === "S" || to.category === "S";
+    const method = cast?.method ?? (hasText ? "i" : "f");
+    return from.oid === to.oid || method === "b" || (method === "i" && !isRowToText);
   }
 
   private listCastRows(type: CatalogType): readonly CastRow[] {
@@ -729,13 +825,23 @@ export class CatalogBuiltinResolver {
   }
 }
 
+function isTrusted({ row }: Overload): boolean {
+  const isOperator = "leftType" in row;
+  const isStrict = isOperator && STRICT_OPERATOR_EXTENSIONS.has(row.extension ?? "");
+  return row.oid < FIRST_USER_OID || isStrict;
+}
+
 function isBuiltinOnly(candidates: readonly Overload[]): boolean {
-  return candidates.every(({ row }) => row.oid < FIRST_USER_OID);
+  return candidates.every(isTrusted);
 }
 
 function findOnlyBuiltin(candidates: readonly Overload[]): Oid | null {
-  const [only, ...others] = candidates.filter(({ row }) => row.oid < FIRST_USER_OID);
+  const [only, ...others] = candidates.filter(isTrusted);
   return others.length === 0 ? (only?.row.oid ?? null) : null;
+}
+
+function hasNamedArguments(call: FuncCall): boolean {
+  return (call.args ?? []).some((arg) => ast.unwrap(arg, "NamedArgExpr") !== undefined);
 }
 
 function listArguments(call: FuncCall): readonly Node[] {
@@ -853,18 +959,7 @@ function listElementTypes({ scope, array, typeOf }: ListElementTypesOptions): re
 }
 
 function isNullTest(expression: A_Expr): boolean {
-  const sides = [expression.lexpr, expression.rexpr];
-  return isDistinctTest(expression) && sides.some((side) => ast.isNullConstant(side));
-}
-
-function isDistinctTest(expression: A_Expr): boolean {
-  switch (expression.kind) {
-    case "AEXPR_DISTINCT":
-    case "AEXPR_NOT_DISTINCT":
-      return true;
-    default:
-      return false;
-  }
+  return ast.findNullTest({ A_Expr: expression }) !== undefined;
 }
 
 function isImplicitUserCast(cast: CastRow): boolean {

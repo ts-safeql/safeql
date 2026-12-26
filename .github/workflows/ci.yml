@@ -63,6 +63,10 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: 24.17.0
+      - uses: actions/cache@v6
+        with:
+          path: packages/parser/node_modules/.cache/postgres
+          key: postgres-grammar-${{ hashFiles('packages/parser/generator/inputs.ts') }}
       - run: node packages/parser/generator/generate.ts
       - run: |
           git add --intent-to-add packages/parser/src/generated
@@ -92,6 +96,11 @@ jobs:
       - run: pnpm --filter @ts-safeql/conformance conformance
         env:
           CONFORMANCE_DATABASE_URL: postgres://postgres:postgres@localhost:554${{ matrix.postgres-version }}/postgres
+      - if: matrix.postgres-version == 19
+        uses: actions/cache@v6
+        with:
+          path: packages/parser/node_modules/.cache/postgres
+          key: postgres-regression-${{ hashFiles('packages/parser/generator/inputs.ts') }}
       - if: matrix.postgres-version == 19
         run: pnpm --filter @ts-safeql/parser test:postgres
         env:

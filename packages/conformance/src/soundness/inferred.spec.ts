@@ -60,7 +60,7 @@ describe("the inferred columns of an analysis whose types are unknown", () => {
         fields: [
           {
             key: "n",
-            shape: { kind: "leaf", leaf: "number", from: null },
+            shape: { kind: "leaf", leaf: "number" },
             nullability: { kind: "nullable", reason: { kind: "no-rule" } },
           },
         ],

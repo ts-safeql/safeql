@@ -48,10 +48,7 @@ describe("parse compared with PostgreSQL 19", () => {
   let comparisons: Comparison[] = [];
 
   beforeAll(async () => {
-    const texts = [
-      ...readCorpusTexts(PG_VERSION_NUM),
-      ...(await readRegressionTexts(POSTGRES_TAG)),
-    ];
+    const texts = [...readCorpusTexts(PG_VERSION_NUM), ...readRegressionTexts(POSTGRES_TAG)];
 
     const writer = new NodeJsonWriter(readHeaders(HEADERS.map(readCheckedInput), SYSTEM_CONSTANTS));
     server = await ServerParser.connect(SERVER_URL);

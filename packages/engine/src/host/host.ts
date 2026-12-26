@@ -12,14 +12,12 @@ const MAX_REPLIES = 5000;
 export interface PostgresDatabaseHostOptions {
   readonly key: string;
   readonly sql: Sql;
-  readonly checkUnions: boolean;
   readonly checkCatalogChanges?: boolean;
 }
 
 export class PostgresDatabaseHost {
   readonly key: string;
   private readonly sql: Sql;
-  private readonly checkUnions: boolean;
   private readonly checkCatalogChanges: boolean;
   private catalog: Promise<LoadedCatalog> | null = null;
   private replies = new Map<string, HostReply>();
@@ -35,7 +33,6 @@ export class PostgresDatabaseHost {
 
     this.key = options.key;
     this.sql = options.sql;
-    this.checkUnions = options.checkUnions;
     this.checkCatalogChanges = options.checkCatalogChanges ?? true;
   }
 
@@ -93,10 +90,8 @@ export class PostgresDatabaseHost {
   }
 
   private async readCatalog(): Promise<LoadedCatalog> {
-    const options = { checkUnions: this.checkUnions };
-
     try {
-      return await readCatalogWithVersion(this.sql, options);
+      return await readCatalogWithVersion(this.sql);
     } catch (error) {
       this.catalog = null;
       throw error;
@@ -191,19 +186,19 @@ function toDatabaseError(error: ServerError): DatabaseError {
 
 export interface ConnectDatabaseHostOptions {
   readonly databaseUrl: string;
-  readonly checkUnions: boolean;
   readonly poolSize?: number;
 }
 
-export function connectDatabaseHost(options: ConnectDatabaseHostOptions): PostgresDatabaseHost {
-  const { databaseUrl, checkUnions } = options;
-
+export function connectDatabaseHost({
+  databaseUrl,
+  poolSize,
+}: ConnectDatabaseHostOptions): PostgresDatabaseHost {
   const sql = postgres(databaseUrl, {
-    max: options.poolSize ?? DEFAULT_POOL_SIZE,
+    max: poolSize ?? DEFAULT_POOL_SIZE,
     prepare: false,
     fetch_types: false,
     onnotice: () => {},
   });
 
-  return new PostgresDatabaseHost({ key: databaseUrl, sql, checkUnions });
+  return new PostgresDatabaseHost({ key: databaseUrl, sql });
 }

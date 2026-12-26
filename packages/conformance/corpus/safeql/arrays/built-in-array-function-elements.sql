@@ -9,8 +9,7 @@ SELECT
   array_shuffle(ARRAY[NULL::int]) AS shuffled,
   array_sample(ARRAY[NULL::int], 1) AS sampled,
   array_larger(ARRAY[NULL::int], ARRAY[1]) AS larger
---> { removed: (number | null)[]; trimmed: (number | null)[]; shuffled: (number | null)[]; sampled: (number | null)[]; larger: (number | null)[] | null }
---~ larger is never null: the function is strict and its arrays are not null
+--> { removed: (number | null)[]; trimmed: (number | null)[]; shuffled: (number | null)[]; sampled: (number | null)[]; larger: (number | null)[] }
 
 --# when a built-in array function is given arrays without NULL elements
 --# then the elements of the array it returns cannot be NULL
@@ -21,9 +20,7 @@ SELECT
   array_sample(ARRAY[1], 1) AS sampled,
   array_larger(ARRAY[2], ARRAY[1]) AS larger,
   array_smaller(ARRAY[2], ARRAY[1]) AS smaller
---> { removed: number[]; trimmed: number[]; shuffled: number[]; sampled: number[]; larger: number[] | null; smaller: number[] | null }
---~ larger is never null: the function is strict and its arrays are not null
---~ smaller is never null: the function is strict and its arrays are not null
+--> { removed: number[]; trimmed: number[]; shuffled: number[]; sampled: number[]; larger: number[]; smaller: number[] }
 
 --# when array_replace() or array_fill() is given a NULL value
 --# then the elements of the array it returns are nullable
@@ -38,9 +35,8 @@ SELECT array_replace(ARRAY[1], 1, 2) AS replaced, array_fill(1, ARRAY[2]) AS fil
 --# when a regular expression group matches nothing
 --# then regexp_match() and regexp_matches() give nullable elements
 SELECT regexp_match('a', '(b)?') AS matched, regexp_matches('ab', '(a)(c)?') AS matches
---> { matched: (string | null)[] | null; matches: (string | null)[] | null }
+--> { matched: (string | null)[] | null; matches: (string | null)[] }
 --~ matched is never null: the pattern matches the string
---~ matches is never null: the pattern matches the string
 
 --# when string_to_array() is given a string that stands for NULL
 --# then the elements are nullable
@@ -61,19 +57,15 @@ SELECT
   xpath('/a/text()', '<a>x</a>') AS nodes,
   pg_blocking_pids(pg_backend_pid()) AS blockers,
   pg_safe_snapshot_blocking_pids(pg_backend_pid()) AS waiting_on
---> { parts: string[]; words: string[]; places: number[]; moods: ('calm' | 'busy')[]; schemas: string[]; names: string[] | null; lexemes: string[] | null; lexized: string[] | null; nodes: string[] | null; blockers: number[] | null; waiting_on: number[] | null }
---~ names is never null: the function is strict and its arguments are not null
---~ lexemes is never null: the function is strict and its arguments are not null
+--> { parts: string[]; words: string[]; places: number[]; moods: ('calm' | 'busy')[]; schemas: string[]; names: string[]; lexemes: string[]; lexized: string[] | null; nodes: string[]; blockers: number[] | null; waiting_on: number[] | null }
 --~ lexized is never null: the dictionary knows the word
---~ nodes is never null: the function is strict and its arguments are not null
 --~ blockers is never null: the function is strict and its argument is not null
 --~ waiting_on is never null: the function is strict and its argument is not null
 
 --# when a built-in array function is a FROM item
 --# then its elements follow the same rules
 SELECT m, r FROM regexp_matches('ab', '(a)(c)?') AS m, regexp_match('a', '(b)?') AS r
---> { m: (string | null)[] | null; r: (string | null)[] | null }
---~ m is never null: regexp_matches() returns one array per match
+--> { m: (string | null)[]; r: (string | null)[] | null }
 --~ r is never null: the pattern matches the string
 
 --# when percentile_cont() or percentile_disc() takes a NULL fraction

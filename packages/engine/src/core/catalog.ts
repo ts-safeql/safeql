@@ -76,8 +76,6 @@ export interface FunctionBody {
   readonly strict: boolean;
   readonly argNames: readonly string[];
   readonly argDefaults: string | null;
-  readonly resultColumns: readonly (string | null)[] | null;
-  readonly resultTypes: readonly Oid[];
   readonly searchPath: readonly string[] | null;
   readonly definer: string | null;
 }
@@ -93,6 +91,8 @@ export interface FunctionRow {
   readonly returnsSet: boolean;
   readonly volatile: boolean;
   readonly extension: string | null;
+  readonly resultColumns: readonly (string | null)[] | null;
+  readonly resultTypes: readonly Oid[];
   readonly body: FunctionBody | null;
 }
 
@@ -104,6 +104,7 @@ export interface OperatorRow {
   readonly rightType: Oid;
   readonly resultType: Oid;
   readonly volatile: boolean;
+  readonly extension: string | null;
 }
 
 export interface CastRow {
@@ -427,6 +428,11 @@ export class CatalogSnapshotAccessor {
       default:
         return { kind: "scalar", oid, name, domain: null };
     }
+  }
+
+  isCheckEnforced(relation: CatalogRelation): boolean {
+    const inheritors = relation.inheritors.map((oid) => this.snapshot.relations.get(oid));
+    return [relation, ...inheritors].every((each) => each && ENFORCING_KINDS.has(each.kind));
   }
 
   toTypeName(type: CatalogType): string {

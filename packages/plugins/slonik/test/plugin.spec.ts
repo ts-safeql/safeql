@@ -191,9 +191,15 @@ const cases: Case[] = [
     output: { sql: "SELECT * /* skipped */" },
   },
   {
-    name: "sql.join → query skipped",
-    input: "sql.unsafe`SELECT ${sql.join([1, 2], sql.fragment`, `)}`",
-    output: { sql: "SELECT /* skipped */" },
+    name: "sql.join → members joined by the glue",
+    input: 'sql.unsafe`SELECT ${sql.join([1, sql.identifier(["id"])], sql.fragment` + `)}`',
+    output: { sql: 'SELECT $N + "id"' },
+  },
+  {
+    name: "sql.and and sql.or → present members in parentheses",
+    input:
+      "sql.unsafe`SELECT ${sql.and([sql.fragment`a = 1`, null, sql.or([true, sql.fragment`b = ${2}`])])}`",
+    output: { sql: "SELECT ((a = 1) AND ((($N) OR (b = $N))))" },
   },
   {
     name: "sql.identifier with a template literal",
@@ -700,16 +706,6 @@ describe("slonik integration", () => {
         code: toSlonikSource(
           'const schema = "public"; sql.unsafe`SELE2CT * FROM ${sql.identifier([schema, "person"])}`',
         ),
-      },
-      {
-        name: "sql.join — comma separated",
-        options: withConnection(),
-        code: toSlonikSource("sql.unsafe`SELECT ${sql.join([1, 2, 3], sql.fragment`, `)}`"),
-      },
-      {
-        name: "sql.join — boolean expression",
-        options: withConnection(),
-        code: toSlonikSource("sql.unsafe`SELECT ${sql.join([1, 2], sql.fragment` AND `)}`"),
       },
     ],
     invalid: [],

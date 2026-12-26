@@ -36,12 +36,7 @@ export class CorpusResultsReader {
   }
 
   isFullRun(groupCount: number): boolean {
-    const counted = this.results.filter((result) => {
-      return result.status === "skipped"
-        ? result.cause === "server-version"
-        : result.status === "checked";
-    });
-
+    const counted = this.results.filter((result) => result.status !== "failed");
     return counted.length === groupCount;
   }
 

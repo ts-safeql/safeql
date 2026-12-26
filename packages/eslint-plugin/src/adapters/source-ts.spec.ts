@@ -2,6 +2,8 @@ import dedent from "dedent";
 import { describe, expect, it } from "vitest";
 import { PluginPlaceholderScanner } from "./source-ts";
 
+const toNumbered = (position: number) => `$${position + 1}`;
+
 describe("PluginPlaceholderScanner", () => {
   it("should leave quoted literals and comments untouched", () => {
     // ARRANGE
@@ -11,16 +13,13 @@ describe("PluginPlaceholderScanner", () => {
     `;
 
     // ACT
-    const replaced = new PluginPlaceholderScanner(fragment).replace(1);
+    const replaced = new PluginPlaceholderScanner(fragment).replace(toNumbered);
 
     // ASSERT
-    expect(replaced).toEqual({
-      text: dedent`
-        '$N' || $2 /* $N */ -- $N
-        "$N" || $3
-      `,
-      nextIndex: 3,
-    });
+    expect(replaced).toBe(dedent`
+      '$N' || $1 /* $N */ -- $N
+      "$N" || $2
+    `);
   });
 
   it("should leave dollar-quoted bodies untouched", () => {
@@ -28,10 +27,10 @@ describe("PluginPlaceholderScanner", () => {
     const fragment = "$$$N$$ || $N || $tag$$N$tag$";
 
     // ACT
-    const replaced = new PluginPlaceholderScanner(fragment).replace(0);
+    const replaced = new PluginPlaceholderScanner(fragment).replace(toNumbered);
 
     // ASSERT
-    expect(replaced).toEqual({ text: "$$$N$$ || $1 || $tag$$N$tag$", nextIndex: 1 });
+    expect(replaced).toBe("$$$N$$ || $1 || $tag$$N$tag$");
   });
 
   it("should not rewrite placeholder-like identifiers", () => {
@@ -39,9 +38,9 @@ describe("PluginPlaceholderScanner", () => {
     const fragment = "$Nfoo || $N";
 
     // ACT
-    const replaced = new PluginPlaceholderScanner(fragment).replace(4);
+    const replaced = new PluginPlaceholderScanner(fragment).replace(toNumbered);
 
     // ASSERT
-    expect(replaced).toEqual({ text: "$Nfoo || $5", nextIndex: 5 });
+    expect(replaced).toBe("$Nfoo || $1");
   });
 });

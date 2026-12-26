@@ -37,7 +37,7 @@ section("sql.prepared — Zod schema validates result", () => {
   `);
 });
 
-section("sql.typeAlias — alias→schema is runtime-only", () => {
+section("sql.typeAlias — Slonik's own tag has no alias schemas", () => {
   // validates SQL but skips type annotations
   pool.query(sql.typeAlias("id")`SELECT 1 AS id`);
 });
@@ -111,22 +111,21 @@ section("sql.array", () => {
   `);
 });
 
-section("sql.join — too dynamic, query skipped", () => {
+section("sql.join — members joined by the glue", () => {
   // comma-separated values
-  pool.query(sql.unsafe`SELECT ${sql.join([1, 2, 3], sql.fragment`, `)}`);
-
-  // boolean expressions
-  pool.query(sql.unsafe`SELECT ${sql.join([1, 2], sql.fragment` AND `)}`);
+  pool.query(sql.unsafe`
+    SELECT typname FROM pg_type WHERE typlen IN (${sql.join([1, 2, 4], sql.fragment`, `)})
+  `);
 
   // tuple list
   pool.query(sql.unsafe`
-    SELECT ${sql.join(
+    SELECT a, b FROM (VALUES ${sql.join(
       [
         sql.fragment`(${sql.join([1, 2], sql.fragment`, `)})`,
         sql.fragment`(${sql.join([3, 4], sql.fragment`, `)})`,
       ],
       sql.fragment`, `,
-    )}
+    )}) AS t(a, b)
   `);
 });
 
@@ -153,7 +152,7 @@ section("sql.fragment — composable pieces", () => {
   // standalone fragment (not linted)
   sql.fragment`WHERE 1 = 1`;
 
-  // fragment as expression (query skipped)
+  // fragment as expression
   const whereFragment = sql.fragment`WHERE typname = ${"bool"}`;
   pool.query(sql.unsafe`SELECT typname FROM pg_type ${whereFragment}`);
 
