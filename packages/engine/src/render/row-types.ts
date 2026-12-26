@@ -38,7 +38,7 @@ export class RowTypeMerger {
     return { kind: "object", value };
   }
 
-  private hasType(wide: ComparableType, narrow: ComparableType): boolean {
+  hasType(wide: ComparableType, narrow: ComparableType): boolean {
     const wideText = this.toText(wide);
 
     if (["any", "unknown", this.toText(narrow)].includes(wideText)) {

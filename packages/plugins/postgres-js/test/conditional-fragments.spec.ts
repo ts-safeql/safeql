@@ -171,24 +171,6 @@ describe("postgres-js queries that choose between fragments", () => {
         `,
       ),
       accept(
-        "a query with more than 64 versions, which is skipped",
-        dedent`
-          function find(a: boolean, b: boolean, c: boolean, d: boolean, e: boolean, f: boolean, g: boolean) {
-            return sql\`
-              SELECT id FROM member
-              WHERE true
-              \${a ? sql\`AND id > 1\` : sql\`\`}
-              \${b ? sql\`AND id > 2\` : sql\`\`}
-              \${c ? sql\`AND id > 3\` : sql\`\`}
-              \${d ? sql\`AND id > 4\` : sql\`\`}
-              \${e ? sql\`AND id > 5\` : sql\`\`}
-              \${f ? sql\`AND id > 6\` : sql\`\`}
-              \${g ? sql\`AND id > 7\` : sql\`\`}
-            \`;
-          }
-        `,
-      ),
-      accept(
         "a fragment used in place of a missing value",
         dedent`
           function find(id: number | undefined, name: string | null) {
@@ -278,6 +260,32 @@ describe("postgres-js queries that choose between fragments", () => {
             \`;
           }
         `,
+      ),
+      accept(
+        "any result type above the limit when two fragments change it, or when the query is skipped",
+        dedent`
+          function find(full: boolean, contact: boolean) {
+            return sql<{ any: string }[]>\`
+              -- @safeql maxQueryVersions=1
+              SELECT id \${full ? sql\`, name\` : sql\`\`} \${contact ? sql\`, email\` : sql\`\`} FROM member
+            \`;
+          }
+          function skip(full: boolean) {
+            return sql\`
+              -- @safeql maxQueryVersions=0
+              SELECT id \${full ? sql\`, nope\` : sql\`\`} FROM member
+            \`;
+          }
+        `,
+      ),
+      accept(
+        "a query with a choice when the setting skips them",
+        dedent`
+          function find(full: boolean) {
+            return sql\`SELECT id \${full ? sql\`, nope\` : sql\`\`} FROM member\`;
+          }
+        `,
+        { maxQueryVersions: 0 },
       ),
     ],
     invalid: [
@@ -498,6 +506,99 @@ describe("postgres-js queries that choose between fragments", () => {
             column "nope" does not exist (when \`(order ?? "asc") === "asc"\`)
             Hint: Perhaps you meant to reference the column "member.name".
           `,
+        },
+      ),
+      report(
+        "a wrong column in a fragment above the limit",
+        dedent`
+          function find(full: boolean) {
+            return sql\`
+              -- @safeql maxQueryVersions=1
+              SELECT id \${full ? sql\`, nope\` : sql\`\`} FROM member
+            \`;
+          }
+        `,
+        {
+          at: "nope",
+          error: dedent`
+            column "nope" does not exist (when \`full\`)
+            Hint: Perhaps you meant to reference the column "member.name".
+          `,
+        },
+      ),
+      report(
+        "a wrong column above the limit, in a fragment that needs two conditions",
+        dedent`
+          function find(a: boolean, b: boolean, c: boolean) {
+            return sql\`
+              -- @safeql maxQueryVersions=4
+              SELECT id FROM member
+              WHERE true
+              \${a ? sql\`AND id > 1\` : sql\`\`}
+              \${b ? sql\`AND id > 2\` : sql\`\`}
+              \${c ? sql\`AND id > 3\` : sql\`\`}
+              \${a && b ? sql\`AND nope\` : sql\`\`}
+            \`;
+          }
+        `,
+        {
+          at: "nope",
+          error: dedent`
+            column "nope" does not exist (when \`a\` and \`b\`)
+            Hint: Perhaps you meant to reference the column "member.name".
+          `,
+        },
+      ),
+      report(
+        "a wrong column above the limit, in a fragment that either of two conditions leads to",
+        dedent`
+          function find(name?: string, email?: string) {
+            return sql\`
+              -- @safeql maxQueryVersions=1
+              SELECT id FROM member
+              \${name || email ? sql\`WHERE \${name ? sql\`nam = \${name}\` : sql\`true\`}\` : sql\`\`}
+            \`;
+          }
+        `,
+        {
+          at: "nam =",
+          error: dedent`
+            column "nam" does not exist (when \`name\`)
+            Hint: Perhaps you meant to reference the column "member.name".
+          `,
+        },
+      ),
+      report(
+        "a wrong column above the limit, after a choice that needs both conditions",
+        dedent`
+          function find(from?: number, to?: number) {
+            return sql\`
+              -- @safeql maxQueryVersions=1
+              SELECT id FROM member
+              \${from && to ? sql\`WHERE id > \${from}\` : from ? sql\`WHERE idd > \${from}\` : sql\`\`}
+            \`;
+          }
+        `,
+        {
+          at: "idd",
+          error: dedent`
+            column "idd" does not exist (when \`from\` and \`!to\`)
+            Hint: Perhaps you meant to reference the column "member.id".
+          `,
+        },
+      ),
+      report(
+        "a setting comment it cannot read",
+        dedent`
+          const query = sql\`
+            -- @safeql maxVersions=1
+            SELECT id FROM member
+          \`;
+        `,
+        {
+          at: "-- @safeql",
+          error:
+            'SafeQL can\'t read "-- @safeql maxVersions=1". Write it like "-- @safeql maxQueryVersions=256".',
         },
       ),
     ],
