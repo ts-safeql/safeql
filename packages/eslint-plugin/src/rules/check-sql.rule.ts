@@ -29,7 +29,7 @@ import { deepMergeDefaults, doesMatchPattern, InvalidConfigError } from "@ts-saf
 import type { TSESLint, TSESTree } from "@typescript-eslint/utils";
 import type { JSONSchema4 } from "@typescript-eslint/utils/json-schema";
 import { AnnotationResolver, UnresolvedTypeReference } from "../adapters/annotation-ts";
-import { TemplateQueryBuilder, type SourceQuery } from "../adapters/source-ts";
+import { PluginQueryBuilder, TemplateQueryBuilder, type SourceQuery } from "../adapters/source-ts";
 import { TsTypeFactsResolver } from "../adapters/typefacts-ts";
 import { isInEditorEnv } from "../utils/is-in-editor";
 import { memoize } from "../utils/memoize";
@@ -463,10 +463,10 @@ class QuerySiteCollector {
     facts: TsTypeFactsResolver | null,
   ): SourceQuery {
     const { tag, baseNode, query } = draft;
+    const { sourceCode } = this.context;
 
-    if (query !== undefined) {
-      const { text: sql, sourcemaps } = query;
-      return { kind: "query", sql, params: [], sourcemaps, sent: undefined };
+    if (query !== undefined && facts !== null) {
+      return new PluginQueryBuilder(tag, query, { facts, sourceCode }).build();
     }
 
     if (tag.type !== "TaggedTemplateExpression") {
@@ -474,7 +474,6 @@ class QuerySiteCollector {
     }
 
     const plugins = draft.pluginCtx?.plugins ?? [];
-    const sourceCode = this.context.sourceCode;
     const sendsTypes = this.isPrismaTag(baseNode, facts);
     return new TemplateQueryBuilder(tag.quasi, { facts, sourceCode, plugins, sendsTypes }).build();
   }

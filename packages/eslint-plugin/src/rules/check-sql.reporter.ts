@@ -35,7 +35,7 @@ interface PositionedDiagnosticError {
 }
 
 interface InvalidQueryParams {
-  readonly node: TSESTree.Expression;
+  readonly node: TSESTree.Node;
   readonly message: string;
 }
 
@@ -83,7 +83,7 @@ type ComparisonFinding = {
 export type CheckSqlFinding = Readonly<
   | { kind: "base-error"; tag: TSESTree.Node; error: { message: string }; hint?: string }
   | { kind: "invalid-config"; tag: TSESTree.Node; message: string }
-  | { kind: "invalid-query"; node: TSESTree.Expression; message: string }
+  | { kind: "invalid-query"; node: TSESTree.Node; message: string }
   | { kind: "type-reference-skipped"; node: TSESTree.Node }
   | DiagnosticsFinding
   | TypeCheckFinding

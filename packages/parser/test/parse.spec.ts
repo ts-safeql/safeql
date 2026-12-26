@@ -1,6 +1,7 @@
 import dedent from "dedent";
 import { describe, expect, it } from "vitest";
 import { ParseError, findParameters, parse } from "../src/index";
+import { countStatements } from "../src/tokens";
 
 describe("parse", () => {
   it("should give node locations as byte offsets", () => {
@@ -266,6 +267,27 @@ describe("findParameters", () => {
       message: `unterminated quoted string at or near "'open"`,
       position: 12,
     });
+  });
+});
+
+describe("countStatements", () => {
+  it("should split only at a semicolon outside strings and comments", () => {
+    // ARRANGE
+    const sql = String.raw`select E'\';'; /* a /* ; */ ; */ select 2`;
+
+    // ACT
+    const count = countStatements(sql);
+
+    // ASSERT
+    expect(count).toBe(2);
+  });
+
+  it("should leave out empty statements", () => {
+    // ACT
+    const count = countStatements("; select 1;; -- done;\n");
+
+    // ASSERT
+    expect(count).toBe(1);
   });
 });
 

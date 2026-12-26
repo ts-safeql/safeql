@@ -34,6 +34,15 @@ describe("check-sql", () => {
       `,
       },
       {
+        name: "a negative number fits after an operator and before a cast",
+        options: withConnection(connections.withTag),
+        code: `
+        const delta = -1 as const;
+        sql<{ id: number }>\`SELECT id FROM member WHERE id = (10-\${delta})\`
+        sql<{ id: number }>\`SELECT id FROM member WHERE first_name = \${delta}::text\`
+      `,
+      },
+      {
         name: "a union of literal-array types binds as one text array",
         options: withConnection(connections.withTag),
         code: `

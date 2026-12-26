@@ -8,8 +8,8 @@ TypeORM projects can check their raw SQL with the new `@ts-safeql/plugin-typeorm
 
 ```ts
 // eslint.config.js: { databaseUrl: "postgres://…", plugins: [typeorm()] }
-dataSource.query<{ id: string }[]>("SELECT id FROM member");
-// id is a number
+dataSource.query<{ id: number }[]>("SELECT id FROM member WHERE id = $1", [firstName]);
+//                                                                 ~ operator does not exist: integer = text
 ```
 
 It checks `query()` of data sources, entity managers, repositories and query runners.
