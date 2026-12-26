@@ -162,6 +162,11 @@ this.db.query("SELECT title FROM book");
 //                                   Checked against "billing": it is injected with "billing".
 ```
 
+SafeQL follows a query inside its own file, through constants, `manager`, `createQueryRunner()` and
+`getRepository()`. It doesn't look up what other files pass to a function, so
+name such a parameter after its database, or let the folder decide. Entities defined with `EntitySchema` don't
+decide either.
+
 To check [your own tag](#your-own-tag) as well, add its target to each connection. It is checked against
 the database of the `query()` it is passed to. A tag that only one connection lists belongs to that one.
 

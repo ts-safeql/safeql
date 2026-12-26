@@ -89,6 +89,22 @@ describe("the database a query belongs to", () => {
         ),
       ),
       accept(
+        "read the tokens of a test module",
+        dedent`
+          declare const module: { get<T>(token: string): T };
+          let source: DataSource;
+          let entries: Repository<AuditEntry>;
+
+          beforeAll(async () => {
+            source = module.get(getDataSourceToken("billing"));
+            entries = module.get(getRepositoryToken(AuditEntry, "billing"));
+          });
+
+          declare function beforeAll(run: () => Promise<void>): void;
+          export const run = () => [source.${INVOICE_QUERY}, entries.${INVOICE_QUERY}];
+        `,
+      ),
+      accept(
         "read the token of a provider of the project",
         toService(
           '@Inject("BILLING_DATA_SOURCE") private readonly db: DataSource',
@@ -172,6 +188,14 @@ describe("the database a query belongs to", () => {
         `,
       ),
       accept(
+        "put it before the name of the variable",
+        dedent`
+          export const run = (catalogRows: Repository<Invoice>) => {
+            return [catalogRows.${INVOICE_QUERY}, catalogRows.manager.${INVOICE_QUERY}];
+          };
+        `,
+      ),
+      accept(
         "use the next signal when both databases list the entity",
         dedent`
           export const run = (billingEntries: Repository<AuditEntry>) => {
@@ -208,6 +232,107 @@ describe("the database a query belongs to", () => {
           declare const sources: { billing: { reader: DataSource } };
           sources.billing.reader.${INVOICE_QUERY};
         `,
+      ),
+      accept(
+        "follow a constant to the data source it comes from",
+        dedent`
+          const run = async () => {
+            const queryRunner = billingDb.createQueryRunner();
+            await queryRunner.query("SELECT id FROM invoice");
+            await queryRunner.manager.${INVOICE_QUERY};
+            await new Repository(AuditEntry, queryRunner.manager).${INVOICE_QUERY};
+            await queryRunner.sql<{ id: number }[]>\`SELECT id FROM invoice\`;
+          };
+        `,
+      ),
+      accept(
+        "follow a destructured variable to the data source it comes from",
+        dedent`
+          declare const sources: { billing: DataSource };
+          const { manager } = billingDb;
+          const { manager: renamed } = billingDb;
+          const { billing: { manager: nested } } = sources;
+          manager.${INVOICE_QUERY};
+          renamed.${INVOICE_QUERY};
+          nested.${INVOICE_QUERY};
+
+          export const run = ({ manager = billingDb.manager }: { manager?: EntityManager } = {}) => {
+            return manager.${INVOICE_QUERY};
+          };
+        `,
+      ),
+      accept(
+        "read the name of a destructured variable",
+        dedent`
+          export const run = (clients: { billingManager: EntityManager }) => {
+            const { billingManager } = clients;
+            return billingManager.${INVOICE_QUERY};
+          };
+        `,
+      ),
+      accept(
+        "leave a variable that is assigned two databases",
+        dedent`
+          export const run = (isArchived: boolean) => {
+            let source: DataSource;
+
+            if (isArchived) {
+              source = billingDb;
+            } else {
+              source = catalogDb;
+            }
+
+            return source.${TEAM_QUERY};
+          };
+
+          export const runCurrent = (isArchived: boolean) => {
+            let source = billingDb;
+
+            if (!isArchived) {
+              source = catalogDb;
+            }
+
+            return source.${TEAM_QUERY};
+          };
+
+          export const runDestructured = (isArchived: boolean) => {
+            let { manager } = billingDb;
+
+            if (!isArchived) {
+              manager = catalogDb.manager;
+            }
+
+            return manager.${TEAM_QUERY};
+          };
+        `,
+      ),
+      accept(
+        "follow both sides of a fallback and of a ternary",
+        dedent`
+          export const load = async (transaction?: EntityManager) => {
+            const manager = transaction ? transaction : billingDb.manager;
+            await manager.${INVOICE_QUERY};
+            await (transaction ?? billingDb.manager).${INVOICE_QUERY};
+            await (transaction || billingDb.manager).${INVOICE_QUERY};
+          };
+        `,
+      ),
+      accept(
+        "follow a property that falls back to itself",
+        dedent`
+          export class Service {
+            private manager?: EntityManager;
+
+            run() {
+              this.manager = this.manager ?? billingDb.manager;
+              return this.manager.${INVOICE_QUERY};
+            }
+          }
+        `,
+      ),
+      accept(
+        "leave a ternary whose sides disagree",
+        `export const run = (old: boolean) => (old ? billingDb : catalogDb).${TEAM_QUERY};`,
       ),
       accept(
         "read the key that looks a data source up",
@@ -444,6 +569,15 @@ describe("a data source file that doesn't run", () => {
         ),
       },
       {
+        name: "should not stop a query that isn't TypeORM's",
+        options: [{ connections: [broken, billing] }],
+        code: toSource(dedent`
+          class Report {}
+          declare const client: { create(): Report; query(text: string): void };
+          client.query("SELECT id FROM report");
+        `),
+      },
+      {
         name: "should not stop a query whose entity another data source lists",
         options: [{ connections: [broken, billing] }],
         code: toSource(`db.getRepository(Invoice).${INVOICE_QUERY};`),
@@ -477,7 +611,13 @@ function toConnection(database: Database, options?: ConnectionOptions) {
 function toSource(code: string) {
   return dedent`
     import { Inject } from "@nestjs/common";
-    import { InjectDataSource, InjectEntityManager, InjectRepository } from "@nestjs/typeorm";
+    import {
+      getDataSourceToken,
+      getRepositoryToken,
+      InjectDataSource,
+      InjectEntityManager,
+      InjectRepository,
+    } from "@nestjs/typeorm";
     import { DataSource, EntityManager, Repository } from "typeorm";
     import { AuditEntry } from "./audit-entry.entity";
     import { Invoice } from "./billing/invoice.entity";
