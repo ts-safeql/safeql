@@ -5,8 +5,16 @@ import { TypeormQueryReader } from "./typeorm-queries";
 
 type TypeORMPluginConfig = {
   /**
-   * The paths or globs of your migration files, as absolute paths or relative to the `package.json`
-   * nearest the linted file.
+   * The file that exports your TypeORM `DataSource`, as an absolute path or relative to the
+   * `package.json` nearest the linted file.
+   *
+   * @example "src/data-source.ts"
+   */
+  dataSource?: string;
+
+  /**
+   * The paths or globs of your migration files, in place of the `migrations` of the data source, or
+   * without a `dataSource`.
    *
    * @example ["src/migrations/*.ts"]
    */
@@ -32,7 +40,7 @@ export default definePlugin({
 });
 
 function createDatabaseBuilder(config: TypeORMPluginConfig): DatabaseBuilder | undefined {
-  if (config.migrations === undefined) {
+  if (config.dataSource === undefined && config.migrations === undefined) {
     return undefined;
   }
 
@@ -46,6 +54,11 @@ function createDatabaseBuilder(config: TypeORMPluginConfig): DatabaseBuilder | u
   };
 }
 
-function toBuildConfig({ migrations }: TypeORMPluginConfig, projectDir: string): BuildConfig {
-  return { migrations: migrations?.map((pattern) => path.resolve(projectDir, pattern)) };
+function toBuildConfig(config: TypeORMPluginConfig, projectDir: string): BuildConfig {
+  const { dataSource, migrations } = config;
+
+  return {
+    dataSource: dataSource && path.resolve(projectDir, dataSource),
+    migrations: migrations?.map((pattern) => path.resolve(projectDir, pattern)),
+  };
 }

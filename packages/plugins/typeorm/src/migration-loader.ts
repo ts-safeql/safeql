@@ -8,14 +8,19 @@ export type MigrationClass = new () => TypeORM.MigrationInterface;
 export class MigrationLoader {
   constructor(private readonly modules: ProjectModules) {}
 
-  load(sources: readonly string[]): MigrationClass[] {
-    const classes = [...new Set(sources.flatMap((source) => this.loadPattern(source)))];
+  load(sources: readonly unknown[]): MigrationClass[] {
+    const exported = sources.flatMap((source) => {
+      return typeof source === "string" ? this.loadPattern(source) : [source];
+    });
+
+    const classes = [...new Set(exported.filter(isMigrationClass))];
 
     if (classes.length === 0) {
       throw buildMigrationsError("SafeQL found no migrations to build the database from.");
     }
 
-    return classes;
+    const order = this.modules.listExportedNames();
+    return classes.sort((one, other) => order.indexOf(one.name) - order.indexOf(other.name));
   }
 
   private loadPattern(pattern: string): MigrationClass[] {

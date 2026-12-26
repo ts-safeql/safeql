@@ -6,6 +6,7 @@ import {
   INSERT_MEMBER,
   MEMBER_BARREL,
   MEMBER_MIGRATIONS,
+  toDataSource,
   toMigration,
   TypeormProjects,
 } from "./typeorm-project";
@@ -28,6 +29,35 @@ describe("the migrations", () => {
     // ASSERT
     const applied = await projects.listAppliedMigrations();
     expect(applied).toEqual(["CreateMember1700000000000", "InsertMember1700000000001"]);
+  });
+
+  it("should run in the order of their files when their timestamps are the same", async () => {
+    // ARRANGE
+    const project = projects.create({
+      "src/migrations/1-initial.ts": toMigration(
+        "Initial1700000000000",
+        'await queryRunner.query("CREATE TABLE member (first_name TEXT)");',
+      ),
+      "src/migrations/2-add-index.ts": toMigration(
+        "AddIndex1700000000000",
+        'await queryRunner.query("CREATE INDEX ON member (first_name)");',
+      ),
+      "src/migrations/index.ts": dedent`
+        export * from "./1-initial";
+        export * from "./2-add-index";
+      `,
+      "src/data-source.ts": toDataSource(
+        "migrations",
+        'import * as migrations from "./migrations";',
+      ),
+    });
+
+    // ACT
+    await projects.build(project);
+
+    // ASSERT
+    const applied = await projects.listAppliedMigrations();
+    expect(applied.sort()).toEqual(["AddIndex1700000000000", "Initial1700000000000"]);
   });
 
   it("should run once when an index file exports them too", async () => {

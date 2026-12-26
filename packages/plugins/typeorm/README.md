@@ -19,11 +19,13 @@ import { defineConfig } from "eslint/config";
 export default defineConfig(
   // ...your typescript-eslint config, with `projectService: true`
   safeql.configs.connections({
-    databaseUrl: "postgres://postgres:postgres@localhost:5432/my_database",
-    plugins: [typeorm()],
+    connectionUrl: "postgres://postgres:postgres@localhost:5432/postgres",
+    plugins: [typeorm({ dataSource: "src/data-source.ts" })],
   }),
 );
 ```
+
+SafeQL runs your data source file to find the migrations, and runs them into a database of its own.
 
 ```ts
 const members = await dataSource.query<{ id: number; first_name: string }[]>(

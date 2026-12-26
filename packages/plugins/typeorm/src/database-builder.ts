@@ -2,11 +2,14 @@ import { quoteIdentifier } from "@ts-safeql/plugin-utils";
 import { createRequire } from "module";
 import path from "path";
 import type * as TypeORM from "typeorm";
-import type { BuildJob } from "./build-process";
+import type { BuildJob, BuildSources } from "./build-process";
+import { DataSourceReader } from "./data-source-reader";
 import { describeError } from "./errors";
 import { type MigrationClass, MigrationLoader } from "./migration-loader";
 import { findMissingExtension } from "./missing-extension";
 import { ProjectModules } from "./project-modules";
+
+type ProjectOptions = Readonly<{ migrations: readonly unknown[] }>;
 
 type ConnectParams = { url: string; migrations: MigrationClass[] };
 
@@ -14,20 +17,45 @@ export class DatabaseBuilder {
   private readonly job: BuildJob;
   private readonly modules = new ProjectModules();
   private readonly typeorm: typeof TypeORM;
+  private options: ProjectOptions = { migrations: [] };
 
   constructor(job: BuildJob) {
+    const { dataSource } = job.config;
+    const folder = dataSource ? path.dirname(dataSource) : process.cwd();
+
     this.job = job;
-    this.typeorm = loadTypeorm(process.cwd());
+    this.typeorm = loadTypeorm(folder);
   }
 
-  async build(): Promise<void> {
-    const { databaseUrl, matchedFiles } = this.job;
-    await this.modules.load(matchedFiles);
-    await this.runMigrations(databaseUrl);
+  async build(): Promise<BuildSources> {
+    const { databaseUrl } = this.job;
+    this.options = await this.readOptions();
+
+    if (databaseUrl !== undefined) {
+      await this.runMigrations(databaseUrl);
+    }
+
+    return { patterns: this.options.migrations.filter((source) => typeof source === "string") };
+  }
+
+  private async readOptions(): Promise<ProjectOptions> {
+    const { config, matchedFiles } = this.job;
+    const { dataSource, migrations } = config;
+
+    if (dataSource === undefined) {
+      await this.modules.load(matchedFiles);
+      return { migrations: migrations ?? [] };
+    }
+
+    const { modules, typeorm } = this;
+    const reader = new DataSourceReader({ modules, typeorm, file: dataSource });
+    const options = await reader.read(matchedFiles);
+
+    return { migrations: migrations ?? resolvePatterns(options.migrations) };
   }
 
   private async runMigrations(url: string): Promise<void> {
-    const migrations = new MigrationLoader(this.modules).load(this.job.config.migrations ?? []);
+    const migrations = new MigrationLoader(this.modules).load(this.options.migrations);
     const dataSource = await this.connect({ url, migrations });
     const queryRunner = dataSource.createQueryRunner();
     await queryRunner.query(buildSetupSql(dataSource));
@@ -79,6 +107,12 @@ function loadTypeorm(folder: string): typeof TypeORM {
       cause,
     });
   }
+}
+
+function resolvePatterns(list: object | undefined): unknown[] {
+  return Object.values(list ?? []).map((source: unknown) => {
+    return typeof source === "string" ? path.resolve(source) : source;
+  });
 }
 
 function buildSetupSql({ driver, metadataTableName }: TypeORM.DataSource): string {
