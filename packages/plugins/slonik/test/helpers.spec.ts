@@ -205,8 +205,8 @@ describe("Slonik helpers that hold other SQL", () => {
         code: 'export const find = (extra: FragmentSqlToken[]) => sql.unsafe`SELECT nonexistent, ${sql.list([...extra, sql.identifier(["id"])])} FROM customer`;',
       },
       {
-        source: "a choice between two fragments",
-        code: "export const find = (byName: boolean) => sql.unsafe`SELECT nonexistent FROM customer WHERE ${sql.or([byName ? sql.fragment`name = 'a'` : sql.fragment`id = 1`])}`;",
+        source: "a choice with a fragment from a function",
+        code: "declare const buildFilter: () => FragmentSqlToken; export const find = (byName: boolean) => sql.unsafe`SELECT nonexistent FROM customer WHERE ${sql.or([byName ? buildFilter() : sql.fragment`id = 1`])}`;",
       },
       {
         source: "a list exported by another file",

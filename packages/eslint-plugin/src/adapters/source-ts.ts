@@ -51,6 +51,7 @@ interface TemplateContext {
   readonly conditions: Conditions;
   readonly usedAt: TSESTree.Range | null;
   readonly openVariables: readonly TSESTree.Expression[];
+  readonly plainValues: readonly TSESTree.Expression[];
 }
 
 interface InterpolatedExpression {
@@ -72,6 +73,16 @@ interface TemplateText {
 
 interface NestedTemplate {
   readonly template: TSESTree.TemplateLiteral;
+  readonly expression: InterpolatedExpression;
+}
+
+interface PluginFragment {
+  readonly fragment: ExpressionSql;
+  readonly expression: InterpolatedExpression;
+}
+
+interface JoinedParts {
+  readonly parts: NonNullable<ExpressionSql["parts"]>;
   readonly expression: InterpolatedExpression;
 }
 
@@ -130,8 +141,16 @@ export class TemplateQueryBuilder {
   }
 
   private buildVersion(conditions: Conditions): readonly VersionDraft[] {
-    const start = { start: 0, isNested: false, conditions: [], usedAt: null, openVariables: [] };
-    return this.addTemplate(new VersionDraft(conditions), { template: this.quasi, context: start });
+    const context: TemplateContext = {
+      start: 0,
+      isNested: false,
+      conditions: [],
+      usedAt: null,
+      openVariables: [],
+      plainValues: [],
+    };
+
+    return this.addTemplate(new VersionDraft(conditions), { template: this.quasi, context });
   }
 
   private buildVersionPerPath(): readonly VersionDraft[] {
@@ -161,13 +180,17 @@ export class TemplateQueryBuilder {
       drafts = drafts.flatMap((each) => this.addExpression(each, expression));
       drafts.forEach((each) => this.addText(each, { element, template }));
 
-      if (drafts.length > Math.max(1, this.maxVersions)) {
-        this.isOverLimit = true;
+      if (this.isAboveLimit(drafts)) {
         return [];
       }
     }
 
     return drafts;
+  }
+
+  private isAboveLimit(drafts: readonly VersionDraft[]): boolean {
+    this.isOverLimit ||= drafts.length > Math.max(1, this.maxVersions);
+    return this.isOverLimit && this.paths === null;
   }
 
   private addText(draft: VersionDraft, { element, template }: TemplateText) {
@@ -190,24 +213,66 @@ export class TemplateQueryBuilder {
   ): readonly VersionDraft[] {
     const fragment = this.resolvePluginFragment(draft, expression);
 
-    if (fragment === false) {
-      return this.stop({ kind: "skip" });
-    }
-
-    if (fragment?.template !== undefined) {
-      return this.addNestedTemplate(draft, { expression, template: fragment.template });
-    }
-
-    if (fragment !== undefined) {
-      return this.addFragment(draft, { expression, fragment });
+    if (fragment) {
+      return this.addPluginFragment(draft, { expression, fragment });
     }
 
     const source = this.findChoiceVariable(expression) ?? expression;
     const choice = this.findFragmentChoice(draft, source);
 
-    return choice === null
+    if (choice !== null) {
+      return this.addChoice(draft, { choice, expression: source });
+    }
+
+    return fragment === false
+      ? this.stop({ kind: "skip" })
+      : this.addFragment(draft, { expression, fragment });
+  }
+
+  private addPluginFragment(
+    draft: VersionDraft,
+    { expression, fragment }: PluginFragment,
+  ): readonly VersionDraft[] {
+    const { template, parts, plainValues = [] } = fragment;
+    const source = { ...expression, template: { ...expression.template, plainValues } };
+
+    if (template !== undefined) {
+      return this.addNestedTemplate(draft, { expression: source, template });
+    }
+
+    return parts === undefined
       ? this.addFragment(draft, { expression, fragment })
-      : this.addChoice(draft, { choice, expression: source });
+      : this.addParts(draft, { expression: source, parts });
+  }
+
+  private addParts(
+    draft: VersionDraft,
+    { expression, parts }: JoinedParts,
+  ): readonly VersionDraft[] {
+    const original = this.getOriginal(expression.range, expression.template);
+    let drafts: readonly VersionDraft[] = [draft];
+
+    for (const part of parts) {
+      if (typeof part === "string") {
+        drafts.forEach((each) => each.addFragment({ original, sql: part, parameters: [] }));
+        continue;
+      }
+
+      const isInPlace = isWithin(part, expression.node);
+      const context = isInPlace ? expression.template : toVariableContext(expression, part);
+      const template = { ...context, isNested: true };
+      const member = { node: part, range: part.range, isPresent: false, template };
+
+      drafts = expression.template.openVariables.includes(part)
+        ? this.stop({ kind: "skip" })
+        : drafts.flatMap((each) => this.addExpression(each, member));
+
+      if (this.isAboveLimit(drafts)) {
+        return [];
+      }
+    }
+
+    return drafts;
   }
 
   private addNestedTemplate(
@@ -337,7 +402,8 @@ export class TemplateQueryBuilder {
           ? this.resolvePlainValue(expression)
           : this.resolveParameter(value, options);
 
-      const parameter = "error" in resolved && template.isNested ? UNTYPED_PARAMETER : resolved;
+      const isUntyped = template.isNested && !template.plainValues.includes(value);
+      const parameter = "error" in resolved && isUntyped ? UNTYPED_PARAMETER : resolved;
 
       if ("error" in parameter) {
         return this.stop({ kind: "invalid", message: parameter.error, node });
@@ -398,7 +464,8 @@ export class TemplateQueryBuilder {
     }
 
     const precedingSQL = draft.sql.slice(template.start);
-    const context = facts.contexts.buildExpressionContext(node, precedingSQL);
+    const expression = facts.contexts.buildExpressionContext(node, precedingSQL);
+    const context = { ...expression, readsTemplates: true };
 
     for (const plugin of plugins) {
       const fragment = plugin.onExpression?.({ node, context });
@@ -433,7 +500,7 @@ function isFragment(fragment: ExpressionSql | false | undefined): boolean {
     return fragment === false;
   }
 
-  return fragment.template !== undefined || !VALUE_WITH_CAST.test(fragment.sql);
+  return (fragment.template ?? fragment.parts) !== undefined || !VALUE_WITH_CAST.test(fragment.sql);
 }
 
 const VALUE_WITH_CAST = /^\$N(::[\w".]+(\[\])*)?$/;

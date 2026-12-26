@@ -67,6 +67,8 @@ export interface ExpressionContext {
   precedingSQL: string;
   types: PluginTypeFacts;
   typeText: string;
+  /** Whether SafeQL reads `template` and `parts`. Missing when SafeQL is older than the plugin. */
+  readsTemplates?: boolean;
   unstable_typescript: UnstableTypeScriptAccess | null;
 }
 
@@ -80,6 +82,8 @@ export interface ExpressionSql {
   canReplaceValues?: boolean;
   /** Set it when the expression is a nested template, such as a fragment. SafeQL then reads the template instead of `sql` and `values`, which older versions of SafeQL still use. It calls `onExpression` for each expression in it, where `precedingSQL` starts at this template. */
   template?: TSESTree.TemplateLiteral;
+  /** Set it when the expression joins other expressions with SQL, such as `sql.join([a, b], glue)`. SafeQL then reads each expression as if it was written in the query, instead of `sql` and `values`. */
+  parts?: readonly (string | TSESTree.Expression)[];
 }
 
 export interface TargetContext {
