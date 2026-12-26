@@ -91,11 +91,80 @@ describe("postgres-js queries that choose between fragments", () => {
         `,
       ),
       accept(
-        "any result type when the versions return different columns",
+        "an optional column, whose result type is a union of arrays",
         dedent`
           function find(full: boolean) {
-            return sql<{ any: string }[]>\`
+            return sql<{ id: number }[] | { id: number; name: string }[]>\`
               SELECT id \${full ? sql\`, name\` : sql\`\`} FROM member
+            \`;
+          }
+        `,
+      ),
+      accept(
+        "a union in any order, and an array of a union",
+        dedent`
+          type Short = { id: number };
+          type Full = { id: number; name: string };
+          function find(full: boolean) {
+            return sql<Full[] | Short[]>\`
+              SELECT id \${full ? sql\`, name\` : sql\`\`} FROM member
+            \`;
+          }
+          function list(full: boolean) {
+            return sql<(Short | Full)[]>\`
+              SELECT id \${full ? sql\`, name\` : sql\`\`} FROM member
+            \`;
+          }
+        `,
+      ),
+      accept(
+        "a column and its join behind the same condition",
+        dedent`
+          function find(withTeam: boolean) {
+            return sql<{ id: number }[] | { id: number; title: string }[]>\`
+              SELECT member.id \${withTeam ? sql\`, team.title\` : sql\`\`}
+              FROM member
+              \${withTeam ? sql\`JOIN team ON team.id = member.team_id\` : sql\`\`}
+            \`;
+          }
+        `,
+      ),
+      accept(
+        "an optional field for an optional column, and a union for a column that changes type",
+        dedent`
+          function find(full: boolean) {
+            return sql<{ id: number; name?: string }[]>\`
+              SELECT id \${full ? sql\`, name\` : sql\`\`} FROM member
+            \`;
+          }
+          function label(byMood: boolean) {
+            return sql<{ value: string }[]>\`
+              SELECT \${byMood ? sql\`mood\` : sql\`name\`} AS value FROM member
+            \`;
+          }
+          function pick(byName: boolean) {
+            return sql<{ value: string | number }[]>\`
+              SELECT \${byName ? sql\`name\` : sql\`id\`} AS value FROM member
+            \`;
+          }
+        `,
+      ),
+      accept(
+        "a column that can be null in one version only",
+        dedent`
+          function find(withEmail: boolean) {
+            return sql<{ contact: string | null }[]>\`
+              SELECT \${withEmail ? sql\`email\` : sql\`name\`} AS contact FROM member
+            \`;
+          }
+        `,
+      ),
+      accept(
+        "an optional RETURNING",
+        dedent`
+          function rename(name: string, returns: boolean) {
+            return sql<{ id: number }[]>\`
+              UPDATE member SET name = \${name} \${returns ? sql\`RETURNING id\` : sql\`\`}
             \`;
           }
         `,
@@ -120,6 +189,28 @@ describe("postgres-js queries that choose between fragments", () => {
       ),
     ],
     invalid: [
+      {
+        ...accept("", toOptionalColumn("{ id: number }[]")),
+        name: "should report a type that leaves out the column of one version",
+        errors: [{ messageId: "incorrectTypeAnnotations" }],
+        output: toSource(toOptionalColumn("{ id: number }[] | { id: number; name: string }[]")),
+      },
+      {
+        ...accept(
+          "",
+          "const find = (full: boolean) => sql`SELECT id ${full ? sql`, name` : sql``} FROM member`;",
+        ),
+        name: "should suggest a union for a query without a type",
+        errors: [
+          {
+            messageId: "missingTypeAnnotations",
+            data: { fix: "{ id: number }[] | { id: number; name: string }[]" },
+          },
+        ],
+        output: toSource(
+          "const find = (full: boolean) => sql<{ id: number }[] | { id: number; name: string }[]>`SELECT id ${full ? sql`, name` : sql``} FROM member`;",
+        ),
+      },
       {
         ...accept("", toFilters("string")),
         name: "should report a wrong type in a query with several filters",
@@ -225,6 +316,10 @@ describe("postgres-js queries that choose between fragments", () => {
     ],
   });
 });
+
+function toOptionalColumn(type: string) {
+  return `const find = (full: boolean) => sql<${type}>\`SELECT id \${full ? sql\`, name\` : sql\`\`} FROM member\`;`;
+}
 
 function toFilters(idType: string) {
   return dedent`

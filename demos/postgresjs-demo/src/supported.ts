@@ -252,6 +252,14 @@ section("Supported postgres.js conditional fragments", () => {
         ${minId ? sql`AND id >= ${minId}` : sql``}
     `;
   });
+
+  example("optional column", async () => {
+    const people = await sql<{ id: number }[] | { id: number; name: string }[]>`
+      SELECT id ${isHappy ? sql`, name` : sql``} FROM person
+    `;
+
+    return people.map(({ id }) => id);
+  });
 });
 
 section("Supported postgres.js copy queries", () => {

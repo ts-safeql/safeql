@@ -80,16 +80,28 @@ The [postgres.js demo](https://github.com/ts-safeql/safeql/tree/master/demos/pos
 
 ### Choosing between fragments
 
-When a query picks a fragment with `? :`, SafeQL checks the query in every version it can have. An error that only some versions have is reported with the condition that leads to it:
+When a query picks a fragment with `? :`, SafeQL checks the query in every version it can have. An optional filter keeps one result type. An optional column gives a type for each version, or an optional field:
+
+```typescript
+const users = await sql<{ id: number }[] | { id: number; name: string }[]>`
+  SELECT id ${full ? sql`, name` : sql``} FROM users
+`;
+
+const people = await sql<{ id: number; name?: string }[]>`
+  SELECT id ${full ? sql`, name` : sql``} FROM users
+`;
+```
+
+An error that only some versions have is reported with the condition that leads to it:
 
 ```typescript
 sql`SELECT id FROM users ${name ? sql`WHERE nam = ${name}` : sql``}`;
 //                                          ~~~ Error: column "nam" does not exist (when `name`)
 ```
 
-Choices with the same condition switch together, so a `JOIN` and the filter that needs it can be behind the same one. SafeQL can't tell that two different conditions never happen together, and reports an error that such a pair would cause.
+Choices with the same condition switch together, so a column and the `JOIN` it needs can be behind the same one. SafeQL can't tell that two different conditions never happen together, and reports an error that such a pair would cause.
 
-The result type isn't checked when the versions return different columns. A query with more than 64 versions is skipped.
+A query with more than 64 versions is skipped.
 
 ## Manual Configuration
 
