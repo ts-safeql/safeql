@@ -53,6 +53,7 @@ the options it exports. It runs the file as TypeORM's CLI does, so any code that
 
 ```typescript
 migrations: ["src/migrations/*.ts"];
+migrations: [__dirname + "/migrations/*{.ts,.js}"];
 migrations: [CreateMember1700000000000, AddTeam1700000000001];
 migrations: Object.values(migrations); // import * as migrations from "./migrations"
 ```
@@ -79,8 +80,9 @@ With `dataSource`, each of these options replaces the one of your data source:
 
 ### How migrations run
 
-Each migration runs in its own transaction, and one with `transaction = false` runs outside one, so
-`CREATE INDEX CONCURRENTLY` works.
+SafeQL bundles your files with [Rolldown](https://rolldown.rs) and your `tsconfig.json`, so TypeScript, path
+aliases, decorators and ES modules work without a build. Each migration runs in its own transaction, and one with
+`transaction = false` runs outside one, so `CREATE INDEX CONCURRENTLY` works.
 
 As TypeORM does when your app connects, SafeQL creates the `uuid-ossp`, `citext`, `hstore`, `cube`, `ltree`,
 `postgis`, `vector` or `btree_gist` extension when a migration needs it. It also creates your `schema` and

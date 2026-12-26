@@ -79,6 +79,14 @@ export class TypeormProjects {
     return rows.map(({ name }) => name);
   }
 
+  async listColumns(table: string): Promise<string[]> {
+    const rows = await this.getSql()<{ name: string }[]>`
+      SELECT column_name AS name FROM information_schema.columns WHERE table_name = ${table} ORDER BY 1
+    `;
+
+    return rows.map(({ name }) => name);
+  }
+
   private removeFolders() {
     for (const folder of this.folders.splice(0)) {
       fs.rmSync(folder, { recursive: true, force: true });

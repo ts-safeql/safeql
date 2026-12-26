@@ -20,7 +20,7 @@ type ConnectParams = { url: string; migrations: MigrationClass[] };
 
 export class DatabaseBuilder {
   private readonly job: BuildJob;
-  private readonly modules = new ProjectModules();
+  private readonly modules: ProjectModules;
   private readonly typeorm: typeof TypeORM;
   private options: ProjectOptions = { migrations: [] };
 
@@ -29,6 +29,7 @@ export class DatabaseBuilder {
     const folder = dataSource ? path.dirname(dataSource) : process.cwd();
 
     this.job = job;
+    this.modules = new ProjectModules(folder);
     this.typeorm = loadTypeorm(folder);
   }
 
