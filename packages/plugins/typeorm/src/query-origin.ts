@@ -29,16 +29,17 @@ export class QueryOriginReader {
   }
 
   read(query: ts.Node): QueryOrigin[] {
-    return this.findRunner(query).flatMap((runner) => this.listOrigins(runner, []));
+    return this.findRunner(query).flatMap((runner) => this.listOrigins(runner, new Set()));
   }
 
-  private listOrigins(node: ts.Expression, path: readonly ts.Expression[]): QueryOrigin[] {
+  private listOrigins(node: ts.Expression, seen: Set<ts.Expression>): QueryOrigin[] {
+    seen.add(node);
     const { next = [], names = [], injection } = this.readStep(node);
-    const ahead = next.filter((expression) => ![...path, node].includes(expression));
+    const ahead = next.filter((expression) => !seen.has(expression));
 
     const origins: QueryOrigin[] =
       ahead.length > 0
-        ? ahead.flatMap((expression) => this.listOrigins(expression, [...path, node]))
+        ? ahead.flatMap((expression) => this.listOrigins(expression, seen))
         : [{ names: [] }];
 
     return origins.map((origin) => ({
@@ -91,7 +92,8 @@ export class QueryOriginReader {
     }
 
     if (TS.isPropertyAccessExpression(node) || TS.isIdentifier(node)) {
-      return { names: this.listNames(node), ...this.readDeclaration(node) };
+      const { names = [], ...step } = this.readDeclaration(node);
+      return { ...step, names: [...this.listNames(node), ...names] };
     }
 
     return { names: this.listNames(node) };
@@ -134,10 +136,11 @@ export class QueryOriginReader {
       return { injection: this.readInjection(decorator) };
     }
 
-    const value =
-      declaration.initializer ?? this.findAssignedValue(symbol, declaration.getSourceFile());
-
-    return value ? { next: [value] } : {};
+    const { initializer } = declaration;
+    const isConstant = TS.getCombinedNodeFlags(declaration) & TS.NodeFlags.Const;
+    const assigned = isConstant ? [] : this.listAssignedValues(symbol, node.getSourceFile());
+    const next = initializer ? [initializer, ...assigned] : assigned;
+    return { next };
   }
 
   private readBinding(element: ts.BindingElement): Step {
@@ -211,20 +214,16 @@ export class QueryOriginReader {
     return this.checker.getNonNullableType(this.checker.getTypeAtLocation(node));
   }
 
-  private findAssignedValue(symbol: ts.Symbol, file: ts.SourceFile): ts.Expression | undefined {
-    const find = (node: ts.Node): ts.Expression | undefined => {
-      if (
-        TS.isBinaryExpression(node) &&
-        node.operatorToken.kind === TS.SyntaxKind.EqualsToken &&
-        this.findSymbol(node.left) === symbol
-      ) {
-        return node.right;
-      }
+  private listAssignedValues(symbol: ts.Symbol, node: ts.Node): ts.Expression[] {
+    const isAssignment =
+      TS.isBinaryExpression(node) &&
+      node.operatorToken.kind === TS.SyntaxKind.EqualsToken &&
+      this.findSymbol(node.left) === symbol;
 
-      return TS.forEachChild(node, find);
-    };
-
-    return find(file);
+    const children: ts.Node[] = [];
+    TS.forEachChild(node, (child) => void children.push(child));
+    const nested = children.flatMap((child) => this.listAssignedValues(symbol, child));
+    return isAssignment ? [node.right, ...nested] : nested;
   }
 
   private findEntity(node: ts.Expression): EntityClass | undefined {

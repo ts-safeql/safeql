@@ -92,16 +92,16 @@ describe("the database a query belongs to", () => {
         "read the tokens of a test module",
         dedent`
           declare const module: { get<T>(token: string): T };
-          let db: DataSource;
+          let source: DataSource;
           let entries: Repository<AuditEntry>;
 
           beforeAll(async () => {
-            db = module.get(getDataSourceToken("billing"));
+            source = module.get(getDataSourceToken("billing"));
             entries = module.get(getRepositoryToken(AuditEntry, "billing"));
           });
 
           declare function beforeAll(run: () => Promise<void>): void;
-          export const run = () => [db.${INVOICE_QUERY}, entries.${INVOICE_QUERY}];
+          export const run = () => [source.${INVOICE_QUERY}, entries.${INVOICE_QUERY}];
         `,
       ),
       accept(
@@ -258,6 +258,41 @@ describe("the database a query belongs to", () => {
 
           export const run = ({ manager = billingDb.manager }: { manager?: EntityManager } = {}) => {
             return manager.${INVOICE_QUERY};
+          };
+        `,
+      ),
+      accept(
+        "read the name of a destructured variable",
+        dedent`
+          export const run = (clients: { billingManager: EntityManager }) => {
+            const { billingManager } = clients;
+            return billingManager.${INVOICE_QUERY};
+          };
+        `,
+      ),
+      accept(
+        "leave a variable that is assigned two databases",
+        dedent`
+          export const run = (isArchived: boolean) => {
+            let source: DataSource;
+
+            if (isArchived) {
+              source = billingDb;
+            } else {
+              source = catalogDb;
+            }
+
+            return source.${TEAM_QUERY};
+          };
+
+          export const runCurrent = (isArchived: boolean) => {
+            let source = billingDb;
+
+            if (!isArchived) {
+              source = catalogDb;
+            }
+
+            return source.${TEAM_QUERY};
           };
         `,
       ),
