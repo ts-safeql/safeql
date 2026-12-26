@@ -9,7 +9,7 @@ export class MigrationLoader {
   constructor(private readonly modules: ProjectModules) {}
 
   load(sources: readonly string[]): MigrationClass[] {
-    const classes = sources.flatMap((source) => this.loadPattern(source));
+    const classes = [...new Set(sources.flatMap((source) => this.loadPattern(source)))];
 
     if (classes.length === 0) {
       throw buildMigrationsError("SafeQL found no migrations to build the database from.");
@@ -40,5 +40,21 @@ export class MigrationLoader {
 }
 
 function isMigrationClass(value: unknown): value is MigrationClass {
-  return typeof value === "function" && typeof value.prototype?.up === "function";
+  if (typeof value !== "function") {
+    return false;
+  }
+
+  return typeof value.prototype?.up === "function" || (isClass(value) && hasUpProperty(value));
+}
+
+function isClass(value: object): value is new () => object {
+  return /^class\b/.test(Function.prototype.toString.call(value));
+}
+
+function hasUpProperty(value: new () => object): boolean {
+  try {
+    return "up" in new value();
+  } catch {
+    return false;
+  }
 }

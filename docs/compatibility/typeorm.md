@@ -46,7 +46,21 @@ typeorm({ migrations: [path.join(import.meta.dirname, "packages/db/src/migration
 
 To check your queries against a database you already have, set `databaseUrl` instead of `connectionUrl`.
 
-Each migration runs in its own transaction.
+### How migrations run
+
+Each migration runs in its own transaction, and one with `transaction = false` runs outside one, so
+`CREATE INDEX CONCURRENTLY` works.
+
+As TypeORM does when your app connects, SafeQL creates the `uuid-ossp`, `citext`, `hstore`, `cube`, `ltree`,
+`postgis`, `vector` or `btree_gist` extension when a migration needs it. It also creates the
+`typeorm_metadata` table first. Any other extension has to be created by a migration.
+
+A migration's queries run against the schema of its own time, not the one SafeQL checks against, so
+turn `check-sql` off for your migration files:
+
+```js
+{ files: ["src/migrations/**"], rules: { "@ts-safeql/check-sql": "off" } }
+```
 
 ## Checking raw SQL
 
