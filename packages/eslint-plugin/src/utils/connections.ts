@@ -4,13 +4,14 @@ import type {
   PluginsConnection,
   WorkerRequest,
 } from "../workers/check-sql.messages";
-import { PluginManager } from "@ts-safeql/plugin-utils";
+import { PluginManager, type ResolvedDatabaseBuild } from "@ts-safeql/plugin-utils";
 import { buildPluginFatalError } from "@ts-safeql/shared";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { FatalWorkerError, runWithFatalError } from "./fatal-worker-error";
 import { PluginMigrations, SqlMigrations } from "./migrations";
+import { PluginDatabase } from "./plugin-database";
 import { buildShadowDatabaseUrl, ShadowDatabase } from "./shadow-database";
 
 export type Connection = Readonly<{
@@ -20,6 +21,12 @@ export type Connection = Readonly<{
 
 /** How to open a database, and the key that tells whether it is already open. */
 type Opening = Readonly<{ key: string; connect: () => Promise<Connection> }>;
+
+type BuildOpeningParams = Readonly<{
+  request: WorkerRequest;
+  connection: PluginsConnection;
+  build: ResolvedDatabaseBuild;
+}>;
 
 export class ConnectionOpener {
   private readonly plugins = new PluginManager();
@@ -98,8 +105,15 @@ export class ConnectionOpener {
       return this.resolveOpening(request).key;
     }
 
-    const cached = this.plugins.getCachedConnection([...connection.plugins], projectDir);
-    return cached && buildConnectionKey(cached.cacheKey, request);
+    const entries = [...connection.plugins];
+    const cached = this.plugins.getCachedConnection(entries, projectDir);
+
+    if (cached !== undefined) {
+      return buildConnectionKey(cached.cacheKey, request);
+    }
+
+    const build = this.plugins.getCachedDatabaseBuild(entries, projectDir);
+    return build && buildConnectionKey(findPluginDatabase(connection, build).databaseUrl, request);
   }
 
   private resolvePluginOpening(request: WorkerRequest, connection: PluginsConnection): Opening {
@@ -111,7 +125,17 @@ export class ConnectionOpener {
     });
 
     if (resolved === undefined) {
-      const error = "None of the loaded SafeQL plugins provide a createConnection hook.";
+      const build = runWithPluginError("plugin-resolution", () => {
+        return this.plugins.resolveDatabaseBuild(entries, projectDir);
+      });
+
+      if (build !== undefined) {
+        return this.resolveBuildOpening({ request, connection, build });
+      }
+
+      const error =
+        "None of the loaded SafeQL plugins provide a createConnection or buildDatabase hook.";
+
       throw new FatalWorkerError(buildPluginFatalError({ plugin: "plugin-resolution", error }));
     }
 
@@ -128,6 +152,21 @@ export class ConnectionOpener {
     };
 
     return { key: buildConnectionKey(cacheKey, request), connect };
+  }
+
+  private resolveBuildOpening({ request, connection, build }: BuildOpeningParams): Opening {
+    const { projectDir } = request;
+    const { name, databaseUrl } = findPluginDatabase(connection, build);
+    const key = buildConnectionKey(databaseUrl, request);
+
+    const connect = async () => {
+      const database = new PluginDatabase({ build, context: { databaseUrl, projectDir } });
+      const shadowDatabase = new ShadowDatabase({ connectionUrl: connection.connectionUrl, name });
+
+      return await shadowDatabase.open(database);
+    };
+
+    return { key, connect };
   }
 
   private resolveMigrationsOpening(
@@ -159,9 +198,19 @@ export class ConnectionOpener {
   }
 
   private resolvePluginMigrate(connection: MigrationsConnection, projectDir: string) {
-    return runWithPluginError("unknown", () => {
-      return this.plugins.resolveMigrate([...connection.plugins], projectDir);
-    });
+    const entries = [...connection.plugins];
+
+    const { migrate, build } = runWithPluginError("unknown", () => ({
+      migrate: this.plugins.resolveMigrate(entries, projectDir),
+      build: this.plugins.resolveDatabaseBuild(entries, projectDir),
+    }));
+
+    if (migrate === undefined && build !== undefined) {
+      const error = "This plugin finds the migrations itself. Remove `migrationsDir`.";
+      throw new FatalWorkerError(buildPluginFatalError({ plugin: build.pluginName, error }));
+    }
+
+    return migrate;
   }
 }
 
@@ -277,6 +326,12 @@ function buildConnectionKey(database: string, { connection }: WorkerRequest): st
   return JSON.stringify([connection.kind, database]);
 }
 
+function findPluginDatabase(connection: PluginsConnection, build: ResolvedDatabaseBuild) {
+  const label = build.pluginName.replace(/^safeql-plugin-/, "");
+  const name = connection.databaseName ?? buildDatabaseName(label, build.cacheKey);
+  return { name, databaseUrl: buildShadowDatabaseUrl(connection.connectionUrl, name) };
+}
+
 type ShadowDatabaseNameOptions = {
   projectDir: string;
   migrationsDir: string;
@@ -287,9 +342,12 @@ export function buildShadowDatabaseName(options: ShadowDatabaseNameOptions): str
   const { projectDir, migrationsDir, platform } = options;
   const portableDir = projectDir.replaceAll("\\", "/");
   const hashedDir = platform === "win32" ? portableDir : projectDir;
-  const hash = crypto.createHash("sha1").update(`${hashedDir}\0${migrationsDir}`).digest("hex");
-  const baseName = path.posix.basename(portableDir);
-  const name = baseName.replace(/[^a-zA-Z0-9]/g, "_").toLowerCase();
+  return buildDatabaseName(path.posix.basename(portableDir), `${hashedDir}\0${migrationsDir}`);
+}
+
+function buildDatabaseName(label: string, source: string): string {
+  const hash = crypto.createHash("sha1").update(source).digest("hex");
+  const name = label.replace(/[^a-zA-Z0-9]/g, "_").toLowerCase();
   const maxNameLength = 63 - "safeql__".length - 8;
   return `safeql_${name.slice(0, maxNameLength)}_${hash.slice(0, 8)}`;
 }

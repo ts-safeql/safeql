@@ -93,6 +93,7 @@ plugins: [myPlugin({ /* plugin-specific options */ })],
 ::: info
 
 - can be used alongside [`databaseUrl`](#connections-databaseurl) or [`migrationsDir`](#connections-migrationsdir) — non-connection hooks apply to the connection, while `createConnection` is only used when no other connection method is specified
+- can be used with only [`connectionUrl`](#connections-connectionurl-optional) when a plugin builds the database itself
 - see the [Plugin API](/guide/plugins) guide for usage and authoring details
 
 :::
@@ -168,7 +169,7 @@ and dropped automatically by SafeQL.
 
 ::: info
 
-- this option **must** be used with [`migrationsDir`](#connections-migrationsdir).
+- this option **must** be used with [`migrationsDir`](#connections-migrationsdir), or with a plugin that builds the database.
 - this option **can** be used with [`watchMode`](#connections-watchmode-optional).
 - this option **can** be used with [`databaseName`](#connections-databasename-optional).
 - this option **cannot** be used with [`databaseUrl`](#connections-databaseurl).
@@ -193,7 +194,7 @@ Read more in [`connectionUrl`](#connections-connectionurl-optional) option. For 
 
 ::: info
 
-- this option **must** be used with [`migrationsDir`](#connections-migrationsdir).
+- this option **must** be used with [`migrationsDir`](#connections-migrationsdir), or with a plugin that builds the database.
 - this option **can** be used with [`watchMode`](#connections-watchmode-optional).
 - this option **can** be used with [`connectionUrl`](#connections-connectionurl-optional).
 - this option **cannot** be used with [`databaseUrl`](#connections-databaseurl).
