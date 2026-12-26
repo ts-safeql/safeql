@@ -13,6 +13,9 @@ const schema = dedent`
     id INTEGER PRIMARY KEY GENERATED ALWAYS AS IDENTITY,
     first_name TEXT NOT NULL,
     last_name TEXT,
+    settings JSONB,
+    avatar BYTEA,
+    tags TEXT[],
     created_at TIMESTAMPTZ,
     token UUID
   );
@@ -103,6 +106,38 @@ describe("TypeORM raw SQL", () => {
       accept(
         "accept a string for a uuid, also when the query uses it twice",
         'dataSource.query<{ id: number }[]>("SELECT id FROM member WHERE token = $1 OR $1 = token AND id = $2", [name, id])',
+      ),
+      accept(
+        "accept an object for a jsonb column, which node-postgres sends as JSON",
+        'dataSource.query("UPDATE member SET settings = $1 WHERE id = $2", [{ theme: "dark" }, id])',
+      ),
+      accept(
+        "accept bytes for a bytea column",
+        dedent`
+          declare const avatar: Uint8Array;
+          declare const nextAvatar: Buffer | null;
+          dataSource.query("UPDATE member SET avatar = $1", [avatar]);
+          dataSource.query("UPDATE member SET avatar = $1", [nextAvatar]);
+        `,
+      ),
+      accept(
+        "accept an optional value, which node-postgres sends as NULL",
+        dedent`
+          declare const member: { lastName?: string; settings?: { theme: string }; joined?: Date };
+          dataSource.query("UPDATE member SET last_name = $1", [member.lastName]);
+          dataSource.query("UPDATE member SET last_name = $1", [undefined]);
+          dataSource.query("UPDATE member SET last_name = $1", [name ? name : undefined]);
+          dataSource.query("UPDATE member SET settings = $1", [member.settings]);
+          dataSource.query("UPDATE member SET created_at = $1", [member.joined]);
+        `,
+      ),
+      accept(
+        "accept an empty list for an array of any type",
+        dedent`
+          dataSource.query("UPDATE member SET tags = $1", [[]]);
+          dataSource.query("UPDATE member SET tags = $1", [name ? [name] : []]);
+          dataSource.query<{ id: number }[]>("SELECT id FROM member WHERE id = ANY($1)", [[]]);
+        `,
       ),
       accept(
         "accept a constant number wherever a number fits",
@@ -223,6 +258,19 @@ describe("TypeORM raw SQL", () => {
         errors: [{ messageId: "invalidQuery", line: 10 }],
       },
       {
+        name: "should report an optional value whose type does not fit, or that a column does not take",
+        options: withConnection(),
+        code: toSource(dedent`
+          declare const member: { id?: number; name?: string };
+          dataSource.query("SELECT id FROM member WHERE first_name = $1", [member.id]);
+          dataSource.query("INSERT INTO member (first_name) VALUES ($1)", [member.name]);
+        `),
+        errors: [
+          { messageId: "invalidQuery", line: 11 },
+          { messageId: "invalidQuery", line: 12 },
+        ],
+      },
+      {
         name: "should report an operator between two parameters where it is written",
         options: withConnection(),
         code: toSource('dataSource.query("SELECT id FROM member WHERE id = $1 + $2", [id, id]);'),
@@ -233,6 +281,38 @@ describe("TypeORM raw SQL", () => {
         options: withConnection(),
         code: toSource(`dataSource.query("SELECT id FROM member WHERE first_name = 'a");`),
         errors: [{ messageId: "invalidQuery", line: 10 }],
+      },
+      {
+        name: "should report a promise, which node-postgres does not wait for",
+        options: withConnection(),
+        code: toSource(dedent`
+          declare const pendingId: Promise<number>;
+          dataSource.query("SELECT id FROM member WHERE id = $1", [pendingId]);
+          dataSource.query("UPDATE member SET settings = $1", [pendingId]);
+        `),
+        errors: [
+          { messageId: "invalidQuery", line: 11 },
+          { messageId: "invalidQuery", line: 12 },
+        ],
+      },
+      {
+        name: "should report an object for an integer column",
+        options: withConnection(),
+        code: toSource('dataSource.query("SELECT id FROM member WHERE id = $1", [{ id }]);'),
+        errors: [{ messageId: "invalidQuery", line: 10 }],
+      },
+      {
+        name: "should check an object with the type its override gives it",
+        options: withConnection({
+          overrides: { types: { timestamptz: { parameter: "Instant", return: "Instant" } } },
+        }),
+        code: toSource(dedent`
+          declare class Instant { readonly epoch: number }
+          declare const now: Instant;
+          dataSource.query("UPDATE member SET created_at = $1", [now]);
+          dataSource.query("UPDATE member SET settings = $1", [now]);
+        `),
+        errors: [{ messageId: "invalidQuery", line: 13 }],
       },
       {
         name: "should fix a wrong type of an update that returns no rows",
