@@ -133,6 +133,22 @@ describe("SeedDataProvisioner", { skip: SERVER_URL === undefined }, () => {
     expect(emptyTables).toEqual([]);
   });
 
+  it("should seed a table when the setup puts its own || ahead of PostgreSQL's", async () => {
+    // ARRANGE
+    const setup = `
+      create table member (id int primary key, name text not null);
+      create schema shadow;
+      create function shadow.join_text(text, text) returns text language sql as 'select null::text';
+      create operator shadow.|| (leftarg = text, rightarg = text, function = shadow.join_text);
+      set search_path = shadow, pg_catalog, public;`;
+
+    // ACT
+    const { emptyTables } = await runInDatabase(setup, (db) => runSeed({ db, state: "full" }));
+
+    // ASSERT
+    expect(emptyTables).toEqual([]);
+  });
+
   it("should seed a key whose nullable columns are all NULL in the sparse state", async () => {
     // ARRANGE
     const setup = "create table member (team_id int not null, nickname text, score int)";
