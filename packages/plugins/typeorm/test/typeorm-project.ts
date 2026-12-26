@@ -60,8 +60,8 @@ export class TypeormProjects {
     }
   }
 
-  async build(projectDir: string, config: PluginConfig) {
-    const { buildDatabase } = plugin.factory(config);
+  async build(projectDir: string, config?: PluginConfig) {
+    const { buildDatabase } = plugin.factory(config ?? { dataSource: "src/data-source.ts" });
     const databaseUrl = this.database?.url ?? "";
     return await buildDatabase?.handler({ databaseUrl, sql: this.getSql(), projectDir });
   }
@@ -118,3 +118,12 @@ export const MEMBER_BARREL = dedent`
   export * from "./1-create-member";
   export * from "./2-insert-member";
 `;
+
+export function toDataSource(options: string, header?: string): string {
+  return dedent`
+  import { DataSource } from "typeorm";
+  ${header ?? ""}
+
+  export const dataSource = new DataSource({ type: "postgres", ${options} });
+`;
+}

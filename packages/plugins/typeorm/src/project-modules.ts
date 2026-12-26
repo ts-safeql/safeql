@@ -8,6 +8,7 @@ const REQUIRED_PACKAGE = "\0require:";
 
 export class ProjectModules {
   private readonly exports = new Map<string, object>();
+  private exportedNames: readonly string[] = [];
 
   async load(files: readonly string[]): Promise<void> {
     const folder = fs.mkdtempSync(path.join(os.tmpdir(), "safeql-typeorm-"));
@@ -24,6 +25,10 @@ export class ProjectModules {
     return Object.values(this.exports.get(file) ?? {}).flat(Infinity);
   }
 
+  listExportedNames(): readonly string[] {
+    return this.exportedNames;
+  }
+
   private async writeBundle(files: readonly string[], file: string): Promise<void> {
     const bundle = await rolldown({
       input: ENTRY,
@@ -32,7 +37,10 @@ export class ProjectModules {
       plugins: [buildEntryPlugin(files), this.buildPackagesPlugin()],
     });
 
-    await bundle.write({ file, format: "esm", codeSplitting: false });
+    const { output } = await bundle.write({ file, format: "esm", codeSplitting: false });
+
+    const [{ modules }] = output;
+    this.exportedNames = Object.values(modules).flatMap(({ renderedExports }) => renderedExports);
   }
 
   private buildPackagesPlugin(): Plugin {

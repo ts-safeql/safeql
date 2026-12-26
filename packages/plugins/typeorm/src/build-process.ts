@@ -1,16 +1,22 @@
 import { fork } from "child_process";
+import path from "path";
 import { fileURLToPath } from "url";
-import { listSourceFiles } from "./project-files";
+import { findPackageFolder, listSourceFiles } from "./project-files";
 
-export type BuildConfig = Readonly<{ migrations?: readonly string[] }>;
+export type BuildConfig = Readonly<{
+  dataSource?: string;
+  migrations?: readonly string[];
+}>;
 
 export type BuildJob = Readonly<{
   config: BuildConfig;
   matchedFiles: readonly string[];
-  databaseUrl: string;
+  databaseUrl?: string;
 }>;
 
-export type BuildAnswer = Readonly<{ error?: string }>;
+export type BuildSources = Readonly<{ patterns: readonly string[] }>;
+
+export type BuildAnswer = Readonly<{ sources: BuildSources } | { error: string }>;
 
 type DatabaseBuildProcessParams = { config: BuildConfig; projectDir: string };
 
@@ -19,18 +25,31 @@ export class DatabaseBuildProcess {
   private readonly folder: string;
 
   constructor({ config, projectDir }: DatabaseBuildProcessParams) {
+    const { dataSource } = config;
+
     this.config = config;
-    this.folder = projectDir;
+    this.folder = dataSource ? findPackageFolder(path.dirname(dataSource)) : projectDir;
   }
 
-  async build(databaseUrl: string): Promise<void> {
-    const { config } = this;
-    const matchedFiles = [...new Set((config.migrations ?? []).flatMap(listSourceFiles))];
-    const answer = await this.waitForAnswer({ config, matchedFiles, databaseUrl });
+  async readSources(): Promise<BuildSources> {
+    return await this.run({ config: this.config, matchedFiles: [] });
+  }
 
-    if (answer.error !== undefined) {
+  async build(databaseUrl: string): Promise<BuildSources> {
+    const { config } = this;
+    const { patterns } = await this.readSources();
+    const matchedFiles = [...new Set(patterns.flatMap(listSourceFiles))];
+    return await this.run({ config, matchedFiles, databaseUrl });
+  }
+
+  private async run(job: BuildJob): Promise<BuildSources> {
+    const answer = await this.waitForAnswer(job);
+
+    if ("error" in answer) {
       throw new Error(answer.error);
     }
+
+    return answer.sources;
   }
 
   private waitForAnswer(job: BuildJob): Promise<BuildAnswer> {
@@ -45,9 +64,7 @@ export class DatabaseBuildProcess {
 
       child.once("close", (code) => {
         reject(
-          new Error(
-            `SafeQL couldn't run your migration files: the process ended with exit code ${code}`,
-          ),
+          new Error(`SafeQL couldn't run your files: the process ended with exit code ${code}`),
         );
       });
 

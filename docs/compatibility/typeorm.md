@@ -17,8 +17,8 @@ The plugin uses the `typeorm` installed in your project.
 
 ## Building the database from your migrations
 
-List your migration files. SafeQL creates a database of its own, runs your migrations into it with
-TypeORM's own runner, and checks your queries against it:
+Point the plugin at the file that exports your `DataSource`. SafeQL creates a database of its own, runs
+your migrations into it with TypeORM's own runner, and checks your queries against it:
 
 ```js
 // eslint.config.js
@@ -30,7 +30,7 @@ export default defineConfig(
   // ...
   safeql.configs.connections({
     connectionUrl: "postgres://postgres:postgres@localhost:5432/postgres",
-    plugins: [typeorm({ migrations: ["src/migrations/*.ts"] })],
+    plugins: [typeorm({ dataSource: "src/data-source.ts" })],
   }),
 );
 ```
@@ -41,10 +41,33 @@ The paths you give the plugin are absolute, or relative to the `package.json` ne
 monorepo whose packages have their own `package.json`, use an absolute path:
 
 ```js
-typeorm({ migrations: [path.join(import.meta.dirname, "packages/db/src/migrations/*.ts")] });
+typeorm({ dataSource: path.join(import.meta.dirname, "packages/db/src/data-source.ts") });
 ```
 
 To check your queries against a database you already have, set `databaseUrl` instead of `connectionUrl`.
+
+### Your data source file
+
+SafeQL runs the file to read the migrations from the data source it exports, or from the options it
+exports. It runs the file as TypeORM's CLI does, so any code that sets them works:
+
+```typescript
+migrations: ["src/migrations/*.ts"];
+migrations: [CreateMember1700000000000, AddTeam1700000000001];
+migrations: Object.values(migrations); // import * as migrations from "./migrations"
+```
+
+It runs in the folder of the file's `package.json`, so a relative glob is found there.
+
+To build the database without running the file, list your migrations instead:
+
+```js
+typeorm({ migrations: ["src/migrations/*.ts"] });
+```
+
+When a glob matches no file, SafeQL stops with an error. That happens when `migrations` points at `dist/`
+and your project isn't built, so list the source files in the plugin. With `dataSource`, `migrations`
+replaces the migrations of your data source.
 
 ### How migrations run
 
