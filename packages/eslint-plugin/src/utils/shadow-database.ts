@@ -4,6 +4,7 @@ import { buildDatabaseInitializationFatalError } from "@ts-safeql/shared";
 import crypto from "node:crypto";
 import postgres, { type Sql, type TransactionSql } from "postgres";
 import z from "zod";
+import { version as safeqlVersion } from "../../package.json";
 import { runWithFatalError } from "./fatal-worker-error";
 
 export const THIS_PROCESS = `${process.pid} ${performance.timeOrigin}`;
@@ -73,8 +74,9 @@ export class ShadowDatabase {
 
   private async buildUnlessCurrent(params: BuildParams): Promise<void> {
     const { server, transaction, build } = params;
+    const { user, connection } = server.options;
     const key = hash(build.key);
-    const { version } = build;
+    const version = hash([safeqlVersion, user, connection, build.version]);
     const record = await this.readRecord(transaction);
     const isAccepted = record?.key === key && record.version === version;
     const isCurrent = isAccepted && (await build.isCurrent(record.sources));

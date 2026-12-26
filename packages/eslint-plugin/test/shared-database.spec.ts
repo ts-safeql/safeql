@@ -39,6 +39,77 @@ describe("a database that several ESLint processes and threads need", { timeout:
     expect(messages).toEqual(FILE_NUMBERS.map(() => MISSING_COLUMN));
   });
 
+  it("should be used by the next process as it is while its migrations stay the same", async () => {
+    // ARRANGE
+    const { project, databaseName } = createProject();
+
+    project.write({
+      "migrations/1.sql": "CREATE TABLE member (id INT)",
+      "src/1.ts": "sql`SELECT nickname FROM member`;",
+    });
+
+    const first = await project.run();
+    const built = await findDatabaseId(databaseName);
+
+    // ACT
+    const second = await project.run();
+
+    // ASSERT
+    const used = await findDatabaseId(databaseName);
+    expect([first, second]).toEqual([[MISSING_COLUMN], [MISSING_COLUMN]]);
+    expect(used).toBe(built);
+  });
+
+  it.each([
+    { change: "edited", file: "migrations/2.sql" },
+    { change: "added", file: "migrations/more/3.sql" },
+  ])("should be built again when a migration is $change between two runs", async ({ file }) => {
+    // ARRANGE
+    const { project, databaseName } = createProject();
+
+    project.write({
+      "migrations/1.sql": "CREATE TABLE member (id INT)",
+      "migrations/2.sql": "CREATE TABLE team (id INT)",
+      "src/1.ts": "sql`SELECT id FROM member`;",
+    });
+
+    await project.run();
+    const built = await findDatabaseId(databaseName);
+
+    // ACT
+    project.write({ [file]: "ALTER TABLE member ADD nickname TEXT" });
+    await project.run();
+
+    // ASSERT
+    const rebuilt = await findDatabaseId(databaseName);
+    expect(rebuilt).not.toBe(built);
+  });
+
+  it("should be built again after a build that was interrupted", async () => {
+    // ARRANGE
+    const { project, databaseName } = createProject();
+    const gate = generateDatabaseName();
+
+    project.write({
+      "migrations/1.sql": "CREATE TABLE member (id INT)",
+      "migrations/2.sql": buildWaitingMigration(gate),
+      "migrations/3.sql": "ALTER TABLE member ADD nickname TEXT",
+      "src/1.ts": "sql`INSERT INTO member (nickname) VALUES ('ann')`;",
+    });
+
+    const interrupted = project.start();
+    interrupted.messages.catch(() => undefined);
+    await expect.poll(() => isWaiting(databaseName), { timeout: 20_000 }).toBe(true);
+
+    // ACT
+    interrupted.process.kill("SIGKILL");
+    await server.unsafe(`CREATE DATABASE ${gate}`);
+    const messages = await project.run();
+
+    // ASSERT
+    expect(messages).toEqual([]);
+  });
+
   it.each([
     { hook: "a migrate hook", options: { migrationsDir: "migrations" }, member: "migrate: build" },
     {
@@ -142,8 +213,31 @@ describe("a database that several ESLint processes and threads need", { timeout:
     databaseNames.push(name);
     return name;
   }
+
+  async function findDatabaseId(databaseName: string): Promise<number> {
+    const [{ oid }] = await server`SELECT oid FROM pg_database WHERE datname = ${databaseName}`;
+    return oid;
+  }
+
+  async function isWaiting(databaseName: string): Promise<boolean> {
+    const rows = await server`
+      SELECT FROM pg_stat_activity WHERE datname = ${databaseName} AND query LIKE '%pg_sleep%'
+    `;
+
+    return rows.length > 0;
+  }
 });
 
 function toQueries(query: string): Record<string, string> {
   return Object.fromEntries(FILE_NUMBERS.map((number) => [`src/${number}.ts`, `sql\`${query}\`;`]));
+}
+
+function buildWaitingMigration(databaseName: string): string {
+  return dedent`
+    DO $$ BEGIN
+      WHILE NOT EXISTS (SELECT FROM pg_database WHERE datname = '${databaseName}') LOOP
+        PERFORM pg_sleep(0.05);
+      END LOOP;
+    END $$
+  `;
 }
