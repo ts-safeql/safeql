@@ -951,8 +951,10 @@ function listComparisons({
 
 function listFieldPairs({ kind, lexpr, rexpr }: A_Expr): readonly (readonly Node[])[] | null {
   const [left, right] = [lexpr, rexpr].map((side) => ast.unwrap(side, "RowExpr")?.args ?? []);
+  const comparesRows =
+    kind === "AEXPR_OP" || kind === "AEXPR_DISTINCT" || kind === "AEXPR_NOT_DISTINCT";
 
-  if (kind !== "AEXPR_OP" || left.length === 0 || left.length !== right.length) {
+  if (!comparesRows || left.length === 0 || left.length !== right.length) {
     return null;
   }
 
