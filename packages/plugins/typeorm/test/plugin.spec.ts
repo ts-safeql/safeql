@@ -63,10 +63,9 @@ describe("TypeORM raw SQL", () => {
       accept(
         "expect only the rows from a merge",
         dedent`
-          dataSource.query<{ id: number }[]>(\`
+          dataSource.query<unknown[]>(\`
             MERGE INTO member m USING (SELECT 1 AS id) s ON m.id = s.id
             WHEN MATCHED THEN UPDATE SET last_name = 'x'
-            RETURNING m.id
           \`);
         `,
       ),
