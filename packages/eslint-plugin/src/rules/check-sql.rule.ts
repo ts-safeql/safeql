@@ -207,7 +207,7 @@ class QuerySiteCollector {
 
   collectTag(tag: TSESTree.TaggedTemplateExpression): CheckSqlFinding[] {
     const isNamed = this.connections.some(({ connection }) => {
-      return this.findTagTarget(tag, connection) !== undefined;
+      return this.listNamingTargets(tag, connection).length > 0;
     });
 
     return this.connections.flatMap((resolved) => {
@@ -222,14 +222,17 @@ class QuerySiteCollector {
         });
       }
 
-      const named = this.findTagTarget(tag, connection);
+      const naming = this.listNamingTargets(tag, connection);
 
-      if (named === undefined && isNamed && listTagTargets(connection).length > 0) {
+      if (naming.length === 0 && isNamed && listTagTargets(connection).length > 0) {
         return [];
       }
 
-      const target = named ?? buildUnnamedTarget(connection);
-      return this.checkConnection({ tag, resolved, target, pluginCtx });
+      const checked = naming.length > 0 ? naming : [buildUnnamedTarget(connection)];
+
+      return checked.flatMap((target) => {
+        return this.checkConnection({ tag, resolved, target, pluginCtx });
+      });
     });
   }
 
@@ -266,11 +269,11 @@ class QuerySiteCollector {
     return [];
   }
 
-  private findTagTarget(
+  private listNamingTargets(
     tag: TSESTree.TaggedTemplateExpression,
     connection: RuleOptionConnection,
-  ): TagTarget | undefined {
-    return listTagTargets(connection).find((target) => this.isTagOf(tag, target));
+  ): TagTarget[] {
+    return listTagTargets(connection).filter((target) => this.isTagOf(tag, target));
   }
 
   private isTagOf(tag: TSESTree.TaggedTemplateExpression, target: TagTarget): boolean {

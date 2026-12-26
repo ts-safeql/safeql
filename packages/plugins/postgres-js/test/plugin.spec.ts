@@ -421,6 +421,18 @@ section("wrapped", () => {
         output: toPostgresSource("sql<{ id: number }[]>`SELECT id FROM users`"),
         errors: [{ messageId: "incorrectTypeAnnotations" }],
       },
+      {
+        name: "should check a tag against every target that names it",
+        options: withConnection({
+          targets: [
+            { tag: "sql*", transform: "{type}[]", skipTypeAnnotations: true },
+            { tag: "sql", transform: "{type}[]" },
+          ],
+        }),
+        code: toPostgresSource("sql<{ id: string }[]>`SELECT id FROM users`"),
+        output: toPostgresSource("sql<{ id: number }[]>`SELECT id FROM users`"),
+        errors: [{ messageId: "incorrectTypeAnnotations" }],
+      },
     ],
   });
 
