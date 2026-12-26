@@ -2,7 +2,6 @@ import {
   AnnotationComparer,
   type ComparableType,
   type CompareOptions,
-  type QueryUnit,
   type TsType,
 } from "@ts-safeql/engine";
 import type {
@@ -20,7 +19,6 @@ import {
   type QueryNodeSelector,
   type ResolvedQuery,
   type SafeQLPlugin,
-  type QuerySourceMapEntry,
   type TargetMatch,
 } from "@ts-safeql/plugin-utils";
 import { deepMergeDefaults, doesMatchPattern, InvalidConfigError } from "@ts-safeql/shared";
@@ -28,6 +26,7 @@ import type { TSESLint, TSESTree } from "@typescript-eslint/utils";
 import type { JSONSchema4 } from "@typescript-eslint/utils/json-schema";
 import { AnnotationResolver, UnresolvedTypeReference } from "../adapters/annotation-ts";
 import { TemplateQueryBuilder, type SourceQuery } from "../adapters/source-ts";
+import type { QueryVersion } from "../adapters/query-draft";
 import { TsTypeFactsResolver } from "../adapters/typefacts-ts";
 import { isInEditorEnv } from "../utils/is-in-editor";
 import { memoize } from "../utils/memoize";
@@ -152,10 +151,7 @@ interface QuerySite {
   connection: RuleOptionConnection;
   annotations: AnnotationResolver;
   facts: TsTypeFactsResolver | null;
-  sql: string;
-  params: QueryUnit["params"];
-  sourcemaps: QuerySourceMapEntry[];
-  sent?: QueryUnit["sent"];
+  versions: readonly QueryVersion[];
 }
 
 interface SourceQuerySite {
@@ -270,7 +266,9 @@ class QuerySiteCollector {
     }
 
     return [...groups.values()].map(({ request, sites }) => {
-      const units = sites.map(({ sql, params, sourcemaps, sent }, index) => {
+      const versions = sites.flatMap((site) => site.versions);
+
+      const units = versions.map(({ sql, params, sourcemaps, sent }, index) => {
         return { id: String(index), sql, params, sourcemaps, sent };
       });
 
@@ -423,7 +421,6 @@ class QuerySiteCollector {
         annotations,
         facts: typedFacts,
         ...query,
-        sourcemaps: [...query.sourcemaps],
       });
     }
 
@@ -438,7 +435,8 @@ class QuerySiteCollector {
 
     if (query !== undefined) {
       const { text: sql, sourcemaps } = query;
-      return { kind: "query", sql, params: [], sourcemaps, sent: undefined };
+      const version = { conditions: [], sql, params: [], sourcemaps, sent: undefined };
+      return { kind: "query", versions: [version] };
     }
 
     if (tag.type !== "TaggedTemplateExpression") {
@@ -713,30 +711,41 @@ class QueryOutcomeChecker {
   check(groups: readonly SiteGroup[], responses: readonly WorkerResponse[]): CheckSqlFinding[] {
     return groups.flatMap(({ sites }, index) => {
       const response = responses[index];
+      let checked = 0;
 
-      return sites.flatMap((site, siteIndex): CheckSqlFinding[] => {
-        if (response.kind === "outcomes") {
-          return this.checkOutcome(site, response.outcomes[siteIndex]);
+      return sites.flatMap((site): CheckSqlFinding[] => {
+        if (response.kind !== "outcomes") {
+          return [{ kind: "base-error", error: response.error, tag: site.tag }];
         }
 
-        return [{ kind: "base-error", error: response.error, tag: site.tag }];
+        const start = checked;
+        checked += site.versions.length;
+        return this.checkOutcomes(site, response.outcomes.slice(start, checked));
       });
     });
   }
 
-  private checkOutcome(site: QuerySite, outcome: QueryOutcome): CheckSqlFinding[] {
-    const { tag, facts, sourcemaps } = site;
+  private checkOutcomes(site: QuerySite, outcomes: readonly QueryOutcome[]): CheckSqlFinding[] {
+    const { tag, facts, versions } = site;
 
-    if (outcome.kind === "diagnostics") {
-      return [{ kind: "diagnostics", tag, sourcemaps, diagnostics: outcome.diagnostics }];
+    const failures = outcomes.flatMap((outcome, index) => {
+      const { conditions, sourcemaps } = versions[index];
+      const [diagnostic] = outcome.kind === "diagnostics" ? outcome.diagnostics : [];
+      return diagnostic === undefined ? [] : [{ conditions, sourcemaps, diagnostic }];
+    });
+
+    if (failures.length > 0) {
+      const working = versions.filter((_, index) => outcomes[index].kind === "ok");
+      const accepted = working.map(({ conditions }) => conditions);
+      return [{ kind: "diagnostics", tag, failures, accepted }];
     }
 
     const { typeCheck, renameFields } = site.pluginCtx?.targetMatch || {};
 
-    const output =
-      renameFields && outcome.output
-        ? renameFields(toPluginTarget(outcome.output))
-        : outcome.output;
+    const rows = outcomes.map((outcome) => {
+      const row = outcome.kind === "ok" ? outcome.output : null;
+      return renameFields && row ? renameFields(toPluginTarget(row)) : row;
+    });
 
     const comparer = new AnnotationComparer({
       ...toCompareOptions(site.connection),
@@ -744,6 +753,12 @@ class QueryOutcomeChecker {
     });
 
     const getComparableString = (target: ComparableType) => comparer.toComparableText(target);
+    const [output] = rows;
+    const texts = new Set(rows.map((row) => row && getComparableString(row)));
+
+    if (texts.size > 1) {
+      return [];
+    }
 
     if (typeCheck && output && facts && tag.type === "TaggedTemplateExpression") {
       return this.checkTargetTypes({ site, tag, facts, output, typeCheck, getComparableString });

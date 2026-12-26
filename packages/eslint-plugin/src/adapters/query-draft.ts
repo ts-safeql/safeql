@@ -1,7 +1,16 @@
-import type { ParameterTypeFacts, QuerySourceMapEntry } from "@ts-safeql/engine";
+import type { ParameterTypeFacts, QuerySourceMapEntry, QueryUnit } from "@ts-safeql/engine";
 import { quoteLiteral } from "@ts-safeql/plugin-utils";
+import type { Conditions } from "./conditions";
 import { SqlTextScanner } from "./sql-text";
 import type { Parameter, ParameterFacts } from "./typefacts-ts";
+
+export interface QueryVersion {
+  readonly conditions: Conditions;
+  readonly sql: QueryUnit["sql"];
+  readonly params: QueryUnit["params"];
+  readonly sourcemaps: QueryUnit["sourcemaps"];
+  readonly sent: QueryUnit["sent"];
+}
 
 export type Original = QuerySourceMapEntry["original"];
 
@@ -16,12 +25,57 @@ interface AddPlaceholderOptions extends ParameterFacts {
   readonly cast?: string;
 }
 
-export class QueryDraft {
+export class VersionDraft {
+  private readonly checked = new QueryDraft("checked");
+  private readonly sent = new QueryDraft("sent");
+
+  constructor(readonly conditions: Conditions) {}
+
+  get sql(): string {
+    return this.checked.sql;
+  }
+
+  createFork(conditions: Conditions): VersionDraft {
+    const fork = new VersionDraft(conditions);
+    fork.checked.addDraft(this.checked);
+    fork.sent.addDraft(this.sent);
+    return fork;
+  }
+
+  build(sendsTypes: boolean): QueryVersion {
+    const checked = this.checked.build();
+    const sent = this.sent.build();
+    const isSame = sendsTypes || sent.sql === checked.sql;
+    return { conditions: this.conditions, ...checked, sent: isSame ? undefined : sent };
+  }
+
+  addSource(text: string) {
+    this.checked.addSource(text);
+    this.sent.addSource(text);
+  }
+
+  addSkipped(original: Original) {
+    this.addFragment({ original, sql: "", parameters: [] });
+  }
+
+  addFragment(fragment: AddFragmentOptions) {
+    this.checked.addFragment(fragment);
+    this.sent.addFragment(fragment);
+  }
+}
+
+class QueryDraft {
   sql = "";
   private readonly params: ParameterTypeFacts[] = [];
   private readonly sourcemaps: QuerySourceMapEntry[] = [];
 
   constructor(private readonly purpose: "checked" | "sent") {}
+
+  addDraft({ sql, params, sourcemaps }: QueryDraft) {
+    this.sql += sql;
+    this.params.push(...params);
+    this.sourcemaps.push(...sourcemaps);
+  }
 
   build() {
     const { sql, params, sourcemaps } = this;

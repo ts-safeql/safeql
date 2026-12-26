@@ -209,6 +209,9 @@ export interface SafeQLPlugin {
   queryNodeKinds?: QueryNodeSelector[];
   resolveQuery?(params: ResolveQueryContext): ResolvedQuery | "skip";
 
+  /** Set it when an expression can choose between SQL fragments, as in ``a ? sql`x` : sql`y` ``. SafeQL then calls `onExpression` for each side and checks every version of the query. */
+  checksChoices?: boolean;
+
   /** Per interpolated expression: SQL with `$N` placeholders, `false` to skip, or `undefined` for the default `$N::type`. */
   onExpression?(params: {
     node: TSESTree.Expression;
