@@ -9,7 +9,12 @@ import { type MigrationClass, MigrationLoader } from "./migration-loader";
 import { findMissingExtension } from "./missing-extension";
 import { ProjectModules } from "./project-modules";
 
-type ProjectOptions = Readonly<{ migrations: readonly unknown[] }>;
+type ProjectOptions = Readonly<{
+  migrations: readonly unknown[];
+  schema?: string;
+  metadataTableName?: string;
+  migrationsTableName?: string;
+}>;
 
 type ConnectParams = { url: string; migrations: MigrationClass[] };
 
@@ -40,18 +45,24 @@ export class DatabaseBuilder {
 
   private async readOptions(): Promise<ProjectOptions> {
     const { config, matchedFiles } = this.job;
-    const { dataSource, migrations } = config;
+    const { dataSource, migrations, ...ownOptions } = config;
 
     if (dataSource === undefined) {
       await this.modules.load(matchedFiles);
-      return { migrations: migrations ?? [] };
+      return { ...ownOptions, migrations: migrations ?? [] };
     }
 
     const { modules, typeorm } = this;
     const reader = new DataSourceReader({ modules, typeorm, file: dataSource });
     const options = await reader.read(matchedFiles);
 
-    return { migrations: migrations ?? resolvePatterns(options.migrations) };
+    return {
+      schema: "schema" in options ? options.schema : undefined,
+      metadataTableName: options.metadataTableName,
+      migrationsTableName: options.migrationsTableName,
+      ...ownOptions,
+      migrations: migrations ?? resolvePatterns(options.migrations),
+    };
   }
 
   private async runMigrations(url: string): Promise<void> {
@@ -95,7 +106,13 @@ export class DatabaseBuilder {
   }
 
   private async connect(params: ConnectParams): Promise<TypeORM.DataSource> {
-    return await new this.typeorm.DataSource({ ...params, type: "postgres" }).initialize();
+    const dataSource = new this.typeorm.DataSource({
+      ...this.options,
+      ...params,
+      type: "postgres",
+    });
+
+    return await dataSource.initialize();
   }
 }
 

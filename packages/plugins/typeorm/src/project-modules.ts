@@ -34,10 +34,16 @@ export class ProjectModules {
       input: ENTRY,
       platform: "node",
       logLevel: "silent",
+      treeshake: false,
       plugins: [buildEntryPlugin(files), this.buildPackagesPlugin()],
     });
 
-    const { output } = await bundle.write({ file, format: "esm", codeSplitting: false });
+    const { output } = await bundle.write({
+      file,
+      format: "esm",
+      codeSplitting: false,
+      strictExecutionOrder: true,
+    });
 
     const [{ modules }] = output;
     this.exportedNames = Object.values(modules).flatMap(({ renderedExports }) => renderedExports);

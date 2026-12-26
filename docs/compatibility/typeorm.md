@@ -48,8 +48,8 @@ To check your queries against a database you already have, set `databaseUrl` ins
 
 ### Your data source file
 
-SafeQL runs the file to read the migrations from the data source it exports, or from the options it
-exports. It runs the file as TypeORM's CLI does, so any code that sets them works:
+SafeQL runs the file to read the migrations, schema and table names from the data source it exports, or from
+the options it exports. It runs the file as TypeORM's CLI does, so any code that sets these options works:
 
 ```typescript
 migrations: ["src/migrations/*.ts"];
@@ -62,12 +62,20 @@ It runs in the folder of the file's `package.json`, so a relative glob is found 
 To build the database without running the file, list your migrations instead:
 
 ```js
-typeorm({ migrations: ["src/migrations/*.ts"] });
+typeorm({ migrations: ["src/migrations/*.ts"], schema: "app" });
 ```
 
 When a glob matches no file, SafeQL stops with an error. That happens when `migrations` points at `dist/`
-and your project isn't built, so list the source files in the plugin. With `dataSource`, `migrations`
-replaces the migrations of your data source.
+and your project isn't built, so list the source files in the plugin.
+
+With `dataSource`, each of these options replaces the one of your data source:
+
+| Option                | What it sets                                          |
+| --------------------- | ----------------------------------------------------- |
+| `migrations`          | the migration files, as paths or globs                |
+| `schema`              | the schema TypeORM uses                               |
+| `metadataTableName`   | the name of the `typeorm_metadata` table              |
+| `migrationsTableName` | the name of the table that records the migrations run |
 
 ### How migrations run
 
@@ -75,8 +83,8 @@ Each migration runs in its own transaction, and one with `transaction = false` r
 `CREATE INDEX CONCURRENTLY` works.
 
 As TypeORM does when your app connects, SafeQL creates the `uuid-ossp`, `citext`, `hstore`, `cube`, `ltree`,
-`postgis`, `vector` or `btree_gist` extension when a migration needs it. It also creates the
-`typeorm_metadata` table first. Any other extension has to be created by a migration.
+`postgis`, `vector` or `btree_gist` extension when a migration needs it. It also creates your `schema` and
+the `typeorm_metadata` table first. Any other extension has to be created by a migration.
 
 A migration's queries run against the schema of its own time, not the one SafeQL checks against, so
 turn `check-sql` off for your migration files:

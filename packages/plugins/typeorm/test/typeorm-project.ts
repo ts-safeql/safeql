@@ -9,6 +9,7 @@ import plugin from "../src/index";
 type PluginConfig = Parameters<typeof plugin.factory>[0];
 
 const DROP_SCHEMAS = dedent`
+  DROP SCHEMA IF EXISTS app CASCADE;
   DROP SCHEMA public CASCADE;
   CREATE SCHEMA public;
 `;
