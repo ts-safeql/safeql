@@ -208,6 +208,27 @@ export interface DatabaseBuilder<Sources = unknown> {
   listFiles(sources: Sources): readonly string[];
 }
 
+/** A connection that `chooseConnection` can choose. */
+export interface PluginConnection<TConfig> {
+  /** The options the user gave the plugin on this connection. */
+  config: TConfig;
+}
+
+export interface ChooseConnectionParams<TConfig> {
+  /** A tagged template, or a call that `queryNodeKinds` selects. */
+  node: TSESTree.TaggedTemplateExpression | TSESTree.CallExpression;
+  context: TargetContext;
+  /** The connections that use the plugin, at least two, in the order of the user's config. */
+  connections: readonly PluginConnection<TConfig>[];
+}
+
+/** The connection a query belongs to. */
+export interface ConnectionChoice<TConfig> {
+  connection: PluginConnection<TConfig>;
+  /** Added when the SQL has an error, to say which database it was checked against and why. */
+  note: string;
+}
+
 /** The object a plugin's `setup` returns (plus `name`); each property is an optional pipeline hook. */
 export interface SafeQLPlugin {
   name: string;
@@ -230,6 +251,11 @@ export interface SafeQLPlugin {
 
   /** Builds the lint database of a connection that has no `databaseUrl` or `migrationsDir`. */
   buildDatabase?: DatabaseBuilder;
+
+  /** The `chooseConnection` given to `definePlugin`. */
+  chooseConnection?(
+    params: ChooseConnectionParams<Record<string, unknown>>,
+  ): ConnectionChoice<Record<string, unknown>> | undefined;
 
   /** Returns a `TargetMatch` to check the tag, `false` to skip, or `undefined` to defer. */
   onTarget?(params: {
@@ -368,7 +394,9 @@ export interface DefinePluginOptions<TConfig> {
   /** Prefixed with `safeql-plugin-` automatically. */
   name: string;
   package: string;
-  setup: (config: TConfig) => Omit<SafeQLPlugin, "name">;
+  setup: (config: TConfig) => Omit<SafeQLPlugin, "name" | "chooseConnection">;
+  /** Chooses the connection a query belongs to, when several use the plugin, or `undefined` to let each decide for itself. */
+  chooseConnection?(params: ChooseConnectionParams<TConfig>): ConnectionChoice<TConfig> | undefined;
 }
 
 // eslint-disable-next-line @typescript-eslint/no-empty-object-type
@@ -392,6 +420,7 @@ export function definePlugin<TConfig extends Record<string, unknown> = {}>(
 
   configHelper.factory = (config: TConfig): SafeQLPlugin => ({
     name: fullName,
+    chooseConnection: options.chooseConnection,
     ...options.setup(config),
   });
 

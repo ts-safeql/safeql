@@ -95,6 +95,8 @@ export default definePlugin({
 | `package` | npm package name. Used to resolve the plugin in the worker. |
 | `setup`   | Factory function. Receives user config, returns hooks.      |
 
+[`chooseConnection`](#chooseconnection) is optional and goes next to `setup`, because it compares connections.
+
 ## Hooks
 
 ### `createConnection`
@@ -140,6 +142,31 @@ const buildDatabase: DatabaseBuilder<Sources> = {
 ```
 
 SafeQL creates the database on the connection's [`connectionUrl`](/api/#connections-connectionurl-optional). A plugin's `createConnection` takes precedence. If multiple plugins provide this hook, the last one wins.
+
+### `chooseConnection`
+
+- **Type:** `(params: { node; context; connections }) => { connection; note: string } | undefined`
+- **Kind:** `sync`
+
+Chooses the one connection a query belongs to, when several connections use the plugin:
+
+```ts
+export default definePlugin({
+  name: "my-plugin",
+  package: "my-safeql-plugin",
+  setup: (config: { variable: string }) => ({}),
+  chooseConnection({ node, context, connections }) {
+    const variable = readVariableName(node, context);
+    const connection = connections.find(({ config }) => config.variable === variable);
+    return connection && { connection, note: `Checked against the database of ${variable}.` };
+  },
+});
+```
+
+- `connections` — the connections that use the plugin, in the user's order. Each has the plugin's `config`.
+- `note` — added when the SQL has an error, to say which database was used.
+
+Connections without the plugin still check the query. Return `undefined` to let every connection decide for itself. If multiple plugins provide this hook, the first one is used.
 
 ### `connectionDefaults`
 

@@ -68,6 +68,18 @@ describe("check-sql", () => {
     invalid: [],
   });
 
+  ruleTester.run("connections that a plugin chooses between", checkSqlRule, {
+    valid: [],
+    invalid: [
+      {
+        name: "should leave a query to a connection without the plugin",
+        options: [{ connections: [driverConnection, driverConnection, connections.withTag] }],
+        code: "sql`SELECT age FROM member`;",
+        errors: [{ messageId: "invalidQuery" }],
+      },
+    ],
+  });
+
   ruleTester.run("where an error of a query with values is reported", checkSqlRule, {
     valid: [],
     invalid: [
