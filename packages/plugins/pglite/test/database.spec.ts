@@ -24,6 +24,18 @@ describe("the PGlite database", () => {
     expect([...members]).toEqual([]);
   });
 
+  it("should open when the environment asks for SSL", async () => {
+    // ARRANGE
+    vi.stubEnv("PGSSL", "require");
+    const { sql } = await openDatabase();
+
+    // ACT
+    const rows = await sql.unsafe("SELECT 1 AS id").finally(() => sql.end());
+
+    // ASSERT
+    expect([...rows]).toEqual([{ id: 1 }]);
+  });
+
   it("should close when its client ends", async () => {
     // ARRANGE
     const { sql, database } = await openDatabase();

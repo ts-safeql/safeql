@@ -53,6 +53,7 @@ async function openDatabase(projectDir: string, packages: readonly string[]): Pr
 
   const options = {
     socket: () => new PGliteSocket(database),
+    ssl: false,
     max: 1,
     fetch_types: false,
     onnotice: () => {},
