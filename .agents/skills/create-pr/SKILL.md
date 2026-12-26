@@ -34,7 +34,7 @@ The changeset becomes the release note, so write it for someone who uses SafeQL.
 
 CodeRabbit and Greptile review every PR. Merge only when both have reviewed the latest commit and left no open findings.
 
-- CodeRabbit reviews each push, and allows only a few reviews an hour. Push fixes in one batch per review round.
+- CodeRabbit reviews each push. Push fixes in one batch per review round.
 - Greptile reviews once, when the PR opens. Comment `@greptileai` to ask for another review.
 - Claude reviews a PR once the owner adds the `claude review` label, then after each push and each comment the owner writes. It rejects a PR with more than 500 changed lines of code, not counting tests and docs. It follows [review-pr](../review-pr/SKILL.md).
 - Check each finding against the code. Fix what is real, with a test; decline the rest.
