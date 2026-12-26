@@ -19,6 +19,7 @@ const FILE_VARIABLES = {
 
 export class ProjectModules {
   private readonly tsconfig: string | undefined;
+  private readonly usedFiles = new Set<string>();
   private readonly exports = new Map<string, object>();
   private exportedNames: readonly string[] = [];
 
@@ -39,6 +40,10 @@ export class ProjectModules {
 
   listExports(file: string): unknown[] {
     return Object.values(this.exports.get(file) ?? {}).flat(Infinity);
+  }
+
+  listUsedFiles(): string[] {
+    return [...this.usedFiles];
   }
 
   listExportedNames(): readonly string[] {
@@ -65,11 +70,17 @@ export class ProjectModules {
       banner: "var module = {};",
     });
 
+    for (const used of await bundle.watchFiles) {
+      this.usedFiles.add(path.normalize(used));
+    }
+
     const [{ modules }] = output;
     this.exportedNames = Object.values(modules).flatMap(({ renderedExports }) => renderedExports);
   }
 
   private buildPackagesPlugin(): Plugin {
+    const { usedFiles } = this;
+
     return {
       name: "safeql-packages",
       async resolveId(id, importer, options) {
@@ -101,6 +112,10 @@ export class ProjectModules {
           const file = id.slice(IMPORTED_PACKAGE.length, -1);
           const required = JSON.stringify(`${REQUIRED_PACKAGE}${file}`);
           return `export * from ${required};\nexport { default } from ${required};`;
+        }
+
+        if (path.isAbsolute(id)) {
+          usedFiles.add(path.normalize(id));
         }
 
         return null;

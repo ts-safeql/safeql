@@ -113,9 +113,9 @@ describe("a database that several ESLint processes and threads need", { timeout:
   it.each([
     { hook: "a migrate hook", options: { migrationsDir: "migrations" }, member: "migrate: build" },
     {
-      hook: "a buildDatabase hook",
+      hook: "a buildDatabase hook without a version",
       options: {},
-      member: "buildDatabase: { cacheKey: () => 'member', handler: build }",
+      member: "buildDatabase: { cacheKey: () => 'member', handler: build, listFiles: () => [] }",
     },
   ])("should be built by $hook once per process, for all of its threads", async (example) => {
     // ARRANGE

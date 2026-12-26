@@ -110,21 +110,30 @@ When `databaseUrl` or `migrationsDir` is specified, `createConnection` is ignore
 
 ### `buildDatabase`
 
-- **Type:** `DatabaseBuilder`
+- **Type:** `DatabaseBuilder<Sources>`
 
 Fills the lint database of a connection that has no `databaseUrl` or `migrationsDir`, from files the plugin finds itself.
 
 - `cacheKey` — names what the database is built from. Connections with the same key share a database.
-- `handler` — fills the empty database.
+- `handler` — fills the empty database, and returns what it was built from.
+- `listFiles` — returns every file the database depends on, with the ones added since. SafeQL builds the database again when one of them changes, or when the list does.
+- `version` — changes when the plugin can build something else from the same files. The version of your package is enough. Without it, every ESLint process builds the database again.
+
+SafeQL keeps the database, and stores the sources with it as JSON. The next ESLint process passes them to `listFiles` without calling `handler`, so return plain data:
 
 ```ts
-const buildDatabase: DatabaseBuilder = {
+type Sources = { globs: string[] };
+
+const buildDatabase: DatabaseBuilder<Sources> = {
+  version: packageJson.version,
   cacheKey: (projectDir) => JSON.stringify([projectDir, config.globs]),
   async handler({ sql, projectDir }) {
     for (const file of globSync(config.globs, { cwd: projectDir, absolute: true }).sort()) {
       await sql.unsafe(readFileSync(file, "utf8"));
     }
+    return { globs: config.globs.map((glob) => path.join(projectDir, glob)) };
   },
+  listFiles: ({ globs }) => globSync(globs),
 };
 ```
 

@@ -13,6 +13,7 @@ import { FatalWorkerError, runWithFatalError } from "./fatal-worker-error";
 import { PluginMigrations, SqlMigrations } from "./migrations";
 import { PluginDatabase } from "./plugin-database";
 import { buildShadowDatabaseUrl, ShadowDatabase } from "./shadow-database";
+import type { SourceSnapshot } from "./source-snapshot";
 
 export type Connection = Readonly<{
   host: PostgresDatabaseHost;
@@ -39,6 +40,7 @@ export class ConnectionOpener {
   private readonly watcher: DirectoryWatcher;
   private readonly connections = new Map<string, Promise<Connection>>();
   private readonly outdated = new Set<string>();
+  private readonly snapshots = new Map<string, SourceSnapshot | undefined>();
 
   constructor(options?: Readonly<{ watchFolder?: typeof fs.watch }>) {
     this.watcher = new DirectoryWatcher(options?.watchFolder ?? fs.watch);
@@ -51,6 +53,12 @@ export class ConnectionOpener {
     if (connection.kind === "migrations" && connection.watchMode) {
       const directory = path.resolve(projectDir, connection.migrationsDir);
       this.watcher.watch({ key, directory, onChange: () => void this.outdated.add(key) });
+    }
+
+    const isWatchedBuild = connection.kind === "plugins" && connection.watchMode;
+
+    if (isWatchedBuild && this.snapshots.get(key)?.hasChanged()) {
+      this.outdated.add(key);
     }
 
     if (this.outdated.delete(key)) {
@@ -208,7 +216,12 @@ export class ConnectionOpener {
       const database = new PluginDatabase({ build, context: { databaseUrl, projectDir } });
       const shadowDatabase = new ShadowDatabase({ connectionUrl: connection.connectionUrl, name });
 
-      return await shadowDatabase.open(database, { acceptAnyVersion: reason === "replaced" });
+      const connected = await shadowDatabase.open(database, {
+        acceptAnyVersion: reason === "replaced",
+      });
+
+      this.snapshots.set(key, database.getSnapshot());
+      return connected;
     };
 
     return { key, connect };

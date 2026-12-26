@@ -58,6 +58,7 @@ export class DatabaseBuilder {
     const { migrations, entities } = this.options;
 
     return {
+      files: this.modules.listUsedFiles(),
       patterns: [...migrations, ...entities].filter((source) => typeof source === "string"),
     };
   }
