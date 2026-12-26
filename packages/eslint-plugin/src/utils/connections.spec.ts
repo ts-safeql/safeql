@@ -271,6 +271,147 @@ describe("ConnectionOpener", () => {
     expect(failure).toMatchObject({ fatal: { kind: "plugin", plugin: "throwing" } });
   });
 
+  it("should apply migrations to a plugin's database when no server is running", async () => {
+    // ARRANGE
+    const { databaseName, plugin } = await createPluginDatabase();
+    const migrationsDir = writeMigrations({ "1.sql": "CREATE TABLE member (id int NOT NULL)" });
+    const request = buildPluginDatabaseRequest(migrationsDir, [plugin]);
+    const opener = new ConnectionOpener();
+
+    // ACT
+    await opener.open(request);
+    await opener.close(request);
+    const members = await readRows(databaseName, "SELECT * FROM member");
+    const sessions = await listSessions(databaseName);
+
+    // ASSERT
+    expect(members).toEqual([]);
+    expect(sessions).toEqual([]);
+  });
+
+  it("should drop the settings a migration leaves in a plugin's database", async () => {
+    // ARRANGE
+    const { plugin } = await createPluginDatabase();
+
+    const migrationsDir = writeMigrations({
+      "1.sql": "CREATE TABLE member (id int); SELECT set_config('search_path', '', false)",
+    });
+
+    const request = buildPluginDatabaseRequest(migrationsDir, [plugin]);
+    const opener = new ConnectionOpener();
+
+    // ACT
+    const { host } = await opener.open(request);
+    const replies = await host.resolveRequests([{ id: "0", sql: "SELECT id FROM member" }]);
+    await opener.close(request);
+
+    // ASSERT
+    expect(replies.get("0")).toMatchObject({ kind: "described" });
+  });
+
+  it("should keep a server's and a plugin's database of one migrations folder apart", async () => {
+    // ARRANGE
+    const { databaseName, plugin } = await createPluginDatabase();
+    const migrationsDir = writeMigrations({ "1.sql": "CREATE TABLE member (id int)" });
+    const connection = buildMigrationsConnection(migrationsDir);
+    const onServer = buildWorkerRequest(projectDir(), connection);
+    const onPlugin = buildWorkerRequest(projectDir(), { ...connection, plugins: [plugin] });
+    const opener = new ConnectionOpener();
+
+    // ACT
+    await opener.open(onServer);
+    await opener.open(onPlugin);
+    await opener.close(onServer);
+    await opener.close(onPlugin);
+    const members = await readRows(databaseName, "SELECT * FROM member");
+    const sessions = await listSessions(databaseName);
+
+    // ASSERT
+    expect(members).toEqual([]);
+    expect(sessions).toEqual([]);
+  });
+
+  it("should close a plugin's database when a migration fails", async () => {
+    // ARRANGE
+    const { databaseName, plugin } = await createPluginDatabase();
+    const request = buildPluginDatabaseRequest(writeMigrations({ "1.sql": "CREATE oops" }), [
+      plugin,
+    ]);
+
+    // ACT
+    const failure = await new ConnectionOpener().open(request).catch((error: unknown) => error);
+
+    // ASSERT
+    expect(failure).toMatchObject({ fatal: { kind: "invalid-migration" } });
+    await expect.poll(() => listSessions(databaseName)).toEqual([]);
+  });
+
+  it("should run a plugin's migrations on another plugin's database", async () => {
+    // ARRANGE
+    const { plugin } = await createPluginDatabase();
+
+    const migrating = writePlugin({
+      name: "migrating",
+      hooks: `migrate: async ({ sql }) => { await sql.unsafe("CREATE TABLE member (id int)"); }`,
+    });
+
+    const request = buildPluginDatabaseRequest(writeMigrations({}), [plugin, migrating]);
+    const opener = new ConnectionOpener();
+
+    // ACT
+    const { host } = await opener.open(request);
+    const replies = await host.resolveRequests([{ id: "0", sql: "SELECT id FROM member" }]);
+    await opener.close(request);
+
+    // ASSERT
+    expect(replies.get("0")).toMatchObject({ kind: "described" });
+  });
+
+  it("should build a database for each configuration of a plugin that runs migrations", async () => {
+    // ARRANGE
+    const { plugin } = await createPluginDatabase();
+
+    const migrating = writePlugin({
+      name: "configurable",
+      hooks: `migrate: async ({ sql }) => { await sql.unsafe("CREATE TABLE " + config.table + " (id int)"); }`,
+    });
+
+    const member = { ...migrating, config: { table: "member" } };
+    const note = { ...migrating, config: { table: "note" } };
+    const migrationsDir = writeMigrations({});
+    const memberRequest = buildPluginDatabaseRequest(migrationsDir, [plugin, member]);
+    const noteRequest = buildPluginDatabaseRequest(migrationsDir, [plugin, note]);
+    const opener = new ConnectionOpener();
+
+    // ACT
+    await opener.open(memberRequest);
+    const { host } = await opener.open(noteRequest);
+    const replies = await host.resolveRequests([{ id: "0", sql: "SELECT id FROM note" }]);
+    await opener.close(memberRequest);
+    await opener.close(noteRequest);
+
+    // ASSERT
+    expect(replies.get("0")).toMatchObject({ kind: "described" });
+  });
+
+  it("should name a plugin that needs the URL of a database that has none", async () => {
+    // ARRANGE
+    const { plugin } = await createPluginDatabase();
+
+    const migrating = writePlugin({
+      name: "needs-url",
+      hooks: "migrate: async ({ databaseUrl }) => { postgres(databaseUrl); }",
+    });
+
+    const request = buildPluginDatabaseRequest(writeMigrations({}), [plugin, migrating]);
+
+    // ACT
+    const failure = await new ConnectionOpener().open(request).catch((error: unknown) => error);
+
+    // ASSERT
+    expect(failure).toMatchObject({ fatal: { kind: "plugin", plugin: "needs-url" } });
+  });
+
   function writeMigrations(files: Record<string, string>): string {
     const migrationsDir = `migrations-${crypto.randomUUID()}`;
     fs.mkdirSync(path.join(projectDir(), migrationsDir));
@@ -327,10 +468,33 @@ describe("ConnectionOpener", () => {
 
     fs.writeFileSync(
       file,
-      `import postgres from "postgres"; export default { factory: () => ({ name: "${name}", ${hooks} }) };`,
+      `import postgres from "postgres"; export default { factory: (config) => ({ name: "${name}", ${hooks} }) };`,
     );
 
     return { package: file, config: {} };
+  }
+
+  async function createPluginDatabase() {
+    const databaseName = provisioner.generateDatabaseName();
+    const database = await provisioner.create({ databaseName });
+    await database.sql.end();
+    databaseNames.push(databaseName);
+
+    const plugin = writePlugin({
+      name: databaseName,
+      hooks: `createShadowDatabase: async () => postgres(${JSON.stringify(database.url)}, { max: 1 })`,
+    });
+
+    return { databaseName, plugin };
+  }
+
+  function buildPluginDatabaseRequest(
+    migrationsDir: string,
+    plugins: ReturnType<typeof writePlugin>[],
+  ) {
+    const connectionUrl = "postgres://postgres:postgres@localhost:1/postgres";
+    const connection = { ...buildMigrationsConnection(migrationsDir), connectionUrl, plugins };
+    return buildWorkerRequest(projectDir(), connection);
   }
 
   function listSessions(databaseName: string) {

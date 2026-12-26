@@ -9,7 +9,7 @@ export default defineBuildConfig([
       "@ts-safeql/plugin-utils",
       "@typescript-eslint/utils",
       "kysely",
-      "pg",
+      "pg-types",
       "postgres",
       "tsx",
       "typescript",

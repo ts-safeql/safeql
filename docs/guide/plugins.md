@@ -108,6 +108,16 @@ Provides a custom database connection.
 
 When `databaseUrl` or `migrationsDir` is specified, `createConnection` is ignored. If multiple plugins provide this hook, the last one wins.
 
+### `createShadowDatabase`
+
+- **Type:** `(context: { projectDir: string }) => Promise<Sql>`
+
+Provides an empty database for [`migrationsDir`](/api/#connections-migrationsdir), so SafeQL doesn't create a shadow database on a PostgreSQL server. SafeQL applies the migrations to it, checks the queries against it, and ends the connection when it is done.
+
+It returns a [postgres](https://github.com/porsager/postgres) `Sql` instance with one connection (`max: 1`). Never return a connection to a database that holds data.
+
+A plugin that runs its own migrations, such as `@ts-safeql/plugin-kysely`, runs them on this database through `sql`. The database has no URL, so reading `databaseUrl` in a `migrate` hook throws. If multiple plugins provide this hook, the last one wins.
+
 ### `connectionDefaults`
 
 - **Type:** `Record<string, unknown> | ((project: PluginProjectFacts) => Record<string, unknown>)`

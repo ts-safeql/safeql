@@ -171,9 +171,14 @@ export interface ResolvedQuery {
 
 /** The freshly created, empty shadow database to apply the project's migrations to. */
 export interface MigrateContext {
+  /** Reading it throws when the database has no URL, such as PGlite. `sql` works with every database. */
   databaseUrl: string;
   sql: Sql;
   migrationsDir: string;
+  projectDir: string;
+}
+
+export interface ShadowDatabaseContext {
   projectDir: string;
 }
 
@@ -193,6 +198,12 @@ export interface SafeQLPlugin {
     cacheKey: string;
     handler(): Promise<Sql>;
   };
+
+  /**
+   * Opens an empty database that SafeQL applies the migrations of `migrationsDir` to, in place of
+   * a shadow database on a PostgreSQL server. SafeQL ends the connection when it is done with it.
+   */
+  createShadowDatabase?(context: ShadowDatabaseContext): Promise<Sql>;
 
   /** Applies project migrations to the shadow database, replacing the built-in `.sql` runner. Throw to surface failures. */
   migrate?(context: MigrateContext): Promise<void>;

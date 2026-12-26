@@ -1,6 +1,11 @@
 import { createRequire } from "module";
 import path from "path";
-import type { MigrateContext, PluginDescriptor, SafeQLPlugin } from "./index";
+import type {
+  MigrateContext,
+  PluginDescriptor,
+  SafeQLPlugin,
+  ShadowDatabaseContext,
+} from "./index";
 import type { Sql } from "postgres";
 
 export type ResolvedConnection = {
@@ -12,6 +17,11 @@ export type ResolvedConnection = {
 export type ResolvedMigrate = {
   pluginName: string;
   handler: (context: MigrateContext) => Promise<void>;
+};
+
+export type ResolvedShadowDatabase = {
+  pluginName: string;
+  handler: (context: ShadowDatabaseContext) => Promise<Sql>;
 };
 
 export class PluginManager {
@@ -37,6 +47,13 @@ export class PluginManager {
 
   resolveMigrate(descriptors: PluginDescriptor[], projectDir: string): ResolvedMigrate | undefined {
     return this.pickLastMigrate(this.resolvePluginsSync(descriptors, projectDir));
+  }
+
+  resolveShadowDatabase(
+    descriptors: PluginDescriptor[],
+    projectDir: string,
+  ): ResolvedShadowDatabase | undefined {
+    return this.pickLastShadowDatabase(this.resolvePluginsSync(descriptors, projectDir));
   }
 
   resolvePluginsSync(descriptors: PluginDescriptor[], projectDir: string): SafeQLPlugin[] {
@@ -71,6 +88,21 @@ export class PluginManager {
     for (const plugin of plugins) {
       if (plugin.migrate) {
         result = { pluginName: plugin.name, handler: plugin.migrate.bind(plugin) };
+      }
+    }
+
+    return result;
+  }
+
+  private pickLastShadowDatabase(plugins: SafeQLPlugin[]): ResolvedShadowDatabase | undefined {
+    let result: ResolvedShadowDatabase | undefined;
+
+    for (const plugin of plugins) {
+      if (plugin.createShadowDatabase) {
+        result = {
+          pluginName: plugin.name,
+          handler: plugin.createShadowDatabase.bind(plugin),
+        };
       }
     }
 

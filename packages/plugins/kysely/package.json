@@ -48,14 +48,10 @@
   },
   "peerDependencies": {
     "kysely": ">=0.28.0",
-    "pg": ">=8.0.0",
     "tsx": ">=4.0.0",
     "typescript": "^5.0.0 || ^6.0.0"
   },
   "peerDependenciesMeta": {
-    "pg": {
-      "optional": true
-    },
     "tsx": {
       "optional": true
     },
@@ -64,7 +60,8 @@
     }
   },
   "dependencies": {
-    "@ts-safeql/plugin-utils": "workspace:*"
+    "@ts-safeql/plugin-utils": "workspace:*",
+    "pg-types": "^2.2.0"
   },
   "engines": {
     "node": ">=22.12.0"

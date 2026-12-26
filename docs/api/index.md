@@ -159,6 +159,8 @@ connect to Postgres, we need to connect to an existing database. The default val
 A connection URL is required to create a shadow database (and drop it after) to query the database
 metadata so it can infer the types of the queries, and report any errors.
 
+To use migrations without a PostgreSQL server, add the [PGlite plugin](/plugins/pglite). SafeQL then ignores this option.
+
 ::: tip SHADOW DATABASE
 
 Shadow database is a database that is being used to query the migrations folder metadata. It is created
