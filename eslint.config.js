@@ -18,6 +18,10 @@ export default defineConfig(
     ignores: ["packages/parser/src/generated/**"],
   },
   {
+    name: "safeql/projects-tests-create",
+    ignores: ["packages/plugins/typeorm/test/.project-*/**"],
+  },
+  {
     name: "safeql/recommended",
     files: ["packages/**/*.ts"],
     extends: [eslint.configs.recommended, tseslint.configs.recommended],
