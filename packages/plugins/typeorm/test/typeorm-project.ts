@@ -61,6 +61,11 @@ export class TypeormProjects {
     }
   }
 
+  link(target: string, link: string) {
+    fs.mkdirSync(path.dirname(link), { recursive: true });
+    fs.symlinkSync(target, link, "junction");
+  }
+
   async build(projectDir: string, config?: PluginConfig) {
     const { buildDatabase } = plugin.factory(config ?? { dataSource: "src/data-source.ts" });
     const databaseUrl = this.database?.url ?? "";
