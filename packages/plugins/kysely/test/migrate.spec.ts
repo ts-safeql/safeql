@@ -131,18 +131,21 @@ describe("the migrate hook", () => {
     expect(tables).toEqual([{ before: null, after: "after" }]);
   });
 
-  it("should run the current version of a file that a migration imports", async () => {
+  it.each([
+    { how: "at the top", migration: `export { up } from "../helper";` },
+    {
+      how: "with require() in `up`",
+      migration: `export async function up(db) { await require("../helper").up(db); }`,
+    },
+  ])("should run the current version of a file that a migration loads $how", async (example) => {
     // ARRANGE
-    const helpersDir = createFolder({ "helper.ts": createTable("before") });
-    const helper = path.join(helpersDir, "helper.ts");
-
-    const migrationsDir = createFolder({
-      "0001_first.ts": `export { up } from ${JSON.stringify(helper)};\n`,
-    });
-
+    const folder = createFolder({ "helper.ts": createTable("before") });
+    const migrationsDir = path.join(folder, "migrations");
+    fs.mkdirSync(migrationsDir);
+    fs.writeFileSync(path.join(migrationsDir, "0001_first.ts"), example.migration);
     await runMigrations(migrationsDir);
     await emptyDatabase();
-    fs.writeFileSync(helper, createTable("after"));
+    fs.writeFileSync(path.join(folder, "helper.ts"), createTable("after"));
 
     // ACT
     await runMigrations(migrationsDir);

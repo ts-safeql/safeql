@@ -13,16 +13,13 @@ export async function runMigrations(
   const { Migrator } = await loadKyselyMigration((specifier) => import(specifier));
   const { Pool } = await loadForMigrations("pg", () => import("pg"));
 
+  const provider = new TsxFileMigrationProvider(migrationsDir);
   const pool = new Pool({ connectionString: databaseUrl });
 
   try {
     const db = new Kysely<unknown>({ dialect: new PostgresDialect({ pool }), plugins });
 
-    const migrator = new Migrator({
-      db,
-      provider: new TsxFileMigrationProvider(migrationsDir),
-    });
-
+    const migrator = new Migrator({ db, provider });
     const { error, results } = await migrator.migrateToLatest();
 
     if (error !== undefined) {
@@ -32,6 +29,7 @@ export async function runMigrations(
       throw new Error(`Kysely migration failed${where}: ${reason}`);
     }
   } finally {
+    provider.forgetProjectFiles();
     await pool.end();
   }
 }
@@ -57,6 +55,9 @@ const DECLARATION_FILE = /\.d\.(?:m|c)?ts$/;
 const INSTALLED_PACKAGE = /[\\/]node_modules[\\/]/;
 
 class TsxFileMigrationProvider implements MigrationProvider {
+  private readonly tsx = loadTsx();
+  private readonly cachedBefore = new Set(Object.keys(this.tsx.require.cache));
+
   constructor(private readonly migrationFolder: string) {}
 
   async getMigrations(): Promise<Record<string, Migration>> {
@@ -67,31 +68,27 @@ class TsxFileMigrationProvider implements MigrationProvider {
       .sort();
 
     const migrations: Record<string, Migration> = {};
-    const tsx = loadTsx();
-    const cachedBefore = new Set(Object.keys(tsx.require.cache));
 
-    try {
-      for (const file of files) {
-        const name = file.replace(MIGRATION_FILE, "");
+    for (const file of files) {
+      const name = file.replace(MIGRATION_FILE, "");
 
-        if (name in migrations) {
-          throw new Error(
-            `Duplicate Kysely migration name "${name}" (e.g. two files differing only by extension). Migration names must be unique.`,
-          );
-        }
-
-        migrations[name] = loadMigrationModule(path.join(folder, file), tsx);
+      if (name in migrations) {
+        throw new Error(
+          `Duplicate Kysely migration name "${name}" (e.g. two files differing only by extension). Migration names must be unique.`,
+        );
       }
-    } finally {
-      this.forgetProjectFiles(tsx.require.cache, cachedBefore);
+
+      migrations[name] = loadMigrationModule(path.join(folder, file), this.tsx);
     }
 
     return migrations;
   }
 
-  private forgetProjectFiles(cache: TsxApi["require"]["cache"], cachedBefore: Set<string>): void {
+  forgetProjectFiles(): void {
+    const { cache } = this.tsx.require;
+
     for (const file of Object.keys(cache)) {
-      if (!cachedBefore.has(file) && !INSTALLED_PACKAGE.test(file)) {
+      if (!this.cachedBefore.has(file) && !INSTALLED_PACKAGE.test(file)) {
         delete cache[file];
       }
     }
