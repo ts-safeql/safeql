@@ -4,33 +4,28 @@ import path from "path";
 import type { MigrateContext } from "@ts-safeql/plugin-utils";
 import type { KyselyPlugin } from "kysely";
 import type { Migration, MigrationProvider } from "kysely/migration";
+import { SqlPool } from "./sql-pool";
 
 export async function runMigrations(
-  { databaseUrl, migrationsDir }: MigrateContext,
+  { sql, migrationsDir }: MigrateContext,
   plugins: KyselyPlugin[],
 ): Promise<void> {
-  const { Kysely, PostgresDialect } = await loadForMigrations("kysely", () => import("kysely"));
+  const { Kysely, PostgresDialect } = await loadKysely();
   const { Migrator } = await loadKyselyMigration((specifier) => import(specifier));
-  const { Pool } = await loadForMigrations("pg", () => import("pg"));
-
+  const dialect = new PostgresDialect({ pool: new SqlPool(sql) });
+  const db = new Kysely<unknown>({ dialect, plugins });
   const provider = new TsxFileMigrationProvider(migrationsDir);
-  const pool = new Pool({ connectionString: databaseUrl });
+  const migrator = new Migrator({ db, provider });
 
-  try {
-    const db = new Kysely<unknown>({ dialect: new PostgresDialect({ pool }), plugins });
+  const { error, results } = await migrator
+    .migrateToLatest()
+    .finally(() => provider.forgetProjectFiles());
 
-    const migrator = new Migrator({ db, provider });
-    const { error, results } = await migrator.migrateToLatest();
-
-    if (error !== undefined) {
-      const failed = results?.find((result) => result.status === "Error");
-      const where = failed ? ` (in "${failed.migrationName}")` : "";
-      const reason = error instanceof Error ? error.message : String(error);
-      throw new Error(`Kysely migration failed${where}: ${reason}`);
-    }
-  } finally {
-    provider.forgetProjectFiles();
-    await pool.end();
+  if (error !== undefined) {
+    const failed = results?.find((result) => result.status === "Error");
+    const where = failed ? ` (in "${failed.migrationName}")` : "";
+    const reason = error instanceof Error ? error.message : String(error);
+    throw new Error(`Kysely migration failed${where}: ${reason}`);
   }
 }
 
@@ -136,12 +131,12 @@ function loadTsx(): TsxApi {
   }
 }
 
-async function loadForMigrations<T>(name: string, load: () => Promise<T>): Promise<T> {
+async function loadKysely(): Promise<typeof import("kysely")> {
   try {
-    return await load();
+    return await import("kysely");
   } catch (cause) {
     throw new Error(
-      `SafeQL could not load "${name}". Install it in your project to run Kysely migrations.`,
+      'SafeQL could not load "kysely". Install it in your project to run Kysely migrations.',
       { cause },
     );
   }

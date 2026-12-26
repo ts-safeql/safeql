@@ -32,8 +32,8 @@ npm install -D @ts-safeql/plugin-kysely
 ```
 
 The plugin uses your project's `kysely`, version 0.28 or later. Running TypeScript migrations
-(`migrationsDir`) additionally needs `pg` and `tsx` installed in your project — they're declared as optional peer
-dependencies and only loaded when migrations run.
+(`migrationsDir`) additionally needs `tsx` installed in your project — it's declared as an optional peer
+dependency and only loaded when migrations run.
 
 ## Using the Kysely Plugin
 
