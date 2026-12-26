@@ -42,7 +42,7 @@ const MUTANT_NONNULL = {
 
 const STRING: TsType = { kind: "type", value: "string", type: "text" };
 
-const STRING_LEAF: JsonShape = { kind: "leaf", leaf: "string", from: null };
+const STRING_LEAF: JsonShape = { kind: "leaf", leaf: "string" };
 
 function toNonNullColumn(
   column: InferredColumn,

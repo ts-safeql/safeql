@@ -1,6 +1,7 @@
 import type { ParseResult } from "@pgsql/types";
 import { toCatalogAccessor, type CatalogSnapshot, type CatalogSnapshotAccessor } from "./catalog";
 import { UNPROVEN, buildNonnull } from "./rules";
+import { CheckConditionReader } from "./check-conditions";
 import { CheckedTypeResolver } from "./checks";
 import {
   buildInternalError,
@@ -18,6 +19,7 @@ import {
 } from "./expr";
 import { DerivedNullabilityResolver } from "./derived";
 import { JsonShapeBuilder } from "./json";
+import { CheckedShapeResolver } from "./json-schema";
 import { resolveJsonNullCast } from "./json-paths";
 import { NullParameterChecker } from "./null-parameters";
 import { ParameterValueChecker } from "./parameter-values";
@@ -122,7 +124,7 @@ export function createEngine(parser: Parser): Engine {
 
       const catalog = toCatalogAccessor(snapshot);
       const builtins = new CatalogBuiltinResolver({ catalog, params: run.params });
-      const { params: facts, sql: runSql, sourcemaps } = sent ?? unit;
+      const { params: facts, sql: runSql } = sent ?? unit;
       const { tree } = run;
       const analysis = { params: facts, tree, snapshot, catalog, options, builtins, parser };
       const columns = run.columns === null ? null : resolveColumns(analysis, run.columns);
@@ -146,7 +148,6 @@ export function createEngine(parser: Parser): Engine {
         sql: runSql,
         tree,
         params: facts,
-        sourcemaps,
       })
         .listDiagnostics()
         .map((diagnostic) => toCheckedPosition(unit, diagnostic));
@@ -216,12 +217,17 @@ function resolveColumns(analysis: Analysis, described: readonly DescribedColumn[
   const expressions = listTargetExpressions(body);
   const catalogApplies = !hasNullingClause(tree);
   const shown = ast.isSingleSettingShown(first) ? SHOWN_SETTING : null;
-  const checked = new CheckedTypeResolver({ catalog, options, parser });
+  const conditions = new CheckConditionReader({ catalog, parser });
+  const checked = new CheckedTypeResolver({ catalog, options, conditions });
   const derived = new DerivedNullabilityResolver({ policy: options.arrayElements, checked });
   const context = { snapshot, catalog, params, builtins, derived, parser };
   const scope = scopeBuilder.buildExpressionScope({ statement, context });
   const sources = derived.listOutputSources(scope);
-  const shapes = new JsonShapeBuilder({ policy: options.arrayElements });
+
+  const shapes = new JsonShapeBuilder({
+    policy: options.arrayElements,
+    checked: new CheckedShapeResolver({ conditions, builtins }),
+  });
 
   return described.map((column, index) => {
     const origin =

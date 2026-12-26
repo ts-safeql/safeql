@@ -22,3 +22,8 @@ SELECT 4 >> 1
 --# then bitwise NOT (~) gives a number
 SELECT ~5
 --> { '?column?': number }
+
+--# when XOR (#) takes two varying bit strings
+--# then the result is a non-null string
+SELECT B'101'::varbit # B'011'::varbit AS bits
+--> { bits: string }

@@ -48,6 +48,23 @@ describe("PluginTypeFactsReader", () => {
     });
   });
 
+  it("should list the property names of every member of a union", () => {
+    // ARRANGE
+    const { types, target } = readTarget({
+      "main.ts": dedent`
+        type Filter = { sql: string; values: string[] } | { sql: string; name: string } | null;
+        declare const filter: Filter;
+        export const target = filter;
+      `,
+    });
+
+    // ACT
+    const names = types.listPropertyNames(target);
+
+    // ASSERT
+    expect(names).toEqual(["sql", "values", "name"]);
+  });
+
   it("should follow an imported name to its value and declaration in another file", () => {
     // ARRANGE
     const { types, target } = readTarget({

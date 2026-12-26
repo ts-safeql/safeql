@@ -19,7 +19,7 @@ describe("a batch after the catalog changes", () => {
   let host: PostgresDatabaseHost | undefined;
 
   beforeAll(() => {
-    host = connectDatabaseHost({ databaseUrl: database().databaseUrl, checkUnions: false });
+    host = connectDatabaseHost({ databaseUrl: database().databaseUrl });
   });
 
   afterAll(async () => {
@@ -170,7 +170,7 @@ describe("a batch after the catalog changes", () => {
     const readerUrl = new URL(database().databaseUrl);
     readerUrl.username = "safeql_granted_reader";
     readerUrl.password = "reader";
-    const readerHost = connectDatabaseHost({ databaseUrl: readerUrl.href, checkUnions: false });
+    const readerHost = connectDatabaseHost({ databaseUrl: readerUrl.href });
     onTestFinished(() => readerHost.close());
     const denied = await check(readerHost, "SELECT bio FROM granted.profile");
 
@@ -186,7 +186,7 @@ describe("a batch after the catalog changes", () => {
   it("should not scan the catalog again while no transaction ran", async () => {
     // ARRANGE
     const sql = postgres(database().databaseUrl, { prepare: false, max: 1 });
-    const idleHost = new PostgresDatabaseHost({ key: "idle", sql, checkUnions: false });
+    const idleHost = new PostgresDatabaseHost({ key: "idle", sql });
     await sql.unsafe("BEGIN");
     await idleHost.getSnapshot();
     const before = await countCastScans(sql);

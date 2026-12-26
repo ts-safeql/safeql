@@ -650,6 +650,13 @@ async function withISql(sql: ISql) {
   ruleTester.run("typed helpers", rules["check-sql"], {
     valid: [
       {
+        name: "should lint an array whose type parameter gets a default",
+        options: withConnection(),
+        code: toPostgresSource(
+          "export function list(ids: number[], type: number) { var type = type || 1007; return sql<{ id: number }[]>`SELECT id FROM users WHERE id = ANY(${sql.array(ids, type)})`; }",
+        ),
+      },
+      {
         name: "sql.typed with the number of a built-in type",
         options: withConnection(),
         code: toPostgresSource(

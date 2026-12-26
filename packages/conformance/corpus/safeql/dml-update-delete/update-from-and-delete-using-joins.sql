@@ -41,8 +41,7 @@ update request o set status = 'placed', placed_at = now()
 from member c
 where c.id = o.member_id
 returning o.id, c.email, o.placed_at, o.status
---> { id: string; email: string; placed_at: Date | null; status: 'draft' | 'placed' | 'shipped' | 'cancelled' }
---~ placed_at is never null: the statement sets placed_at to now()
+--> { id: string; email: string; placed_at: Date; status: 'draft' | 'placed' | 'shipped' | 'cancelled' }
 
 --# then the generated line_total and the joined title are non-null
 update request_item ol set quantity = ol.quantity + 1

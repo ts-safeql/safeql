@@ -1,17 +1,23 @@
 import {
-  CamelCasePlugin,
   DeduplicateJoinsPlugin,
   DummyDriver,
   HandleEmptyInListsPlugin,
   Kysely,
+  type KyselyPlugin,
   ParseJSONResultsPlugin,
   PostgresAdapter,
   PostgresIntrospector,
   PostgresQueryCompiler,
+  type QueryCompiler,
   WithSchemaPlugin,
   sql,
 } from "kysely";
 import { ast } from "@ts-safeql/plugin-utils";
+
+interface CompiledFragment {
+  sql: string;
+  parameters: readonly unknown[];
+}
 
 interface BuilderMethodCall {
   receiver: unknown;
@@ -19,17 +25,22 @@ interface BuilderMethodCall {
   args: unknown[];
 }
 
+class UnnumberedQueryCompiler extends PostgresQueryCompiler {
+  protected override getCurrentParameterPlaceholder(): string {
+    return "$N";
+  }
+}
+
 class KyselyRuntimeAccessor {
-  createCompilerDatabase(): unknown {
-    return new Kysely<Record<string, never>>({
-      dialect: {
-        createAdapter: () => new PostgresAdapter(),
-        createDriver: () => new DummyDriver(),
-        createIntrospector: (db) => new PostgresIntrospector(db),
-        createQueryCompiler: () => new PostgresQueryCompiler(),
-      },
-      plugins: [],
-    });
+  createCompilerDatabase(plugins: KyselyPlugin[]): unknown {
+    return this.createDatabase(new PostgresQueryCompiler(), plugins);
+  }
+
+  compileFragment(fragment: unknown, plugins: KyselyPlugin[]): CompiledFragment | undefined {
+    const database = this.createDatabase(new UnnumberedQueryCompiler(), plugins);
+
+    const compiled = this.applyMethod({ receiver: fragment, name: "compile", args: [database] });
+    return this.isCompiledFragment(compiled) ? compiled : undefined;
   }
 
   getMember(receiver: unknown, name: string): unknown {
@@ -82,16 +93,30 @@ class KyselyRuntimeAccessor {
   }
 
   getCompiledSql(compiled: unknown): string | undefined {
-    if (
-      typeof compiled === "object" &&
-      compiled !== null &&
-      "sql" in compiled &&
-      typeof compiled.sql === "string"
-    ) {
-      return compiled.sql;
-    }
+    return this.isCompiledFragment(compiled) ? compiled.sql : undefined;
+  }
 
-    return undefined;
+  private isCompiledFragment(value: unknown): value is CompiledFragment {
+    return (
+      typeof value === "object" &&
+      value !== null &&
+      "sql" in value &&
+      typeof value.sql === "string" &&
+      "parameters" in value &&
+      Array.isArray(value.parameters)
+    );
+  }
+
+  private createDatabase(compiler: QueryCompiler, plugins: KyselyPlugin[]): unknown {
+    return new Kysely<Record<string, never>>({
+      dialect: {
+        createAdapter: () => new PostgresAdapter(),
+        createDriver: () => new DummyDriver(),
+        createIntrospector: (db) => new PostgresIntrospector(db),
+        createQueryCompiler: () => compiler,
+      },
+      plugins,
+    });
   }
 
   private runGuarded(run: () => unknown): unknown {
@@ -174,7 +199,6 @@ const intrinsicPrototypes: ReadonlySet<object> = new Set([
 ]);
 
 const builderPluginClasses = new Map<string, abstract new (...args: never[]) => unknown>([
-  ["CamelCasePlugin", CamelCasePlugin],
   ["ParseJSONResultsPlugin", ParseJSONResultsPlugin],
   ["DeduplicateJoinsPlugin", DeduplicateJoinsPlugin],
   ["WithSchemaPlugin", WithSchemaPlugin],

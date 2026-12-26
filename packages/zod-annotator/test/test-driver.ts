@@ -83,7 +83,7 @@ export class AnnotatorTestDriver {
       programs: [program],
       loc: true,
       range: true,
-      comment: false,
+      comment: true,
       jsxPragma: null,
     });
 
@@ -104,7 +104,7 @@ export class AnnotatorTestDriver {
       node,
       output: params.output,
       sourceCode: new TSESLint.SourceCode(source, ast),
-      getComparableString: () => "",
+      getComparableString: (target) => JSON.stringify(target),
     });
   }
 

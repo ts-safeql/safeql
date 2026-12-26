@@ -259,6 +259,8 @@ export function buildFunctionRow(options: BuildFunctionRowOptions): FunctionRow 
     returnsSet: false,
     volatile: false,
     extension: null,
+    resultColumns: null,
+    resultTypes: [result],
     body: null,
   };
 }
@@ -282,6 +284,7 @@ export function buildOperatorRow(options: BuildOperatorRowOptions): OperatorRow 
     rightType: right,
     resultType: result,
     volatile: false,
+    extension: null,
   };
 }
 

@@ -89,8 +89,7 @@ export class ConnectionOpener {
   }
 
   private resolveOpening(request: WorkerRequest): Opening {
-    const { connection, options } = request;
-    const { checkUnions } = options;
+    const { connection } = request;
 
     switch (connection.kind) {
       case "databaseUrl": {
@@ -98,7 +97,7 @@ export class ConnectionOpener {
 
         return {
           key: buildConnectionKey(databaseUrl, request),
-          connect: async () => ({ host: connectDatabaseHost({ databaseUrl, checkUnions }) }),
+          connect: async () => ({ host: connectDatabaseHost({ databaseUrl }) }),
         };
       }
       case "plugins":
@@ -121,7 +120,6 @@ export class ConnectionOpener {
 
   private resolvePluginOpening(request: WorkerRequest, connection: PluginsConnection): Opening {
     const { projectDir } = request;
-    const { checkUnions } = request.options;
     const entries = [...connection.plugins];
 
     const resolved = runWithPluginError("plugin-resolution", () => {
@@ -142,7 +140,7 @@ export class ConnectionOpener {
       );
 
       sql.options.prepare = false;
-      return { host: new PostgresDatabaseHost({ key: cacheKey, sql, checkUnions }), pluginName };
+      return { host: new PostgresDatabaseHost({ key: cacheKey, sql }), pluginName };
     };
 
     return { key: buildConnectionKey(cacheKey, request), connect };
@@ -153,7 +151,6 @@ export class ConnectionOpener {
     connection: MigrationsConnection,
   ): Opening {
     const { projectDir } = request;
-    const { checkUnions } = request.options;
     const { connectionUrl, migrationsDir } = connection;
 
     const database =
@@ -172,7 +169,7 @@ export class ConnectionOpener {
       await this.buildDatabase(target, pluginMigrate);
 
       const sql = connectToMigrations(databaseUrl);
-      const hostOptions = { key: databaseUrl, sql, checkUnions, checkCatalogChanges: false };
+      const hostOptions = { key: databaseUrl, sql, checkCatalogChanges: false };
       return { host: new PostgresDatabaseHost(hostOptions) };
     };
 
@@ -367,8 +364,8 @@ export class FatalWorkerError extends Error {
   }
 }
 
-function buildConnectionKey(database: string, { connection, options }: WorkerRequest): string {
-  return JSON.stringify([connection.kind, database, options.checkUnions]);
+function buildConnectionKey(database: string, { connection }: WorkerRequest): string {
+  return JSON.stringify([connection.kind, database]);
 }
 
 function connectToMigrations(databaseUrl: string): Sql {

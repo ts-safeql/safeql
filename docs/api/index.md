@@ -476,11 +476,32 @@ In this case, you can use the following syntax:
 }
 ```
 
+To override an array type, use its PostgreSQL name, which starts with an underscore: `_numeric` is `numeric[]`. The key `enum[]` sets the type of every array of an enum in query results. It doesn't apply to values you pass to a query, and an override for one array type, such as `_mood`, wins over it:
+
+```json
+{
+  "connections": {
+    "overrides": {
+      "types": {
+        "enum[]": "string",
+        "_mood": "Mood[]"
+      }
+    }
+  }
+}
+```
+
 ### `connections.overrides.columns` (Optional)
 
 ::: info
 
 While SafeQL generally succeeds in inferring column types, it sometimes cannot, particularly with `JSONB` columns where the type is not explicitly defined. Additionally, there may be scenarios where you want to enforce a specific type for a column.
+
+:::
+
+::: tip
+
+A column that is checked against a JSON Schema is typed without an override. See [JSON columns with a JSON Schema](#json-columns-with-a-json-schema).
 
 :::
 
@@ -495,3 +516,31 @@ While SafeQL generally succeeds in inferring column types, it sometimes cannot, 
   }
 }
 ```
+
+#### JSON columns with a JSON Schema
+
+If a `CHECK` constraint matches a `json` or `jsonb` column against a JSON Schema with the [pg_jsonschema](https://github.com/supabase/pg_jsonschema) extension, SafeQL reads the column's type from the schema. There is nothing to configure:
+
+```sql
+CREATE TABLE member (
+  id int PRIMARY KEY,
+  profile jsonb NOT NULL CHECK (jsonb_matches_schema('{
+    "type": "object",
+    "properties": { "name": { "type": "string" }, "age": { "type": "integer" } },
+    "required": ["name"]
+  }', profile))
+);
+```
+
+```ts
+sql<{ profile: { name: string; age?: number } }>`SELECT profile FROM member`;
+```
+
+- The constraint can also be on a domain, with `VALUE` in place of the column. It can add more conditions with `AND`, and let `NULL` through with `profile IS NULL OR …`.
+- SafeQL reads `type`, `properties`, `required`, `items`, `enum`, `const`, `anyOf`, `oneOf`, `allOf`, and a `$ref` to `$defs` or `definitions` in the same schema. Any part it can't type is `any`.
+- Give each schema a `type`. Without one, `properties` alone lets any string or number through, so the type is `any`. A `jsonb_typeof(profile) = 'object'` next to the schema doesn't replace it.
+- `additionalProperties` is not read: an object that only has `additionalProperties` is `any`, and other keys don't show up in the type.
+- A constraint over two columns is not read. Neither are draft 4 schemas, nor constraints added with `NOT VALID`.
+- A definition that refers to itself is `any` where it repeats, and in a very large definition the definitions it refers to are `any`.
+- Nested keys follow `fieldTransform`, like the keys of `jsonb_build_object`.
+- `overrides.columns` and `overrides.types` win over the schema.

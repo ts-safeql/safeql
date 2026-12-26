@@ -16,7 +16,7 @@ CREATE FUNCTION id(text) RETURNS text
 SELECT
   (SELECT json_build_object('t', title(i)) FROM item i LIMIT 1) AS called,
   (SELECT json_build_object('t', i.title) FROM item i LIMIT 1) AS stored
---> { called: { t: number | null } | null; stored: { t: string } | null }
+--> { called: { t: number } | null; stored: { t: string } | null }
 --~ called is never null: item has a row
 --~ stored is never null: item has a row
 

@@ -118,6 +118,22 @@ BEGIN ATOMIC
   SELECT first_name FROM public.first_names();
 END;
 
+CREATE FUNCTION title()
+RETURNS text
+LANGUAGE sql STABLE AS $$ SELECT 'current' $$;
+
+CREATE FUNCTION archive.title()
+RETURNS text
+LANGUAGE sql STABLE AS $$ SELECT NULL::text $$;
+
+CREATE FUNCTION session_title()
+RETURNS text
+LANGUAGE sql STABLE AS $$ SELECT title() $$;
+
+CREATE FUNCTION archived_title()
+RETURNS text
+LANGUAGE sql STABLE SET search_path = archive AS $$ SELECT title() $$;
+
 INSERT INTO member VALUES (1, 'Ada', NULL);
 INSERT INTO archive.member VALUES (NULL, NULL);
 INSERT INTO "former,staff".member VALUES (NULL, NULL);
@@ -157,6 +173,10 @@ SELECT l.first_name AS listed, a.first_name AS archived FROM first_name_list l, 
 --# then a function called through a BEGIN ATOMIC function uses the path
 SELECT * FROM archived_bodies_through_atomic()
 --> { body: string }
+
+--# then a function that returns one value calls the function on its own path
+SELECT session_title() AS session, archived_title() AS archived
+--> { session: string; archived: string | null }
 
 --# when a BEGIN ATOMIC function sets its own search_path
 --# then a function it calls uses that path

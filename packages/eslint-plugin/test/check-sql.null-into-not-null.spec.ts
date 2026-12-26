@@ -130,6 +130,19 @@ describe("check-sql", () => {
       {
         ...invalidQueryAt({
           code: normalizeIndent`
+            function run(name: string | null, id: number) {
+              return sql\`UPDATE member SET first_name = \${name} WHERE id = \${id} AND first_name IS DISTINCT FROM \${name}\`;
+            }
+          `,
+          error: buildError("first_name", "member"),
+          line: 2,
+          columns: [45, 52],
+        }),
+        name: "should report an UPDATE that changes only the rows that differ",
+      },
+      {
+        ...invalidQueryAt({
+          code: normalizeIndent`
             function run(name: string | null) {
               return sql<{ id: number }>\`
                 WITH added AS (INSERT INTO team (name) VALUES (\${name}) RETURNING id)
@@ -265,6 +278,35 @@ describe("check-sql", () => {
           columns: [73, 82],
         }),
         name: "should point at the value after a value written into the query as text",
+      },
+    ],
+  });
+
+  ruleTester.run("two queries with the same SQL whose WHERE tests different values", checkSqlRule, {
+    valid: [
+      {
+        name: "should accept the query that tests the written value",
+        options: withConnection(connections.withTag),
+        code: normalizeIndent`
+          function run(name: string | null, teamId: number) {
+            return sql\`UPDATE team SET name = \${name} WHERE id = \${teamId} AND \${name}::text IS NOT NULL\`;
+          }
+        `,
+      },
+    ],
+    invalid: [
+      {
+        ...invalidQueryAt({
+          code: normalizeIndent`
+            function run(name: string | null, teamId: number, other: string | null) {
+              return sql\`UPDATE team SET name = \${name} WHERE id = \${teamId} AND \${other}::text IS NOT NULL\`;
+            }
+          `,
+          error: buildError("name", "team"),
+          line: 2,
+          columns: [37, 44],
+        }),
+        name: "should report the query that tests another value",
       },
     ],
   });

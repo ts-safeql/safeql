@@ -18,7 +18,8 @@ export type Proof = Readonly<
         | "and-guard"
         | "or-guard"
         | "outer-join"
-        | "strict-call";
+        | "strict-call"
+        | "write";
       builtins: readonly BuiltinCall[];
     }
 >;
@@ -93,6 +94,7 @@ const NARROWING_RULES = {
   "or-guard": "is-null-guard-narrows-or",
   "outer-join": "outer-join-keeps-every-row",
   "strict-call": "strict-function-skips-null-arguments",
+  write: "non-null-write-narrows",
 };
 
 export function buildNarrowed(by: NarrowedBy, builtins: readonly BuiltinCall[]): Nullability {
@@ -135,13 +137,24 @@ export const FINITE_TIMESTAMP_FUNCTIONS: ReadonlySet<string> = new Set([
   "transaction_timestamp",
 ]);
 
-export const INFINITY_KEEPING_FUNCTIONS: ReadonlySet<string> = new Set(["date_trunc"]);
+export const INFINITY_KEEPING_FUNCTIONS: ReadonlySet<string> = new Set(["date_trunc", "timezone"]);
 
-export const SET_RETURNING: ReadonlySet<string> = new Set([
+const STRICT_SET_RETURNING = [
   "generate_series",
   "generate_subscripts",
   "json_array_elements",
   "jsonb_array_elements",
+  "json_object_keys",
+  "jsonb_object_keys",
+  "jsonb_path_query",
+  "jsonb_path_query_tz",
+  "regexp_matches",
+  "regexp_split_to_table",
+];
+
+export const SET_RETURNING: ReadonlySet<string> = new Set([
+  ...STRICT_SET_RETURNING,
+  "string_to_table",
 ]);
 
 interface BuildOperatorRuleOptions {
@@ -247,6 +260,7 @@ export const expressionClasses: ReadonlyMap<string, NullClass> = new Map([
   ...buildClassEntries("any-arg", [
     "coalesce-nonnull-with-any-nonnull-arg",
     "greatest-least-nonnull-with-any-nonnull-arg",
+    "xmlconcat-nonnull-with-any-nonnull-arg",
   ]),
 ]);
 
@@ -424,12 +438,7 @@ export const functionRules: readonly FunctionRule[] = [
     fields: "epoch year decade century millennium",
   }),
   buildFunctionRule({ name: "date_trunc", result: "all-args", strict: true }),
-  buildFunctionRule({
-    name: "age",
-    result: "all-args",
-    strict: true,
-    signatures: "timestamp,timestamp timestamptz,timestamptz",
-  }),
+  buildFunctionRule({ name: "age", result: "all-args", strict: true }),
   buildFunctionRule({ name: "array_length", result: "maybe-null", strict: true }),
   buildFunctionRule({ name: "array_position", result: "maybe-null", strict: false }),
   buildFunctionRule({ name: "cardinality", result: "all-args", strict: true }),
@@ -454,12 +463,24 @@ export const functionRules: readonly FunctionRule[] = [
   ...buildRuleSeries({
     result: "never-null",
     strict: true,
-    names: [...SET_RETURNING].join(" "),
+    names: STRICT_SET_RETURNING.join(" "),
+  }),
+  buildFunctionRule({
+    name: "string_to_table",
+    result: "never-null",
+    strict: false,
+    signatures: "text,text",
   }),
   ...buildRuleSeries({
     result: "maybe-null",
     strict: true,
     names: "json_extract_path jsonb_extract_path json_extract_path_text jsonb_extract_path_text",
+  }),
+  buildFunctionRule({
+    name: "current_setting",
+    result: "all-args",
+    strict: true,
+    signatures: "text",
   }),
   buildFunctionRule({
     name: "current_setting",
@@ -497,7 +518,7 @@ export const functionRules: readonly FunctionRule[] = [
   ...buildRuleSeries({
     result: "all-args",
     strict: true,
-    names: `regexp_split_to_array trim_array array_shuffle array_sample jsonb_pretty convert_to sha224 sha256 sha384 sha512 to_tsvector broadcast get_bit bit_count point`,
+    names: `regexp_split_to_array trim_array array_shuffle array_sample array_larger array_smaller jsonb_pretty convert_to sha224 sha256 sha384 sha512 to_tsvector broadcast get_bit bit_count point`,
   }),
   ...buildRuleSeries({
     result: "never-null",
@@ -507,8 +528,85 @@ export const functionRules: readonly FunctionRule[] = [
   ...buildRuleSeries({
     result: "all-args",
     strict: true,
-    names: `hashtext hashtextextended pg_try_advisory_lock pg_try_advisory_lock_shared pg_try_advisory_xact_lock pg_try_advisory_xact_lock_shared pg_advisory_unlock pg_advisory_unlock_shared`,
+    names: `hashtext hashtextextended pg_try_advisory_lock pg_try_advisory_lock_shared pg_try_advisory_xact_lock pg_try_advisory_xact_lock_shared pg_advisory_unlock pg_advisory_unlock_shared pg_advisory_lock pg_advisory_lock_shared pg_advisory_xact_lock pg_advisory_xact_lock_shared`,
   }),
+  ...buildRuleSeries({
+    result: "all-args",
+    strict: true,
+    names: `character_length bit_length position overlay starts_with normalize is_normalized unistr regexp_count regexp_instr regexp_like parse_ident convert convert_from get_byte set_byte set_bit`,
+  }),
+  buildFunctionRule({ name: "format", result: "first-arg", strict: false }),
+  ...buildRuleSeries({
+    result: "all-args",
+    strict: true,
+    names: "to_bin to_oct unicode_assigned",
+    since: 17,
+  }),
+  ...buildRuleSeries({
+    result: "all-args",
+    strict: true,
+    names: "casefold crc32 crc32c",
+    since: 18,
+  }),
+  ...buildRuleSeries({
+    result: "all-args",
+    strict: true,
+    names: `make_date make_time make_timestamp make_timestamptz make_interval justify_days justify_hours justify_interval date_bin date_add date_subtract timezone`,
+  }),
+  buildFunctionRule({ name: "overlaps", result: "all-args", strict: false }),
+  ...buildRuleSeries({
+    result: "all-args",
+    strict: true,
+    names: `div pow gcd lcm factorial width_bucket trim_scale atan2 cot sinh cosh tanh asinh acosh atanh sind cosd tand cotd asind acosd atand atan2d erf erfc random_normal`,
+  }),
+  buildFunctionRule({ name: "random", result: "all-args", strict: true, since: 17 }),
+  ...buildRuleSeries({ result: "all-args", strict: true, names: "gamma lgamma", since: 18 }),
+  buildFunctionRule({
+    name: "uuidv7",
+    result: "all-args",
+    strict: true,
+    signatures: "interval",
+    since: 18,
+  }),
+  ...buildRuleSeries({
+    result: "all-args",
+    strict: true,
+    names: `json_array_length jsonb_array_length json_object jsonb_object json_strip_nulls array_to_json jsonb_set jsonb_insert jsonb_path_query_array jsonb_path_query_array_tz`,
+  }),
+  buildFunctionRule({ name: "jsonb_set_lax", result: "all-args", strict: false }),
+  ...buildRuleSeries({
+    result: "all-args",
+    strict: true,
+    names: "array_reverse array_sort",
+    since: 18,
+  }),
+  buildFunctionRule({ name: "multirange", result: "all-args", strict: true }),
+  ...buildRuleSeries({
+    result: "all-args",
+    strict: true,
+    names: `to_tsquery plainto_tsquery phraseto_tsquery websearch_to_tsquery tsquery_phrase numnode querytree ts_rewrite ts_rank ts_rank_cd ts_headline ts_delete ts_filter setweight strip tsvector_to_array array_to_tsvector json_to_tsvector jsonb_to_tsvector`,
+  }),
+  ...buildRuleSeries({
+    result: "all-args",
+    strict: true,
+    names: "abbrev family hostmask netmask set_masklen inet_merge inet_same_family",
+  }),
+  ...buildRuleSeries({
+    result: "all-args",
+    strict: true,
+    names: "xpath xpath_exists xmlexists xmlcomment xml_is_well_formed",
+  }),
+  ...buildRuleSeries({
+    result: "all-args",
+    strict: true,
+    names: `currval setval setseed pg_sleep pg_sleep_for pg_sleep_until pg_column_size pg_size_pretty pg_size_bytes pg_input_is_valid pg_snapshot_xmin pg_snapshot_xmax pg_visible_in_snapshot`,
+  }),
+  ...buildRuleSeries({
+    result: "never-null",
+    strict: false,
+    names: `set_config pg_notify pg_typeof lastval get_current_ts_config pg_advisory_unlock_all`,
+  }),
+  buildFunctionRule({ name: "error_on_null", result: "never-null", strict: false, since: 19 }),
 ];
 
 export const NONNULL_EXTENSION_FUNCTIONS: ReadonlyMap<string, string> = new Map([
@@ -516,6 +614,8 @@ export const NONNULL_EXTENSION_FUNCTIONS: ReadonlyMap<string, string> = new Map(
   ["uuid_generate_v1mc", "uuid-ossp"],
   ["uuid_generate_v4", "uuid-ossp"],
 ]);
+
+export const STRICT_OPERATOR_EXTENSIONS: ReadonlySet<string> = new Set(["citext"]);
 
 export const aggregateRules: readonly FunctionRule[] = [
   buildFunctionRule({ name: "count", result: "never-null", strict: false }),

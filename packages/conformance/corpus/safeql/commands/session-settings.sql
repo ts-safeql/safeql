@@ -22,7 +22,6 @@ show "ALL"
 reset all
 --> none
 
---# then set_config() returns a nullable string
+--# then set_config() returns a string, an empty one for NULL
 select set_config('app.tenant', $1, true) as tenant
---> { tenant: string | null }
---~ tenant is never null: set_config() returns the new setting, an empty string for NULL
+--> { tenant: string }

@@ -1,8 +1,8 @@
-import type { ParamRef, ParseResult } from "@pgsql/types";
+import type { Node, ParamRef, ParseResult } from "@pgsql/types";
 import { ast } from "./ast";
 import type { CatalogSnapshotAccessor } from "./catalog";
 import { countCharacters, isConstrained, type Diagnostic } from "./diagnostics";
-import type { ParameterTypeFacts, QuerySourceMapEntry, TypeScriptNullable } from "./types";
+import type { ParameterTypeFacts } from "./types";
 import { listNullRefusals, type NullRefusal } from "./writes";
 
 interface NullParameterCheckerOptions {
@@ -10,7 +10,6 @@ interface NullParameterCheckerOptions {
   readonly sql: string;
   readonly tree: ParseResult;
   readonly params: readonly ParameterTypeFacts[];
-  readonly sourcemaps: readonly QuerySourceMapEntry[];
 }
 
 export class NullParameterChecker {
@@ -18,21 +17,19 @@ export class NullParameterChecker {
   private readonly sql: string;
   private readonly tree: ParseResult;
   private readonly params: readonly ParameterTypeFacts[];
-  private readonly sourcemaps: readonly QuerySourceMapEntry[];
 
-  constructor({ catalog, sql, tree, params, sourcemaps }: NullParameterCheckerOptions) {
+  constructor({ catalog, sql, tree, params }: NullParameterCheckerOptions) {
     this.catalog = catalog;
     this.sql = sql;
     this.tree = tree;
     this.params = params;
-    this.sourcemaps = sourcemaps;
   }
 
   listDiagnostics(): Diagnostic[] {
     const [kind, body] = ast.getFirstStatement(this.tree);
 
     const refusals = listNullRefusals({ catalog: this.catalog, kind, body }).filter((refusal) => {
-      const nullable = this.findNullable(refusal.param.number);
+      const nullable = this.findFacts(refusal.param)?.nullable;
       return nullable === "yes" && !this.isGuarded(refusal) && this.hasNotNullConstraint(refusal);
     });
 
@@ -53,22 +50,66 @@ export class NullParameterChecker {
     });
   }
 
-  private isGuarded({ param, guards }: NullRefusal): boolean {
-    const written = this.findSourceText(param);
-
-    return guards.some((guard) => {
-      const text = this.findSourceText(guard);
-      return guard.number === param.number || (text !== undefined && text === written);
-    });
+  private isGuarded({ param, filter, guards }: NullRefusal): boolean {
+    const isTestedElsewhere = guards.some((guard) => this.isSameValue(param, guard));
+    return isTestedElsewhere || !this.canPassWhenNull(param, filter);
   }
 
-  private findSourceText({ location }: ParamRef): string | undefined {
-    const start = countCharacters(this.sql, location ?? 0);
-    return this.sourcemaps.find(({ generated }) => generated.start === start)?.original.text;
+  private canPassWhenNull(param: ParamRef, condition: Node | undefined): boolean {
+    const { boolop, args = [] } = ast.unwrap(condition, "BoolExpr") ?? {};
+
+    switch (boolop) {
+      case "AND_EXPR":
+        return args.every((arg) => this.canPassWhenNull(param, arg));
+      case "OR_EXPR":
+        return args.some((arg) => this.canPassWhenNull(param, arg));
+      default:
+        return this.isUsedIn(param, condition)
+          ? this.canTestPassWhenNull(param, condition)
+          : !this.isNeverTrue(condition);
+    }
   }
 
-  private findNullable(index: number | undefined): TypeScriptNullable {
-    return this.params.find((param) => param.index === index)?.nullable ?? "unknown";
+  private isNeverTrue(condition: Node | undefined): boolean {
+    const constant = ast.unwrap(condition, "A_Const");
+    const isFalse = constant?.boolval !== undefined && constant.boolval.boolval !== true;
+    return isFalse || ast.isNullConstant(condition);
+  }
+
+  private canTestPassWhenNull(param: ParamRef, condition: Node | undefined): boolean {
+    const test = ast.unwrap(condition, "NullTest");
+
+    if (test !== undefined) {
+      return test.nulltesttype === "IS_NULL" && this.isValueOf(param, test.arg);
+    }
+
+    const compared = ast.unwrap(condition, "A_Expr");
+    const sides = [compared?.lexpr, compared?.rexpr];
+
+    return (
+      compared?.kind === "AEXPR_DISTINCT" &&
+      sides.some((side) => this.isValueOf(param, side)) &&
+      sides.some((side) => ast.unwrap(side, "ColumnRef") !== undefined)
+    );
+  }
+
+  private isValueOf(param: ParamRef, node: Node | undefined): boolean {
+    const value = ast.unwrap(ast.unwrap(node, "TypeCast")?.arg ?? node, "ParamRef");
+    return value !== undefined && this.isSameValue(param, value);
+  }
+
+  private isUsedIn(param: ParamRef, node: Node | undefined): boolean {
+    return ast.collectNodes(node, "ParamRef").some((found) => this.isSameValue(param, found));
+  }
+
+  private isSameValue(param: ParamRef, other: ParamRef): boolean {
+    const source = this.findFacts(param)?.source;
+    const isSameSource = source !== undefined && this.findFacts(other)?.source === source;
+    return other.number === param.number || isSameSource;
+  }
+
+  private findFacts({ number }: ParamRef): ParameterTypeFacts | undefined {
+    return this.params.find((param) => param.index === number);
   }
 
   private hasNotNullConstraint({ column }: NullRefusal): boolean {

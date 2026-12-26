@@ -12,8 +12,7 @@ SELECT NULLIF(ARRAY[[1, 2]], ARRAY[[3, 4]]) AS kept
 --# when a function picks one of two arrays with different dimensions
 --# then the result is typed as a flat array
 SELECT array_larger(ARRAY[2], ARRAY[[1]]) AS larger
---> { larger: number[] | null }
---~ larger is never null: the function is strict and its arrays are not null
+--> { larger: number[] }
 
 --# when an aggregate or window function picks a nested array
 --# then the result has the same dimensions

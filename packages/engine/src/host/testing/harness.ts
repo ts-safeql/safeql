@@ -29,21 +29,16 @@ export function useBenchDatabase(): () => BenchDatabaseHandle {
 
 interface RunThroughProxyOptions<Result> {
   readonly database: BenchDatabaseHandle;
-  readonly checkUnions: boolean;
   readonly run: (host: PostgresDatabaseHost) => Promise<Result>;
 }
 
 export async function runThroughProxy<Result>({
   database,
-  checkUnions,
   run,
 }: RunThroughProxyOptions<Result>): Promise<{ result: Result; stats: ProxyStats }> {
   const proxy = await startProxy({ targetPort: database.port });
 
-  const host = connectDatabaseHost({
-    checkUnions,
-    databaseUrl: database.buildUrlThrough(proxy.port),
-  });
+  const host = connectDatabaseHost({ databaseUrl: database.buildUrlThrough(proxy.port) });
 
   try {
     const result = await run(host).finally(() => host.close());

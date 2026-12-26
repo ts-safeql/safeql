@@ -12,10 +12,12 @@ export type ParameterStrategy = Readonly<
   | { kind: "one-of"; values: readonly string[]; isList: boolean; cast: string }
 >;
 
-export type Parameter = Readonly<{
-  strategy: ParameterStrategy | null;
+export type ParameterFacts = Readonly<{
   nullable: TypeScriptNullable;
+  source?: string;
 }>;
+
+export type Parameter = ParameterFacts & { readonly strategy: ParameterStrategy | null };
 
 type TypeOverrides = NonNullable<RuleOptionConnection["overrides"]>["types"];
 
@@ -44,7 +46,7 @@ export class TsTypeFactsResolver {
   private readonly symbolFlags = TS.SymbolFlags;
   private readonly isStrict: boolean;
   private readonly nodes = new WeakMap<SourceNodeRef, TSESTree.Node>();
-  private readonly overrideEntries: [string, TypeOverride][];
+  private readonly castOverrides: [string, TypeOverride][];
   private readonly flagCasts: Map<ts.TypeFlags, string>;
   private readonly flagAnnotations: Map<ts.TypeFlags, string>;
 
@@ -57,7 +59,10 @@ export class TsTypeFactsResolver {
     this.checker = services.program.getTypeChecker();
     this.flags = F;
     this.isStrict = compilerOptions.strictNullChecks ?? compilerOptions.strict ?? false;
-    this.overrideEntries = Object.entries({ ...defaultTypeMapping, ...overrides });
+
+    this.castOverrides = Object.entries({ ...defaultTypeMapping, ...overrides }).filter(
+      ([name]) => name !== "enum[]",
+    );
 
     this.flagCasts = new Map([
       ...[F.String, F.StringLiteral].map((flag) => [flag, "text"] as const),
@@ -96,7 +101,7 @@ export class TsTypeFactsResolver {
         ? this.resolveConditionalStrategy(node)
         : this.resolveStrategy(type);
 
-      return { strategy, nullable: this.resolveNullability(type) };
+      return { strategy, ...this.resolveFacts(ref) };
     } catch (error) {
       if (error instanceof NoPgType) {
         return { error: error.message };
@@ -106,8 +111,17 @@ export class TsTypeFactsResolver {
     }
   }
 
-  resolveNullable(ref: SourceNodeRef): TypeScriptNullable {
-    return this.resolveNullability(this.checker.getTypeAtLocation(this.resolveTsNode(ref)));
+  resolveFacts(ref: SourceNodeRef): ParameterFacts {
+    const node = this.resolveTsNode(ref);
+    const nullable = this.resolveNullability(this.checker.getTypeAtLocation(node));
+    return { nullable, source: node.getText() };
+  }
+
+  resolveReplaceableFacts(ref: SourceNodeRef): ParameterFacts {
+    const { nullable, source } = this.resolveFacts(ref);
+    const type = this.checker.getTypeAtLocation(this.resolveTsNode(ref));
+    const isKnown = nullable === "yes" && !this.canBeUndefined(type);
+    return { nullable: isKnown ? "yes" : "unknown", source };
   }
 
   resolveAnnotation(ref: SourceNodeRef, reserved: ReadonlySet<string>): TsType | null {
@@ -162,7 +176,7 @@ export class TsTypeFactsResolver {
 
   private findOverrideCast(typeText: string): string | undefined {
     const [cast] =
-      this.overrideEntries.find(([, value]) => {
+      this.castOverrides.find(([, value]) => {
         return doesMatchPattern({
           pattern: typeof value === "string" ? value : value.parameter,
           text: typeText,
@@ -348,6 +362,12 @@ export class TsTypeFactsResolver {
     });
 
     return (["unknown", "yes"] as const).find((each) => found.includes(each)) ?? "no";
+  }
+
+  private canBeUndefined(type: ts.Type): boolean {
+    const bound = this.checker.getBaseConstraintOfType(type) ?? type;
+    const members = bound.isUnion() ? bound.types : [bound];
+    return members.some((member) => member.flags & this.flags.Undefined);
   }
 
   private readAnnotation(type: ts.Type, context: AnnotationContext): TsType {

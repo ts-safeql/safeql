@@ -14,7 +14,7 @@ beforeAll(() => {
 afterAll(() => driver.teardown());
 
 const preamble = `
-import { CamelCasePlugin, Kysely, sql } from "kysely";
+import { Kysely, sql } from "kysely";
 interface DB { person: { id: number; first_name: string; bio: string | null } }
 declare const db: Kysely<DB>;
 declare const min: number;
@@ -83,11 +83,6 @@ db.selectFrom("person").select("id").where(sql\`id > \${loop}\`).execute()`,
     name: "identifiers are not rewritten unless the chain applies a plugin",
     code: `db.selectFrom("person").select(sql<string>\`upper(first_name)\`.as("firstUpper")).execute()`,
     output: { sql: `select upper(first_name) as "firstUpper" from "person"` },
-  },
-  {
-    name: "a statically constructed plugin in .withPlugin() rewrites identifiers",
-    code: `db.withPlugin(new CamelCasePlugin()).selectFrom("person").select(sql<string>\`upper(first_name)\`.as("firstUpper")).execute()`,
-    output: { sql: `select upper(first_name) as "first_upper" from "person"` },
   },
 ];
 

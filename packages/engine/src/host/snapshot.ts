@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { Sql } from "postgres";
 import {
+  FIRST_USER_OID,
   buildRelationKey,
   type CastRow,
   type CatalogCheck,
@@ -85,8 +86,6 @@ interface FunctionBodyRow {
   readonly atomic: boolean;
   readonly strict: boolean;
   readonly argNames: readonly string[];
-  readonly resultColumns: readonly (string | null)[] | null;
-  readonly resultTypes: readonly Oid[];
   readonly searchPath: string | null;
   readonly definer: string | null;
 }
@@ -102,6 +101,8 @@ interface FunctionArgumentsRow {
   readonly returnsSet: boolean;
   readonly volatile: boolean;
   readonly extension: string | null;
+  readonly resultColumns: readonly (string | null)[] | null;
+  readonly resultTypes: readonly Oid[];
   readonly body: FunctionBodyRow | null;
 }
 
@@ -160,7 +161,7 @@ type CatalogParts = [
   operators: OperatorRow[],
   casts: CastRow[],
   hiddenSchemas: HiddenSchemaRow[],
-  checks?: CatalogCheck[],
+  checks: CatalogCheck[],
 ];
 
 type CatalogVersion = Readonly<{ transactions: string | null; checksum: string }>;
@@ -190,10 +191,7 @@ export interface LoadedCatalog {
   version: CatalogVersion;
 }
 
-export async function readCatalogWithVersion(
-  sql: Sql,
-  options: { readonly checkUnions: boolean },
-): Promise<LoadedCatalog> {
+export async function readCatalogWithVersion(sql: Sql): Promise<LoadedCatalog> {
   const statements = [
     ONE_SNAPSHOT_STATEMENT,
     SERVER_STATEMENT,
@@ -216,7 +214,7 @@ export async function readCatalogWithVersion(
     OPERATORS_STATEMENT,
     CASTS_STATEMENT,
     HIDDEN_SCHEMAS_STATEMENT,
-    ...(options.checkUnions ? [CHECKS_STATEMENT] : []),
+    CHECKS_STATEMENT,
   ];
 
   const rows = await sql.unsafe<CatalogRows>(statements.join(";\n")).simple();
@@ -231,7 +229,7 @@ function buildSnapshot(options: BuildSnapshotOptions): CatalogSnapshot {
   const { server, version, printed, parts } = options;
   const [types, enumLabels, relationRows, inheritors, insteadOf, insertRules] = parts;
   const [, , , , , , columns, keyIndexes, foreignKeys, functions, operators, casts] = parts;
-  const [, , , , , , , , , , , , hiddenSchemas, checks = []] = parts;
+  const [, , , , , , , , , , , , hiddenSchemas, checks] = parts;
   const hiddenByRole = Map.groupBy(hiddenSchemas, ({ role }) => role);
   const labels = groupByOwner(enumLabels);
 
@@ -312,11 +310,8 @@ function buildRelations(parts: RelationParts): CatalogRelation[] {
   });
 }
 
-export async function loadSnapshot(
-  sql: Sql,
-  options: { readonly checkUnions: boolean },
-): Promise<CatalogSnapshot> {
-  const { snapshot } = await readCatalogWithVersion(sql, options);
+export async function loadSnapshot(sql: Sql): Promise<CatalogSnapshot> {
+  const { snapshot } = await readCatalogWithVersion(sql);
   return snapshot;
 }
 
@@ -367,7 +362,7 @@ function buildFunctions({ rows, printed }: BuildFunctionsOptions): FunctionRow[]
   return rows.map((row) => {
     const body = row.body && {
       row: row.body,
-      sql: atomicBodies.get(row.oid)?.replace(ATOMIC_WRAPPER, "$1") ?? row.body.sql,
+      sql: toStatements(atomicBodies.get(row.oid)) ?? row.body.sql,
       argDefaults: argDefaults.get(row.oid) ?? null,
     };
 
@@ -375,7 +370,9 @@ function buildFunctions({ rows, printed }: BuildFunctionsOptions): FunctionRow[]
   });
 }
 
-const ATOMIC_WRAPPER = /^BEGIN ATOMIC(.*)END$/s;
+function toStatements(atomicBody: string | undefined): string | undefined {
+  return atomicBody?.replace(/^BEGIN ATOMIC(.*)END$/s, "$1").replace(/^RETURN /, "SELECT ");
+}
 
 function toValuesByOwner<Value>(values: readonly OwnedValue<Value>[]): Map<Oid, Value> {
   return new Map(values.map(({ owner, value }) => [owner, value]));
@@ -473,13 +470,13 @@ ORDER BY d.adrelid, d.adnum`;
 const ATOMIC_BODIES_STATEMENT = `
 SELECT p.oid AS owner, pg_catalog.pg_get_function_sqlbody(p.oid) AS value
 FROM pg_catalog.pg_proc p
-WHERE p.proretset AND p.prosqlbody IS NOT NULL
+WHERE pg_catalog.oidge(p.oid, '${FIRST_USER_OID}'::pg_catalog.oid) AND p.prosqlbody IS NOT NULL
 ORDER BY p.oid`;
 
 const ARG_DEFAULTS_STATEMENT = `
 SELECT p.oid AS owner, pg_catalog.pg_get_expr(p.proargdefaults, '0'::pg_catalog.oid) AS value
 FROM pg_catalog.pg_proc p
-WHERE p.proretset AND p.proargdefaults IS NOT NULL
+WHERE pg_catalog.oidge(p.oid, '${FIRST_USER_OID}'::pg_catalog.oid) AND p.proargdefaults IS NOT NULL
 ORDER BY p.oid`;
 
 const CATALOG_SEARCH_PATH_STATEMENT = `
@@ -686,7 +683,25 @@ SELECT
   p.proretset AS "returnsSet",
   p.provolatile = 'v' AS volatile,
   e.extname AS extension,
-  CASE WHEN p.proretset AND l.lanname = 'sql' AND n.nspname NOT IN ('pg_catalog', 'information_schema')
+  CASE WHEN p.proargmodes IS NOT NULL THEN (
+    SELECT pg_catalog.json_agg(NULLIF(a.name, '') ORDER BY a.number)
+    FROM ROWS FROM (pg_catalog.unnest(p.proargnames), pg_catalog.unnest(p.proargmodes)) WITH ORDINALITY AS a (name, mode, number)
+    WHERE a.mode IN ('o', 'b', 't')
+  ) END AS "resultColumns",
+  COALESCE(
+    CASE WHEN p.proargmodes IS NOT NULL THEN (
+      SELECT pg_catalog.json_agg(a.type::int8 ORDER BY a.number)
+      FROM ROWS FROM (pg_catalog.unnest(p.proallargtypes), pg_catalog.unnest(p.proargmodes)) WITH ORDINALITY AS a (type, mode, number)
+      WHERE a.mode IN ('o', 'b', 't')
+    ) END,
+    CASE WHEN r.typrelid <> oid '0' THEN (
+      SELECT pg_catalog.json_agg(a.atttypid::int8 ORDER BY a.attnum)
+      FROM pg_attribute a
+      WHERE a.attrelid = r.typrelid AND a.attnum > int2 '0' AND NOT a.attisdropped
+    ) END,
+    pg_catalog.json_build_array(p.prorettype::int8)
+  ) AS "resultTypes",
+  CASE WHEN l.lanname = 'sql' AND p.prorettype <> 'void'::regtype::oid AND n.nspname NOT IN ('pg_catalog', 'information_schema')
     AND (p.proconfig IS NULL OR (p.proconfig[1] = path.setting AND p.proconfig[2] IS NULL))
   THEN pg_catalog.json_build_object(
     'sql', p.prosrc,
@@ -697,29 +712,13 @@ SELECT
       FROM ROWS FROM (pg_catalog.unnest(p.proargnames), pg_catalog.unnest(p.proargmodes)) WITH ORDINALITY AS a (name, mode, number)
       WHERE COALESCE(a.mode, 'i') IN ('i', 'b', 'v')
     ), '[]'::json),
-    'resultColumns', COALESCE(
-      (SELECT pg_catalog.json_agg(a.name ORDER BY a.number)
-        FROM ROWS FROM (pg_catalog.unnest(p.proargnames), pg_catalog.unnest(p.proargmodes)) WITH ORDINALITY AS a (name, mode, number)
-        WHERE a.mode IN ('o', 'b', 't')),
-      (SELECT pg_catalog.json_agg(a.attname ORDER BY a.attnum)
-        FROM pg_type t JOIN pg_attribute a ON a.attrelid = t.typrelid
-        WHERE t.oid = p.prorettype AND a.attnum > int2 '0' AND NOT a.attisdropped)
-    ),
-    'resultTypes', COALESCE(
-      (SELECT pg_catalog.json_agg(a.type::int8 ORDER BY a.number)
-        FROM ROWS FROM (pg_catalog.unnest(p.proallargtypes), pg_catalog.unnest(p.proargmodes)) WITH ORDINALITY AS a (type, mode, number)
-        WHERE a.mode IN ('o', 'b', 't')),
-      (SELECT pg_catalog.json_agg(a.atttypid::int8 ORDER BY a.attnum)
-        FROM pg_type t JOIN pg_attribute a ON a.attrelid = t.typrelid
-        WHERE t.oid = p.prorettype AND a.attnum > int2 '0' AND NOT a.attisdropped),
-      pg_catalog.json_build_array(p.prorettype::int8)
-    ),
     'searchPath', substr(path.setting, 13),
     'definer', CASE WHEN p.prosecdef THEN pg_catalog.pg_get_userbyid(p.proowner) END
   ) END AS body
 FROM pg_proc p
 JOIN pg_namespace n ON n.oid = p.pronamespace
 JOIN pg_language l ON l.oid = p.prolang
+JOIN pg_type r ON r.oid = p.prorettype
 LEFT JOIN LATERAL (
   SELECT c.setting FROM pg_catalog.unnest(p.proconfig) c (setting)
   WHERE c.setting LIKE 'search\\_path=%'
@@ -737,10 +736,14 @@ SELECT
   o.oprleft AS "leftType",
   o.oprright AS "rightType",
   o.oprresult AS "resultType",
-  COALESCE(p.provolatile = 'v', false) AS volatile
+  COALESCE(p.provolatile = 'v', false) AS volatile,
+  e.extname AS extension
 FROM pg_operator o
 JOIN pg_namespace n ON n.oid = o.oprnamespace
 LEFT JOIN pg_proc p ON p.oid = o.oprcode
+LEFT JOIN pg_depend d
+  ON d.classid = 'pg_catalog.pg_operator'::regclass::oid AND d.objid = o.oid AND d.deptype = 'e'
+LEFT JOIN pg_extension e ON e.oid = d.refobjid
 ORDER BY o.oid`;
 
 const CASTS_STATEMENT = `

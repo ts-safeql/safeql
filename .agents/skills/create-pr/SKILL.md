@@ -34,8 +34,7 @@ The changeset becomes the release note, so write it for someone who uses SafeQL.
 
 CodeRabbit and Greptile review every PR. Merge only when both have reviewed the latest commit and left no open findings.
 
-- CodeRabbit doesn't review new pushes by itself. Tick "Trigger review" in its PR comment to review the latest commit.
-- CodeRabbit allows only a few reviews an hour, so push fixes in one batch per review round.
+- CodeRabbit reviews each push, and allows only a few reviews an hour. Push fixes in one batch per review round.
 - Greptile reviews once, when the PR opens. Comment `@greptileai` to ask for another review.
 - Check each finding against the code. Fix what is real, with a test; decline the rest.
 - Reply only when the code can't speak for itself, such as when declining a finding. Write a few words as the author, and never thank or praise a bot. After a fix, resolve the thread.

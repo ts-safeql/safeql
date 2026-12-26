@@ -13,6 +13,8 @@ create table item (
   price numeric(10, 2) not null
 );
 
+insert into member (email, display_name) values ('ann@example.com', null), ('lee@example.com', 'Lee');
+
 --# when an upsert returns rows directly or through a WITH query
 --# then DO NOTHING returns id and sku
 insert into item (sku, title, price) values ('A-1', 'Lamp', 10) on conflict (sku) do nothing returning id, sku
@@ -38,6 +40,31 @@ insert into member (email, display_name) values ($1, $2)
 on conflict (email) do update set display_name = excluded.display_name
 returning email, display_name
 --> { email: string; display_name: string | null }
+
+--# then a literal the insert and the update both write is non-null
+insert into member (email, display_name) values ('ann@example.com', 'Ann')
+on conflict (email) do update set display_name = excluded.display_name
+returning email, display_name
+--> { email: string; display_name: string }
+
+--# then a COALESCE of the stored and the new value is non-null
+insert into member (email, display_name) values ('ann@example.com', 'Ann')
+on conflict (email) do update set display_name = coalesce(member.display_name, excluded.display_name)
+returning display_name
+--> { display_name: string }
+
+--# then a column only the insert writes stays nullable
+insert into member (email, display_name) values ('ann@example.com', 'Ann')
+on conflict (email) do update set email = lower(excluded.email)
+returning display_name
+--> { display_name: string | null }
+
+--# then a value built from a stored column the DO UPDATE's WHERE tests is non-null
+insert into member (email, display_name) values ('lee@example.com', 'Lee')
+on conflict (email) do update set display_name = member.display_name || ' (updated)'
+where member.display_name is not null
+returning display_name
+--> { display_name: string }
 
 --# then display_name from the left-joined upsert is nullable
 with up as (

@@ -41,12 +41,11 @@ insert into item_hold (seat, holder) values ('A1', 'ann') on conflict do nothing
 --> !! postgres-error: ON CONFLICT does not support deferrable unique constraints/exclusion constraints as arbiters
 
 --# when ON CONFLICT targets an exclusion constraint
---# then DO NOTHING by constraint name returns id and a nullable member
+--# then DO NOTHING by constraint name returns id and the inserted member
 insert into team_slot (team_id, member, during) values (1, 'ann', tstzrange(now(), now() + interval '1 day'))
 on conflict on constraint team_slot_no_overlap do nothing
 returning id, member
---> { id: number; member: string | null }
---~ member is never null: the statement inserts 'ann'
+--> { id: number; member: string }
 
 --# then DO UPDATE fails because an exclusion constraint cannot be its arbiter
 insert into team_slot (team_id, member, during) values (1, 'ann', tstzrange(now(), now() + interval '1 day'))

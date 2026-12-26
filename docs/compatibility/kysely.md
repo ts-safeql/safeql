@@ -16,11 +16,12 @@ The Kysely plugin is experimental and may change in future releases.
 
 SafeQL validates the **raw SQL** in your Kysely code, in two forms:
 
-- **Default mode:** standalone raw `sql` tags (`` sql<T>`...` ``), including the Kysely `sql`
+- **Default mode:** raw `sql` tags that are whole queries (`` sql<T>`...` ``), including the Kysely `sql`
   expressions interpolated inside them (`sql.ref`, `sql.val`, `sql.lit`, `sql.join`, …).
 - **Builder mode (`builder: true`):** the **partial raw `sql` fragments embedded in a fluent
-  builder chain** — ``.select(sql`...`.as("x"))``, ``.where(sql`...`)``. SafeQL compiles the
-  whole chain through those fragments and validates the resulting SQL against the database.
+  builder chain** — ``.select(sql`...`.as("x"))``, ``.where(sql`...`)``,
+  ``.set({ name: sql`...` })``. SafeQL compiles the whole chain through those fragments and
+  validates the resulting SQL against the database.
 
 A _pure_ builder query (no raw `sql`) is left to Kysely's own types — SafeQL doesn't re-check it.
 
@@ -30,8 +31,8 @@ A _pure_ builder query (no raw `sql`) is left to Kysely's own types — SafeQL d
 npm install -D @ts-safeql/plugin-kysely
 ```
 
-The plugin uses your project's `kysely`. Running TypeScript migrations (`migrationsDir`)
-additionally needs `pg` and `tsx` installed in your project — they're declared as optional peer
+The plugin uses your project's `kysely`, version 0.28 or later. Running TypeScript migrations
+(`migrationsDir`) additionally needs `pg` and `tsx` installed in your project — they're declared as optional peer
 dependencies and only loaded when migrations run.
 
 ## Using the Kysely Plugin
@@ -51,8 +52,8 @@ export default defineConfig(
 );
 ```
 
-The plugin decides on its own which `sql` tags are real queries. Only standalone queries are
-validated; fragments (see below) are skipped.
+The plugin decides on its own which `sql` tags are [whole queries](#which-tags-are-queries). Only
+those are validated; fragments are skipped.
 
 ```typescript
 import { sql } from "kysely";
@@ -65,6 +66,32 @@ const bad = await sql<{ id: string }>`SELECT id FROM person`.execute(db);
 //                       ~~~~~~~~~~
 // Error: Incorrect type annotation. Expected: { id: number }
 ```
+
+### Which tags are queries
+
+- A tag you run is a query: `.execute()` or `.compile()`, directly or through a variable.
+- A tag written inside something else is a fragment: interpolated into another tag, named with
+  `.as()`, or passed to a function or a builder method.
+- For any other tag, such as one you return from a function, export, or keep in an object, a class
+  field or a variable, SafeQL looks at how the SQL starts, after any comments. It is a query when it
+  starts with `select`, `insert`, `update`, `delete`, `with`, `merge` or `values`, and a fragment otherwise.
+
+```typescript
+// Queries
+const findAll = () => sql<{ id: number }>`SELECT id FROM person`;
+
+// Fragments
+const hasBio = sql<SqlBool>`bio is not null`;
+const fullName = () => sql<string>`first_name || ' ' || last_name`;
+```
+
+A subquery that a helper returns or a variable holds without parentheses is checked as a query of its
+own, so it is reported when it uses a table of the query around it. Write `` sql`(select ...)` `` to
+have it treated as a fragment.
+
+A query is skipped when it interpolates something SafeQL can't read: a builder query, a `RawBuilder`
+parameter, a fragment held in a `let`, `db.dynamic.ref()`, a value that may be a fragment
+(``${at ?? sql`now()`}``), or a `sql.join()` list that is empty or built at runtime.
 
 ## Builder mode — linting embedded raw `sql` (opt-in)
 
@@ -109,13 +136,23 @@ db.selectFrom("person").select("id").execute();
 ```
 
 Chains whose embedded sql isn't statically reconstructible (a dynamic identifier via
-`sql.ref(someVar)`, a `select((eb) => …)` callback, a runtime-built fragment) are skipped rather
-than guessed. Runtime values interpolated into a fragment (`` sql`id > ${x}` ``) are validated as
-bound parameters.
+`sql.ref(someVar)`, a `select((eb) => …)` callback, a runtime-built fragment, a spread in
+`.values()`) are skipped rather than guessed. Runtime values interpolated into a fragment
+(`` sql`id > ${x}` ``) or set beside one (``.set({ name, bio: sql`upper(${bio})` })``) are bound
+parameters. PostgreSQL infers their types, so SafeQL doesn't compare them with your TypeScript types.
+
+A fragment held in a `const` (`` const hasBio = sql`bio is not null` ``) is read as if it were written in
+the chain. A chain is skipped when one of its methods gets a fragment from a `let`, a parameter or a helper.
 
 The builder is recognized by its **type** — any `Kysely` or `Transaction` value, under any name
 (`db`, `client`, a `trx` callback parameter, a `this.db` field). A root whose type SafeQL can't
 see (e.g. an `any`-typed instance) is skipped rather than guessed.
+
+The schema of `.withSchema()` is applied when it is part of the chain, or when the chain starts from a
+variable declared as `const appDb = db.withSchema("app")`. It isn't known for a class field, for a
+variable with more calls after `.withSchema()`, or for the `trx` of `appDb.transaction()`. Call
+`.withSchema("app")` in the chain there. A chain that starts from a `let` declared with `.withSchema()`
+is skipped.
 
 ## Building the database from Kysely migrations
 
@@ -160,21 +197,46 @@ no build step required.
 
 ## CamelCasePlugin
 
-If you use Kysely's `CamelCasePlugin` (camelCase in TypeScript, snake_case in the database), tell
-SafeQL to camelCase the inferred column names with a `fieldTransform` target:
+If you create your database with Kysely's `CamelCasePlugin` (camelCase in TypeScript, snake_case in the
+database), set `camelCase: true`:
 
 ```js
 safeql.configs.connections({
   databaseUrl: "postgres://user:pass@localhost:5432/db",
-  plugins: [kysely()],
-  targets: [{ tag: "sql", fieldTransform: "camel" }],
+  plugins: [kysely({ builder: true, camelCase: true })],
 });
 ```
+
+If you give options to `CamelCasePlugin`, give the same ones here, such as
+`camelCase: { underscoreBeforeDigits: true }`.
+
+**With the option**, `CamelCasePlugin` itself renames the names in builder chains, in `sql.ref()`,
+`sql.id()` and `sql.table()`, in your Kysely migrations and in the results. The text of a `sql` tag is
+sent as you wrote it, so it keeps the database's names:
 
 ```typescript
 // first_name (DB) → firstName (TypeScript)
 const rows = await sql<{ firstName: string }>`SELECT first_name FROM person`.execute(db);
+
+db.selectFrom("person")
+  .select(["firstName", sql<string>`upper(first_name)`.as("loudName")])
+  .execute();
+
+// Caught — the text of a sql tag is not renamed:
+db.selectFrom("person")
+  .select(sql<string>`upper("firstName")`.as("loudName"))
+  .execute();
+//                                          ~~~~~~~~~~~~~~~~~~~~~~~ column "firstName" does not exist
 ```
+
+It applies to every Kysely query of the connection, however the database reaches it. The result of a
+raw query run on `db.withoutPlugins()` is still expected in camelCase. Don't set it for a database
+without `CamelCasePlugin`: correct snake_case row types would be reported.
+
+For Kysely queries, the option replaces a `fieldTransform` set in `targets`.
+
+**Without the option**, builder chains are skipped when a file of your TypeScript project imports
+`CamelCasePlugin`, because their names don't match the database. Raw `sql` queries are still checked.
 
 ## Types your driver parses
 
@@ -184,7 +246,9 @@ Kysely returns values as its driver does. When your project creates its database
 const rows = await sql<{ spot: { x: number; y: number } }>`SELECT spot FROM place`.execute(db);
 ```
 
-The plugin looks for an import of `PostgresDialect` in the files of your TypeScript project. With another dialect, or when another package creates the database, these columns are `string`. To use another type, such as `IPostgresInterval` for `interval`, set it in [`overrides.types`](/api/#connections-overrides-types-optional), which always wins.
+It also types an array of an enum as `string`, because `node-postgres` returns it as text, such as `"{sad,happy}"`, and `numeric[]` as `number[]`, even when it is nested or an item can be null.
+
+The plugin looks for an import of `PostgresDialect` in the files of your TypeScript project. With another dialect, or when another package creates the database, `point`, `circle` and `interval` are `string`. With `PGliteDialect`, if the same process creates your enum types and queries them, set `"enum[]": "string"` yourself. To use another type, such as `IPostgresInterval` for `interval`, set it in [`overrides.types`](/api/#connections-overrides-types-optional), which always wins.
 
 ## Generating the `Database` interface
 

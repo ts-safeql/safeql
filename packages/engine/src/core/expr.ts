@@ -33,6 +33,7 @@ import {
   listBuiltins,
   buildNullable,
   buildNotBuiltin,
+  removeBuiltins,
   FINITE_TIMESTAMP_FUNCTIONS,
   INFINITY_KEEPING_FUNCTIONS,
 } from "./rules";
@@ -238,7 +239,7 @@ class ExpressionNullabilityResolver {
     const rule = callRules.resolvePlainFunctionRule(scope, call);
 
     if (typeof rule === "string") {
-      return this.applyRule(rule, []);
+      return this.resolveReturnedNullability(scope, call) ?? this.applyRule(rule, []);
     }
 
     return this.mergeNullability({
@@ -249,6 +250,20 @@ class ExpressionNullabilityResolver {
           ? []
           : (call.args ?? []).map((arg) => this.resolveNullability(scope, arg)),
       builtins: scope.builtins.listCallBuiltins(scope, call),
+    });
+  }
+
+  private resolveReturnedNullability(scope: ExpressionScope, call: FuncCall): Nullability | null {
+    const value = scopeBuilder.findReturnedValue(scope, call);
+
+    if (value === null) {
+      return null;
+    }
+
+    return this.mergeNullability({
+      nullClass: "all-args",
+      rule: "sql-function-nonnull-with-nonnull-body",
+      inputs: [removeBuiltins(scopes.resolveSourceNullability(scope, value))],
     });
   }
 
@@ -584,6 +599,23 @@ class ExpressionNullabilityResolver {
 
         return this.applyRule("json-serialize-nonnull-with-nonnull-input", [input]);
       },
+      XmlExpr: (scope, body) => {
+        if (body.op !== "IS_XMLCONCAT") {
+          return this.applyRule("unlisted-expression-can-be-null", []);
+        }
+
+        const args = body.args ?? [];
+
+        return this.applyRule(
+          "xmlconcat-nonnull-with-any-nonnull-arg",
+          scope.builtins.replaceUserCastArms({
+            types: args.map((arg) => scope.builtins.resolveType(scope, arg)),
+            arms: args.map((arg) => this.resolveNullability(scope, arg)),
+            replacement: USER_CAST,
+            target: scope.builtins.findBuiltinType("xml"),
+          }),
+        );
+      },
       SQLValueFunction: (_, body) => {
         if (body.op === "SVFOP_CURRENT_SCHEMA") {
           return this.applyRule("current-schema-can-be-null", []);
@@ -599,10 +631,10 @@ class ExpressionNullabilityResolver {
       A_Indirection: () => this.applyRule("subscript-can-be-null", []),
       GroupingFunc: () => this.applyRule("grouping-never-null", []),
       FuncCall: (scope, body) => {
-        if (scope.builtins.isFunctionCast(scope, body)) {
-          const [arg] = body.args ?? [];
-          const typeName = { names: body.funcname };
-          return this.evaluateCast(scope, { arg, typeName, location: body.location });
+        const cast = scope.builtins.findFunctionCast(scope, body);
+
+        if (cast !== null) {
+          return this.evaluateCast(scope, cast);
         }
 
         if (

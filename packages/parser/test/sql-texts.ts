@@ -29,8 +29,8 @@ export function readCorpusTexts(serverVersion: number): SqlText[] {
   });
 }
 
-export async function readRegressionTexts(tag: string): Promise<SqlText[]> {
-  const files = await readRegressionFiles(tag);
+export function readRegressionTexts(tag: string): SqlText[] {
+  const files = readRegressionFiles(tag);
 
   return [...files].flatMap(([name, text]) => {
     return splitStatements(text).map((sql) => ({ source: name, sql }));

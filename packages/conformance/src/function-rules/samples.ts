@@ -51,16 +51,20 @@ const TYPE_SAMPLES: Readonly<Record<string, readonly string[]>> = {
   bool: ["true", "false"],
   date: ["'2020-01-01'::date", "'infinity'::date"],
   time: ["'00:00'::time", "'24:00'::time"],
-  timetz: ["'00:00+02'::timetz"],
+  timetz: ["'00:00+02'::timetz", "'12:30-05'::timetz"],
   timestamp: ["'2020-01-01'::timestamp", "'infinity'::timestamp", "'-infinity'::timestamp"],
   timestamptz: ["'2020-01-01'::timestamptz", "'infinity'::timestamptz", "'-infinity'::timestamptz"],
-  interval: ["'0'::interval", "'1 day'::interval", "'-1 mon'::interval"],
+  interval: ["'0'::interval", "'1 day'::interval", "'-1 mon'::interval", "'infinity'::interval"],
   bytea: ["'\\x'::bytea", "'\\x01'::bytea", "'\\x00ff'::bytea"],
   bit: ["B'1'::bit", "B'101'::bit(3)"],
   json: ["'{}'::json", "'null'::json", "'[1]'::json", "'{\"a\":1}'::json", "'[]'::json"],
   jsonb: ["'{}'::jsonb", "'null'::jsonb", "'[1]'::jsonb", "'{\"a\":null}'::jsonb", "'[]'::jsonb"],
+  jsonpath: ["'$'::jsonpath", "'$[*]'::jsonpath", "'strict $.a'::jsonpath"],
+  xml: ["'<a>x</a>'::xml", "'<b/>'::xml"],
   tsvector: ["''::tsvector", "'a b'::tsvector"],
+  tsquery: ["''::tsquery", "'a & b'::tsquery", "'!a'::tsquery"],
   inet: ["'127.0.0.1'::inet", "'10.0.0.1/8'::inet", "'::1'::inet"],
+  cidr: ["'10.0.0.0/8'::cidr", "'::1/128'::cidr"],
   macaddr: ["'08:00:2b:01:02:03'::macaddr"],
   macaddr8: ["'08:00:2b:01:02:03:04:05'::macaddr8"],
   int4range: ["'empty'::int4range", "'(,)'::int4range", "'[1,2)'::int4range"],
@@ -75,6 +79,11 @@ const TYPE_SAMPLES: Readonly<Record<string, readonly string[]>> = {
   circle: ["'<(0,0),1>'::circle", "'<(0,0),0>'::circle"],
   polygon: ["'((0,0),(1,1),(1,0))'::polygon", "'((0,0))'::polygon"],
   regconfig: ["'simple'::regconfig", "'english'::regconfig"],
+  regclass: [`'${SAMPLE_SEQUENCE}'::regclass`],
+  char: ["'A'", "'d'"],
+  xid: ["'3'::xid"],
+  xid8: ["'3'::xid8"],
+  pg_snapshot: ["'10:20:10,14'::pg_snapshot", "pg_current_snapshot()"],
   record: ["row(1)", "row(null::int4)", "row()"],
   anyrange: ["'empty'::int4range", "'(,)'::int4range", "'[1,2)'::int4range"],
   anymultirange: ["'{}'::int4multirange", "'{[1,2)}'::int4multirange", "'{(,)}'::int4multirange"],
@@ -86,19 +95,45 @@ const TYPE_SAMPLES: Readonly<Record<string, readonly string[]>> = {
   anyenum: [`'sad'::${SAMPLE_ENUM}`, `'calm'::${SAMPLE_ENUM}`],
   any: ["1", "'a'::text", "true", "'{}'::jsonb"],
   _text: ["'{}'::text[]", "'{a}'::text[]", "'{NULL}'::text[]", "'{a,b}'::text[]"],
+  _char: ["'{a,b}'", "'{}'"],
+  _float4: ["'{0.1,0.2,0.4,1}'::float4[]"],
   _int4: ["'{}'::int4[]", "'{0}'::int4[]", "'{2}'::int4[]", "'{2,3}'::int4[]"],
 };
 
 const SMALL_COUNTS = ["0", "1", "3", "-1"];
 const RANGE_BOUNDS = { 2: ["'[]'", "'[)'", "'()'"] };
+const ZONES = ["'UTC'", "'Europe/Berlin'"];
+
+const MOMENT_PARTS = {
+  0: ["2024", "-1"],
+  1: ["1", "12"],
+  2: ["1", "31"],
+  3: ["0", "23"],
+  4: ["0"],
+  5: ["0", "59.5"],
+};
+
+const ENCODINGS = ["'UTF8'::name", "'LATIN1'::name"];
+const NORMAL_FORMS = ["'NFC'", "'NFKD'"];
+const HEADLINE_OPTIONS = { text: ["''", "'MaxWords=5, MinWords=1'"] };
+const XPATHS = ["'/a/text()'", "'/c'"];
 const FIELDS = ["'day'", "'year'", "'epoch'", "'millennium'"];
 
 const FUNCTION_SAMPLES: Readonly<Record<string, Readonly<Record<number, ArgumentSamples>>>> = {
   to_char: { 1: ["''", "'FM9'", "'YYYY'", "'999'", "'HH24:MI'", "'TH'"] },
-  date_trunc: { 0: FIELDS, 2: ["'UTC'", "'Europe/Berlin'"] },
+  date_trunc: { 0: FIELDS, 2: ZONES },
   date_part: { 0: FIELDS },
   extract: { 0: FIELDS },
-  convert_to: { 1: ["'UTF8'::name", "'LATIN1'::name"] },
+  timezone: { 0: { text: ZONES } },
+  make_timestamp: MOMENT_PARTS,
+  make_timestamptz: { ...MOMENT_PARTS, 6: ZONES },
+  date_add: { 2: ZONES },
+  date_subtract: { 2: ZONES },
+  convert_to: { 1: ENCODINGS },
+  convert_from: { 0: ["'\\x'::bytea", "'\\x61'::bytea"], 1: ENCODINGS },
+  convert: { 0: ["'\\x'::bytea", "'\\x61'::bytea"], 1: ENCODINGS, 2: ENCODINGS },
+  normalize: { 1: NORMAL_FORMS },
+  is_normalized: { 1: NORMAL_FORMS },
   encode: { 1: ["'hex'", "'base64'", "'escape'"] },
   decode: { 0: ["''", "'01'", "'00ff'"], 1: ["'hex'"] },
   chr: { 0: ["1", "65", "8364"] },
@@ -136,6 +171,17 @@ const FUNCTION_SAMPLES: Readonly<Record<string, Readonly<Record<number, Argument
   json_array_elements: { 0: ["'[]'", "'[1]'", "'[null]'"] },
   jsonb_array_elements: { 0: ["'[]'", "'[1]'", "'[null]'"] },
   current_setting: { 0: ["'search_path'", "'no.such_setting'"] },
+  set_config: { 0: ["'app.sample'"] },
+  pg_sleep: { 0: ["0"] },
+  pg_sleep_for: { 0: ["'0'::interval"] },
+  pg_sleep_until: { 0: ["'2020-01-01'::timestamptz"] },
+  pg_size_bytes: { 0: ["'1'", "'10 MB'"] },
+  pg_input_is_valid: { 1: ["'integer'", "'jsonb'"] },
+  ts_headline: { 2: HEADLINE_OPTIONS, 3: HEADLINE_OPTIONS },
+  ts_rewrite: { 1: { text: ["'select ''a''::tsquery, ''b''::tsquery'"] } },
+  xpath: { 0: XPATHS },
+  xpath_exists: { 0: XPATHS },
+  xmlexists: { 0: XPATHS },
   nextval: { 0: [`'${SAMPLE_SEQUENCE}'`] },
   int4range: RANGE_BOUNDS,
   int8range: RANGE_BOUNDS,

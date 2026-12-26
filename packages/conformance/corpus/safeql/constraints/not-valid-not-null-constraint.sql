@@ -18,9 +18,9 @@ select id, email from member_contact
 delete from member_contact where id = $1 returning id, email
 --> { id: number; email: string | null }
 
---# then UPDATE RETURNING returns email as a string and phone as nullable
+--# then UPDATE RETURNING returns email and the phone it sets as strings
 update member_contact set phone = '556' where id = 1 returning email, phone
---> { email: string; phone: string | null }
+--> { email: string; phone: string }
 --~ runtime error: null value in column "email" of relation "member_contact" violates not-null constraint (23502)
 
 --# then an INSERT without email fails on the not-null constraint
