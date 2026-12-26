@@ -163,6 +163,8 @@ export interface ResolvedQuery {
   kind: "sql";
   text: string;
   sourcemaps: QuerySourceMapEntry[];
+  /** Turns the row type into the type the query returns, as a target's `transform` does. */
+  transform?: string;
   /** Returns one result per problem, or `undefined` when there are none. */
   typeCheck?: (
     ctx: ResolvedQueryTypeCheckContext,

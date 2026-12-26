@@ -1085,6 +1085,43 @@ importers:
         specifier: 'catalog:'
         version: 4.6.7
 
+  packages/plugins/typeorm:
+    dependencies:
+      '@ts-safeql/plugin-utils':
+        specifier: workspace:*
+        version: link:../../plugin-utils
+    devDependencies:
+      '@ts-safeql/eslint-plugin':
+        specifier: workspace:*
+        version: link:../../eslint-plugin
+      '@ts-safeql/test-utils':
+        specifier: workspace:*
+        version: link:../../test-utils
+      '@types/node':
+        specifier: 'catalog:'
+        version: 24.12.0
+      '@typescript-eslint/utils':
+        specifier: 'catalog:'
+        version: 8.74.0(eslint@10.16.0(jiti@2.7.0))(typescript@6.0.3)
+      dedent:
+        specifier: 'catalog:'
+        version: 1.7.2
+      publint:
+        specifier: 'catalog:'
+        version: 0.3.25
+      typeorm:
+        specifier: 1.1.2
+        version: 1.1.2(mysql2@3.24.4(@types/node@24.12.0))(pg-query-stream@4.17.1(pg@8.23.1))(pg@8.23.1)(ts-node@10.9.2(@types/node@24.12.0)(typescript@6.0.3))
+      typescript:
+        specifier: 'catalog:'
+        version: 6.0.3
+      unbuild:
+        specifier: 'catalog:'
+        version: 3.6.1(typescript@6.0.3)(vue@3.5.44(typescript@6.0.3))
+      vitest:
+        specifier: 'catalog:'
+        version: 5.0.5(@opentelemetry/api@1.10.0)(@types/node@24.12.0)(vite@8.4.1(@types/node@24.12.0)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
+
   packages/shared:
     devDependencies:
       '@types/node':
