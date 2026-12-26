@@ -112,12 +112,12 @@ When `databaseUrl` or `migrationsDir` is specified, `createConnection` is ignore
 
 - **Type:** `{ cacheKey: string; handler(context: { projectDir: string }): Promise<Sql> }`
 
-Provides an empty database for [`migrationsDir`](/api/#connections-migrationsdir), so SafeQL doesn't create a shadow database on a PostgreSQL server. SafeQL applies the `.sql` migrations to it, checks the queries against it, and ends the connection when it is done.
+Provides an empty database for [`migrationsDir`](/api/#connections-migrationsdir), so SafeQL doesn't create a shadow database on a PostgreSQL server. SafeQL applies the migrations to it, checks the queries against it, and ends the connection when it is done.
 
 - `cacheKey` — stable string for deduplication. Connections with the same key and `migrationsDir` share a database.
 - `handler` — opens the database and returns a [postgres](https://github.com/porsager/postgres) `Sql` instance. Never return a connection to a database that holds data.
 
-It can't be combined with a plugin that runs its own migrations, such as `@ts-safeql/plugin-kysely`. If multiple plugins provide this hook, the last one wins.
+A plugin that runs its own migrations, such as `@ts-safeql/plugin-kysely`, runs them on this database through `sql`. The database has no URL, so reading `databaseUrl` in a `migrate` hook throws. If multiple plugins provide this hook, the last one wins.
 
 ### `connectionDefaults`
 

@@ -1045,6 +1045,9 @@ importers:
       '@ts-safeql/eslint-plugin':
         specifier: workspace:*
         version: link:../../eslint-plugin
+      '@ts-safeql/plugin-kysely':
+        specifier: workspace:*
+        version: link:../kysely
       '@ts-safeql/test-utils':
         specifier: workspace:*
         version: link:../../test-utils
@@ -1060,9 +1063,15 @@ importers:
       eslint:
         specifier: 'catalog:'
         version: 10.16.0(jiti@2.7.0)
+      kysely:
+        specifier: ^0.29.7
+        version: 0.29.7
       publint:
         specifier: 'catalog:'
         version: 0.3.25
+      tsx:
+        specifier: 'catalog:'
+        version: 4.23.15
       typescript:
         specifier: 'catalog:'
         version: 6.0.3

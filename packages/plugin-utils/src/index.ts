@@ -171,6 +171,7 @@ export interface ResolvedQuery {
 
 /** The freshly created, empty shadow database to apply the project's migrations to. */
 export interface MigrateContext {
+  /** Reading it throws when the database has no URL, such as PGlite. `sql` works with every database. */
   databaseUrl: string;
   sql: Sql;
   migrationsDir: string;

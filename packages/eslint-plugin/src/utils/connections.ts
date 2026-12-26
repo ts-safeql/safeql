@@ -1,5 +1,6 @@
 import { connectDatabaseHost, PostgresDatabaseHost } from "@ts-safeql/engine";
 import type { FatalError, WorkerRequest } from "../workers/check-sql.messages";
+import type { MigrateContext } from "@ts-safeql/plugin-utils";
 import { PluginManager } from "@ts-safeql/plugin-utils";
 import {
   buildDatabaseInitializationFatalError,
@@ -28,11 +29,7 @@ type MigrationsTarget = Readonly<{
   projectDir: string;
 }>;
 
-type ApplyMigrationsParams = {
-  sql: Sql;
-  target: MigrationsTarget;
-  pluginMigrate: ReturnType<PluginManager["resolveMigrate"]>;
-};
+type PluginMigrate = ReturnType<PluginManager["resolveMigrate"]>;
 
 type PluginDatabase = NonNullable<ReturnType<PluginManager["resolveShadowDatabase"]>>;
 
@@ -40,6 +37,11 @@ type PluginDatabaseParams = {
   request: WorkerRequest;
   connection: MigrationsConnection;
   pluginDatabase: PluginDatabase;
+};
+
+type OpenPluginDatabaseParams = PluginDatabaseParams & {
+  migrationsPath: string;
+  pluginMigrate: PluginMigrate;
 };
 
 /** How to open a database, and the key that tells whether it is already open. */
@@ -115,28 +117,10 @@ export class ConnectionOpener {
           return this.plugins.resolveShadowDatabase([...connection.plugins], request.projectDir);
         });
 
-        if (pluginDatabase === undefined) {
-          return this.resolveMigrationsOpening(request, connection);
-        }
-
-        const params = { request, connection, pluginDatabase };
-        this.rejectPluginMigrations(params);
-        return this.resolvePluginDatabaseOpening(params);
+        return pluginDatabase === undefined
+          ? this.resolveMigrationsOpening(request, connection)
+          : this.resolvePluginDatabaseOpening({ request, connection, pluginDatabase });
       }
-    }
-  }
-
-  private rejectPluginMigrations(params: PluginDatabaseParams): void {
-    const { request, connection, pluginDatabase } = params;
-
-    const pluginMigrate = runWithPluginError("unknown", () => {
-      return this.plugins.resolveMigrate([...connection.plugins], request.projectDir);
-    });
-
-    if (pluginMigrate !== undefined) {
-      const { pluginName: plugin } = pluginMigrate;
-      const error = `The database of ${pluginDatabase.pluginName} takes only .sql migrations, so this plugin can't run its own on it.`;
-      throw new FatalWorkerError(buildPluginFatalError({ plugin, error }));
     }
   }
 
@@ -222,29 +206,47 @@ export class ConnectionOpener {
   private resolvePluginDatabaseOpening(params: PluginDatabaseParams): Opening {
     const { request, connection, pluginDatabase } = params;
     const migrationsPath = path.join(request.projectDir, connection.migrationsDir);
-    const key = buildConnectionKey(`${pluginDatabase.cacheKey}#${migrationsPath}`, request);
+
+    const pluginMigrate = runWithPluginError("unknown", () => {
+      return this.plugins.resolveMigrate([...connection.plugins], request.projectDir);
+    });
+
+    const contents = [pluginDatabase.cacheKey, pluginMigrate?.pluginName, migrationsPath];
+    const key = buildConnectionKey(contents.join("#"), request);
 
     const connect = async () => {
-      const sql = await this.openPluginDatabase(params, migrationsPath);
+      const sql = await this.openPluginDatabase({ ...params, migrationsPath, pluginMigrate });
       return { host: new PostgresDatabaseHost({ key, sql, checkCatalogChanges: false }) };
     };
 
     return { key, connect };
   }
 
-  private async openPluginDatabase(
-    { request, pluginDatabase }: PluginDatabaseParams,
-    migrationsPath: string,
-  ): Promise<Sql> {
+  private async openPluginDatabase(params: OpenPluginDatabaseParams): Promise<Sql> {
+    const { request, pluginDatabase, migrationsPath: migrationsDir, pluginMigrate } = params;
+    const { projectDir } = request;
+    const { pluginName } = pluginDatabase;
+
     const sql = await runWithFatalError(
-      () => pluginDatabase.handler({ projectDir: request.projectDir }),
-      (error) => buildPluginFatalError({ plugin: pluginDatabase.pluginName, error }),
+      () => pluginDatabase.handler({ projectDir }),
+      (error) => buildPluginFatalError({ plugin: pluginName, error }),
     );
 
     sql.options.prepare = false;
 
     try {
-      await this.runSqlMigrations(sql, migrationsPath);
+      const context: MigrateContext = {
+        sql,
+        migrationsDir,
+        projectDir,
+        get databaseUrl(): string {
+          throw new Error(
+            `The database of ${pluginName} has no URL. Run the migrations with \`sql\`.`,
+          );
+        },
+      };
+
+      await this.applyMigrations(context, pluginMigrate);
       await sql.unsafe("DISCARD ALL");
       return sql;
     } catch (error) {
@@ -255,13 +257,14 @@ export class ConnectionOpener {
 
   private async buildDatabase(
     target: MigrationsTarget,
-    pluginMigrate: ApplyMigrationsParams["pluginMigrate"],
+    pluginMigrate: PluginMigrate,
   ): Promise<void> {
     await this.createDatabase(target.connectionUrl, target.database);
     const sql = connectToMigrations(target.databaseUrl);
 
     try {
-      await this.applyMigrations({ sql, target, pluginMigrate });
+      const { databaseUrl, migrationsPath: migrationsDir, projectDir } = target;
+      await this.applyMigrations({ sql, databaseUrl, migrationsDir, projectDir }, pluginMigrate);
     } finally {
       await sql.end();
     }
@@ -313,15 +316,13 @@ export class ConnectionOpener {
     }
   }
 
-  private applyMigrations({ sql, target, pluginMigrate }: ApplyMigrationsParams): Promise<void> {
-    const { databaseUrl, migrationsPath, projectDir } = target;
-
+  private applyMigrations(context: MigrateContext, pluginMigrate: PluginMigrate): Promise<void> {
     if (pluginMigrate === undefined) {
-      return this.runSqlMigrations(sql, migrationsPath);
+      return this.runSqlMigrations(context.sql, context.migrationsDir);
     }
 
     return runWithFatalError(
-      () => pluginMigrate.handler({ sql, databaseUrl, migrationsDir: migrationsPath, projectDir }),
+      () => pluginMigrate.handler(context),
       (error) => buildPluginFatalError({ plugin: pluginMigrate.pluginName, error }),
     );
   }

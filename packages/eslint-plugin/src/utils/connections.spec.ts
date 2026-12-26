@@ -346,35 +346,68 @@ describe("ConnectionOpener", () => {
     await expect.poll(() => listSessions(databaseName)).toEqual([]);
   });
 
-  it("should name the plugin whose migrations can't run on another plugin's database", async () => {
+  it("should run a plugin's migrations on another plugin's database", async () => {
     // ARRANGE
     const { plugin } = await createPluginDatabase();
-    const migrating = writePlugin({ name: "migrating", hooks: "async migrate() {}" });
+
+    const migrating = writePlugin({
+      name: "migrating",
+      hooks: `migrate: async ({ sql }) => { await sql.unsafe("CREATE TABLE member (id int)"); }`,
+    });
+
+    const request = buildPluginDatabaseRequest(writeMigrations({}), [plugin, migrating]);
+    const opener = new ConnectionOpener();
+
+    // ACT
+    const { host } = await opener.open(request);
+    const replies = await host.resolveRequests([{ id: "0", sql: "SELECT id FROM member" }]);
+    await opener.close(request);
+
+    // ASSERT
+    expect(replies.get("0")).toMatchObject({ kind: "described" });
+  });
+
+  it("should keep databases of one folder apart when only one runs a plugin's migrations", async () => {
+    // ARRANGE
+    const { plugin } = await createPluginDatabase();
+
+    const migrating = writePlugin({
+      name: "migrating-one",
+      hooks: `migrate: async ({ sql }) => { await sql.unsafe("CREATE TABLE member (id int)"); }`,
+    });
+
+    const migrationsDir = writeMigrations({});
+    const plain = buildPluginDatabaseRequest(migrationsDir, [plugin]);
+    const migrated = buildPluginDatabaseRequest(migrationsDir, [plugin, migrating]);
+    const opener = new ConnectionOpener();
+
+    // ACT
+    await opener.open(plain);
+    const { host } = await opener.open(migrated);
+    const replies = await host.resolveRequests([{ id: "0", sql: "SELECT id FROM member" }]);
+    await opener.close(plain);
+    await opener.close(migrated);
+
+    // ASSERT
+    expect(replies.get("0")).toMatchObject({ kind: "described" });
+  });
+
+  it("should name a plugin that needs the URL of a database that has none", async () => {
+    // ARRANGE
+    const { plugin } = await createPluginDatabase();
+
+    const migrating = writePlugin({
+      name: "needs-url",
+      hooks: "migrate: async ({ databaseUrl }) => { postgres(databaseUrl); }",
+    });
+
     const request = buildPluginDatabaseRequest(writeMigrations({}), [plugin, migrating]);
 
     // ACT
     const failure = await new ConnectionOpener().open(request).catch((error: unknown) => error);
 
     // ASSERT
-    expect(failure).toMatchObject({ fatal: { kind: "plugin", plugin: "migrating" } });
-  });
-
-  it("should name that plugin when the database is already open for another request", async () => {
-    // ARRANGE
-    const { plugin } = await createPluginDatabase();
-    const migrating = writePlugin({ name: "migrating", hooks: "async migrate() {}" });
-    const migrationsDir = writeMigrations({});
-    const request = buildPluginDatabaseRequest(migrationsDir, [plugin]);
-    const mixedRequest = buildPluginDatabaseRequest(migrationsDir, [plugin, migrating]);
-    const opener = new ConnectionOpener();
-
-    // ACT
-    await opener.open(request);
-    const failure = await opener.open(mixedRequest).catch((error: unknown) => error);
-    await opener.close(request);
-
-    // ASSERT
-    expect(failure).toMatchObject({ fatal: { kind: "plugin", plugin: "migrating" } });
+    expect(failure).toMatchObject({ fatal: { kind: "plugin", plugin: "needs-url" } });
   });
 
   function writeMigrations(files: Record<string, string>): string {

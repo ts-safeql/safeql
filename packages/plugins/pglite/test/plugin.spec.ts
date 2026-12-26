@@ -22,6 +22,19 @@ describe("plugin-pglite", () => {
 
   const options = buildOptions("test/migrations");
 
+  const kyselyOptions = [
+    {
+      connections: {
+        migrationsDir: "test/kysely-migrations",
+        plugins: [
+          { package: "@ts-safeql/plugin-pglite", config: {} },
+          { package: "@ts-safeql/plugin-kysely", config: {} },
+        ],
+        targets: [{ tag: "sql" }],
+      },
+    },
+  ];
+
   ruleTester.run("queries checked against PGlite", rules["check-sql"], {
     valid: [
       {
@@ -56,6 +69,24 @@ describe("plugin-pglite", () => {
         code: "sql<{ bio: string }>`SELECT bio FROM member`;",
         output: "sql<{ bio: string | null }>`SELECT bio FROM member`;",
         errors: [{ messageId: "incorrectTypeAnnotations" }],
+      },
+    ],
+  });
+
+  ruleTester.run("queries checked against Kysely migrations", rules["check-sql"], {
+    valid: [
+      {
+        name: "should accept a query on a table from a Kysely migration",
+        options: kyselyOptions,
+        code: "sql<{ id: number; name: string }>`SELECT id, name FROM person`;",
+      },
+    ],
+    invalid: [
+      {
+        name: "should report a column that no Kysely migration adds",
+        options: kyselyOptions,
+        code: "sql`SELECT missing FROM person`;",
+        errors: [{ messageId: "invalidQuery", data: { error: 'column "missing" does not exist' } }],
       },
     ],
   });
