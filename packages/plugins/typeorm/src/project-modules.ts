@@ -1,4 +1,5 @@
 import fs from "fs";
+import { createRequire } from "module";
 import os from "os";
 import path from "path";
 import { type Plugin, rolldown } from "rolldown";
@@ -6,6 +7,7 @@ import { pathToFileURL } from "url";
 import { findFileAbove } from "./project-files";
 
 const REQUIRED_PACKAGE = "\0require:";
+const IMPORTED_PACKAGE = "\0import:";
 
 const FILE_VARIABLES = {
   __dirname: "safeqlDirname",
@@ -49,6 +51,7 @@ export class ProjectModules {
       platform: "node",
       logLevel: "silent",
       tsconfig: this.tsconfig,
+      shimMissingExports: true,
       treeshake: false,
       transform: { define: FILE_VARIABLES },
       plugins: [buildEntryPlugin(files), this.buildPackagesPlugin(), FILE_VARIABLES_PLUGIN],
@@ -84,12 +87,20 @@ export class ProjectModules {
           return resolved;
         }
 
-        return `${REQUIRED_PACKAGE}${resolved.id}`;
+        const required = isEsModule(importer) ? undefined : findRequiredFile(id, importer);
+        const file = required ?? resolved.id;
+        return isEsModule(file) ? `${IMPORTED_PACKAGE}${file}?` : `${REQUIRED_PACKAGE}${file}`;
       },
       load(id) {
         if (id.startsWith(REQUIRED_PACKAGE)) {
           const file = id.slice(REQUIRED_PACKAGE.length);
           return `module.exports = require(${JSON.stringify(file)});`;
+        }
+
+        if (id.startsWith(IMPORTED_PACKAGE)) {
+          const file = id.slice(IMPORTED_PACKAGE.length, -1);
+          const required = JSON.stringify(`${REQUIRED_PACKAGE}${file}`);
+          return `export * from ${required};\nexport { default } from ${required};`;
         }
 
         return null;
@@ -129,3 +140,20 @@ const FILE_VARIABLES_PLUGIN: Plugin = {
     },
   },
 };
+
+function findRequiredFile(id: string, importer: string): string | undefined {
+  try {
+    return createRequire(importer).resolve(id);
+  } catch {
+    return undefined;
+  }
+}
+
+function isEsModule(file: string): boolean {
+  if (/\.[cm][jt]s$/.test(file)) {
+    return /\.m[jt]s$/.test(file);
+  }
+
+  const manifest = findFileAbove(path.dirname(file), "package.json");
+  return manifest !== undefined && JSON.parse(fs.readFileSync(manifest, "utf8")).type === "module";
+}
