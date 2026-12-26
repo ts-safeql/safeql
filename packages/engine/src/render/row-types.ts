@@ -49,6 +49,7 @@ export class RowTypeMerger {
 
     const value = row.value.map((column) => {
       const [name, type] = column;
+
       const wider = annotation.value.find(([other, wide]) => {
         return other === name && this.isWider(wide, type);
       });
