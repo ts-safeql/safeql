@@ -1,3 +1,4 @@
+import { createRequire } from "node:module";
 import postgres from "postgres";
 import { describe, expect, it } from "vitest";
 import { PostgresDatabaseHost } from "../src/index";
@@ -82,6 +83,24 @@ describe("PostgresDatabaseHost describes", () => {
         columns: [{ name: "one", typeOid: 23, tableOid: 0, columnNumber: 0 }],
       },
     ]);
+  });
+
+  it("should reply with the error of a connection opened by another copy of postgres", async () => {
+    // ARRANGE
+    const otherPostgres: typeof postgres = createRequire(import.meta.url)("postgres");
+    const sql = otherPostgres(database().databaseUrl, { prepare: false, fetch_types: false });
+    const host = new PostgresDatabaseHost({ key: "describe-other-copy", sql });
+
+    // ACT
+    const replies = await host
+      .resolveRequests(buildDescribeRequests(["SELECT missing_column FROM member"], "a"))
+      .finally(() => host.close());
+
+    // ASSERT
+    expect(replies.get("a:0")).toMatchObject({
+      kind: "error",
+      error: { message: 'column "missing_column" does not exist', code: "42703", position: 8 },
+    });
   });
 
   it("should spread 174 describes over the pool of 10 connections", async () => {
