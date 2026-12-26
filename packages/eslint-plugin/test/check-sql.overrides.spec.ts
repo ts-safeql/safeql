@@ -160,6 +160,13 @@ describe("check-sql", () => {
         code: "sql<{ roles: RoleList }>`select roles from test_enum_array`",
       },
       {
+        name: "should keep an array inside JSON as a list when the driver returns the array as text",
+        options: withConnection(connections.withTag, {
+          overrides: { types: { _text: "string" } },
+        }),
+        code: "sql<{ list: string; json: { list: string[] } }>`select array[upper('a')] as list, json_build_object('list', array[upper('a')]) as json`",
+      },
+      {
         name: "should not cast a value to the enum[] key",
         options: withConnection(connections.withTag, {
           overrides: { types: { "enum[]": "RoleList" } },

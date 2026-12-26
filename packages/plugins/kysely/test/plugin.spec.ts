@@ -329,6 +329,13 @@ describe("kysely integration: types the driver parses", () => {
         code: toKyselySource("sql<{ moods: string }>`SELECT moods FROM review`"),
       },
       {
+        name: "should type an array pg does not parse as the string it returns",
+        options: withConnection(),
+        code: toKyselySource(
+          "sql<{ names: string; stays: string }>`SELECT ARRAY['a'::name] AS names, ARRAY[daterange('2026-01-01', NULL)] AS stays`",
+        ),
+      },
+      {
         name: "should keep an array of an enum inside JSON as the labels it holds",
         options: withConnection(),
         code: toKyselySource(

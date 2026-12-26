@@ -372,4 +372,7 @@ export {
 
 export { quoteIdentifier, quoteIdentifierPath, quoteLiteral } from "./sql-text";
 
+/** The `overrides.types` of a library that runs its queries through node-postgres. */
+export { NODE_POSTGRES_TYPES } from "./node-postgres";
+
 export * as ast from "./ast";
