@@ -1,4 +1,10 @@
-import { ast, type ExpressionSql, type SafeQLPlugin } from "@ts-safeql/plugin-utils";
+import {
+  ast,
+  type ExpressionSql,
+  type OptionalSqlParts,
+  type SafeQLPlugin,
+  type SqlParts,
+} from "@ts-safeql/plugin-utils";
 import type { TSESLint, TSESTree } from "@typescript-eslint/utils";
 import {
   canHold,
@@ -41,6 +47,7 @@ interface TemplateContext {
   readonly usedAt: TSESTree.Range | null;
   readonly usedBy: TSESTree.Expression | null;
   readonly openVariables: readonly TSESTree.Expression[];
+  readonly plainValues: readonly TSESTree.Expression[];
 }
 
 interface InterpolatedExpression {
@@ -62,6 +69,16 @@ interface TemplateText {
 
 interface NestedTemplate {
   readonly template: TSESTree.TemplateLiteral;
+  readonly expression: InterpolatedExpression;
+}
+
+interface PluginFragment {
+  readonly fragment: ExpressionSql;
+  readonly expression: InterpolatedExpression;
+}
+
+interface JoinedParts {
+  readonly parts: SqlParts;
   readonly expression: InterpolatedExpression;
 }
 
@@ -93,6 +110,7 @@ export class TemplateQueryBuilder {
   private maxVersions: number;
   private stopped: StoppedQuery | null = null;
   private isOverLimit = false;
+  private hasUnknownParts = false;
   private paths: Map<string, Conditions> | null = null;
   private readonly choicePaths = new Map<TSESTree.Expression, Set<string>>();
   private readonly shortestLengths = new Map<TSESTree.Expression, number>();
@@ -119,7 +137,7 @@ export class TemplateQueryBuilder {
       this.maxVersions = maxVersions;
     }
 
-    const every = this.buildVersion([]);
+    const every = this.buildEveryVersion();
     const drafts = this.isOverLimit ? this.buildVersionPerPath() : every;
 
     if (this.stopped !== null) {
@@ -130,6 +148,14 @@ export class TemplateQueryBuilder {
     return { kind: "query", versions, hasEveryVersion: !this.isOverLimit };
   }
 
+  private buildEveryVersion(): readonly VersionDraft[] {
+    const drafts = this.buildVersion([]);
+
+    return this.hasUnknownParts && drafts.length > 1
+      ? drafts.flatMap(({ conditions }) => this.buildVersion(conditions))
+      : drafts;
+  }
+
   private buildVersion(conditions: Conditions): readonly VersionDraft[] {
     const context: TemplateContext = {
       start: 0,
@@ -138,6 +164,7 @@ export class TemplateQueryBuilder {
       usedAt: null,
       usedBy: null,
       openVariables: [],
+      plainValues: [],
     };
 
     return this.addTemplate(new VersionDraft(conditions), {
@@ -210,9 +237,7 @@ export class TemplateQueryBuilder {
     const fragment = this.resolvePluginFragment(draft, expression);
 
     if (fragment) {
-      return fragment.template === undefined
-        ? this.addFragment(draft, { expression, fragment })
-        : this.addNestedTemplate(draft, { expression, template: fragment.template });
+      return this.addPluginFragment(draft, { expression, fragment });
     }
 
     const source = this.findChoiceVariable(expression) ?? expression;
@@ -225,6 +250,72 @@ export class TemplateQueryBuilder {
     return fragment === false
       ? this.stop({ kind: "skip" })
       : this.addFragment(draft, { expression, fragment });
+  }
+
+  private addPluginFragment(
+    draft: VersionDraft,
+    { expression, fragment }: PluginFragment,
+  ): readonly VersionDraft[] {
+    const { template, parts, plainValues = [] } = fragment;
+    const source = { ...expression, template: { ...expression.template, plainValues } };
+
+    if (template !== undefined) {
+      return this.addNestedTemplate(draft, { expression: source, template });
+    }
+
+    return parts === undefined
+      ? this.addFragment(draft, { expression, fragment })
+      : this.addParts(draft, { expression: source, parts });
+  }
+
+  private addParts(
+    draft: VersionDraft,
+    { expression, parts }: JoinedParts,
+  ): readonly VersionDraft[] {
+    const original = this.getOriginal(expression.range, expression.template);
+    let drafts: readonly VersionDraft[] = [draft];
+
+    for (const part of parts) {
+      if (typeof part === "string") {
+        drafts.forEach((each) => each.addFragment({ original, sql: part, parameters: [] }));
+        continue;
+      }
+
+      if ("condition" in part) {
+        drafts = drafts.flatMap((each) => {
+          return this.addParts(each, { expression, parts: this.findParts(each, part) });
+        });
+
+        continue;
+      }
+
+      const isInPlace = isWithin(part, expression.node);
+      const context = isInPlace ? expression.template : toVariableContext(expression, part);
+      const template = { ...context, isNested: true };
+      const member = { node: part, range: part.range, isPresent: false, template };
+
+      drafts = expression.template.openVariables.includes(part)
+        ? this.stop({ kind: "skip" })
+        : drafts.flatMap((each) => this.addExpression(each, member));
+
+      if (this.isAboveLimit(drafts)) {
+        return [];
+      }
+    }
+
+    return drafts;
+  }
+
+  private findParts(draft: VersionDraft, part: OptionalSqlParts): SqlParts {
+    const outcomes = this.conditions?.listOutcomes(part.condition, draft.conditions) ?? [];
+    const [holds, ...others] = new Set(outcomes.map((outcome) => outcome.holds));
+
+    if (holds === undefined || others.length > 0) {
+      this.hasUnknownParts = true;
+      return part.whenUnknown;
+    }
+
+    return holds ? part.whenTrue : part.whenFalse;
   }
 
   private addNestedTemplate(
@@ -417,13 +508,17 @@ export class TemplateQueryBuilder {
     const written = template.usedAt === null ? ast.estree.listDescendants(node) : [];
 
     for (const value of values) {
+      const isTyped = !template.isNested || template.plainValues.includes(value);
+
       const parameter =
-        fragment === undefined && !template.isNested
+        fragment === undefined && isTyped
           ? this.resolvePlainValue(expression)
           : this.resolveParameter(value, options);
 
       if ("error" in parameter) {
-        return this.stop({ kind: "invalid", message: parameter.error, node });
+        const { usedAt } = template;
+        const loc = usedAt === null ? undefined : this.getLocation(usedAt);
+        return this.stop({ kind: "invalid", message: parameter.error, node, loc });
       }
 
       const nullable = isPresent && value === node ? "no" : parameter.nullable;
@@ -488,7 +583,8 @@ export class TemplateQueryBuilder {
     }
 
     const precedingSQL = draft.sql.slice(template.start);
-    const context = facts.contexts.buildExpressionContext(node, precedingSQL);
+    const expression = facts.contexts.buildExpressionContext(node, precedingSQL);
+    const context = { ...expression, readsTemplates: true };
 
     for (const plugin of plugins) {
       const fragment = plugin.onExpression?.({ node, context });
@@ -525,7 +621,7 @@ function isFragment(fragment: ExpressionSql | false | undefined): boolean {
     return fragment === false;
   }
 
-  return fragment.template !== undefined || !VALUE_WITH_CAST.test(fragment.sql);
+  return (fragment.template ?? fragment.parts) !== undefined || !VALUE_WITH_CAST.test(fragment.sql);
 }
 
 function countAll(numbers: readonly number[]): number {
