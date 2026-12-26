@@ -67,7 +67,20 @@ export interface ExpressionContext {
   precedingSQL: string;
   types: PluginTypeFacts;
   typeText: string;
+  /** Whether SafeQL reads `template` and `parts`. Missing when SafeQL is older than the plugin. */
+  readsTemplates?: boolean;
   unstable_typescript: UnstableTypeScriptAccess | null;
+}
+
+/** SQL text and expressions, in the order they are sent. */
+export type SqlParts = readonly (string | TSESTree.Expression | OptionalSqlParts)[];
+
+/** Parts that depend on whether `condition` is truthy, such as a filter that is left out. SafeQL uses `whenUnknown` when no other choice in the query tells. */
+export interface OptionalSqlParts {
+  condition: TSESTree.Expression;
+  whenTrue: SqlParts;
+  whenFalse: SqlParts;
+  whenUnknown: SqlParts;
 }
 
 /** SQL for one interpolated expression. `values` has the expression sent for each `$N`, in order, so the check covers the ones that can be null. */
@@ -80,6 +93,8 @@ export interface ExpressionSql {
   canReplaceValues?: boolean;
   /** Set it when the expression is a nested template, such as a fragment. SafeQL then reads the template instead of `sql` and `values`, which older versions of SafeQL still use. It calls `onExpression` for each expression in it, where `precedingSQL` starts at this template. */
   template?: TSESTree.TemplateLiteral;
+  /** Set it when the expression joins other expressions with SQL, such as `sql.join([a, b], glue)`. SafeQL then reads each expression as if it was written in the query, instead of `sql` and `values`. */
+  parts?: SqlParts;
 }
 
 export interface TargetContext {
