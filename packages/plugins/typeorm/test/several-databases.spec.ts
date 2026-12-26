@@ -17,6 +17,7 @@ const provisioner = new TestDatabaseProvisioner();
 const databaseNames = {
   catalog: provisioner.generateDatabaseName(),
   billing: provisioner.generateDatabaseName(),
+  broken: provisioner.generateDatabaseName(),
 };
 
 const catalog = toConnection("catalog", { names: ["catalog"] });
@@ -151,6 +152,15 @@ describe("the database a query belongs to", () => {
           export const run = () => invoices.${INVOICE_QUERY};
         `,
       ),
+      accept(
+        "tell apart entities that share a name",
+        dedent`
+          declare const billingMembers: Repository<Member>;
+          declare const members: Repository<BillingMember>;
+          billingMembers.${TEAM_QUERY};
+          members.${INVOICE_QUERY};
+        `,
+      ),
     ],
     invalid: [
       {
@@ -250,6 +260,44 @@ describe("the entities of ready databases", () => {
   });
 });
 
+describe("a data source file that doesn't run", () => {
+  const broken = {
+    ...catalog,
+    databaseName: databaseNames.broken,
+    plugins: [
+      { package: PLUGIN_PACKAGE, config: { dataSource: "src/missing.ts", names: ["catalog"] } },
+    ],
+  };
+
+  ruleTester.run("check-sql", rules["check-sql"], {
+    valid: [
+      {
+        name: "should not stop a query that names its database",
+        options: [{ connections: [broken, billing] }],
+        code: toSource(
+          toService(
+            '@InjectRepository(Invoice, "billing") private readonly invoices: Repository<Invoice>',
+            `this.invoices.${INVOICE_QUERY}`,
+          ),
+        ),
+      },
+      {
+        name: "should not stop a query whose entity another data source lists",
+        options: [{ connections: [broken, billing] }],
+        code: toSource(`db.getRepository(Invoice).${INVOICE_QUERY};`),
+      },
+    ],
+    invalid: [
+      {
+        name: "should be reported when no other data source lists the entity",
+        options: [{ connections: [billing, broken] }],
+        code: toSource(`db.getRepository(Team).${TEAM_QUERY};`),
+        errors: [{ messageId: "error" }],
+      },
+    ],
+  });
+});
+
 function toPlugin(database: Database, names?: string[]) {
   const dataSource = `test/ts-fixture/${database}/data-source.ts`;
   return { package: PLUGIN_PACKAGE, config: { dataSource, names } };
@@ -269,6 +317,8 @@ function toSource(code: string) {
     import { InjectDataSource, InjectEntityManager, InjectRepository } from "@nestjs/typeorm";
     import { DataSource, EntityManager, Repository } from "typeorm";
     import { Invoice } from "./billing/invoice.entity";
+    import { Member as BillingMember } from "./billing/member.entity";
+    import { Member } from "./catalog/member.entity";
     import { Team } from "./catalog/team.entity";
 
     declare const db: DataSource;
