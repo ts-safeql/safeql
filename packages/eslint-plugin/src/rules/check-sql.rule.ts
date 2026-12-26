@@ -26,7 +26,6 @@ import { deepMergeDefaults, doesMatchPattern, InvalidConfigError } from "@ts-saf
 import type { TSESLint, TSESTree } from "@typescript-eslint/utils";
 import type { JSONSchema4 } from "@typescript-eslint/utils/json-schema";
 import { AnnotationResolver, UnresolvedTypeReference } from "../adapters/annotation-ts";
-import { canHold } from "../adapters/conditions";
 import { TemplateQueryBuilder, type SourceQuery } from "../adapters/source-ts";
 import type { QueryVersion } from "../adapters/version-draft";
 import { TsTypeFactsResolver } from "../adapters/typefacts-ts";
@@ -442,7 +441,7 @@ class QuerySiteCollector {
 
     if (query !== undefined) {
       const { text: sql, sourcemaps } = query;
-      const version = { conditions: [], path: [], sql, params: [], sourcemaps, sent: undefined };
+      const version = { conditions: [], sql, params: [], sourcemaps, sent: undefined };
       return { kind: "query", versions: [version], hasEveryVersion: true };
     }
 
@@ -696,25 +695,6 @@ type CheckCallTypesOptions = {
   getComparableString: GetComparableString;
 };
 
-interface CheckedVersions {
-  readonly versions: readonly QueryVersion[];
-  readonly rows: readonly (ComparableType | null)[];
-  readonly merger: RowTypeMerger;
-}
-
-function hasEveryResult({ versions, rows, merger }: CheckedVersions): boolean {
-  const [plain] = rows;
-
-  const changes = versions.filter((_, index) => {
-    const row = rows[index];
-    return row !== null && (plain === null || !merger.hasType(plain, row));
-  });
-
-  return changes.every(({ path }) => {
-    return changes.filter((other) => canHold(path, other.path)).length === 1;
-  });
-}
-
 class QueryOutcomeChecker {
   constructor(private readonly sourceCode: Readonly<TSESLint.SourceCode>) {}
 
@@ -782,14 +762,26 @@ class QueryOutcomeChecker {
     const getComparableString = (target: ComparableType) => comparer.toComparableText(target);
     const merger = new RowTypeMerger(getComparableString);
 
-    if (!site.hasEveryVersion && !hasEveryResult({ versions, rows, merger })) {
+    const [shortest] = rows;
+
+    const isTypeKnown =
+      site.hasEveryVersion ||
+      rows.every((row) => row === null || (shortest && merger.hasType(shortest, row)));
+
+    if (!isTypeKnown) {
       return [];
     }
 
     const output = merger.merge(rows);
 
     if (typeCheck && output && facts && tag.type === "TaggedTemplateExpression") {
-      return this.checkTargetTypes({ site, tag, facts, output, typeCheck, getComparableString });
+      const merged = merger.mergeColumns(output);
+      const options = { site, tag, facts, typeCheck, getComparableString };
+      const findings = this.checkTargetTypes({ ...options, output });
+
+      return merged && this.checkTargetTypes({ ...options, output: merged }).length === 0
+        ? []
+        : findings;
     }
 
     if (site.target.skipTypeAnnotations === true) {

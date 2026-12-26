@@ -114,7 +114,7 @@ const zBaseSchema = z.object({
 
   /**
    * How many versions of one query to check when it chooses between SQL fragments.
-   * Above it, SafeQL still reports errors in each fragment, but doesn't check the result type.
+   * Above it, SafeQL changes one fragment at a time, and doesn't check the result type when one of them changes it.
    * `0` skips queries that choose between fragments. The default is 64.
    */
   maxQueryVersions: z.number().int().min(0).optional(),

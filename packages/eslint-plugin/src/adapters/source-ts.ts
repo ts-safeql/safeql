@@ -1,9 +1,15 @@
-import { ast, type ExpressionSql, type SafeQLPlugin } from "@ts-safeql/plugin-utils";
+import {
+  ast,
+  type ExpressionSql,
+  type OptionalSqlParts,
+  type SafeQLPlugin,
+  type SqlParts,
+} from "@ts-safeql/plugin-utils";
 import type { TSESLint, TSESTree } from "@typescript-eslint/utils";
 import {
   canHold,
   ConditionReader,
-  formatConditions,
+  toConditionsKey,
   type Choice,
   type ConditionOutcome,
   type Conditions,
@@ -71,13 +77,18 @@ interface PluginFragment {
 }
 
 interface JoinedParts {
-  readonly parts: NonNullable<ExpressionSql["parts"]>;
+  readonly parts: SqlParts;
   readonly expression: InterpolatedExpression;
 }
 
 interface FragmentChoice {
   readonly choice: Choice;
   readonly expression: InterpolatedExpression;
+}
+
+interface ChoicePaths {
+  readonly known: Conditions;
+  readonly paths: readonly Conditions[];
 }
 
 interface ChosenBranch {
@@ -92,18 +103,22 @@ interface ResolvedExpression {
 }
 
 export class TemplateQueryBuilder {
-  private readonly conditions: ConditionReader;
+  private readonly conditions: ConditionReader | null;
   private readonly settings: SettingCommentReader;
   private maxVersions: number;
   private stopped: StoppedQuery | null = null;
   private isOverLimit = false;
   private paths: Map<string, Conditions> | null = null;
+  private readonly choicePaths = new Map<TSESTree.Expression, Set<string>>();
+  private readonly shortestLengths = new Map<TSESTree.Expression, number>();
 
   constructor(
     private readonly quasi: TSESTree.TemplateLiteral,
     private readonly context: SourceContext,
   ) {
-    this.conditions = new ConditionReader(context.sourceCode);
+    const checksChoices = context.plugins.some((plugin) => plugin.checksChoices);
+    const types = checksChoices ? context.facts?.contexts.types : undefined;
+    this.conditions = types === undefined ? null : new ConditionReader(types);
     this.settings = new SettingCommentReader(context.sourceCode);
     this.maxVersions = context.maxVersions;
   }
@@ -141,7 +156,7 @@ export class TemplateQueryBuilder {
       plainValues: [],
     };
 
-    return this.addTemplate(new VersionDraft(conditions, conditions), {
+    return this.addTemplate(new VersionDraft(conditions), {
       template: this.quasi,
       context,
     });
@@ -189,22 +204,25 @@ export class TemplateQueryBuilder {
 
   private addText(draft: VersionDraft, { element, template }: TemplateText) {
     const { raw, cooked } = element.value;
+    const text = template.isNested ? (cooked ?? raw) : raw;
 
-    if (template.usedAt === null) {
-      return draft.addSource(raw);
+    if (template.usedAt === null && text === raw) {
+      return draft.addSource(text);
     }
 
-    draft.addFragment({
-      original: this.getOriginal(template.usedAt, template),
-      sql: cooked ?? raw,
-      parameters: [],
-    });
+    const [start, end] = element.range;
+    const original = this.getOriginal([start + 1, end - (element.tail ? 1 : 2)], template);
+    draft.addFragment({ original, sql: text, parameters: [] });
   }
 
   private addExpression(
     draft: VersionDraft,
     expression: InterpolatedExpression,
   ): readonly VersionDraft[] {
+    if (this.isAboveLimit([draft])) {
+      return [];
+    }
+
     const fragment = this.resolvePluginFragment(draft, expression);
 
     if (fragment) {
@@ -252,6 +270,14 @@ export class TemplateQueryBuilder {
         continue;
       }
 
+      if ("condition" in part) {
+        drafts = drafts.flatMap((each) => {
+          return this.addParts(each, { expression, parts: this.findParts(each, part) });
+        });
+
+        continue;
+      }
+
       const isInPlace = isWithin(part, expression.node);
       const context = isInPlace ? expression.template : toVariableContext(expression, part);
       const template = { ...context, isNested: true };
@@ -269,20 +295,33 @@ export class TemplateQueryBuilder {
     return drafts;
   }
 
+  private findParts(draft: VersionDraft, part: OptionalSqlParts): SqlParts {
+    const outcomes = this.conditions?.listOutcomes(part.condition, draft.conditions) ?? [];
+    const [holds, ...others] = new Set(outcomes.map((outcome) => outcome.holds));
+
+    if (holds === undefined || others.length > 0) {
+      return part.whenUnknown;
+    }
+
+    return holds ? part.whenTrue : part.whenFalse;
+  }
+
   private addNestedTemplate(
     draft: VersionDraft,
     { template, expression }: NestedTemplate,
   ): readonly VersionDraft[] {
+    const { template: context, range } = expression;
+    const isInPlace = isWithin(template, expression.node);
     const [comment] = this.settings.listComments(template);
 
     if (comment !== undefined) {
       const message = "SafeQL reads this setting only in the query itself, not in a fragment.";
-      return this.stop({ kind: "invalid", message, node: template, loc: comment.loc });
+      const isWritten = isInPlace && context.usedAt === null;
+      const loc = isWritten ? comment.loc : this.getLocation(context.usedAt ?? range);
+      return this.stop({ kind: "invalid", message, node: template, loc });
     }
 
-    const { template: context, range } = expression;
-
-    if (!isWithin(template, expression.node)) {
+    if (!isInPlace) {
       return context.openVariables.includes(template)
         ? this.addFragment(draft, { expression, fragment: undefined })
         : this.addTemplate(draft, { template, context: toVariableContext(expression, template) });
@@ -315,13 +354,16 @@ export class TemplateQueryBuilder {
     draft: VersionDraft,
     expression: InterpolatedExpression,
   ): Choice | null {
-    const choice = this.conditions.readChoice(expression.node);
+    const choice = this.conditions?.readChoice(expression.node) ?? null;
 
     if (choice === null) {
       return null;
     }
 
-    const branches = [choice.whenTrue, choice.whenFalse].map((node) => ({ ...expression, node }));
+    const branches = [choice.whenTrue, choice.whenFalse]
+      .map((node) => ({ ...expression, node }))
+      .map((branch) => this.findChoiceVariable(branch) ?? branch);
+
     const fragments = branches.map((branch) => this.resolvePluginFragment(draft, branch));
 
     const hasFragment =
@@ -347,23 +389,81 @@ export class TemplateQueryBuilder {
     const outcomes = choice.listOutcomes(draft.conditions);
 
     if (this.paths === null) {
-      return outcomes.flatMap((outcome) => {
+      const drafts = outcomes.flatMap((outcome) => {
         return this.addBranch(draft, { choice, expression, outcome });
       });
+
+      return this.isAboveLimit(drafts) ? [] : drafts;
     }
 
     const { template } = expression;
+    const known = template.conditions;
+    const paths = choice.listOutcomes(known).map(({ conditions }) => conditions);
+    this.addPaths(choice, { known, paths });
 
-    const paths = choice.listOutcomes(template.conditions).map(({ conditions }) => conditions);
-    paths.forEach((path) => this.paths?.set(formatConditions(path), path));
+    const [outcome] = outcomes.toSorted((first, second) => {
+      const [length, other] = [first, second].map(({ holds }) => {
+        const node = holds ? choice.whenTrue : choice.whenFalse;
+        return this.getShortestLength(draft, { ...expression, node });
+      });
 
-    const drafts = outcomes.flatMap((outcome) => {
-      const conditions = paths.find((path) => canHold(path, outcome.conditions)) ?? [];
-      const branch = { ...expression, template: { ...template, conditions } };
-      return this.addBranch(draft, { choice, expression: branch, outcome });
+      return length - other;
     });
 
-    return drafts.toSorted((first, second) => first.sql.length - second.sql.length).slice(0, 1);
+    const conditions = paths.find((path) => canHold(path, outcome.conditions)) ?? [];
+    const branch = { ...expression, template: { ...template, conditions } };
+    return this.addBranch(draft, { choice, expression: branch, outcome });
+  }
+
+  private addPaths({ whenTrue }: Choice, { known, paths }: ChoicePaths) {
+    const added = this.choicePaths.get(whenTrue) ?? new Set();
+    this.choicePaths.set(whenTrue, added);
+
+    for (const path of paths) {
+      const key = toConditionsKey(path.slice(known.length));
+
+      if (!added.has(key)) {
+        added.add(key);
+        this.paths?.set(toConditionsKey(path), path);
+      }
+    }
+  }
+
+  private getShortestLength(draft: VersionDraft, expression: InterpolatedExpression): number {
+    const { node } = expression;
+    const measured = this.shortestLengths.get(node);
+
+    if (measured !== undefined) {
+      return measured;
+    }
+
+    this.shortestLengths.set(node, 0);
+    const length = this.countCharacters(draft, expression);
+    this.shortestLengths.set(node, length);
+    return length;
+  }
+
+  private countCharacters(draft: VersionDraft, expression: InterpolatedExpression): number {
+    const getLength = (node: TSESTree.Expression) => {
+      return this.getShortestLength(draft, { ...expression, node });
+    };
+
+    const fragment = this.resolvePluginFragment(draft, expression);
+
+    if (fragment) {
+      const { sql, template } = fragment;
+
+      return template === undefined
+        ? sql.length
+        : countAll([
+            ...template.quasis.map(({ value }) => value.raw.length),
+            ...template.expressions.map(getLength),
+          ]);
+    }
+
+    const source = this.findChoiceVariable(expression) ?? expression;
+    const choice = this.findFragmentChoice(draft, source);
+    return choice ? Math.min(getLength(choice.whenTrue), getLength(choice.whenFalse)) : 1;
   }
 
   private addBranch(
@@ -395,19 +495,20 @@ export class TemplateQueryBuilder {
     const written = template.usedAt === null ? ast.estree.listDescendants(node) : [];
 
     for (const value of values) {
-      const resolved =
-        fragment === undefined
+      const isTyped = !template.isNested || template.plainValues.includes(value);
+
+      const parameter =
+        fragment === undefined && isTyped
           ? this.resolvePlainValue(expression)
           : this.resolveParameter(value, options);
 
-      const isUntyped = template.isNested && !template.plainValues.includes(value);
-      const parameter = "error" in resolved && isUntyped ? UNTYPED_PARAMETER : resolved;
-
       if ("error" in parameter) {
-        return this.stop({ kind: "invalid", message: parameter.error, node });
+        const { usedAt } = template;
+        const loc = usedAt === null ? undefined : this.getLocation(usedAt);
+        return this.stop({ kind: "invalid", message: parameter.error, node, loc });
       }
 
-      parameters.push(written.includes(value) ? parameter : allowLaterNullCheck(parameter));
+      parameters.push(written.includes(value) ? parameter : toCheckedLater(parameter));
     }
 
     draft.addFragment({ original: this.getOriginal(range, template), sql, parameters });
@@ -442,6 +543,11 @@ export class TemplateQueryBuilder {
 
     const known = canReplaceValues ? facts.resolveReplaceableFacts(ref) : facts.resolveFacts(ref);
     return { strategy: null, ...known };
+  }
+
+  private getLocation([start, end]: TSESTree.Range): TSESTree.SourceLocation {
+    const { sourceCode } = this.context;
+    return { start: sourceCode.getLocFromIndex(start), end: sourceCode.getLocFromIndex(end) };
   }
 
   private getOriginal(range: TSESTree.Range, { usedAt }: TemplateContext): Original {
@@ -501,6 +607,10 @@ function isFragment(fragment: ExpressionSql | false | undefined): boolean {
   return (fragment.template ?? fragment.parts) !== undefined || !VALUE_WITH_CAST.test(fragment.sql);
 }
 
+function countAll(numbers: readonly number[]): number {
+  return numbers.reduce((total, number) => total + number, 0);
+}
+
 const VALUE_WITH_CAST = /^\$N(::[\w".]+(\[\])*)?$/;
 
 function getInterpolationRange(
@@ -512,6 +622,6 @@ function getInterpolationRange(
   return [start - 2, end + 1];
 }
 
-function allowLaterNullCheck(parameter: Parameter): Parameter {
+function toCheckedLater(parameter: Parameter): Parameter {
   return parameter.nullable === "yes" ? { ...parameter, nullable: "unknown" } : parameter;
 }

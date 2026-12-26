@@ -2,10 +2,10 @@ import type { TSESTree } from "@typescript-eslint/utils";
 import {
   ast,
   definePlugin,
-  type ExpressionSql,
   quoteIdentifier,
   quoteLiteral,
   type PluginTypeFacts,
+  type SqlParts,
 } from "@ts-safeql/plugin-utils";
 import { createZodAnnotator } from "@ts-safeql/zod-annotator";
 
@@ -65,6 +65,7 @@ export default definePlugin({
           },
         },
       },
+      checksChoices: true,
       onTarget: ({ node, context }) => {
         const builder = new SlonikExpressionSqlBuilder(context.types);
 
@@ -102,8 +103,6 @@ export default definePlugin({
     };
   },
 });
-
-type SqlParts = NonNullable<ExpressionSql["parts"]>;
 
 type SqlSource = { template: TSESTree.TemplateLiteral } | { parts: SqlParts };
 
@@ -274,7 +273,11 @@ class SlonikExpressionSqlBuilder {
 
   private buildPartsSql(parts: SqlParts | undefined): string | false {
     const texts = parts?.map((part) => {
-      return typeof part === "string" ? part : this.buildValueSql(part);
+      if (typeof part === "string") {
+        return part;
+      }
+
+      return "condition" in part ? this.buildPartsSql(part.whenUnknown) : this.buildValueSql(part);
     });
 
     return texts === undefined || texts.includes(false) ? false : texts.join("");
@@ -323,9 +326,18 @@ class SlonikExpressionSqlBuilder {
 
     const parts = members.flatMap((member, index) => {
       const condition = findPresentMember(member);
-      const canBeAbsent = operator === "AND" && condition !== ast.estree.unwrap(member);
-      const [start, end] = canBeAbsent ? ["((", ") OR TRUE)"] : ["(", ")"];
-      return [index === 0 ? start : ` ${operator} ${start}`, condition, end];
+      const whenTrue = ["(", condition, ")"];
+
+      const part = {
+        condition: member,
+        whenTrue,
+        whenFalse: [operator === "AND" ? "TRUE" : "FALSE"],
+        whenUnknown: operator === "AND" ? ["(", ...whenTrue, " OR TRUE)"] : whenTrue,
+      };
+
+      const isAlwaysPresent = condition === ast.estree.unwrap(member);
+      const current = isAlwaysPresent ? whenTrue : [part];
+      return index === 0 ? current : [` ${operator} `, ...current];
     });
 
     return members.length === 1 ? parts : ["(", ...parts, ")"];

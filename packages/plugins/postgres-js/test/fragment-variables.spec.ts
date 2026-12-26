@@ -59,8 +59,77 @@ describe("postgres-js fragments held in a variable", () => {
           }
         `,
       ),
+      accept(
+        "columns that another file chooses",
+        dedent`
+          import { mailColumn, nameColumn } from "./fragments";
+          type Row = { id: number; name?: string; email?: string | null };
+          sql<Row[]>\`SELECT id \${nameColumn} \${mailColumn} FROM member\`;
+        `,
+      ),
+      accept(
+        "a variable that may be null, with a fallback",
+        dedent`
+          function find(name: string | undefined) {
+            const filter = name ? sql\`WHERE name = \${name}\` : null;
+            return [
+              sql<{ id: number }[]>\`SELECT id FROM member \${filter ?? sql\`\`}\`,
+              sql<{ id: number }[]>\`SELECT id FROM member \${filter ? filter : sql\`\`}\`,
+            ];
+          }
+        `,
+      ),
+      accept(
+        "a condition kept in a variable and written out",
+        dedent`
+          function find(name: string | undefined) {
+            const isNamed = name !== undefined;
+            return sql<{ id: number }[]>\`
+              SELECT member.id
+              FROM member \${isNamed ? sql\`JOIN member friend ON friend.id = member.id\` : sql\`\`}
+              WHERE true \${name !== undefined ? sql\`AND friend.name = \${name}\` : sql\`\`}
+            \`;
+          }
+        `,
+      ),
     ],
     invalid: [
+      report(
+        "a wrong column that another file chooses, with its condition",
+        dedent`
+          import { invalidColumn } from "./fragments";
+          sql\`SELECT id \${invalidColumn} FROM member\`;
+        `,
+        {
+          at: "${invalidColumn}",
+          error: dedent`
+            column "mail" does not exist (when \`hasMail\`)
+            Hint: Perhaps you meant to reference the column "member.email".
+          `,
+        },
+      ),
+      report(
+        "a wrong column above the limit, in filters that build on each other",
+        dedent`
+          function find(a: boolean, b: boolean, c: boolean) {
+            const start = sql\`WHERE true\`;
+            const first = a ? sql\`\${start} AND nam = 'a'\` : start;
+            const second = b ? sql\`\${first} AND id > 1\` : first;
+            const third = c ? sql\`\${second} AND id > 2\` : second;
+            return sql\`
+              -- @safeql maxQueryVersions=2
+              SELECT id FROM member \${third}
+            \`;
+          }
+        `,
+        {
+          at: "${third}",
+          error: dedent`
+            column "nam" does not exist (when \`a\`)
+            Hint: Perhaps you meant to reference the column "member.name".
+          `,
+        },
+      ),
       report(
         "a wrong column at the place that uses the variable",
         dedent`

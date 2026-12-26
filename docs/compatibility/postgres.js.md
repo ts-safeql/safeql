@@ -80,10 +80,14 @@ The [postgres.js demo](https://github.com/ts-safeql/safeql/tree/master/demos/pos
 
 ### Choosing between fragments
 
-When a query picks a fragment with `? :`, `&&`, `||` or `??`, SafeQL checks the query in every version it can have. An optional filter keeps one result type. An optional column gives a type for each version:
+When a query picks a fragment with `? :`, `&&`, `||` or `??`, SafeQL checks the query in every version it can have. An optional filter keeps one result type. An optional column gives a type for each version, or an optional field:
 
 ```typescript
 const users = await sql<{ id: number }[] | { id: number; name: string }[]>`
+  SELECT id ${full ? sql`, name` : sql``} FROM users
+`;
+
+const people = await sql<{ id: number; name?: string }[]>`
   SELECT id ${full ? sql`, name` : sql``} FROM users
 `;
 ```
@@ -105,7 +109,7 @@ sql`SELECT id FROM users ${where}`;
 
 Choices with the same condition switch together, so a column and the `JOIN` it needs can be behind the same one. SafeQL can't tell that two different conditions never happen together, and reports an error that such a pair would cause.
 
-A query with more than 64 versions is checked with one fragment changed at a time, which is enough for a search with many optional filters. Its result type isn't checked when two fragments that change it can be used together. Use [`maxQueryVersions`](/api/#connections-maxqueryversions-optional) to change the limit.
+A query with more than 64 versions is checked with one fragment changed at a time, which is enough for a search with many optional filters. Its result type isn't checked when one of the fragments changes it, such as an optional column. Use [`maxQueryVersions`](/api/#connections-maxqueryversions-optional) to change the limit.
 
 ## Manual Configuration
 

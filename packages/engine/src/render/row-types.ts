@@ -19,6 +19,31 @@ export class RowTypeMerger {
     return members.length > 1 ? { kind: "union", value: members } : first;
   }
 
+  mergeColumns(rows: ComparableType | null): ComparableType | null {
+    if (rows?.kind !== "union" || !rows.value.every(isRowType)) {
+      return null;
+    }
+
+    const columns = rows.value.flatMap(({ value }) => value);
+    const names = [...new Set(columns.map(([name]) => name))];
+
+    const value = names.map((name) => {
+      const found = columns.filter(([other]) => other === name);
+      const isAlwaysThere = found.length === rows.value.length;
+      const isOptional = !isAlwaysThere || found.some(([, , optional]) => optional);
+      return [name, this.mergeTypes(found.map(([, type]) => type)), isOptional] as const;
+    });
+
+    return { kind: "object", value };
+  }
+
+  private mergeTypes(types: readonly ComparableType[]): ComparableType {
+    const members = types.flatMap((type) => (type.kind === "union" ? type.value : [type]));
+    const unique = new Map(members.map((member) => [this.toText(member), member]));
+    const [first, ...others] = unique.values();
+    return others.length === 0 ? first : { kind: "union", value: [first, ...others] };
+  }
+
   hasType(wide: ComparableType, narrow: ComparableType): boolean {
     if (this.toText(wide) === this.toText(narrow)) {
       return true;
@@ -55,6 +80,10 @@ export class RowTypeMerger {
       })
     );
   }
+}
+
+function isRowType(type: ComparableType): type is RowType {
+  return type.kind === "object";
 }
 
 function sortColumns({ value }: RowType): RowType["value"] {

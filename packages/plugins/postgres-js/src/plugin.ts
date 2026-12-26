@@ -16,6 +16,7 @@ export default definePlugin({
       connectionDefaults: {
         targets: [{ tag: "sql", transform: "{type}[]" }],
       },
+      checksChoices: true,
       onTarget: ({ node, context }) => {
         const tags = new PostgresTagResolver(context.types);
 

@@ -6,7 +6,6 @@ import type { Parameter, ParameterFacts } from "./typefacts-ts";
 
 export interface QueryVersion {
   readonly conditions: Conditions;
-  readonly path: Conditions;
   readonly sql: QueryUnit["sql"];
   readonly params: QueryUnit["params"];
   readonly sourcemaps: QueryUnit["sourcemaps"];
@@ -30,17 +29,14 @@ export class VersionDraft {
   private readonly checked = new QueryDraft("checked");
   private readonly sent = new QueryDraft("sent");
 
-  constructor(
-    readonly conditions: Conditions,
-    private readonly path: Conditions,
-  ) {}
+  constructor(readonly conditions: Conditions) {}
 
   get sql(): string {
     return this.checked.sql;
   }
 
   createFork(conditions: Conditions): VersionDraft {
-    const fork = new VersionDraft(conditions, this.path);
+    const fork = new VersionDraft(conditions);
     fork.checked.addDraft(this.checked);
     fork.sent.addDraft(this.sent);
     return fork;
@@ -50,8 +46,7 @@ export class VersionDraft {
     const checked = this.checked.build();
     const sent = this.sent.build();
     const isSame = sendsTypes || sent.sql === checked.sql;
-    const { conditions, path } = this;
-    return { conditions, path, ...checked, sent: isSame ? undefined : sent };
+    return { conditions: this.conditions, ...checked, sent: isSame ? undefined : sent };
   }
 
   addSource(text: string) {

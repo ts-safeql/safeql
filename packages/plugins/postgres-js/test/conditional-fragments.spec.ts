@@ -75,6 +75,25 @@ describe("postgres-js queries that choose between fragments", () => {
         `,
       ),
       accept(
+        "an optional field for an optional column, and a union for a column that changes type",
+        dedent`
+          function find(full: boolean) {
+            return sql<{ id: number; name?: string }[]>\`
+              SELECT id \${full ? sql\`, name\` : sql\`\`} FROM member
+            \`;
+          }
+          function pick(byName: boolean) {
+            return sql<{ value: string | number }[]>\`
+              SELECT \${byName ? sql\`name\` : sql\`id\`} AS value FROM member
+            \`;
+          }
+        `,
+      ),
+      accept(
+        "an escaped quote in a fragment",
+        "const find = (quoted: boolean) => sql<{ id: number }[]>`SELECT id FROM member ${quoted ? sql`WHERE name = E'\\\\''` : sql``}`;",
+      ),
+      accept(
         "conditions that ask the same thing in different ways",
         dedent`
           function find(team: number | null | undefined) {
@@ -459,6 +478,21 @@ describe("postgres-js queries that choose between fragments", () => {
           }
         `,
         { at: "active &&", error: 'syntax error at or near "$1" (when `!active`)' },
+      ),
+      report(
+        "a null value before &&, which a NOT NULL column gets",
+        dedent`
+          function rename(name: string | null) {
+            return sql\`UPDATE member SET name = \${name && sql\`lower(\${name})\`}\`;
+          }
+        `,
+        {
+          at: "name && sql",
+          error: dedent`
+            null value in column "name" of relation "member" violates not-null constraint (when \`!name\`)
+            Hint: PostgreSQL prepares this statement but refuses it when this value is null (23502).
+          `,
+        },
       ),
       report(
         "a wrong column in a fragment used in place of a missing value",

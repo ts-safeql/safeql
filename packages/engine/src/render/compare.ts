@@ -7,6 +7,7 @@ import {
   toDoubleQuoted,
   type Type,
 } from "./type-parser";
+import { RowTypeMerger } from "./row-types";
 
 export interface CompareOptions {
   readonly nullAsOptional: boolean;
@@ -85,14 +86,10 @@ export class AnnotationComparer {
 
     const fixText = actual === null ? "" : this.formatRows(actual, this.display);
 
-    const grouped =
-      actual?.kind === "union" ? this.transform(`(${this.display.format(actual)})`) : fixText;
+    const otherTexts = this.listOtherTexts(actual);
+    const texts = inferred === null && actual ? [fixText, ...otherTexts] : otherTexts;
 
-    if (
-      actual &&
-      inferred === null &&
-      [fixText, grouped].some((text) => matchTypes(annotation, parse(text)))
-    ) {
+    if (texts.some((text) => matchTypes(annotation, parse(text)))) {
       return EQUAL;
     }
 
@@ -106,7 +103,7 @@ export class AnnotationComparer {
 
     const expectedText = written.format(expected);
 
-    if (actual !== null && [fixText, grouped].includes(expectedText)) {
+    if (actual !== null && [fixText, ...otherTexts].includes(expectedText)) {
       return EQUAL;
     }
 
@@ -120,6 +117,18 @@ export class AnnotationComparer {
 
   toComparableText(target: ComparableType): string {
     return this.compact.format(target);
+  }
+
+  private listOtherTexts(actual: ComparableType | null): readonly string[] {
+    const merger = new RowTypeMerger((type) => this.toComparableText(type));
+    const row = merger.mergeColumns(actual);
+
+    return actual === null || row === null
+      ? []
+      : [
+          this.transform(`(${this.display.format(actual)})`),
+          this.transform(this.display.format(row)),
+        ];
   }
 
   private formatRows(target: ComparableType, formatter: TypeTextFormatter): string {

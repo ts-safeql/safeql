@@ -72,6 +72,17 @@ export interface ExpressionContext {
   unstable_typescript: UnstableTypeScriptAccess | null;
 }
 
+/** SQL text and expressions, in the order they are sent. */
+export type SqlParts = readonly (string | TSESTree.Expression | OptionalSqlParts)[];
+
+/** Parts that depend on whether `condition` is truthy, such as a filter that is left out. SafeQL uses `whenUnknown` when no other choice in the query tells. */
+export interface OptionalSqlParts {
+  condition: TSESTree.Expression;
+  whenTrue: SqlParts;
+  whenFalse: SqlParts;
+  whenUnknown: SqlParts;
+}
+
 /** SQL for one interpolated expression. `values` has the expression sent for each `$N`, in order, so the check covers the ones that can be null. */
 export interface ExpressionSql {
   sql: string;
@@ -83,7 +94,7 @@ export interface ExpressionSql {
   /** Set it when the expression is a nested template, such as a fragment. SafeQL then reads the template instead of `sql` and `values`, which older versions of SafeQL still use. It calls `onExpression` for each expression in it, where `precedingSQL` starts at this template. */
   template?: TSESTree.TemplateLiteral;
   /** Set it when the expression joins other expressions with SQL, such as `sql.join([a, b], glue)`. SafeQL then reads each expression as if it was written in the query, instead of `sql` and `values`. */
-  parts?: readonly (string | TSESTree.Expression)[];
+  parts?: SqlParts;
 }
 
 export interface TargetContext {
@@ -212,6 +223,9 @@ export interface SafeQLPlugin {
   /** Non-tag query entrypoints (e.g. builder chains), resolved by `resolveQuery`. Rule-only: runs in the checker process. */
   queryNodeKinds?: QueryNodeSelector[];
   resolveQuery?(params: ResolveQueryContext): ResolvedQuery | "skip";
+
+  /** Set it when an expression can choose between SQL fragments, as in ``a ? sql`x` : sql`y` ``. SafeQL then calls `onExpression` for each side and checks every version of the query. */
+  checksChoices?: boolean;
 
   /** Per interpolated expression: SQL with `$N` placeholders, `false` to skip, or `undefined` for the default `$N::type`. */
   onExpression?(params: {

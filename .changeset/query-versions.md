@@ -15,4 +15,4 @@ sql<{ id: number }[] | { id: number; name: string }[]>`
 
 An error in only some versions says when it happens: ``column "nam" does not exist (when `full`)``. The new `maxQueryVersions` setting limits how many versions of one query are checked.
 
-Plain values inside a nested Postgres.js fragment are now typed too, so you may see new errors for them, such as a null written to a `NOT NULL` column.
+A null that a nested Postgres.js fragment writes to a `NOT NULL` column is now reported too.

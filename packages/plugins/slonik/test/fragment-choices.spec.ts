@@ -13,8 +13,10 @@ describe("Slonik queries that choose between fragments", () => {
       CREATE TABLE product (
         id INTEGER PRIMARY KEY,
         title TEXT NOT NULL,
-        price INTEGER NOT NULL
+        price INTEGER NOT NULL,
+        store_id INTEGER NOT NULL
       );
+      CREATE TABLE store (id INTEGER PRIMARY KEY, city TEXT NOT NULL);
     `,
   });
 
@@ -79,6 +81,44 @@ describe("Slonik queries that choose between fragments", () => {
               exact ? sql.fragment\`title = \${title}\` : sql.fragment\`title ILIKE \${title}\`,
             ])}
           \`;
+        `,
+      ),
+      ...[
+        {
+          form: "a ternary",
+          test: "city",
+          filter: "city ? sql.fragment`store.city = ${city}` : null",
+        },
+        {
+          form: "&&",
+          test: "city !== undefined",
+          filter: "city !== undefined && sql.fragment`store.city = ${city}`",
+        },
+      ].flatMap(({ form, test, filter }) => {
+        return ["and", "or"].map((operator) => {
+          return accept(
+            `a filter on an optional join that is left out with the join, with ${form} in sql.${operator}`,
+            dedent`
+              export const find = (city?: string) => sql.type(z.object({ id: z.number() }))\`
+                SELECT product.id FROM product
+                \${${test} ? sql.fragment\`JOIN store ON store.id = product.store_id\` : sql.fragment\`\`}
+                WHERE \${sql.${operator}([sql.fragment\`product.id > 0\`, ${filter}])}
+              \`;
+            `,
+          );
+        });
+      }),
+      accept(
+        "an optional column with an optional field",
+        "export const find = (full: boolean) => sql.type(z.object({ id: z.number(), title: z.string().optional() }))`SELECT id ${full ? sql.fragment`, title` : sql.fragment``} FROM product`;",
+      ),
+      accept(
+        "a const that may be null, with a fallback",
+        dedent`
+          export const find = (id?: number) => {
+            const where = id ? sql.fragment\`WHERE id = \${id}\` : null;
+            return sql.unsafe\`SELECT id FROM product \${where ?? sql.fragment\`\`}\`;
+          };
         `,
       ),
     ],

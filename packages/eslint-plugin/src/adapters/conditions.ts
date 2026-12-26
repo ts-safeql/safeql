@@ -1,15 +1,17 @@
 import { ast } from "@ts-safeql/plugin-utils";
-import type { TSESLint, TSESTree } from "@typescript-eslint/utils";
+import type { TSESTree } from "@typescript-eslint/utils";
+import type { TsTypeFactsResolver } from "./typefacts-ts";
 
-type Test = Readonly<
-  | { kind: "truthy"; subject: string; opposite: string }
-  | { kind: "nullish"; subject: string; operand: string }
-  | { kind: "equals"; subject: string; operand: string; constant: unknown }
+type Question = Readonly<
+  { kind: "truthy" } | { kind: "nullish" } | { kind: "equals"; constant: unknown }
 >;
 
-interface Operand {
+interface Test {
+  readonly question: Question;
   readonly subject: string;
+  readonly text: string;
   readonly operand: string;
+  readonly opposite: string;
 }
 
 interface Condition {
@@ -31,8 +33,16 @@ export interface Choice {
   readonly listOutcomes: (known: Conditions) => readonly ConditionOutcome[];
 }
 
+interface AskedNode {
+  readonly node: TSESTree.Node;
+  readonly question: Question;
+  readonly known: Conditions;
+}
+
 export class ConditionReader {
-  constructor(private readonly sourceCode: Readonly<TSESLint.SourceCode>) {}
+  private readonly openConstants = new Set<TSESTree.Expression>();
+
+  constructor(private readonly types: TsTypeFactsResolver["contexts"]["types"]) {}
 
   readChoice(node: TSESTree.Expression): Choice | null {
     const choice = ast.estree.unwrap(node);
@@ -49,77 +59,179 @@ export class ConditionReader {
 
     const { left, operator, right } = choice;
 
-    if (operator === "??") {
-      const test = { kind: "nullish", ...this.readOperand(left) } as const;
-      const listOutcomes = (known: Conditions) => listTestOutcomes(test, known);
-      return { whenTrue: right, whenFalse: left, presentValue: left, listOutcomes };
-    }
+    switch (operator) {
+      case "??": {
+        const listOutcomes = (known: Conditions) => {
+          return this.listAnswers({ node: left, question: NULLISH, known });
+        };
 
-    const [whenTrue, whenFalse] = operator === "&&" ? [right, left] : [left, right];
-    const listOutcomes = (known: Conditions) => this.listOutcomes(left, known);
-    return { whenTrue, whenFalse, presentValue: left, listOutcomes };
+        return { whenTrue: right, whenFalse: left, presentValue: left, listOutcomes };
+      }
+      case "||": {
+        const listOutcomes = (known: Conditions) => this.listOutcomes(left, known);
+        return { whenTrue: left, whenFalse: right, presentValue: left, listOutcomes };
+      }
+      case "&&": {
+        const listOutcomes = (known: Conditions) => this.listOutcomes(left, known);
+        return { whenTrue: right, whenFalse: left, presentValue: null, listOutcomes };
+      }
+    }
   }
 
   listOutcomes(node: TSESTree.Expression, known: Conditions): readonly ConditionOutcome[] {
-    const condition = ast.estree.unwrap(node);
-
-    if (condition.type === "UnaryExpression" && condition.operator === "!") {
-      return this.listOutcomes(condition.argument, known).map(toOpposite);
-    }
-
-    if (condition.type === "LogicalExpression" && condition.operator !== "??") {
-      return this.listLogicalOutcomes(condition, known);
-    }
-
-    if (condition.type === "BinaryExpression" && EQUALITY_OPERATORS.has(condition.operator)) {
-      const outcomes = listTestOutcomes(this.readEquality(condition), known);
-      return condition.operator.startsWith("!") ? outcomes.map(toOpposite) : outcomes;
-    }
-
-    const { subject, operand } = this.readOperand(condition);
-    return listTestOutcomes({ kind: "truthy", subject, opposite: `!${operand}` }, known);
+    return this.listAnswers({ node, question: TRUTHY, known });
   }
 
-  private listLogicalOutcomes(
-    { left, operator, right }: TSESTree.LogicalExpression,
+  private listEqualityOutcomes(
+    { left, operator, right }: TSESTree.BinaryExpression,
     known: Conditions,
   ): readonly ConditionOutcome[] {
-    return this.listOutcomes(left, known).flatMap((outcome) => {
-      const isKnown = outcome.holds === (operator === "||");
-      return isKnown ? [outcome] : this.listOutcomes(right, outcome.conditions);
-    });
-  }
-
-  private readEquality({ left, operator, right }: TSESTree.BinaryExpression): Test {
     const isStrict = operator === "===" || operator === "!==";
     const onRight = readConstant(right);
     const written = onRight ?? readConstant(left);
-    const tested = this.readOperand(onRight === null ? right : left);
+    const tested = onRight === null ? right : left;
 
     if (written !== null && isStrict) {
-      return { kind: "equals", ...tested, constant: written.constant };
+      const question = { kind: "equals", constant: written.constant } as const;
+      return this.listAnswers({ node: tested, question, known });
     }
 
     if (written !== null && (written.constant ?? null) === null) {
-      return { kind: "nullish", ...tested };
+      return this.listAnswers({ node: tested, question: NULLISH, known });
     }
 
     const [equals, differs] = isStrict ? ["===", "!=="] : ["==", "!="];
-    const [first, second] = [left, right].map((side) => this.readOperand(side).operand);
-    const opposite = `${first} ${differs} ${second}`;
-    return { kind: "truthy", subject: `${first} ${equals} ${second}`, opposite };
+    const [first, second] = [left, right].map((side) => this.readTest(side, TRUTHY));
+    const text = `${first.operand} ${equals} ${second.operand}`;
+    const opposite = `${first.operand} ${differs} ${second.operand}`;
+    const subject = `${first.subject} ${equals} ${second.subject}`;
+    return listTestOutcomes({ question: TRUTHY, subject, text, operand: text, opposite }, known);
   }
 
-  private readOperand(node: TSESTree.Node): Operand {
-    const operand = ast.estree.unwrap(node);
-    const subject = this.sourceCode.getText(operand);
-    return { subject, operand: COMPOSED_TYPES.has(operand.type) ? `(${subject})` : subject };
+  private listAnswers({ node, question, known }: AskedNode): readonly ConditionOutcome[] {
+    const value = unwrapNode(node);
+    const constant = readConstant(value);
+
+    if (constant !== null) {
+      return [{ conditions: known, holds: isTrueFor(question, constant.constant) }];
+    }
+
+    if (value.type === "TaggedTemplateExpression") {
+      return [{ conditions: known, holds: question.kind === "truthy" }];
+    }
+
+    const outcomes =
+      value.type === "Identifier"
+        ? this.listConstantAnswers(value, { question, known })
+        : this.listComposedAnswers({ node: value, question, known });
+
+    return outcomes === null || outcomes.length > MAX_OUTCOMES
+      ? listTestOutcomes(this.readTest(value, question), known)
+      : outcomes;
+  }
+
+  private listComposedAnswers({
+    node,
+    question,
+    known,
+  }: AskedNode): readonly ConditionOutcome[] | null {
+    if (question.kind === "truthy" && node.type === "UnaryExpression" && node.operator === "!") {
+      return this.listOutcomes(node.argument, known).map(toOpposite);
+    }
+
+    if (
+      question.kind === "truthy" &&
+      node.type === "BinaryExpression" &&
+      EQUALITY_OPERATORS.has(node.operator)
+    ) {
+      const outcomes = this.listEqualityOutcomes(node, known);
+      return node.operator.startsWith("!") ? outcomes.map(toOpposite) : outcomes;
+    }
+
+    const choice = isExpression(node) ? this.readChoice(node) : null;
+
+    if (choice === null) {
+      return null;
+    }
+
+    const { whenTrue, whenFalse, listOutcomes } = choice;
+    const isCondition = question.kind === "truthy" && isLogicalTest(node);
+
+    if (!isCondition && ![whenTrue, whenFalse].some(isKnownAnswer)) {
+      return null;
+    }
+
+    return listOutcomes(known).flatMap(({ conditions, holds }) => {
+      return this.listAnswers({ node: holds ? whenTrue : whenFalse, question, known: conditions });
+    });
+  }
+
+  private listConstantAnswers(
+    identifier: TSESTree.Identifier,
+    { question, known }: Omit<AskedNode, "node">,
+  ): readonly ConditionOutcome[] | null {
+    const initializer = this.types.isReassignable(identifier)
+      ? null
+      : this.types.resolveInitializer(identifier);
+
+    if (initializer === null || this.openConstants.has(initializer)) {
+      return null;
+    }
+
+    this.openConstants.add(initializer);
+    const value = ast.estree.unwrap(initializer);
+
+    const outcomes =
+      value.type === "TaggedTemplateExpression"
+        ? this.listAnswers({ node: value, question, known })
+        : this.listComposedAnswers({ node: value, question, known });
+
+    this.openConstants.delete(initializer);
+    return outcomes;
+  }
+
+  private readTest(node: TSESTree.Node, question: Question): Test {
+    const value = unwrapNode(node);
+    const tsNode = this.types.getTsNode(value);
+    const text = tsNode.getText().replace(/\s+/g, " ");
+    const operand = COMPOSED_TYPES.has(value.type) ? `(${text})` : text;
+    const subject = `${tsNode.getSourceFile().fileName}:${text}`;
+    return { question, subject, text, operand, opposite: `!${operand}` };
   }
 }
 
-const EQUALITY_OPERATORS = new Set(["===", "!==", "==", "!="]);
+const TRUTHY = { kind: "truthy" } as const;
+const NULLISH = { kind: "nullish" } as const;
+const MAX_OUTCOMES = 64;
 
+const EQUALITY_OPERATORS = new Set(["===", "!==", "==", "!="]);
 const COMPOSED_TYPES = new Set(["BinaryExpression", "LogicalExpression", "ConditionalExpression"]);
+
+function isLogicalTest(node: TSESTree.Node): boolean {
+  return node.type === "LogicalExpression" && node.operator !== "??";
+}
+
+function isKnownAnswer(node: TSESTree.Expression): boolean {
+  const value = ast.estree.unwrap(node);
+
+  if (value.type === "ConditionalExpression") {
+    return isKnownAnswer(value.consequent) || isKnownAnswer(value.alternate);
+  }
+
+  const constant = readConstant(value);
+
+  return constant === null
+    ? value.type === "TaggedTemplateExpression"
+    : [null, undefined, false].some((absent) => absent === constant.constant);
+}
+
+function isExpression(node: TSESTree.Node): node is TSESTree.Expression {
+  return node.type !== "PrivateIdentifier";
+}
+
+function unwrapNode(node: TSESTree.Node): TSESTree.Node {
+  return isExpression(node) ? ast.estree.unwrap(node) : node;
+}
 
 export function findNeededConditions(
   conditions: Conditions,
@@ -135,18 +247,26 @@ export function canHold(conditions: Conditions, known: Conditions): boolean {
   return conditions.every(({ test, holds }) => findAnswer(test, known) !== !holds);
 }
 
+export function toConditionsKey(conditions: Conditions): string {
+  return JSON.stringify(
+    conditions.map(({ test, holds }) => [test.subject, formatCondition({ test, holds })]),
+  );
+}
+
 export function formatConditions(conditions: Conditions): string {
   return conditions.map((condition) => `\`${formatCondition(condition)}\``).join(" and ");
 }
 
 function formatCondition({ test, holds }: Condition): string {
-  switch (test.kind) {
+  const { question, text, operand, opposite } = test;
+
+  switch (question.kind) {
     case "truthy":
-      return holds ? test.subject : test.opposite;
+      return holds ? text : opposite;
     case "nullish":
-      return `${test.operand} ${holds ? "==" : "!="} null`;
+      return `${operand} ${holds ? "==" : "!="} null`;
     case "equals":
-      return `${test.operand} ${holds ? "===" : "!=="} ${formatConstant(test.constant)}`;
+      return `${operand} ${holds ? "===" : "!=="} ${formatConstant(question.constant)}`;
   }
 }
 
@@ -174,28 +294,30 @@ function listTestOutcomes(test: Test, known: Conditions): readonly ConditionOutc
   });
 }
 
-function findAnswer(test: Test, known: Conditions): boolean | null {
-  const related = known.filter((each) => each.test.subject === test.subject);
+function findAnswer({ subject, question }: Test, known: Conditions): boolean | null {
+  const related = known.filter(({ test }) => test.subject === subject);
 
-  const values = [test, ...related.map((each) => each.test)]
+  const values = [question, ...related.map(({ test }) => test.question)]
     .flatMap((each) => (each.kind === "equals" ? [each.constant] : []))
     .concat(EXAMPLE_VALUES)
-    .filter((value) => related.every((each) => isTrueFor(each.test, value) === each.holds));
+    .filter((value) => {
+      return related.every(({ test, holds }) => isTrueFor(test.question, value) === holds);
+    });
 
-  const [answer, ...others] = new Set(values.map((value) => isTrueFor(test, value)));
+  const [answer, ...others] = new Set(values.map((value) => isTrueFor(question, value)));
   return others.length === 0 ? answer : null;
 }
 
 const EXAMPLE_VALUES: readonly unknown[] = [undefined, null, Number.NaN, {}];
 
-function isTrueFor(test: Test, value: unknown): boolean {
-  switch (test.kind) {
+function isTrueFor(question: Question, value: unknown): boolean {
+  switch (question.kind) {
     case "truthy":
       return Boolean(value);
     case "nullish":
       return value === null || value === undefined;
     case "equals":
-      return value === test.constant;
+      return value === question.constant;
   }
 }
 

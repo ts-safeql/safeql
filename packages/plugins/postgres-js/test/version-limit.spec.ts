@@ -33,11 +33,11 @@ describe("postgres-js queries with more versions than the limit", () => {
   ruleTester.run("check-sql", rules["check-sql"], {
     valid: [
       accept(
-        "any result type when two fragments that change it can be used together",
+        "any result type when a fragment adds a column, which others can change",
         toSearch({
           type: "<{ any: string }[]>",
-          columns: "id ${a ? sql`, title` : sql``} ${b ? sql`, phone` : sql``}",
-          choice: "c ? sql`AND id = 1` : sql``",
+          columns: "id ${a ? sql`, phone` : sql``}",
+          choice: "b ? sql`AND phone IS NOT NULL` : sql`AND id = 1`",
         }),
       ),
     ],
@@ -59,18 +59,6 @@ describe("postgres-js queries with more versions than the limit", () => {
         "phone",
         "a ? sql`` : sql`AND phone IS NOT NULL`} ${b ? sql`` : sql`AND phone > ''`",
         "{ phone: string | null }[]",
-      ),
-      reportType(
-        "a union when only one fragment adds a column",
-        "id ${a ? sql`, title` : sql``}",
-        "b ? sql`AND id = 2` : sql``",
-        "{ id: number }[] | { id: number; title: string }[]",
-      ),
-      reportType(
-        "a union when two fragments that change the result are never used together",
-        "id ${a ? sql`, title` : b ? sql`, phone` : sql``}",
-        "c ? sql`AND id = 2` : sql``",
-        "{ id: number }[] | { id: number; title: string }[] | { id: number; phone: string | null }[]",
       ),
     ],
   });

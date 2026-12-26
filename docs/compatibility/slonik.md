@@ -130,13 +130,10 @@ const where = sql.fragment`WHERE public_id = ${id}::uuid`;
 
 ### Choosing Between Fragments
 
-A query that picks a fragment with `? :`, `&&`, `||` or `??` is checked in every version it can have. When the versions return different columns, the Zod schema has to accept each of them:
+A query that picks a fragment with `? :`, `&&`, `||` or `??` is checked in every version it can have. When the versions return different columns, the Zod schema has to accept each of them, with an optional field or a `z.union`:
 
 ```typescript
-const User = z.union([
-  z.object({ id: z.number() }),
-  z.object({ id: z.number(), name: z.string() }),
-]);
+const User = z.object({ id: z.number(), name: z.string().optional() });
 
 const query = sql.type(User)`
   SELECT id ${full ? sql.fragment`, name` : sql.fragment``} FROM users
