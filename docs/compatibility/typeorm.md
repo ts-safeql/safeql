@@ -5,7 +5,7 @@ layout: doc
 # SafeQL :heart: TypeORM
 
 SafeQL is compatible with [TypeORM](https://typeorm.io). The TypeORM plugin checks the raw SQL you
-run through TypeORM against your database.
+run through TypeORM against your database, and can build that database from your TypeORM migrations.
 
 ## Installation
 
@@ -14,6 +14,39 @@ npm install -D @ts-safeql/plugin-typeorm
 ```
 
 The plugin uses the `typeorm` installed in your project.
+
+## Building the database from your migrations
+
+List your migration files. SafeQL creates a database of its own, runs your migrations into it with
+TypeORM's own runner, and checks your queries against it:
+
+```js
+// eslint.config.js
+import safeql from "@ts-safeql/eslint-plugin/config";
+import typeorm from "@ts-safeql/plugin-typeorm";
+import { defineConfig } from "eslint/config";
+
+export default defineConfig(
+  // ...
+  safeql.configs.connections({
+    connectionUrl: "postgres://postgres:postgres@localhost:5432/postgres",
+    plugins: [typeorm({ migrations: ["src/migrations/*.ts"] })],
+  }),
+);
+```
+
+`connectionUrl` names the server to create the database on, not your app's database.
+
+The paths you give the plugin are absolute, or relative to the `package.json` nearest the linted file. In a
+monorepo whose packages have their own `package.json`, use an absolute path:
+
+```js
+typeorm({ migrations: [path.join(import.meta.dirname, "packages/db/src/migrations/*.ts")] });
+```
+
+To check your queries against a database you already have, set `databaseUrl` instead of `connectionUrl`.
+
+Each migration runs in its own transaction.
 
 ## Checking raw SQL
 
