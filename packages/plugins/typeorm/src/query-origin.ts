@@ -6,6 +6,7 @@ export type DataSourceName = Readonly<{ text: string; value?: string }>;
 export type Injection = Readonly<{ name?: DataSourceName }>;
 
 export type QueryOrigin = Readonly<{
+  names: readonly DataSourceName[];
   injection?: Injection;
   entity?: EntityClass;
 }>;
@@ -25,7 +26,11 @@ export class QueryOriginReader {
 
   read(query: ts.Node): QueryOrigin[] {
     return this.findRunner(query).map((runner) => {
-      return { ...this.readStep(runner), entity: this.findEntity(runner) };
+      return {
+        ...this.readStep(runner),
+        names: this.listNames(runner),
+        entity: this.findEntity(runner),
+      };
     });
   }
 
@@ -74,6 +79,34 @@ export class QueryOriginReader {
       ?.map(({ expression }) => expression)
       .filter(isInjection)
       .find(({ expression }) => expression.getText() !== "Inject" || this.isDataSource(owner));
+  }
+
+  private listNames(expression: ts.Node): DataSourceName[] {
+    const node = this.symbols.unwrap(expression);
+
+    if (TS.isIdentifier(node)) {
+      return [{ text: node.text }];
+    }
+
+    if (TS.isPropertyAccessExpression(node)) {
+      return [{ text: node.name.text }, ...this.listNames(node.expression)];
+    }
+
+    if (TS.isElementAccessExpression(node)) {
+      return [...this.listKeys([node.argumentExpression]), ...this.listNames(node.expression)];
+    }
+
+    if (TS.isCallExpression(node)) {
+      return [...this.listKeys(node.arguments), ...this.listNames(node.expression)];
+    }
+
+    return [];
+  }
+
+  private listKeys(expressions: readonly ts.Expression[]): DataSourceName[] {
+    return expressions
+      .filter((each) => this.checker.getTypeAtLocation(each).flags & TS.TypeFlags.StringLike)
+      .map((each) => this.toName(each));
   }
 
   private toName(expression: ts.Expression): DataSourceName {
