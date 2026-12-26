@@ -52,7 +52,7 @@ export class ConnectionOpener {
     const { key, connect } = this.resolveOpening(request);
 
     if (connection.kind === "migrations" && connection.watchMode) {
-      const directory = path.join(projectDir, connection.migrationsDir);
+      const directory = path.resolve(projectDir, connection.migrationsDir);
       this.watcher.watch({ key, directory, onChange: () => void this.outdated.add(key) });
     }
 
@@ -158,7 +158,7 @@ export class ConnectionOpener {
       buildShadowDatabaseName({ projectDir, migrationsDir, platform: process.platform });
 
     const databaseUrl = buildMigrationsDatabaseUrl(connectionUrl, database);
-    const migrationsPath = path.join(projectDir, migrationsDir);
+    const migrationsPath = path.resolve(projectDir, migrationsDir);
 
     const connect = async () => {
       const pluginMigrate = runWithPluginError("unknown", () => {
