@@ -21,7 +21,7 @@ export class ProjectModules {
   }
 
   listExports(file: string): unknown[] {
-    return Object.values(this.exports.get(file) ?? {});
+    return Object.values(this.exports.get(file) ?? {}).flat(Infinity);
   }
 
   private async writeBundle(files: readonly string[], file: string): Promise<void> {

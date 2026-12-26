@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import {
   CREATE_MEMBER,
   INSERT_MEMBER,
+  MEMBER_BARREL,
   MEMBER_MIGRATIONS,
   toMigration,
   TypeormProjects,
@@ -27,6 +28,41 @@ describe("the migrations", () => {
     // ASSERT
     const applied = await projects.listAppliedMigrations();
     expect(applied).toEqual(["CreateMember1700000000000", "InsertMember1700000000001"]);
+  });
+
+  it("should run once when an index file exports them too", async () => {
+    // ARRANGE
+    const project = projects.create({
+      ...MEMBER_MIGRATIONS,
+      "src/migrations/index.ts": MEMBER_BARREL,
+    });
+
+    // ACT
+    await projects.build(project, LISTED_FOLDER);
+
+    // ASSERT
+    const applied = await projects.listAppliedMigrations();
+    expect(applied).toHaveLength(2);
+  });
+
+  it("should run from an array that a listed file exports", async () => {
+    // ARRANGE
+    const project = projects.create({
+      ...MEMBER_MIGRATIONS,
+      "src/migrations/index.ts": dedent`
+        import { CreateMember1700000000000 } from "./1-create-member";
+        import { InsertMember1700000000001 } from "./2-insert-member";
+
+        export const migrations = [CreateMember1700000000000, InsertMember1700000000001];
+      `,
+    });
+
+    // ACT
+    await projects.build(project, { migrations: ["src/migrations/index.ts"] });
+
+    // ASSERT
+    const applied = await projects.listAppliedMigrations();
+    expect(applied).toHaveLength(2);
   });
 
   it("should leave out exports of a matched file that are not migrations", async () => {
@@ -67,6 +103,141 @@ describe("the migrations", () => {
     // ASSERT
     await expect(build).rejects.toThrow(
       `No file that matches "${path.join(project, "src/seeds.ts")}" exports a TypeORM migration.`,
+    );
+  });
+
+  it.each([
+    {
+      style: "module.exports = class",
+      file: "1-create-team.js",
+      source: dedent`
+        module.exports = class CreateTeam1700000000000 {
+          async up(queryRunner) {
+            await queryRunner.query("CREATE TABLE team (id INTEGER)");
+          }
+        };
+      `,
+    },
+    {
+      style: "an up property",
+      file: "1-create-team.ts",
+      source: dedent`
+        import type { QueryRunner } from "typeorm";
+
+        export default class CreateTeam1700000000000 {
+          up = async (queryRunner: QueryRunner) => {
+            await queryRunner.query("CREATE TABLE team (id INTEGER)");
+          };
+        }
+      `,
+    },
+  ])("should run when they are written with $style", async ({ file, source }) => {
+    // ARRANGE
+    const project = projects.create({ [`src/migrations/${file}`]: source });
+
+    // ACT
+    await projects.build(project, { migrations: ["src/migrations/*"] });
+
+    // ASSERT
+    const applied = await projects.listAppliedMigrations();
+    expect(applied).toEqual(["CreateTeam1700000000000"]);
+  });
+
+  it("should record a view in typeorm_metadata", async () => {
+    // ARRANGE
+    const project = projects.create({
+      "src/migrations/1-create-member.ts": CREATE_MEMBER,
+      "src/migrations/2-member-name.ts": toMigration(
+        "MemberName1700000000001",
+        dedent`
+          await queryRunner.query("CREATE VIEW member_name AS SELECT first_name FROM member");
+          await queryRunner.query(
+            'INSERT INTO "typeorm_metadata"("database", "schema", "table", "type", "name", "value") VALUES (DEFAULT, $1, DEFAULT, $2, $3, $4)',
+            ["public", "VIEW", "member_name", "SELECT first_name FROM member"],
+          );
+        `,
+      ),
+    });
+
+    // ACT
+    await projects.build(project, LISTED_FOLDER);
+    const views = await projects.getSql()`SELECT name FROM typeorm_metadata`;
+
+    // ASSERT
+    expect(views).toEqual([{ name: "member_name" }]);
+  });
+
+  it("should run outside a transaction when they turn it off", async () => {
+    // ARRANGE
+    const project = projects.create({
+      "src/migrations/1-create-member.ts": CREATE_MEMBER,
+      "src/migrations/2-index-member.ts": dedent`
+        export class IndexMember1700000000001 {
+          transaction = false;
+
+          async up(queryRunner) {
+            await queryRunner.query("CREATE INDEX CONCURRENTLY member_first_name ON member (first_name)");
+          }
+        }
+      `,
+    });
+
+    // ACT
+    await projects.build(project, LISTED_FOLDER);
+    const [index] = await projects.getSql()`SELECT to_regclass('member_first_name') AS name`;
+
+    // ASSERT
+    expect(index).toEqual({ name: "member_first_name" });
+  });
+
+  it.each([
+    {
+      need: "uuid_generate_v4()",
+      up: 'await queryRunner.query("CREATE TABLE team (id UUID DEFAULT uuid_generate_v4())");',
+      extension: "uuid-ossp",
+    },
+    {
+      need: "a citext column",
+      up: 'await queryRunner.query("CREATE TABLE team (name CITEXT)");',
+      extension: "citext",
+    },
+    {
+      need: "an exclusion constraint",
+      up: 'await queryRunner.query("CREATE TABLE team (id INTEGER, EXCLUDE USING gist (id WITH =))");',
+      extension: "btree_gist",
+    },
+  ])("should get the extension that $need needs, as on TypeORM's connect", async (example) => {
+    // ARRANGE
+    const project = projects.create({
+      "src/migrations/1-create-member.ts": CREATE_MEMBER,
+      "src/migrations/2-create-team.ts": toMigration("CreateTeam1700000000001", example.up),
+    });
+
+    // ACT
+    await projects.build(project, LISTED_FOLDER);
+
+    const extensions =
+      await projects.getSql()`SELECT extname FROM pg_extension WHERE extname <> 'plpgsql'`;
+
+    // ASSERT
+    expect(extensions).toEqual([{ extname: example.extension }]);
+  });
+
+  it("should fail on the missing type when the server doesn't have its extension", async () => {
+    // ARRANGE
+    const project = projects.create({
+      "src/migrations/1-create-place.ts": toMigration(
+        "CreatePlace1700000000000",
+        'await queryRunner.query("CREATE TABLE place (location GEOMETRY)");',
+      ),
+    });
+
+    // ACT
+    const build = projects.build(project, LISTED_FOLDER);
+
+    // ASSERT
+    await expect(build).rejects.toThrow(
+      'TypeORM migration failed (in "CreatePlace1700000000000"): type "geometry" does not exist',
     );
   });
 

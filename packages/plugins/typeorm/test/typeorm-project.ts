@@ -113,3 +113,8 @@ export const MEMBER_MIGRATIONS = {
   "src/migrations/1-create-member.ts": CREATE_MEMBER,
   "src/migrations/2-insert-member.ts": INSERT_MEMBER,
 };
+
+export const MEMBER_BARREL = dedent`
+  export * from "./1-create-member";
+  export * from "./2-insert-member";
+`;
