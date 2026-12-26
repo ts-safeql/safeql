@@ -12,11 +12,7 @@ const find = (id: string) => sql`SELECT name FROM member WHERE public_id = ${id}
 If your code has its own type for ids, name it in the overrides and only that type is accepted:
 
 ```ts
-overrides: {
-  types: {
-    uuid: "Uuid";
-  }
-}
+const connection = { databaseUrl, overrides: { types: { uuid: "Uuid" } } };
 ```
 
 A string for an `integer`, a `date` or an enum is still an error. So is a string for a `uuid` with Prisma, which sends it as text, and with Slonik, which has `sql.uuid()`.
