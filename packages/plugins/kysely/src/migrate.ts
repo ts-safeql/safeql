@@ -13,16 +13,13 @@ export async function runMigrations(
   const { Migrator } = await loadKyselyMigration((specifier) => import(specifier));
   const { Pool } = await loadForMigrations("pg", () => import("pg"));
 
+  const provider = new TsxFileMigrationProvider(migrationsDir);
   const pool = new Pool({ connectionString: databaseUrl });
 
   try {
     const db = new Kysely<unknown>({ dialect: new PostgresDialect({ pool }), plugins });
 
-    const migrator = new Migrator({
-      db,
-      provider: new TsxFileMigrationProvider(migrationsDir),
-    });
-
+    const migrator = new Migrator({ db, provider });
     const { error, results } = await migrator.migrateToLatest();
 
     if (error !== undefined) {
@@ -32,6 +29,7 @@ export async function runMigrations(
       throw new Error(`Kysely migration failed${where}: ${reason}`);
     }
   } finally {
+    provider.forgetProjectFiles();
     await pool.end();
   }
 }
@@ -54,8 +52,12 @@ export async function loadKyselyMigration(
 
 const MIGRATION_FILE = /\.(?:m|c)?[jt]s$/;
 const DECLARATION_FILE = /\.d\.(?:m|c)?ts$/;
+const INSTALLED_PACKAGE = /[\\/]node_modules[\\/]/;
 
 class TsxFileMigrationProvider implements MigrationProvider {
+  private readonly tsx = loadTsx();
+  private readonly cachedBefore = new Set(Object.keys(this.tsx.require.cache));
+
   constructor(private readonly migrationFolder: string) {}
 
   async getMigrations(): Promise<Record<string, Migration>> {
@@ -76,10 +78,20 @@ class TsxFileMigrationProvider implements MigrationProvider {
         );
       }
 
-      migrations[name] = loadMigrationModule(path.join(folder, file));
+      migrations[name] = loadMigrationModule(path.join(folder, file), this.tsx);
     }
 
     return migrations;
+  }
+
+  forgetProjectFiles(): void {
+    const { cache } = this.tsx.require;
+
+    for (const file of Object.keys(cache)) {
+      if (!this.cachedBefore.has(file) && !INSTALLED_PACKAGE.test(file)) {
+        delete cache[file];
+      }
+    }
   }
 }
 
@@ -90,11 +102,14 @@ interface MigrationExports {
 }
 
 interface TsxApi {
-  require(id: string, fromFile: string): MigrationExports | null;
+  require: {
+    (id: string, fromFile: string): MigrationExports | null;
+    cache: Record<string, unknown>;
+  };
 }
 
-function loadMigrationModule(absolutePath: string): Migration {
-  const exports = loadTsx().require(absolutePath, import.meta.url);
+function loadMigrationModule(absolutePath: string, tsx: TsxApi): Migration {
+  const exports = tsx.require(absolutePath, import.meta.url);
   const resolved = exports?.default === undefined ? exports : exports.default;
   const up = resolved?.up;
   const down = resolved?.down;

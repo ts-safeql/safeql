@@ -27,7 +27,7 @@ describe("the migrate hook", () => {
 
   afterEach(async () => {
     for (const folder of folders.splice(0)) fs.rmSync(folder, { recursive: true, force: true });
-    await sql.unsafe("drop schema public cascade; create schema public;");
+    await emptyDatabase();
   });
 
   afterAll(async () => {
@@ -116,6 +116,45 @@ describe("the migrate hook", () => {
     expect(columns).toEqual([{ column_name: "first_name" }]);
   });
 
+  it("should run the current version of a migration that was edited since the last run", async () => {
+    // ARRANGE
+    const migrationsDir = createFolder({ "0001_first.ts": createTable("before") });
+    await runMigrations(migrationsDir);
+    await emptyDatabase();
+    fs.writeFileSync(path.join(migrationsDir, "0001_first.ts"), createTable("after"));
+
+    // ACT
+    await runMigrations(migrationsDir);
+    const tables = await sql`select to_regclass('before') as before, to_regclass('after') as after`;
+
+    // ASSERT
+    expect(tables).toEqual([{ before: null, after: "after" }]);
+  });
+
+  it.each([
+    { how: "at the top", migration: `export { up } from "../helper";` },
+    {
+      how: "with require() in `up`",
+      migration: `export async function up(db) { await require("../helper").up(db); }`,
+    },
+  ])("should run the current version of a file that a migration loads $how", async (example) => {
+    // ARRANGE
+    const folder = createFolder({ "helper.ts": createTable("before") });
+    const migrationsDir = path.join(folder, "migrations");
+    fs.mkdirSync(migrationsDir);
+    fs.writeFileSync(path.join(migrationsDir, "0001_first.ts"), example.migration);
+    await runMigrations(migrationsDir);
+    await emptyDatabase();
+    fs.writeFileSync(path.join(folder, "helper.ts"), createTable("after"));
+
+    // ACT
+    await runMigrations(migrationsDir);
+    const tables = await sql`select to_regclass('before') as before, to_regclass('after') as after`;
+
+    // ASSERT
+    expect(tables).toEqual([{ before: null, after: "after" }]);
+  });
+
   it("should fail on a missing folder, like the built-in .sql runner", async () => {
     // ARRANGE
     const migrationsDir = path.join(createFolder({}), "does-not-exist");
@@ -178,6 +217,14 @@ describe("the migrate hook", () => {
     await expect(migration).rejects.toThrow('Kysely migration failed (in "0001_fail"): boom');
     await expect.poll(countMigrationConnections).toBe(0);
   });
+
+  async function emptyDatabase() {
+    await sql.unsafe("drop schema public cascade; create schema public;");
+  }
+
+  function createTable(name: string): string {
+    return `export async function up(db) { await db.schema.createTable("${name}").execute(); }\n`;
+  }
 
   function createFolder(files: Record<string, string>): string {
     const folder = fs.mkdtempSync(path.join(os.tmpdir(), "safeql-kysely-migrate-"));
