@@ -60,7 +60,7 @@ export class SqlTextScanner {
     }
 
     if (text.startsWith("/*", cursor)) {
-      return this.findDelimiterEnd("*/", cursor + 2);
+      return this.findBlockCommentEnd(cursor);
     }
 
     const quote = text[cursor];
@@ -77,6 +77,20 @@ export class SqlTextScanner {
   private findDelimiterEnd(delimiter: string, from: number): number {
     const at = this.text.indexOf(delimiter, from);
     return at === -1 ? this.text.length : at + delimiter.length;
+  }
+
+  private findBlockCommentEnd(start: number): number {
+    let depth = 0;
+
+    for (const { 0: mark, index } of this.text.slice(start).matchAll(/\/\*|\*\//g)) {
+      depth += mark === "/*" ? 1 : -1;
+
+      if (depth === 0) {
+        return start + index + mark.length;
+      }
+    }
+
+    return this.text.length;
   }
 
   private findLineEnd(from: number): number {

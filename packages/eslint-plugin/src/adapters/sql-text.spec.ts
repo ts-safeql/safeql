@@ -22,6 +22,17 @@ describe("SqlTextScanner", () => {
     `);
   });
 
+  it("should leave a comment inside a comment untouched", () => {
+    // ARRANGE
+    const fragment = "/* a /* b */ $N */ $N";
+
+    // ACT
+    const replaced = new SqlTextScanner(fragment).replacePlaceholders(toNumbered);
+
+    // ASSERT
+    expect(replaced).toBe("/* a /* b */ $N */ $1");
+  });
+
   it("should leave dollar-quoted bodies untouched", () => {
     // ARRANGE
     const fragment = "$$$N$$ || $N || $tag$$N$tag$";

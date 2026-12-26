@@ -10,7 +10,9 @@ export class SettingCommentReader {
   constructor(private readonly sourceCode: Readonly<TSESLint.SourceCode>) {}
 
   listComments({ quasis }: TSESTree.TemplateLiteral): readonly SettingComment[] {
-    return quasis.flatMap(({ value, range: [quasiStart] }) => {
+    const written = quasis.filter(({ value }) => value.raw.includes("@safeql"));
+
+    return written.flatMap(({ value, range: [quasiStart] }) => {
       return new SqlTextScanner(value.raw)
         .listLineComments()
         .filter(({ text }) => SETTING_COMMENT.test(text))
