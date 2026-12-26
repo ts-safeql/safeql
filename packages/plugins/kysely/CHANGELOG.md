@@ -1,5 +1,68 @@
 # @ts-safeql/plugin-kysely
 
+## 6.2.0
+
+### Minor Changes
+
+- 2242840: Kysely projects that use `CamelCasePlugin` can now have their builder chains checked. Set `camelCase: true`, and SafeQL names tables and columns the way the plugin does.
+
+  ```ts
+  // eslint.config.js: plugins: [kysely({ builder: true, camelCase: true })]
+
+  db.selectFrom("person")
+    .select(["firstName", sql<string>`upper(first_name)`.as("loudName")])
+    .execute();
+  ```
+
+  The option also applies to raw `sql` queries and Kysely migrations. Without it, builder chains in these projects are still skipped.
+
+### Patch Changes
+
+- 4b46442: Arrays of enums in Kysely and Slonik projects, and `numeric[]` in Kysely projects, now have the type `node-postgres` returns, so code that passes lint no longer fails on real rows.
+
+  ```ts
+  // moods is a mood[] column, which node-postgres returns as "{sad,happy}"
+  sql<{ moods: string }>`SELECT moods FROM review`;
+  ```
+
+  - An array of an enum is a `string` with Slonik and with Kysely's `PostgresDialect`.
+  - `numeric[]` is `number[]` with Kysely's `PostgresDialect`.
+  - If you use `pg` directly, set the new `"enum[]": "string"` key in `overrides.types`.
+  - If you registered your own parser for an array of an enum, its queries are reported until you set that array's type in `overrides.types`, such as `"_mood": "Mood[]"`.
+
+- 77fef5e: Kysely projects can keep `sql` fragments in variables, helpers and `.set()` or `.values()` without false syntax errors.
+
+  ```ts
+  const hasBio = sql<SqlBool>`bio is not null`;
+
+  db.updateTable("person")
+    .set({ name: sql`trim(${name})` })
+    .where(hasBio)
+    .execute();
+  ```
+
+  A query that includes a builder query, a fragment received as a parameter or a list filled at runtime is skipped instead of reported. With `builder: true`, fragments in `.set()` and `.values()` are checked as part of their query, and builder chains are skipped in projects that import `CamelCasePlugin`, which ends false reports such as `column "firstName" does not exist`. The plugin needs Kysely 0.28 or later.
+
+- 34fe937: Writing a value that can be `null` into a `NOT NULL` column is now also an error in your editor when it goes through a Postgres.js or Kysely helper, instead of a failure when the query runs.
+
+  ```ts
+  function addMember(name: string | null) {
+    // null value in column "name" of relation "member" violates not-null constraint
+    return sql`INSERT INTO member ${sql({ name })}`;
+  }
+  ```
+
+  This covers rows written inside `sql(...)` with Postgres.js, and `sql.val(value)` and values inside nested `sql` fragments with Kysely.
+
+- Updated dependencies [5886f20]
+- Updated dependencies [2242840]
+- Updated dependencies [77fef5e]
+- Updated dependencies [34fe937]
+- Updated dependencies [1219ba4]
+- Updated dependencies [e4bbf51]
+- Updated dependencies [2187e51]
+  - @ts-safeql/plugin-utils@6.2.0
+
 ## 6.1.0
 
 ### Minor Changes
