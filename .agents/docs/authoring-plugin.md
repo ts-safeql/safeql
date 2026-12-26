@@ -18,6 +18,10 @@
 
 Custom database connection strategy. Returns a `postgres` Sql instance.
 
+### `buildDatabase`
+
+Fills the lint database of a connection that has no `databaseUrl` or `migrationsDir`.
+
 ### `connectionDefaults`
 
 Default config values merged under user config. Use for library-specific type overrides. Use a function when they depend on the linted project: it receives `project.listImportedNames(moduleName)`.

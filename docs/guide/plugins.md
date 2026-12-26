@@ -108,6 +108,28 @@ Provides a custom database connection.
 
 When `databaseUrl` or `migrationsDir` is specified, `createConnection` is ignored. If multiple plugins provide this hook, the last one wins.
 
+### `buildDatabase`
+
+- **Type:** `DatabaseBuilder`
+
+Fills the lint database of a connection that has no `databaseUrl` or `migrationsDir`, from files the plugin finds itself.
+
+- `cacheKey` — names what the database is built from. Connections with the same key share a database.
+- `handler` — fills the empty database.
+
+```ts
+const buildDatabase: DatabaseBuilder = {
+  cacheKey: (projectDir) => JSON.stringify([projectDir, config.globs]),
+  async handler({ sql, projectDir }) {
+    for (const file of globSync(config.globs, { cwd: projectDir, absolute: true }).sort()) {
+      await sql.unsafe(readFileSync(file, "utf8"));
+    }
+  },
+};
+```
+
+SafeQL creates the database on the connection's [`connectionUrl`](/api/#connections-connectionurl-optional). A plugin's `createConnection` takes precedence. If multiple plugins provide this hook, the last one wins.
+
 ### `connectionDefaults`
 
 - **Type:** `Record<string, unknown> | ((project: PluginProjectFacts) => Record<string, unknown>)`

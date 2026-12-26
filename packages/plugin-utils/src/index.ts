@@ -189,6 +189,21 @@ export interface MigrateContext {
   projectDir: string;
 }
 
+/** The freshly created, empty lint database for a plugin to fill. */
+export interface BuildDatabaseContext {
+  databaseUrl: string;
+  sql: Sql;
+  projectDir: string;
+}
+
+/** Builds a lint database. */
+export interface DatabaseBuilder {
+  /** Names what the database is built from, so connections with the same key share it. */
+  cacheKey(projectDir: string): string;
+  /** Fills the empty database. */
+  handler(context: BuildDatabaseContext): Promise<unknown>;
+}
+
 /** The object a plugin's `setup` returns (plus `name`); each property is an optional pipeline hook. */
 export interface SafeQLPlugin {
   name: string;
@@ -208,6 +223,9 @@ export interface SafeQLPlugin {
 
   /** Applies project migrations to the shadow database, replacing the built-in `.sql` runner. Throw to surface failures. */
   migrate?(context: MigrateContext): Promise<void>;
+
+  /** Builds the lint database of a connection that has no `databaseUrl` or `migrationsDir`. */
+  buildDatabase?: DatabaseBuilder;
 
   /** Returns a `TargetMatch` to check the tag, `false` to skip, or `undefined` to defer. */
   onTarget?(params: {
@@ -376,7 +394,7 @@ export function definePlugin<TConfig extends Record<string, unknown> = {}>(
   return configHelper;
 }
 
-export { PluginManager } from "./resolve";
+export { PluginManager, type ResolvedDatabaseBuild } from "./resolve";
 
 /**
  * Loads the `typescript` module on first use.
