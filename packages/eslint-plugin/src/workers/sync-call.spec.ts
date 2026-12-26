@@ -18,16 +18,16 @@ describe("createSyncCall", () => {
     // ARRANGE
     const timeout = 3000;
 
-    const wait = createSyncCall<(ms: number) => Promise<number>>(
+    const wait = createSyncCall<{ run: (ms: number) => Promise<number> }>(
       writeWorker("(ms) => new Promise((resolve) => setTimeout(() => resolve(ms), ms))"),
       timeout,
     );
 
-    wait(0);
+    wait("run", 0);
 
     // ACT
-    const late = getFailure(() => wait(3200));
-    const answer = wait(400);
+    const late = getFailure(() => wait("run", 3200));
+    const answer = wait("run", 400);
 
     // ASSERT
     expect(late).toMatchObject({ message: "The SafeQL worker did not answer within 3 seconds" });
@@ -38,10 +38,10 @@ describe("createSyncCall", () => {
     // ARRANGE
     const file = path.join(rootDir, "broken.mjs");
     fs.writeFileSync(file, `import "./missing.mjs";`);
-    const call = createSyncCall<() => Promise<void>>(file, 5000);
+    const call = createSyncCall<{ run: () => Promise<void> }>(file, 5000);
 
     // ACT
-    const failure = getFailure(() => call());
+    const failure = getFailure(() => call("run"));
 
     // ASSERT
     expect(failure).toMatchObject({ message: expect.stringContaining("missing.mjs") });
@@ -49,7 +49,7 @@ describe("createSyncCall", () => {
 
   it("should throw the error that stops the worker and answer the next call", () => {
     // ARRANGE
-    const call = createSyncCall<(crash: boolean) => Promise<string>>(
+    const call = createSyncCall<{ run: (crash: boolean) => Promise<string> }>(
       writeWorker(`(crash) => crash
         ? new Promise(() => setTimeout(() => { throw new Error("socket lost"); }))
         : Promise.resolve("checked")`),
@@ -57,8 +57,8 @@ describe("createSyncCall", () => {
     );
 
     // ACT
-    const failure = getFailure(() => call(true));
-    const answer = call(false);
+    const failure = getFailure(() => call("run", true));
+    const answer = call("run", false);
 
     // ASSERT
     expect(failure).toMatchObject({ message: "socket lost" });
@@ -72,7 +72,7 @@ function writeWorker(handler: string): string {
 
   fs.writeFileSync(
     file,
-    `import { handleSyncCalls } from "${source}";\nhandleSyncCalls(${handler});`,
+    `import { handleSyncCalls } from "${source}";\nhandleSyncCalls({ run: ${handler} });`,
   );
 
   return file;

@@ -6,12 +6,7 @@ import {
   type QueryUnit,
   type TsType,
 } from "@ts-safeql/engine";
-import type {
-  ConnectionDescriptor,
-  QueryOutcome,
-  WorkerRequest,
-  WorkerResponse,
-} from "../workers/check-sql.messages";
+import type { QueryOutcome, WorkerRequest, WorkerResponse } from "../workers/check-sql.messages";
 import {
   PluginManager,
   PluginProjectFactsReader,
@@ -44,7 +39,6 @@ import {
   ConnectionTarget,
   RuleOptionConnection,
   RuleOptions,
-  type ShadowDatabaseConfig,
   TagTarget,
   WrapperTarget,
   defaultInferLiteralOptions,
@@ -58,6 +52,7 @@ import {
   type RuleMessage,
 } from "./check-sql.reporter";
 import { ConnectionChooser } from "./connection-chooser";
+import { toConnectionDescriptor } from "./connection-descriptor";
 import z from "zod";
 
 const checkSql: TSESLint.RuleModule<RuleMessage, RuleOptions> = {
@@ -656,50 +651,6 @@ function resolveStringOverrides({
 }
 
 const STRING_TYPES = ["string", "string[]"] as const;
-
-function toConnectionDescriptor(connection: RuleOptionConnection): ConnectionDescriptor {
-  if ("databaseUrl" in connection) {
-    return { kind: "databaseUrl", databaseUrl: connection.databaseUrl };
-  }
-
-  if ("migrationsDir" in connection) {
-    return {
-      kind: "migrations",
-      migrationsDir: connection.migrationsDir,
-      ...toShadowDatabaseOptions(connection),
-      plugins: listPluginEntries(connection),
-    };
-  }
-
-  if (connection.plugins && connection.plugins.length > 0) {
-    return {
-      kind: "plugins",
-      ...toShadowDatabaseOptions(connection),
-      plugins: listPluginEntries(connection),
-    };
-  }
-
-  throw new Error(
-    "Invalid connection configuration: must specify databaseUrl, migrationsDir, or plugins",
-  );
-}
-
-function toShadowDatabaseOptions(connection: ShadowDatabaseConfig) {
-  return {
-    connectionUrl: connection.connectionUrl ?? DEFAULT_CONNECTION_URL,
-    databaseName: connection.databaseName ?? null,
-    watchMode: connection.watchMode ?? true,
-  };
-}
-
-const DEFAULT_CONNECTION_URL = "postgres://postgres:postgres@localhost:5432/postgres";
-
-function listPluginEntries(connection: RuleOptionConnection) {
-  return (connection.plugins ?? []).map((plugin) => ({
-    package: plugin.package,
-    config: plugin.config ?? {},
-  }));
-}
 
 export class ConnectionPluginsAccessor {
   constructor(readonly plugins: readonly SafeQLPlugin[]) {}
