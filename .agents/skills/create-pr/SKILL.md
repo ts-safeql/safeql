@@ -28,7 +28,7 @@ The changeset becomes the release note, so write it for someone who uses SafeQL.
 
 - Title: `type(scope): what changes`, such as `feat(eslint-plugin): show only what differs in incorrect type annotation errors`.
 - Body: follow the [PR template](../../../.github/pull_request_template.md). `Closes #N`, then a few plain sentences on what was wrong and what changes. A short example says more than a list of files.
-- Under "Before / after", show what a user sees for the same query or config without the change and with it, from a real run. Don't paste test output.
+- If behavior changes, show under "Before / after" what a user sees for the same query or config without the change and with it, from a real run. Don't paste test output.
 - End with "AI disclosure" in two short sentences at most: the models that wrote or reviewed the change, and what was really run. No test counts or lists of suites. Leave the checkbox for the person who opens the PR.
 
 ## Reviews
