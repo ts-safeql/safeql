@@ -25,7 +25,7 @@ export default defineConfig(
 );
 ```
 
-SafeQL runs your data source file to find the migrations, and runs them into a database of its own.
+SafeQL runs your data source file to find the migrations, without connecting to your database, and runs them into a database of its own.
 
 ```ts
 const members = await dataSource.query<{ id: number; first_name: string }[]>(
