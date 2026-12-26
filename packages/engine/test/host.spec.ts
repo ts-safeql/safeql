@@ -1,3 +1,4 @@
+import { TestDatabaseProvisioner } from "@ts-safeql/test-utils";
 import postgres from "postgres";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { buildDescribeRequest } from "../src/core/testing/catalog-fixture";
@@ -90,6 +91,29 @@ describe("reply", () => {
     expect(timedOut.get("locked")).toMatchObject({ kind: "error", error: { code: "55P03" } });
     expect(listColumnNames(timedOut.get("free"))).toEqual(["one"]);
     expect(listColumnNames(replies.get("locked"))).toEqual(["id"]);
+  });
+
+  it("should reject when the database refuses a new connection", async () => {
+    // ARRANGE
+    const provisioner = new TestDatabaseProvisioner();
+    const dropped = await provisioner.create();
+    const server = postgres(provisioner.serverUrl);
+    const host = connectDatabaseHost({ databaseUrl: dropped.url });
+    await host.resolveRequests([buildDescribeRequest("first", "SELECT 1 AS one")]);
+    const databaseName = new URL(dropped.url).pathname.slice(1);
+    await server.unsafe(`ALTER DATABASE "${databaseName}" ALLOW_CONNECTIONS false`);
+
+    // ACT
+    const replies = host.resolveRequests([
+      buildDescribeRequest("second", "SELECT 2 AS two"),
+      buildDescribeRequest("third", "SELECT 3 AS three"),
+    ]);
+
+    // ASSERT
+    await expect(replies).rejects.toThrow("is not currently accepting connections");
+    await host.close();
+    await server.end();
+    await dropped.remove();
   });
 
   it("should stop a statement that outlasts the five minutes a lint waits for", async () => {

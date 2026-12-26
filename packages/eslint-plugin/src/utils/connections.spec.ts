@@ -1,5 +1,6 @@
 import type { PostgresDatabaseHost } from "@ts-safeql/engine";
 import { TestDatabaseProvisioner } from "@ts-safeql/test-utils";
+import dedent from "dedent";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -249,6 +250,168 @@ describe("ConnectionOpener", () => {
     await opener.close(request);
   });
 
+  it("should give every opener the finished database when several build it at once", async () => {
+    // ARRANGE
+    const migrationsDir = writeMigrations({
+      "1.sql": "CREATE TABLE member (id INT); SELECT pg_sleep(0.3);",
+      "2.sql": "CREATE TABLE badge (id INT)",
+    });
+
+    const connection = buildMigrationsConnection(migrationsDir);
+    const connectionUrl = `${connection.connectionUrl}?lock_timeout=50`;
+    const request = buildWorkerRequest(projectDir(), { ...connection, connectionUrl });
+    const openers = [1, 2, 3, 4].map(() => new ConnectionOpener());
+
+    // ACT
+    const outcomes = await Promise.all(
+      openers.map((opener) => opener.run(request, ({ host }) => describeBadge(host))),
+    );
+
+    // ASSERT
+    expect(outcomes).toEqual(["described", "described", "described", "described"]);
+    await Promise.all(openers.map((opener) => opener.close(request)));
+  });
+
+  it("should not answer from a database that another process is still building again", async () => {
+    // ARRANGE
+    const migrationsDir = writeMigrations({ "1.sql": "CREATE TABLE member (id INT)" });
+    const connection = buildMigrationsConnection(migrationsDir);
+    const request = buildWorkerRequest(projectDir(), connection);
+    const [editor, terminal] = [new ConnectionOpener(), new ConnectionOpener()];
+    await editor.open(request);
+    const gate = generateDatabaseName();
+
+    writeFiles(migrationsDir, {
+      "2.sql": buildWaitingMigration(gate),
+      "3.sql": "CREATE TABLE badge (id INT)",
+    });
+
+    const rebuilt = terminal.open(request);
+    await expect.poll(() => isWaiting(connection.databaseName), { timeout: 10_000 }).toBe(true);
+    const answers: (string | undefined)[] = [];
+
+    // ACT
+    const answer = await editor.run(request, async ({ host }) => {
+      answers.push(await describeBadge(host));
+      await openGate(gate);
+      return answers.at(-1);
+    });
+
+    // ASSERT
+    expect(answers).toEqual(["error", "described"]);
+    expect(answer).toBe("described");
+    await rebuilt;
+    await Promise.all([editor.close(request), terminal.close(request)]);
+  });
+
+  it("should finish the work of a process whose sessions another process ends", async () => {
+    // ARRANGE
+    const migrationsDir = writeMigrations({ "1.sql": "CREATE TABLE member (id INT)" });
+    const request = buildWorkerRequest(projectDir(), buildMigrationsConnection(migrationsDir));
+    const [editor, terminal] = [new ConnectionOpener(), new ConnectionOpener()];
+    let runs = 0;
+
+    // ACT
+    const answer = await editor.run(request, async ({ host }) => {
+      runs++;
+
+      if (runs === 1) {
+        writeFiles(migrationsDir, { "2.sql": "CREATE TABLE badge (id INT)" });
+        await terminal.open(request);
+        throw new Error("write CONNECTION_CLOSED");
+      }
+
+      return await describeBadge(host);
+    });
+
+    // ASSERT
+    expect(answer).toBe("described");
+    await Promise.all([editor.close(request), terminal.close(request)]);
+  });
+
+  it("should take over what another version of SafeQL built", async () => {
+    // ARRANGE
+    const migrationsDir = writeMigrations({ "1.sql": "CREATE TABLE badge (id INT)" });
+    const connection = buildMigrationsConnection(migrationsDir);
+    const connectionUrl = `${connection.connectionUrl}?application_name=other`;
+    const request = buildWorkerRequest(projectDir(), connection);
+    const otherRequest = buildWorkerRequest(projectDir(), { ...connection, connectionUrl });
+    const [editor, terminal] = [new ConnectionOpener(), new ConnectionOpener()];
+    await editor.open(request);
+    const { isReplaced } = await terminal.open(otherRequest);
+
+    // ACT
+    const answer = await editor.run(request, ({ host }) => describeBadge(host));
+
+    // ASSERT
+    const wasReplaced = await isReplaced?.();
+    expect(answer).toBe("described");
+    expect(wasReplaced).toBe(false);
+    await Promise.all([editor.close(request), terminal.close(otherRequest)]);
+  });
+
+  it("should run a migrate hook for a change that was saved while the server was down", async () => {
+    // ARRANGE
+    const server = await provisioner.create();
+    const migrationsDir = writeMigrations({ "1.sql": "CREATE TABLE team (id INT)" });
+    const source = path.join(projectDir(), migrationsDir, "1.sql");
+    const { plugins } = buildMigratePlugin({ name: "restarted", source });
+
+    const request = buildWorkerRequest(projectDir(), {
+      ...buildMigrationsConnection(migrationsDir),
+      connectionUrl: server.url,
+      plugins,
+      watchMode: true,
+    });
+
+    const opener = new ConnectionOpener();
+    await opener.open(request);
+    await runOnServer(`ALTER DATABASE "${server.name}" ALLOW_CONNECTIONS false`);
+    fs.writeFileSync(source, "CREATE TABLE badge (id INT)");
+    await expect.poll(() => readFailure(opener, request), { timeout: 10_000 }).toBeDefined();
+
+    // ACT
+    await runOnServer(`ALTER DATABASE "${server.name}" ALLOW_CONNECTIONS true`);
+    const answer = await opener.run(request, ({ host }) => describeBadge(host));
+
+    // ASSERT
+    expect(answer).toBe("described");
+    await opener.close(request);
+    await server.remove();
+  });
+
+  it("should ask for another name when two folders keep replacing one database", async () => {
+    // ARRANGE
+    const connection = buildMigrationsConnection(writeMigrations({ "1.sql": "SELECT 1" }));
+    const otherFolder = writeMigrations({ "1.sql": "SELECT 2" });
+    const request = buildWorkerRequest(projectDir(), connection);
+
+    const otherRequest = buildWorkerRequest(projectDir(), {
+      ...connection,
+      migrationsDir: otherFolder,
+    });
+
+    const [first, second] = [new ConnectionOpener(), new ConnectionOpener()];
+
+    // ACT
+    const failure = await first
+      .run(request, async () => {
+        await second.open(otherRequest);
+        await second.close(otherRequest);
+      })
+      .catch((error: unknown) => error);
+
+    // ASSERT
+    expect(failure).toMatchObject({
+      fatal: {
+        kind: "database-initialization",
+        message: expect.stringContaining("Give each its own databaseName"),
+      },
+    });
+
+    await first.close(request);
+  });
+
   it("should reuse a plugin connection whose cacheKey is already open", async () => {
     // ARRANGE
     const connecting = writePlugin({
@@ -377,15 +540,38 @@ describe("ConnectionOpener", () => {
     };
   }
 
+  function readFailure(
+    opener: ConnectionOpener,
+    request: Parameters<ConnectionOpener["open"]>[0],
+  ): Promise<string | undefined> {
+    return opener.open(request).then(
+      () => undefined,
+      (error: Error) => error.message,
+    );
+  }
+
+  function buildMigratePlugin({ name, source }: DatabasePluginOptions) {
+    const plugin = writePlugin({
+      name,
+      hooks: `migrate: async ({ sql }) => {
+        await sql.unsafe(require("node:fs").readFileSync(${JSON.stringify(source)}, "utf8"));
+      }`,
+    });
+
+    return { ...buildMigrationsConnection("."), plugins: [plugin] };
+  }
+
   function writeMigrations(files: Record<string, string>): string {
     const migrationsDir = `migrations-${crypto.randomUUID()}`;
     fs.mkdirSync(path.join(projectDir(), migrationsDir));
-
-    for (const [name, sql] of Object.entries(files)) {
-      fs.writeFileSync(path.join(projectDir(), migrationsDir, name), sql);
-    }
-
+    writeFiles(migrationsDir, files);
     return migrationsDir;
+  }
+
+  function writeFiles(folder: string, files: Record<string, string>) {
+    for (const [name, text] of Object.entries(files)) {
+      fs.writeFileSync(path.join(projectDir(), folder, name), text);
+    }
   }
 
   function buildWatchRequest(migrationsDir: string) {
@@ -436,6 +622,42 @@ describe("ConnectionOpener", () => {
     );
 
     return { package: file, config: {} };
+  }
+
+  async function describeBadge(host: PostgresDatabaseHost): Promise<string | undefined> {
+    return await describeTable(host, "badge");
+  }
+
+  async function describeTable(host: PostgresDatabaseHost, table: string) {
+    const replies = await host.resolveRequests([{ id: table, sql: `SELECT id FROM ${table}` }]);
+    return replies.get(table)?.kind;
+  }
+
+  function buildWaitingMigration(gate: string): string {
+    return dedent`
+      DO $$ BEGIN
+        WHILE NOT EXISTS (SELECT FROM pg_database WHERE datname = '${gate}') LOOP
+          PERFORM pg_sleep(0.05);
+        END LOOP;
+      END $$
+    `;
+  }
+
+  async function openGate(gate: string) {
+    await runOnServer(`CREATE DATABASE ${gate}`).catch(() => undefined);
+  }
+
+  async function runOnServer(statement: string) {
+    await readRows("postgres", statement);
+  }
+
+  async function isWaiting(databaseName: string): Promise<boolean> {
+    const sessions = await readRows(
+      "postgres",
+      `SELECT FROM pg_stat_activity WHERE datname = '${databaseName}' AND query LIKE 'DO %'`,
+    );
+
+    return sessions.length > 0;
   }
 
   function listSessions(databaseName: string) {

@@ -5,7 +5,7 @@ import type {
   WorkerRequest,
 } from "../workers/check-sql.messages";
 import { PluginManager, type ResolvedDatabaseBuild } from "@ts-safeql/plugin-utils";
-import { buildPluginFatalError } from "@ts-safeql/shared";
+import { buildDatabaseInitializationFatalError, buildPluginFatalError } from "@ts-safeql/shared";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -17,9 +17,10 @@ import { buildShadowDatabaseUrl, ShadowDatabase } from "./shadow-database";
 export type Connection = Readonly<{
   host: PostgresDatabaseHost;
   pluginName?: string;
+  isReplaced?: () => Promise<boolean>;
 }>;
 
-type ReopenReason = "outdated";
+type ReopenReason = "outdated" | "replaced";
 
 /** How to open a database, and the key that tells whether it is already open. */
 type Opening = Readonly<{
@@ -53,19 +54,40 @@ export class ConnectionOpener {
     }
 
     if (this.outdated.delete(key)) {
-      this.connections.set(
-        key,
-        this.closeConnection(key).then(() => connect("outdated")),
-      );
+      return await this.openAgain(request, "outdated").catch((error: unknown) => {
+        this.outdated.add(key);
+        throw error;
+      });
     }
 
-    const pending = this.connections.get(key) ?? connect();
-    this.connections.set(key, pending);
+    return await this.saveConnection(key, this.connections.get(key) ?? connect());
+  }
 
-    return await pending.catch((error: unknown) => {
-      this.connections.delete(key);
-      throw error;
-    });
+  async run<T>(request: WorkerRequest, work: (connection: Connection) => Promise<T>): Promise<T> {
+    let connection = await this.open(request);
+
+    for (let run = 1; run <= MAX_RUNS; run++) {
+      const [outcome] = await Promise.allSettled([work(connection)]);
+      const isReplaced = await connection.isReplaced?.();
+
+      if (!isReplaced) {
+        if (outcome.status === "rejected") {
+          throw outcome.reason;
+        }
+
+        return outcome.value;
+      }
+
+      connection = await this.openAgain(request, "replaced");
+    }
+
+    const { pathname } = new URL(connection.host.key);
+
+    const error = new Error(
+      `other connections keep building "${pathname.slice(1)}" again. Give each its own databaseName`,
+    );
+
+    throw new FatalWorkerError(buildDatabaseInitializationFatalError(error));
   }
 
   async close(request: WorkerRequest): Promise<void> {
@@ -78,6 +100,21 @@ export class ConnectionOpener {
     if (key !== undefined) {
       await this.closeConnection(key);
     }
+  }
+
+  private async openAgain(request: WorkerRequest, reason: ReopenReason): Promise<Connection> {
+    const { key, connect } = this.resolveOpening(request);
+    const pending = this.closeConnection(key).then(() => connect(reason));
+    return await this.saveConnection(key, pending);
+  }
+
+  private async saveConnection(key: string, pending: Promise<Connection>): Promise<Connection> {
+    this.connections.set(key, pending);
+
+    return await pending.catch((error: unknown) => {
+      this.connections.delete(key);
+      throw error;
+    });
   }
 
   private async closeConnection(key: string): Promise<void> {
@@ -167,11 +204,11 @@ export class ConnectionOpener {
     const { name, databaseUrl } = findPluginDatabase(connection, build);
     const key = buildConnectionKey(databaseUrl, request);
 
-    const connect = async () => {
+    const connect = async (reason?: ReopenReason) => {
       const database = new PluginDatabase({ build, context: { databaseUrl, projectDir } });
       const shadowDatabase = new ShadowDatabase({ connectionUrl: connection.connectionUrl, name });
 
-      return await shadowDatabase.open(database);
+      return await shadowDatabase.open(database, { acceptAnyVersion: reason === "replaced" });
     };
 
     return { key, connect };
@@ -199,7 +236,9 @@ export class ConnectionOpener {
         ? new PluginMigrations({ migrate, context, plugins, isOutdated: reason === "outdated" })
         : new SqlMigrations(migrationsPath);
 
-      return await new ShadowDatabase({ connectionUrl, name }).open(build);
+      return await new ShadowDatabase({ connectionUrl, name }).open(build, {
+        acceptAnyVersion: reason === "replaced",
+      });
     };
 
     return { key: buildConnectionKey(databaseUrl, request), connect };
@@ -221,6 +260,8 @@ export class ConnectionOpener {
     return migrate;
   }
 }
+
+const MAX_RUNS = 10;
 
 type Watch = Readonly<{ key: string; directory: string; onChange: () => void }>;
 
