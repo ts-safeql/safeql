@@ -82,7 +82,10 @@ export class StringParameterResolver {
   private isReadAsString(type: SqlType): boolean {
     switch (type.kind) {
       case "scalar":
-        return this.findNamedOverride(type) ?? (toTsTypeName(type.name) ?? "string") === "string";
+        return (
+          this.findNamedOverride(type) ??
+          ((toTsTypeName(type.name) ?? "string") === "string" && !this.hasOverriddenDomain(type))
+        );
       case "enum":
         return this.findNamedOverride(type) ?? false;
       case "literal":
@@ -99,6 +102,15 @@ export class StringParameterResolver {
   private findNamedOverride({ name, domain }: NamedType): boolean | undefined {
     const override = this.overrides.get(domain?.name ?? "") ?? this.overrides.get(name);
     return override?.includes("string");
+  }
+
+  /** Postgres describes a parameter compared with a domain by the base type of the domain. */
+  private hasOverriddenDomain({ oid }: NamedType): boolean {
+    return [...this.catalog.snapshot.types.values()].some((type) => {
+      const override = this.overrides.get(this.catalog.toTypeName(type));
+      const isDomain = type.kind === "domain" && this.catalog.resolveBaseTypeOid(type.oid) === oid;
+      return isDomain && override?.includes("string") === false;
+    });
   }
 }
 

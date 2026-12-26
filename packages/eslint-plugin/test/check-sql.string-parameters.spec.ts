@@ -51,6 +51,14 @@ describe("a string passed to a query", () => {
         }),
         errors: [toMismatch("uuid = text")],
       },
+      ...["= ${text}", "= ANY(${texts})"].map((condition) => ({
+        ...toCase({
+          name: `should be reported for a domain whose override names another type: ${condition}`,
+          sql: `SELECT id FROM all_types WHERE uuid_column::member_uuid ${condition}`,
+          types: { member_uuid: "MemberId" },
+        }),
+        errors: [toMismatch("member_uuid = text")],
+      })),
       {
         name: "should be reported for a uuid with Prisma, which sends it as text",
         options: withConnection(connections.base, {
