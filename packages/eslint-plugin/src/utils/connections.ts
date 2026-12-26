@@ -134,7 +134,7 @@ export class ConnectionOpener {
       }
 
       const error =
-        "None of the loaded SafeQL plugins provide a createConnection or buildDatabase hook.";
+        "This connection has no database. Set `databaseUrl` or `migrationsDir`, or the option of your plugin that creates one.";
 
       throw new FatalWorkerError(buildPluginFatalError({ plugin: "plugin-resolution", error }));
     }

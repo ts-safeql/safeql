@@ -1,8 +1,9 @@
 import { rules } from "@ts-safeql/eslint-plugin";
+import { TestDatabaseProvisioner } from "@ts-safeql/test-utils";
 import { createPluginRuleTester, usePluginTestDatabase } from "@ts-safeql/test-utils/rule-tester";
 import dedent from "dedent";
 import path from "path";
-import { describe } from "vitest";
+import { afterAll, describe } from "vitest";
 
 const ruleTester = createPluginRuleTester(path.resolve(__dirname, "./ts-fixture"));
 
@@ -517,6 +518,38 @@ describe("TypeORM raw SQL", () => {
         code: toSource("dataSource.sql<{ id: string }[]>`SELECT id FROM member`;"),
         output: toSource("dataSource.sql<{ id: number }[]>`SELECT id FROM member`;"),
         errors: [{ messageId: "incorrectTypeAnnotations" }],
+      },
+    ],
+  });
+});
+
+describe("TypeORM raw SQL in a project with .sql migrations", () => {
+  const provisioner = new TestDatabaseProvisioner();
+  const databaseName = provisioner.generateDatabaseName();
+
+  const connections = {
+    connectionUrl: provisioner.serverUrl,
+    databaseName,
+    migrationsDir: path.resolve(__dirname, "./sql-migrations"),
+    plugins: [typeormPlugin],
+  };
+
+  afterAll(() => provisioner.removeDatabase(databaseName));
+
+  ruleTester.run("check-sql", rules["check-sql"], {
+    valid: [
+      {
+        name: "should check a query against them",
+        options: [{ connections }],
+        code: toSource('dataSource.query<{ id: number }[]>("SELECT id FROM member");'),
+      },
+    ],
+    invalid: [
+      {
+        name: "should report a column they do not create",
+        options: [{ connections }],
+        code: toSource('dataSource.query("SELECT nope FROM member");'),
+        errors: [{ messageId: "invalidQuery" }],
       },
     ],
   });
