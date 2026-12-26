@@ -125,15 +125,17 @@ export class ConnectionOpener {
 
   async hasEntity({ entity, plugins, ...request }: EntityRequest): Promise<boolean> {
     const { connection, projectDir } = request;
+    const entries = [...plugins];
 
-    if (connection.kind === "plugins") {
+    const { connected, build } = runWithPluginError("plugin-resolution", () => ({
+      connected: this.plugins.resolveConnection(entries, projectDir),
+      build: this.plugins.resolveDatabaseBuild(entries, projectDir),
+    }));
+
+    if (connection.kind === "plugins" && connected === undefined) {
       await this.open(request);
       return this.snapshots.get(this.resolveOpening(request).key)?.hasEntity(entity) ?? false;
     }
-
-    const build = runWithPluginError("plugin-resolution", () => {
-      return this.plugins.resolveDatabaseBuild([...plugins], projectDir);
-    });
 
     const snapshot = build && (await this.sources.read(build, projectDir));
     return snapshot?.hasEntity(entity) ?? false;

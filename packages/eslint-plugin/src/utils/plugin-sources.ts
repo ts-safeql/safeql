@@ -12,16 +12,17 @@ export class PluginSourcesReader {
     build: ResolvedDatabaseBuild,
     projectDir: string,
   ): Promise<SourceSnapshot | undefined> {
-    const { cacheKey, pluginName, builder } = build;
+    const { pluginName, builder } = build;
+    const key = JSON.stringify([pluginName, build.cacheKey]);
     const readSources = builder.readSources?.bind(builder);
-    const known = this.snapshots.get(cacheKey);
+    const known = this.snapshots.get(key);
 
     if (readSources === undefined || (known !== undefined && !known.hasChanged())) {
       return known;
     }
 
     const snapshot = await this.failures.run({
-      key: cacheKey,
+      key,
       builder,
       build: () => {
         return runWithFatalError(
@@ -31,7 +32,7 @@ export class PluginSourcesReader {
       },
     });
 
-    this.snapshots.set(cacheKey, snapshot);
+    this.snapshots.set(key, snapshot);
     return snapshot;
   }
 }

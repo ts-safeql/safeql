@@ -824,6 +824,52 @@ describe("ConnectionOpener", () => {
     expect(answer).toBe(false);
   });
 
+  it("should keep the entities of two plugins with the same cache key apart", async () => {
+    // ARRANGE
+    const billing = writeEntityPlugin({ name: "billing", entity: "invoice" });
+    const catalog = writeEntityPlugin({ name: "catalog", entity: "team" });
+    const opener = new ConnectionOpener();
+
+    // ACT
+    const answers = [
+      await opener.hasEntity(buildEntityRequest([billing])),
+      await opener.hasEntity(buildEntityRequest([catalog])),
+    ];
+
+    // ASSERT
+    expect(answers).toEqual([true, false]);
+  });
+
+  it("should find an entity when another plugin opens the connection", async () => {
+    // ARRANGE
+    const connecting = writePlugin({
+      name: "connecting",
+      hooks: `createConnection: { cacheKey: "connecting", handler: async () => postgres() }`,
+    });
+
+    const plugins = [connecting, writeEntityPlugin({ name: "listing", entity: "invoice" })];
+    const request = { ...buildEntityRequest(plugins), connection: buildPluginsConnection(plugins) };
+
+    // ACT
+    const answer = await new ConnectionOpener().hasEntity(request);
+
+    // ASSERT
+    expect(answer).toBe(true);
+  });
+
+  function writeEntityPlugin({ name, entity }: Readonly<{ name: string; entity: string }>) {
+    return writePlugin({
+      name,
+      hooks: `buildDatabase: {
+        cacheKey: () => "entities",
+        handler: async () => ({}),
+        readSources: async () => ({}),
+        listFiles: () => [],
+        hasEntity: (_, { name }) => name === "${entity}",
+      }`,
+    });
+  }
+
   function buildEntityRequest(plugins: readonly PluginEntry[]): EntityRequest {
     return {
       projectDir: projectDir(),
