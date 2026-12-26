@@ -37,6 +37,47 @@ afterAll(async () => {
   await Promise.all(Object.values(databaseNames).map((name) => provisioner.removeDatabase(name)));
 });
 
+describe("the entities of ready databases", () => {
+  const names = {
+    catalog: provisioner.generateDatabaseName(),
+    billing: provisioner.generateDatabaseName(),
+  };
+
+  const toReadyConnection = (database: Database) => ({
+    databaseUrl: provisioner.buildDatabaseUrl(names[database]),
+    plugins: [toPlugin(database, [database])],
+  });
+
+  beforeAll(async () => {
+    const databases = [
+      { databaseName: names.catalog, table: "team" },
+      { databaseName: names.billing, table: "invoice" },
+    ];
+
+    for (const { databaseName, table } of databases) {
+      const { sql } = await provisioner.create({ databaseName });
+      await sql`CREATE TABLE ${sql(table)} (id INTEGER PRIMARY KEY)`;
+      await sql.end();
+    }
+  });
+
+  afterAll(async () => {
+    await provisioner.removeDatabase(names.catalog);
+    await provisioner.removeDatabase(names.billing);
+  });
+
+  ruleTester.run("check-sql", rules["check-sql"], {
+    valid: [
+      {
+        name: "should read the data source files without building a database",
+        options: [{ connections: [toReadyConnection("catalog"), toReadyConnection("billing")] }],
+        code: toSource(`db.getRepository(Invoice).${INVOICE_QUERY};`),
+      },
+    ],
+    invalid: [],
+  });
+});
+
 describe("the database a query belongs to", () => {
   const accept = (name: string, code: string) => {
     return { name: `should ${name}`, options: CATALOG_FIRST, code: toSource(code) };
@@ -708,47 +749,6 @@ describe("the database a query belongs to", () => {
         errors: [{ messageId: "invalidQuery" }],
       },
     ],
-  });
-});
-
-describe("the entities of ready databases", () => {
-  const names = {
-    catalog: provisioner.generateDatabaseName(),
-    billing: provisioner.generateDatabaseName(),
-  };
-
-  const toReadyConnection = (database: Database) => ({
-    databaseUrl: provisioner.buildDatabaseUrl(names[database]),
-    plugins: [toPlugin(database, [database])],
-  });
-
-  beforeAll(async () => {
-    const databases = [
-      { databaseName: names.catalog, table: "team" },
-      { databaseName: names.billing, table: "invoice" },
-    ];
-
-    for (const { databaseName, table } of databases) {
-      const { sql } = await provisioner.create({ databaseName });
-      await sql`CREATE TABLE ${sql(table)} (id INTEGER PRIMARY KEY)`;
-      await sql.end();
-    }
-  });
-
-  afterAll(async () => {
-    await provisioner.removeDatabase(names.catalog);
-    await provisioner.removeDatabase(names.billing);
-  });
-
-  ruleTester.run("check-sql", rules["check-sql"], {
-    valid: [
-      {
-        name: "should read the data source files without building a database",
-        options: [{ connections: [toReadyConnection("catalog"), toReadyConnection("billing")] }],
-        code: toSource(`db.getRepository(Invoice).${INVOICE_QUERY};`),
-      },
-    ],
-    invalid: [],
   });
 });
 
