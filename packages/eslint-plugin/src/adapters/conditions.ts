@@ -200,8 +200,14 @@ export function findNeededConditions(
   }, conditions);
 }
 
-function canHold(conditions: Conditions, known: Conditions): boolean {
+export function canHold(conditions: Conditions, known: Conditions): boolean {
   return conditions.every(({ test, holds }) => findAnswer(test, known) !== !holds);
+}
+
+export function toConditionsKey(conditions: Conditions): string {
+  return JSON.stringify(
+    conditions.map(({ test, holds }) => [test.subject, formatCondition({ test, holds })]),
+  );
 }
 
 export function formatConditions(conditions: Conditions): string {
