@@ -48,8 +48,9 @@ To check your queries against a database you already have, set `databaseUrl` ins
 
 ### Your data source file
 
-SafeQL runs the file to read the migrations, schema and table names from the data source it exports, or from
-the options it exports. It runs the file as TypeORM's CLI does, so any code that sets these options works:
+SafeQL runs the file to read the migrations, entities, schema, naming strategy and table names from the
+data source it exports, or from the options it exports. It runs the file as TypeORM's CLI does, so any code that sets
+these options works:
 
 ```typescript
 migrations: ["src/migrations/*.ts"];
@@ -83,6 +84,8 @@ With `dataSource`, each of these options replaces the one of your data source:
 SafeQL bundles your files with [Rolldown](https://rolldown.rs) and your `tsconfig.json`, so TypeScript, path
 aliases, decorators and ES modules work without a build. Each migration runs in its own transaction, and one with
 `transaction = false` runs outside one, so `CREATE INDEX CONCURRENTLY` works.
+
+A migration can use its `queryRunner`, and your entities through `queryRunner.manager`.
 
 As TypeORM does when your app connects, SafeQL creates the `uuid-ossp`, `citext`, `hstore`, `cube`, `ltree`,
 `postgis`, `vector` or `btree_gist` extension when a migration needs it. It also creates your `schema` and

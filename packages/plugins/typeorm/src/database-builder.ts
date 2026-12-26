@@ -7,22 +7,29 @@ import { DataSourceReader } from "./data-source-reader";
 import { describeError } from "./errors";
 import { type MigrationClass, MigrationLoader } from "./migration-loader";
 import { findMissingExtension } from "./missing-extension";
+import { listSourceFiles } from "./project-files";
 import { ProjectModules } from "./project-modules";
+
+type Entity = (new () => object) | TypeORM.EntitySchema;
 
 type ProjectOptions = Readonly<{
   migrations: readonly unknown[];
+  entities: readonly unknown[];
+  entityPrefix?: string;
+  namingStrategy?: TypeORM.NamingStrategyInterface;
   schema?: string;
   metadataTableName?: string;
   migrationsTableName?: string;
 }>;
 
-type ConnectParams = { url: string; migrations: MigrationClass[] };
+type ConnectParams = { url: string; migrations: MigrationClass[]; entities: Entity[] };
 
 export class DatabaseBuilder {
   private readonly job: BuildJob;
   private readonly modules: ProjectModules;
   private readonly typeorm: typeof TypeORM;
-  private options: ProjectOptions = { migrations: [] };
+  private readonly entityProblems: string[] = [];
+  private options: ProjectOptions = { migrations: [], entities: [] };
 
   constructor(job: BuildJob) {
     const { dataSource } = job.config;
@@ -41,7 +48,15 @@ export class DatabaseBuilder {
       await this.runMigrations(databaseUrl);
     }
 
-    return { patterns: this.options.migrations.filter((source) => typeof source === "string") };
+    return this.describeSources();
+  }
+
+  describeSources(): BuildSources {
+    const { migrations, entities } = this.options;
+
+    return {
+      patterns: [...migrations, ...entities].filter((source) => typeof source === "string"),
+    };
   }
 
   private async readOptions(): Promise<ProjectOptions> {
@@ -50,7 +65,7 @@ export class DatabaseBuilder {
 
     if (dataSource === undefined) {
       await this.modules.load(matchedFiles);
-      return { ...ownOptions, migrations: migrations ?? [] };
+      return { ...ownOptions, migrations: migrations ?? [], entities: [] };
     }
 
     const { modules, typeorm } = this;
@@ -58,17 +73,20 @@ export class DatabaseBuilder {
     const options = await reader.read(matchedFiles);
 
     return {
+      entityPrefix: options.entityPrefix,
+      namingStrategy: options.namingStrategy,
       schema: "schema" in options ? options.schema : undefined,
       metadataTableName: options.metadataTableName,
       migrationsTableName: options.migrationsTableName,
       ...ownOptions,
       migrations: migrations ?? resolvePatterns(options.migrations),
+      entities: resolvePatterns(options.entities),
     };
   }
 
   private async runMigrations(url: string): Promise<void> {
     const migrations = new MigrationLoader(this.modules).load(this.options.migrations);
-    const dataSource = await this.connect({ url, migrations });
+    const dataSource = await this.connect({ url, migrations, entities: this.listEntities() });
     const queryRunner = dataSource.createQueryRunner();
     await queryRunner.query(buildSetupSql(dataSource));
 
@@ -80,8 +98,9 @@ export class DatabaseBuilder {
     } catch (error) {
       const [failed] = await executor.getPendingMigrations().catch(() => []);
       const where = failed ? ` (in "${failed.name}")` : "";
-      const message = `TypeORM migration failed${where}: ${describeError(error)}`;
-      throw new Error(message, { cause: error });
+      const isEntityMissing = error instanceof this.typeorm.EntityMetadataNotFoundError;
+      const reasons = [describeError(error), ...(isEntityMissing ? this.entityProblems : [])];
+      throw new Error(`TypeORM migration failed${where}: ${reasons.join(" ")}`, { cause: error });
     }
   }
 
@@ -113,7 +132,36 @@ export class DatabaseBuilder {
       type: "postgres",
     });
 
-    return await dataSource.initialize();
+    try {
+      return await dataSource.initialize();
+    } catch (error) {
+      if (params.entities.length === 0) {
+        throw error;
+      }
+
+      this.entityProblems.push(`TypeORM can't read your entities: ${describeError(error)}`);
+      return await this.connect({ ...params, entities: [] });
+    }
+  }
+
+  private listEntities(): Entity[] {
+    return this.options.entities
+      .flatMap((source) => (typeof source === "string" ? this.listExports(source) : [source]))
+      .filter((value) => this.isEntity(value));
+  }
+
+  private listExports(pattern: string): unknown[] {
+    const files = listSourceFiles(pattern);
+
+    if (files.length === 0) {
+      this.entityProblems.push(`No entity file matches "${pattern}".`);
+    }
+
+    return files.flatMap((file) => this.modules.listExports(file));
+  }
+
+  private isEntity(value: unknown): value is Entity {
+    return typeof value === "function" || this.typeorm.InstanceChecker.isEntitySchema(value);
   }
 }
 
