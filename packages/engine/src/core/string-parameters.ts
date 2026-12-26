@@ -61,28 +61,30 @@ export class StringParameterResolver {
 
   private isAccepted({ string }: ParameterTypeFacts, oid: Oid): boolean {
     const type = this.catalog.resolveSqlType(oid, this.options.arrayElements);
+    const override = this.findOverride(oid);
 
-    if (string?.isList !== true) {
-      return this.isReadAsString(type);
+    if (override !== undefined) {
+      return override.includes(string?.isList ? "string[]" : "string");
     }
 
-    return (
-      type.kind === "array" && (this.findListOverride(oid) ?? this.isReadAsString(type.element))
-    );
+    if (string?.isList) {
+      return type.kind === "array" && this.isReadAsString(type.element);
+    }
+
+    return this.isReadAsString(type);
   }
 
-  private findListOverride(oid: Oid): boolean | undefined {
+  private findOverride(oid: Oid): readonly StringType[] | undefined {
     const type = this.catalog.snapshot.types.get(oid);
-    const name = type === undefined ? "" : this.catalog.toTypeName(type);
-    return this.overrides.get(name)?.includes("string[]");
+    return type && this.overrides.get(this.catalog.toTypeName(type));
   }
 
   private isReadAsString(type: SqlType): boolean {
     switch (type.kind) {
       case "scalar":
-        return this.findOverride(type) ?? (toTsTypeName(type.name) ?? "string") === "string";
+        return this.findNamedOverride(type) ?? (toTsTypeName(type.name) ?? "string") === "string";
       case "enum":
-        return this.findOverride(type) ?? false;
+        return this.findNamedOverride(type) ?? false;
       case "literal":
       case "union":
       case "array":
@@ -94,7 +96,7 @@ export class StringParameterResolver {
     }
   }
 
-  private findOverride({ name, domain }: NamedType): boolean | undefined {
+  private findNamedOverride({ name, domain }: NamedType): boolean | undefined {
     const override = this.overrides.get(domain?.name ?? "") ?? this.overrides.get(name);
     return override?.includes("string");
   }

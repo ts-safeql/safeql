@@ -21,6 +21,11 @@ describe("a string passed to a query", () => {
         name: "should be accepted in a list of uuids",
         sql: "SELECT id FROM all_types WHERE uuid_column = ANY(${texts})",
       }),
+      toCase({
+        name: "should be accepted for a type whose override is a string",
+        sql: "SELECT id FROM all_types WHERE jsonb_column = ${text}",
+        types: { jsonb: "string" },
+      }),
     ],
     invalid: [
       {
