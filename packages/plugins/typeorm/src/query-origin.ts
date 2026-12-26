@@ -45,15 +45,14 @@ export class QueryOriginReader {
     const { next = [], names = [], injection } = this.readStep(node);
     const ahead = next.flatMap((expression) => this.listOrigins(expression));
 
-    const origins: QueryOrigin[] = ahead.length > 0 ? ahead : [{ names: [], classInjections: [] }];
+    const origins: QueryOrigin[] =
+      ahead.length > 0 ? ahead : [{ names: [], classInjections: this.listClassInjections(node) }];
 
     const result = origins.map((origin) => ({
       ...origin,
       names: [...names, ...origin.names],
       injection: injection ?? origin.injection,
       entity: this.findEntity(node) ?? origin.entity,
-      classInjections:
-        origin.classInjections.length > 0 ? origin.classInjections : this.listClassInjections(node),
     }));
 
     this.known.set(node, result);
@@ -125,7 +124,9 @@ export class QueryOriginReader {
       return { next: findObject(call.expression) };
     }
 
-    return { names: this.listNames(call), ...this.readClassOf(call) };
+    const next = this.findDataSource(call.arguments);
+    const step = next.length > 0 ? { next } : this.readClassOf(call);
+    return { names: this.listNames(call), ...step };
   }
 
   private readThis(node: ts.Node): Step {

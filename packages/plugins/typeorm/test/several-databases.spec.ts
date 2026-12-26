@@ -496,7 +496,7 @@ describe("the database a query belongs to", () => {
         `,
       ),
       accept(
-        "use it for a variable that a function outside the class returns",
+        "follow the data source that is passed to a function",
         dedent`
           const openManager = (source: DataSource) => source.manager;
 
@@ -565,6 +565,11 @@ describe("the database a query belongs to", () => {
             constructor(@InjectDataSource("billing") private readonly source: DataSource) {}
 
             run = () => db.${TEAM_QUERY};
+
+            runAlias() {
+              const alias = db;
+              return alias.${TEAM_QUERY};
+            }
           }
         `,
       ),
