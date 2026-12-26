@@ -1,7 +1,8 @@
-import type { ParameterTypeFacts, QuerySourceMapEntry, QueryUnit } from "@ts-safeql/engine";
-import { ast, quoteLiteral, type ExpressionSql, type SafeQLPlugin } from "@ts-safeql/plugin-utils";
+import type { QueryUnit } from "@ts-safeql/engine";
+import { ast, type ExpressionSql, type SafeQLPlugin } from "@ts-safeql/plugin-utils";
 import type { TSESLint, TSESTree } from "@typescript-eslint/utils";
-import type { Parameter, ParameterFacts, TsTypeFactsResolver } from "./typefacts-ts";
+import { QueryDraft, UNTYPED_PARAMETER, type Original } from "./query-draft";
+import type { Parameter, TsTypeFactsResolver } from "./typefacts-ts";
 
 interface SourceContext {
   readonly facts: TsTypeFactsResolver | null;
@@ -20,8 +21,6 @@ export type SourceQuery =
     }
   | { kind: "skip" }
   | { kind: "invalid"; message: string; node: TSESTree.Expression };
-
-type Original = QuerySourceMapEntry["original"];
 
 type StoppedQuery = Exclude<SourceQuery, { kind: "query" }>;
 
@@ -143,174 +142,4 @@ export class TemplateQueryBuilder {
 
 function allowLaterNullCheck(parameter: Parameter): Parameter {
   return parameter.nullable === "yes" ? { ...parameter, nullable: "unknown" } : parameter;
-}
-
-interface AddFragmentOptions {
-  readonly original: Original;
-  readonly sql: string;
-  readonly parameters: readonly Parameter[];
-}
-
-interface AddPlaceholderOptions extends ParameterFacts {
-  readonly values?: ParameterTypeFacts["values"];
-  readonly cast?: string;
-}
-
-class QueryDraft {
-  sql = "";
-  private index = 0;
-  private readonly params: ParameterTypeFacts[] = [];
-  private readonly sourcemaps: QuerySourceMapEntry[] = [];
-
-  constructor(private readonly purpose: "checked" | "sent") {}
-
-  build() {
-    const { sql, params, sourcemaps } = this;
-    return { sql, params, sourcemaps };
-  }
-
-  addSource(text: string) {
-    this.sql += text;
-  }
-
-  addFragment({ original, sql, parameters }: AddFragmentOptions) {
-    const text = new PluginPlaceholderScanner(sql).replace((position) => {
-      return this.addParameter(parameters.at(position) ?? UNTYPED_PARAMETER);
-    });
-
-    const generated = { start: this.sql.length, end: this.sql.length + text.length, text };
-    this.sourcemaps.push({ original, generated });
-    this.sql += text;
-  }
-
-  private addParameter({ strategy, ...facts }: Parameter): string {
-    switch (strategy?.kind) {
-      case "literal": {
-        const { value, cast } = strategy;
-
-        if (cast === "text") {
-          return quoteLiteral(value);
-        }
-
-        return this.purpose === "checked"
-          ? value
-          : this.addPlaceholder({ ...facts, cast: findSentCast(cast) });
-      }
-      case "one-of": {
-        const values = { oneOf: strategy.values, isList: strategy.isList };
-        return this.addPlaceholder({ ...facts, values });
-      }
-      case "cast": {
-        const cast = this.purpose === "checked" ? strategy.cast : findSentCast(strategy.cast);
-        return this.addPlaceholder({ ...facts, cast });
-      }
-      case undefined:
-        return this.addPlaceholder(facts);
-    }
-  }
-
-  private addPlaceholder({ cast, ...facts }: AddPlaceholderOptions): string {
-    this.index += 1;
-    const { index } = this;
-    this.params.push({ index, ...facts });
-    return cast === undefined ? `$${index}` : `$${index}::${cast}`;
-  }
-}
-
-function findSentCast(cast: string): string | undefined {
-  return SENT_WITHOUT_TYPE.test(cast) ? undefined : cast;
-}
-
-const SENT_WITHOUT_TYPE = /^(int|text)(\[\])*$/;
-
-const UNTYPED_PARAMETER = { strategy: null, nullable: "unknown" } as const;
-
-export class PluginPlaceholderScanner {
-  constructor(private readonly text: string) {}
-
-  replace(getReplacement: (position: number) => string): string {
-    const { text } = this;
-    let position = 0;
-    let output = "";
-    let cursor = 0;
-
-    while (cursor < text.length) {
-      const end = this.findOpaqueEnd(cursor);
-
-      if (end !== null) {
-        output += text.slice(cursor, end);
-        cursor = end;
-        continue;
-      }
-
-      if (text.startsWith("$N", cursor) && !/[A-Za-z0-9_]/.test(text[cursor + 2] ?? "")) {
-        output += getReplacement(position);
-        position += 1;
-        cursor += 2;
-        continue;
-      }
-
-      output += text[cursor];
-      cursor += 1;
-    }
-
-    return output;
-  }
-
-  private findOpaqueEnd(cursor: number): number | null {
-    const { text } = this;
-    const [dollarQuote] = /^\$[A-Za-z_][A-Za-z0-9_]*?\$|^\$\$/.exec(text.slice(cursor)) ?? [];
-
-    if (dollarQuote) {
-      return this.findDelimiterEnd(dollarQuote, cursor + dollarQuote.length);
-    }
-
-    if (text.startsWith("--", cursor)) {
-      return this.findLineEnd(cursor + 2);
-    }
-
-    if (text.startsWith("/*", cursor)) {
-      return this.findDelimiterEnd("*/", cursor + 2);
-    }
-
-    const quote = text[cursor];
-
-    switch (quote) {
-      case "'":
-      case '"':
-        return this.findQuotedEnd(cursor, quote);
-      default:
-        return null;
-    }
-  }
-
-  private findDelimiterEnd(delimiter: string, from: number): number {
-    const at = this.text.indexOf(delimiter, from);
-    return at === -1 ? this.text.length : at + delimiter.length;
-  }
-
-  private findLineEnd(from: number): number {
-    const at = this.text.indexOf("\n", from);
-    return at === -1 ? this.text.length : at;
-  }
-
-  private findQuotedEnd(start: number, quote: string): number {
-    const { text } = this;
-    let cursor = start + 1;
-
-    while (cursor < text.length) {
-      if (text[cursor] !== quote) {
-        cursor += 1;
-        continue;
-      }
-
-      if (text[cursor + 1] !== quote) {
-        return cursor + 1;
-      }
-
-      cursor += 2;
-    }
-
-    return text.length;
-  }
 }
