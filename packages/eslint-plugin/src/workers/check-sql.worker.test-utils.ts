@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll } from "vitest";
-import type { WorkerRequest } from "./check-sql.messages";
+import type { PluginsConnection, WorkerRequest } from "./check-sql.messages";
 
 export function useWorkerProjectDir(): () => string {
   let projectDir: string | undefined;
@@ -23,6 +23,15 @@ export function useWorkerProjectDir(): () => string {
     }
 
     return projectDir;
+  };
+}
+
+export function buildPluginsConnection(plugins: PluginsConnection["plugins"]): PluginsConnection {
+  return {
+    kind: "plugins",
+    connectionUrl: "postgres://postgres:postgres@localhost:5432/postgres",
+    databaseName: null,
+    plugins,
   };
 }
 

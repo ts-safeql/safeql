@@ -20,6 +20,8 @@ export interface MigrationsConnection {
 
 export interface PluginsConnection {
   readonly kind: "plugins";
+  readonly connectionUrl: string;
+  readonly databaseName: string | null;
   readonly plugins: readonly PluginEntry[];
 }
 

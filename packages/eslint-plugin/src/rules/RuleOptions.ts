@@ -115,17 +115,12 @@ const zBaseSchema = z.object({
   /**
    * Optional array of plugins. Each plugin can provide hooks (e.g., `createConnection`).
    * When used alongside `databaseUrl` or `migrationsDir`, only non-connection hooks apply.
-   * When used alone, at least one plugin must provide `createConnection`.
+   * When used without them, at least one plugin must provide `createConnection` or `buildDatabase`.
    */
   plugins: z.array(zPluginDescriptor).optional(),
 });
 
-const zConnectionMigration = z.object({
-  /**
-   * The path where the migration files are located.
-   */
-  migrationsDir: z.string(),
-
+const zShadowDatabase = z.object({
   /**
    * THIS IS NOT THE PRODUCTION DATABASE.
    *
@@ -145,6 +140,16 @@ const zConnectionMigration = z.object({
    */
   watchMode: z.boolean().optional(),
 });
+
+export type ShadowDatabaseConfig = z.infer<typeof zShadowDatabase>;
+
+const zConnectionMigration = zShadowDatabase.extend({
+  /**
+   * The path where the migration files are located.
+   */
+  migrationsDir: z.string(),
+});
+
 const zConnectionUrl = z.object({
   /**
    * The connection url to the database
@@ -154,9 +159,11 @@ const zConnectionUrl = z.object({
 const zRuleOptionConnection = z.union([
   zBaseSchema.extend(zConnectionMigration.shape),
   zBaseSchema.extend(zConnectionUrl.shape),
-  zBaseSchema.refine((data) => data.plugins && data.plugins.length > 0, {
-    message: "Must specify databaseUrl, migrationsDir, or plugins with at least one entry",
-  }),
+  zBaseSchema
+    .extend(zShadowDatabase.shape)
+    .refine((data) => data.plugins && data.plugins.length > 0, {
+      message: "Must specify databaseUrl, migrationsDir, or plugins with at least one entry",
+    }),
 ]);
 export type RuleOptionConnection = z.infer<typeof zRuleOptionConnection>;
 
