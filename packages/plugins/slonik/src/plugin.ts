@@ -182,7 +182,7 @@ class SlonikExpressionSqlBuilder {
       }
       case "TaggedTemplateExpression":
         return this.isSlonikTemplate(expression, TEMPLATE_METHODS)
-          ? ast.estree.resolveTemplateText(expression.quasi, (node) => this.buildValueSql(node))
+          ? this.buildTemplateSql(expression.quasi)
           : undefined;
       case "CallExpression":
         return this.buildCallSql(expression);
@@ -197,6 +197,11 @@ class SlonikExpressionSqlBuilder {
     return COMPOSED_TOKEN_FIELDS.some((fields) => {
       return fields.every((field) => names.includes(field));
     });
+  }
+
+  private buildTemplateSql(template: TSESTree.TemplateLiteral): string | false {
+    const texts = new Map(template.expressions.map((node) => [node, this.buildValueSql(node)]));
+    return ast.estree.resolveTemplateText(template, (node) => texts.get(node) ?? false);
   }
 
   private buildValueSql(node: TSESTree.Expression): string | false {

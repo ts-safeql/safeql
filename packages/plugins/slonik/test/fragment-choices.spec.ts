@@ -154,6 +154,20 @@ describe("Slonik queries that choose between fragments", () => {
         "cost",
       ),
       report(
+        "a value of the wrong type after a choice in the same fragment",
+        dedent`
+          export const find = (cheap: boolean, id: number) => sql.unsafe\`
+            SELECT id FROM product
+            \${sql.fragment\`WHERE \${cheap ? sql.fragment\`price < 5\` : sql.fragment\`true\`} AND title = \${id}\`}
+          \`;
+        `,
+        dedent`
+          operator does not exist: text = integer
+          Hint: No operator matches the given name and argument types. You might need to add explicit type casts.
+        `,
+        "= ${id}",
+      ),
+      report(
         "an unknown column in a const that chooses a fragment",
         dedent`
           export const find = (cheap: boolean) => {
