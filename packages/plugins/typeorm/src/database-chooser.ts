@@ -29,12 +29,11 @@ export class DatabaseChooser<Config extends DatabaseConfig> {
     const origins = new QueryOriginReader(checker).read(tsNode);
     const [first] = this.connections;
 
-    const { connection, reason } = pickAgreed(
-      origins.map((origin) => this.findByOrigin(origin)),
-    ) ?? {
-      connection: first,
-      reason: "it is the first connection, and nothing here names another",
-    };
+    const { connection, reason } = pickAgreed(origins.map((origin) => this.findByOrigin(origin))) ??
+      pickAgreed(origins.map((origin) => this.findByClass(origin))) ?? {
+        connection: first,
+        reason: "it is the first connection, and nothing here names another",
+      };
 
     return { connection, note: `Checked against "${this.toLabel(connection)}": ${reason}.` };
   }
@@ -45,6 +44,15 @@ export class DatabaseChooser<Config extends DatabaseConfig> {
       this.findByEntity(entity) ??
       this.findByName(names)
     );
+  }
+
+  private findByClass({ classInjections }: QueryOrigin) {
+    const found = classInjections.map((injection) => {
+      return this.findInjected(injection) ?? this.findByEntity(injection.entity);
+    });
+
+    const agreed = found.includes(undefined) ? undefined : pickAgreed(found);
+    return agreed && { ...agreed, reason: "it is the only database injected into this class" };
   }
 
   private findInjected({ name }: Injection) {

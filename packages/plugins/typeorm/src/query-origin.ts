@@ -3,12 +3,13 @@ import type * as ts from "typescript";
 
 export type DataSourceName = Readonly<{ text: string; value?: string }>;
 
-export type Injection = Readonly<{ name?: DataSourceName }>;
+export type Injection = Readonly<{ name?: DataSourceName; entity?: EntityClass }>;
 
 export type QueryOrigin = Readonly<{
   names: readonly DataSourceName[];
   injection?: Injection;
   entity?: EntityClass;
+  classInjections: readonly Injection[];
 }>;
 
 type Step = Readonly<{
@@ -44,13 +45,15 @@ export class QueryOriginReader {
     const { next = [], names = [], injection } = this.readStep(node);
     const ahead = next.flatMap((expression) => this.listOrigins(expression));
 
-    const origins: QueryOrigin[] = ahead.length > 0 ? ahead : [{ names: [] }];
+    const origins: QueryOrigin[] = ahead.length > 0 ? ahead : [{ names: [], classInjections: [] }];
 
     const result = origins.map((origin) => ({
       ...origin,
       names: [...names, ...origin.names],
       injection: injection ?? origin.injection,
       entity: this.findEntity(node) ?? origin.entity,
+      classInjections:
+        origin.classInjections.length > 0 ? origin.classInjections : this.listClassInjections(node),
     }));
 
     this.known.set(node, result);
@@ -190,7 +193,12 @@ export class QueryOriginReader {
   private readInjection({ expression, arguments: args }: ts.CallExpression): Injection {
     const position = NAME_POSITIONS.get(expression.getText()) ?? 0;
     const name = args.at(position);
-    return { name: name && this.toName(name) };
+    const [entity] = args;
+
+    return {
+      name: name && this.toName(name),
+      entity: position > 0 ? this.toEntity(entity) : undefined,
+    };
   }
 
   private readClassOf(node: ts.Expression): Step {
@@ -216,6 +224,14 @@ export class QueryOriginReader {
     return others.length === 0 ? { injection } : {};
   }
 
+  private listClassInjections(expression: ts.Expression): Injection[] {
+    const root = this.findRoot(expression);
+    const isThis = root.kind === TS.SyntaxKind.ThisKeyword;
+    const declaration = isThis ? root : this.findSymbol(root)?.valueDeclaration;
+    const owner = TS.findAncestor(declaration, TS.isClassLike);
+    return owner === undefined ? [] : this.listInjections(owner);
+  }
+
   private listInjections(node: ts.ClassLikeDeclaration): Injection[] {
     const constructor = node.members.find(TS.isConstructorDeclaration);
     const owners = [...(constructor?.parameters ?? []), ...node.members].filter(isDataSourceOwner);
@@ -231,6 +247,16 @@ export class QueryOriginReader {
       ?.map(({ expression }) => expression)
       .filter(isInjection)
       .find(({ expression }) => expression.getText() !== "Inject" || this.isDataSource(owner));
+  }
+
+  private findRoot(expression: ts.Expression): ts.Node {
+    const node = this.symbols.unwrap(expression);
+
+    return TS.isPropertyAccessExpression(node) ||
+      TS.isElementAccessExpression(node) ||
+      TS.isCallExpression(node)
+      ? this.findRoot(node.expression)
+      : node;
   }
 
   private listNames(expression: ts.Node): DataSourceName[] {
@@ -312,6 +338,10 @@ export class QueryOriginReader {
 
     const [signature] = this.checker.getTypeOfSymbolAtLocation(create, node).getCallSignatures();
     return toEntityClass(signature?.getReturnType().getSymbol());
+  }
+
+  private toEntity(node: ts.Expression | undefined): EntityClass | undefined {
+    return node && toEntityClass(this.findSymbol(node));
   }
 
   private findSymbol(node: ts.Node): ts.Symbol | undefined {

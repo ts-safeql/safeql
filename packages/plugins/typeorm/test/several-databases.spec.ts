@@ -464,6 +464,130 @@ describe("the database a query belongs to", () => {
     ],
   });
 
+  ruleTester.run("check-sql by the only database injected into the class", rules["check-sql"], {
+    valid: [
+      accept(
+        "use it for a getter, a method and the parameter of a method",
+        dedent`
+          export class Service {
+            constructor(
+              @InjectDataSource("billing") private readonly source: DataSource,
+              @Inject("CATALOG_OPTIONS") readonly options: object,
+            ) {}
+
+            private get db() {
+              return this.source;
+            }
+
+            private createRunner(): QueryRunner {
+              return this.source.createQueryRunner();
+            }
+
+            private load(transaction: EntityManager) {
+              return transaction.${INVOICE_QUERY};
+            }
+
+            async run() {
+              await this.db.${INVOICE_QUERY};
+              await this.createRunner().manager.${INVOICE_QUERY};
+              await this.source.transaction((transaction) => this.load(transaction));
+            }
+          }
+        `,
+      ),
+      accept(
+        "use it for a variable that a function outside the class returns",
+        dedent`
+          const openManager = (source: DataSource) => source.manager;
+
+          export class Service {
+            constructor(@InjectDataSource("billing") private readonly source: DataSource) {}
+
+            run() {
+              const manager = openManager(this.source);
+              return manager.${INVOICE_QUERY};
+            }
+          }
+        `,
+      ),
+      accept(
+        "use it for the property of a base class",
+        dedent`
+          abstract class BaseService {
+            constructor(protected readonly db: DataSource) {}
+          }
+
+          export class Service extends BaseService {
+            constructor(@InjectRepository(Invoice) invoices: Repository<Invoice>) {
+              super(invoices.manager.connection);
+            }
+
+            run = () => this.db.${INVOICE_QUERY};
+          }
+        `,
+      ),
+      accept(
+        "put the name of the variable before it",
+        dedent`
+          export class Service {
+            constructor(@InjectDataSource("billing") private readonly source: DataSource) {}
+
+            run = (catalogManager: EntityManager) => catalogManager.${TEAM_QUERY};
+          }
+        `,
+      ),
+      accept(
+        "leave a class with two databases, or with one that no connection names",
+        dedent`
+          export class Service {
+            constructor(
+              @InjectDataSource("billing") private readonly first: DataSource,
+              @InjectDataSource("catalog") private readonly second: DataSource,
+            ) {}
+
+            run = (manager: EntityManager) => manager.${TEAM_QUERY};
+          }
+
+          export class LegacyService {
+            constructor(
+              @InjectDataSource("billing") private readonly first: DataSource,
+              @InjectDataSource("legacy") private readonly second: DataSource,
+            ) {}
+
+            run = (manager: EntityManager) => manager.${TEAM_QUERY};
+          }
+        `,
+      ),
+      accept(
+        "leave a data source from outside the class",
+        dedent`
+          export class Service {
+            constructor(@InjectDataSource("billing") private readonly source: DataSource) {}
+
+            run = () => db.${TEAM_QUERY};
+          }
+        `,
+      ),
+    ],
+    invalid: [
+      {
+        name: "should report a table of the other database",
+        options: CATALOG_FIRST,
+        code: toSource(dedent`
+          export class Service {
+            @InjectDataSource("billing") private readonly source!: DataSource;
+
+            run = (manager: EntityManager) => manager.${TEAM_QUERY};
+          }
+        `),
+        errors: toMissing(
+          "team",
+          'Checked against "billing": it is the only database injected into this class.',
+        ),
+      },
+    ],
+  });
+
   ruleTester.run("check-sql by the order of the connections", rules["check-sql"], {
     valid: [
       {
@@ -694,7 +818,7 @@ function toSource(code: string) {
       InjectEntityManager,
       InjectRepository,
     } from "@nestjs/typeorm";
-    import { DataSource, EntityManager, Repository } from "typeorm";
+    import { DataSource, EntityManager, QueryRunner, Repository } from "typeorm";
     import { AuditEntry } from "./audit-entry.entity";
     import { Invoice } from "./billing/invoice.entity";
     import { Member as BillingMember } from "./billing/member.entity";
