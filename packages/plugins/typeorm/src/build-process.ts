@@ -1,8 +1,9 @@
+import type { EntityClass } from "@ts-safeql/plugin-utils";
 import { fork } from "child_process";
 import path from "path";
 import { fileURLToPath } from "url";
 import { buildDataSourceError } from "./errors";
-import { findPackageFolder, listSourceFiles } from "./project-files";
+import { findPackageFolder, findRealPath, listSourceFiles } from "./project-files";
 
 export type BuildConfig = Readonly<{
   dataSource?: string;
@@ -21,6 +22,7 @@ export type BuildJob = Readonly<{
 export type BuildSources = Readonly<{
   files: readonly string[];
   patterns: readonly string[];
+  entityNames: readonly string[];
 }>;
 
 export type BuildAnswer = Readonly<
@@ -100,6 +102,13 @@ export class DatabaseBuildProcess {
 
 export function listFiles({ files, patterns }: BuildSources): string[] {
   return [...files, ...patterns.flatMap(listSourceFiles)];
+}
+
+export function hasEntity(sources: BuildSources, { name, file }: EntityClass): boolean {
+  const { files, patterns, entityNames } = sources;
+  const realFile = findRealPath(file);
+  const isListed = entityNames.includes(name) && files.includes(realFile);
+  return isListed || patterns.flatMap(listSourceFiles).includes(realFile);
 }
 
 const BUILD_FILE = fileURLToPath(new URL("../dist/build-database.mjs", import.meta.url));

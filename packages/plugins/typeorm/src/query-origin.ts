@@ -1,11 +1,16 @@
-import { ast, typescript as TS } from "@ts-safeql/plugin-utils";
+import { ast, type EntityClass, typescript as TS } from "@ts-safeql/plugin-utils";
 import type * as ts from "typescript";
 
 export type DataSourceName = Readonly<{ text: string; value?: string }>;
 
 export type Injection = Readonly<{ name?: DataSourceName }>;
 
-export type QueryOrigin = Readonly<{ injection?: Injection }>;
+export type QueryOrigin = Readonly<{
+  injection?: Injection;
+  entity?: EntityClass;
+}>;
+
+type Step = Readonly<{ injection?: Injection }>;
 
 type DataSourceOwner = ts.ParameterDeclaration | ts.PropertyDeclaration;
 
@@ -19,7 +24,9 @@ export class QueryOriginReader {
   }
 
   read(query: ts.Node): QueryOrigin[] {
-    return this.findRunner(query).map((runner) => this.readStep(runner));
+    return this.findRunner(query).map((runner) => {
+      return { ...this.readStep(runner), entity: this.findEntity(runner) };
+    });
   }
 
   private findRunner(query: ts.Node): ts.Expression[] {
@@ -34,7 +41,7 @@ export class QueryOriginReader {
     return [];
   }
 
-  private readStep(expression: ts.Expression): QueryOrigin {
+  private readStep(expression: ts.Expression): Step {
     const node = this.symbols.unwrap(expression);
 
     if (TS.isPropertyAccessExpression(node) || TS.isIdentifier(node)) {
@@ -44,7 +51,7 @@ export class QueryOriginReader {
     return {};
   }
 
-  private readDeclaration(node: ts.PropertyAccessExpression | ts.Identifier): QueryOrigin {
+  private readDeclaration(node: ts.PropertyAccessExpression | ts.Identifier): Step {
     const name = TS.isIdentifier(node) ? node : node.name;
     const declaration = this.findSymbol(name)?.valueDeclaration;
 
@@ -82,6 +89,17 @@ export class QueryOriginReader {
     return this.checker.getNonNullableType(this.checker.getTypeAtLocation(node));
   }
 
+  private findEntity(node: ts.Expression): EntityClass | undefined {
+    const create = this.readType(node).getProperty("create");
+
+    if (create === undefined) {
+      return undefined;
+    }
+
+    const [signature] = this.checker.getTypeOfSymbolAtLocation(create, node).getCallSignatures();
+    return toEntityClass(signature?.getReturnType().getSymbol());
+  }
+
   private findSymbol(node: ts.Node): ts.Symbol | undefined {
     return this.symbols.resolveAliasedSymbol(this.symbols.getSymbol(node));
   }
@@ -115,4 +133,12 @@ const NAME_POSITIONS = new Map([
 
 function isInjection(node: ts.Expression): node is ts.CallExpression {
   return TS.isCallExpression(node) && NAME_POSITIONS.has(node.expression.getText());
+}
+
+function toEntityClass(symbol: ts.Symbol | undefined): EntityClass | undefined {
+  const declaration = symbol?.valueDeclaration;
+
+  return declaration && TS.isClassDeclaration(declaration) && declaration.name
+    ? { name: declaration.name.text, file: declaration.getSourceFile().fileName }
+    : undefined;
 }

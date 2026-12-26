@@ -61,6 +61,9 @@ export class DatabaseBuilder {
     return {
       files: this.modules.listUsedFiles(),
       patterns: [...migrations, ...entities].filter((source) => typeof source === "string"),
+      entityNames: entities
+        .filter((entity) => typeof entity === "function")
+        .map(({ name }) => name),
     };
   }
 
