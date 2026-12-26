@@ -113,6 +113,39 @@ describe("postgres-js fragments held in a variable", () => {
     ],
     invalid: [
       report(
+        "a column whose join depends on another call of the same function",
+        dedent`
+          declare function takeFlag(): boolean;
+          const first = takeFlag();
+          const second = takeFlag();
+          sql<{ id: number }[]>\`
+            SELECT member.id
+            FROM member \${first ? sql\`JOIN member friend ON friend.id = member.id\` : sql\`\`}
+            WHERE true \${second ? sql\`AND friend.id > 1\` : sql\`\`}
+          \`;
+        `,
+        {
+          at: "friend.id > 1",
+          error: 'missing FROM-clause entry for table "friend" (when `!first` and `second`)',
+        },
+      ),
+      report(
+        "a wrong column behind a condition that a template tag returns",
+        dedent`
+          declare function isOn(flag: TemplateStringsArray): boolean;
+          sql<{ id: number }[]>\`
+            SELECT id FROM member \${isOn\`search\` ? sql\`\` : sql\`WHERE nope\`}
+          \`;
+        `,
+        {
+          at: "nope",
+          error: dedent`
+            column "nope" does not exist (when \`!isOn\`search\`\`)
+            Hint: Perhaps you meant to reference the column "member.name".
+          `,
+        },
+      ),
+      report(
         "a wrong column that another file chooses, with its condition",
         dedent`
           import { invalidColumn } from "./fragments";

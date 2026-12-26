@@ -204,7 +204,7 @@ export class ConditionReader {
 
     this.openConstants.delete(initializer);
 
-    if (outcomes !== null) {
+    if (outcomes !== null || ast.estree.hasDescendant(node, isCall)) {
       return outcomes;
     }
 
@@ -213,10 +213,7 @@ export class ConditionReader {
   }
 
   private isAlwaysObject(node: TSESTree.Node): boolean {
-    return (
-      node.type === "TaggedTemplateExpression" ||
-      (node.type === "CallExpression" && this.facts.isAlwaysObject(node))
-    );
+    return isCall(node) && this.facts.isAlwaysObject(node);
   }
 
   private readTest(node: TSESTree.Node, question: Question): Test {
@@ -235,6 +232,10 @@ const MAX_OUTCOMES = 64;
 
 const EQUALITY_OPERATORS = new Set(["===", "!==", "==", "!="]);
 const COMPOSED_TYPES = new Set(["BinaryExpression", "LogicalExpression", "ConditionalExpression"]);
+
+function isCall({ type }: TSESTree.Node): boolean {
+  return type === "CallExpression" || type === "TaggedTemplateExpression";
+}
 
 function isBooleanCall(node: TSESTree.Node): node is TSESTree.CallExpression {
   return (
