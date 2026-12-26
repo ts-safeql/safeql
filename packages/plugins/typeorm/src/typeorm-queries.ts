@@ -1,9 +1,10 @@
-import type {
-  PluginTypeFacts,
-  QuerySourceMapEntry,
-  ResolvedQuery,
-  ResolveQueryContext,
-  StatementKind,
+import {
+  ast,
+  type PluginTypeFacts,
+  type QuerySourceMapEntry,
+  type ResolvedQuery,
+  type ResolveQueryContext,
+  type StatementKind,
 } from "@ts-safeql/plugin-utils";
 import type { TSESTree } from "@typescript-eslint/utils";
 
@@ -85,11 +86,13 @@ function readValues(
     return [];
   }
 
-  if (argument.type !== "ArrayExpression") {
+  const values = ast.estree.unwrap(argument);
+
+  if (values.type !== "ArrayExpression") {
     return undefined;
   }
 
-  const { elements } = argument;
+  const { elements } = values;
   return elements.every(isExpression) ? elements : undefined;
 }
 

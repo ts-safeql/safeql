@@ -173,6 +173,14 @@ describe("TypeORM raw SQL", () => {
         errors: [{ messageId: "invalidQuery" }],
       },
       {
+        name: "should check values that are cast to another type",
+        options: withConnection(),
+        code: toSource(
+          'dataSource.query<{ id: number }[]>("SELECT id FROM member WHERE id = $1", [] as unknown[]);',
+        ),
+        errors: [{ messageId: "invalidQuery" }],
+      },
+      {
         name: "should report a value that no parameter uses",
         options: withConnection(),
         code: toSource('dataSource.query("SELECT id FROM member WHERE id = $2", [name, id]);'),
