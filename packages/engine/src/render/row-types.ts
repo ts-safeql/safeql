@@ -38,7 +38,29 @@ export class RowTypeMerger {
     return { kind: "object", value };
   }
 
-  private hasType(wide: ComparableType, narrow: ComparableType): boolean {
+  widenColumns(row: ComparableType, annotation: ComparableType): ComparableType {
+    if (annotation.kind === "array") {
+      return this.widenColumns(row, annotation.value);
+    }
+
+    if (row.kind !== "object" || annotation.kind !== "object") {
+      return row;
+    }
+
+    const value = row.value.map((column) => {
+      const [name, type] = column;
+
+      const wider = annotation.value.find(([other, wide]) => {
+        return other === name && this.isWider(wide, type);
+      });
+
+      return wider ?? column;
+    });
+
+    return { kind: "object", value };
+  }
+
+  hasType(wide: ComparableType, narrow: ComparableType): boolean {
     const wideText = this.toText(wide);
 
     if (["any", "unknown", this.toText(narrow)].includes(wideText)) {
@@ -68,13 +90,17 @@ export class RowTypeMerger {
     return wide.kind === "object" && narrow.kind === "object" && this.hasColumns(wide, narrow);
   }
 
+  private isWider(type: ComparableType, other: ComparableType): boolean {
+    return this.hasType(type, other) && !this.hasType(other, type);
+  }
+
   private hasColumns(wide: RowType, narrow: RowType): boolean {
     const columns = sortColumns(narrow);
 
     return (
       wide.value.length === columns.length &&
-      sortColumns(wide).every(([name, type, optional], index) => {
-        const [narrowName, narrowType, narrowOptional] = columns[index];
+      sortColumns(wide).every(([name, type, optional = false], index) => {
+        const [narrowName, narrowType, narrowOptional = false] = columns[index];
 
         return name === narrowName && optional === narrowOptional && this.hasType(type, narrowType);
       })

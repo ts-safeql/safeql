@@ -30,6 +30,23 @@ export class SqlTextScanner {
     return output;
   }
 
+  listLineComments(): readonly { readonly text: string; readonly start: number }[] {
+    const comments = [];
+    let cursor = 0;
+
+    while (cursor < this.text.length) {
+      const end = this.findOpaqueEnd(cursor);
+
+      if (end !== null && this.text.startsWith("--", cursor)) {
+        comments.push({ text: this.text.slice(cursor, end), start: cursor });
+      }
+
+      cursor = end ?? cursor + 1;
+    }
+
+    return comments;
+  }
+
   private findOpaqueEnd(cursor: number): number | null {
     const { text } = this;
     const [dollarQuote] = /^\$[A-Za-z_][A-Za-z0-9_]*?\$|^\$\$/.exec(text.slice(cursor)) ?? [];
@@ -43,7 +60,7 @@ export class SqlTextScanner {
     }
 
     if (text.startsWith("/*", cursor)) {
-      return this.findDelimiterEnd("*/", cursor + 2);
+      return this.findBlockCommentEnd(cursor);
     }
 
     const quote = text[cursor];
@@ -60,6 +77,20 @@ export class SqlTextScanner {
   private findDelimiterEnd(delimiter: string, from: number): number {
     const at = this.text.indexOf(delimiter, from);
     return at === -1 ? this.text.length : at + delimiter.length;
+  }
+
+  private findBlockCommentEnd(start: number): number {
+    let depth = 0;
+
+    for (const { 0: mark, index } of this.text.slice(start).matchAll(/\/\*|\*\//g)) {
+      depth += mark === "/*" ? 1 : -1;
+
+      if (depth === 0) {
+        return start + index + mark.length;
+      }
+    }
+
+    return this.text.length;
   }
 
   private findLineEnd(from: number): number {

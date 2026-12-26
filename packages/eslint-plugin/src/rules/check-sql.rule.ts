@@ -44,6 +44,7 @@ import {
   TagTarget,
   WrapperTarget,
   defaultInferLiteralOptions,
+  defaultMaxQueryVersions,
 } from "./RuleOptions";
 import { getConfigFromFileWithContext } from "./check-sql.config";
 import {
@@ -153,6 +154,12 @@ interface QuerySite {
   annotations: AnnotationResolver;
   facts: TsTypeFactsResolver | null;
   versions: readonly QueryVersion[];
+  hasEveryVersion: boolean;
+}
+
+interface SourceQueryOptions {
+  facts: TsTypeFactsResolver | null;
+  maxVersions: number;
 }
 
 interface SourceQuerySite {
@@ -409,10 +416,11 @@ class QuerySiteCollector {
     }
 
     const typedFacts = facts === "linter-without-types" ? null : facts;
-    const query = this.resolveSourceQuery(draft, typedFacts);
+    const maxVersions = connection.maxQueryVersions ?? defaultMaxQueryVersions;
+    const query = this.resolveSourceQuery(draft, { facts: typedFacts, maxVersions });
 
     if (query.kind === "invalid") {
-      return [{ kind: "invalid-query", message: query.message, node: query.node }];
+      return [{ ...query, kind: "invalid-query" }];
     }
 
     if (query.kind === "query") {
@@ -428,16 +436,13 @@ class QuerySiteCollector {
     return [];
   }
 
-  private resolveSourceQuery(
-    draft: SourceQuerySite,
-    facts: TsTypeFactsResolver | null,
-  ): SourceQuery {
+  private resolveSourceQuery(draft: SourceQuerySite, options: SourceQueryOptions): SourceQuery {
     const { tag, baseNode, query } = draft;
 
     if (query !== undefined) {
       const { text: sql, sourcemaps } = query;
       const version = { conditions: [], sql, params: [], sourcemaps, sent: undefined };
-      return { kind: "query", versions: [version] };
+      return { kind: "query", versions: [version], hasEveryVersion: true };
     }
 
     if (tag.type !== "TaggedTemplateExpression") {
@@ -447,7 +452,8 @@ class QuerySiteCollector {
     const plugins = draft.pluginCtx?.plugins ?? [];
     const sourceCode = this.context.sourceCode;
     const sendsTypes = this.isPrismaMethod(baseNode);
-    return new TemplateQueryBuilder(tag.quasi, { facts, sourceCode, plugins, sendsTypes }).build();
+    const context = { ...options, sourceCode, plugins, sendsTypes };
+    return new TemplateQueryBuilder(tag.quasi, context).build();
   }
 
   private isPrismaMethod(node: TSESTree.Node): boolean {
@@ -678,6 +684,7 @@ type CheckAnnotationOptions = {
   site: QuerySite;
   output: ComparableType | null;
   comparer: AnnotationComparer;
+  merger: RowTypeMerger;
   getComparableString: GetComparableString;
 };
 
@@ -754,7 +761,19 @@ class QueryOutcomeChecker {
     });
 
     const getComparableString = (target: ComparableType) => comparer.toComparableText(target);
-    const output = new RowTypeMerger(getComparableString).merge(rows);
+    const merger = new RowTypeMerger(getComparableString);
+
+    const [shortest] = rows;
+
+    const isTypeKnown =
+      site.hasEveryVersion ||
+      rows.every((row) => row === null || (shortest && merger.hasType(shortest, row)));
+
+    if (!isTypeKnown) {
+      return [];
+    }
+
+    const output = merger.merge(rows);
 
     if (typeCheck && output && facts && tag.type === "TaggedTemplateExpression") {
       return this.checkTargetTypes({ site, tag, facts, output, typeCheck, getComparableString });
@@ -764,7 +783,7 @@ class QueryOutcomeChecker {
       return [];
     }
 
-    return this.checkAnnotation({ site, output, comparer, getComparableString });
+    return this.checkAnnotation({ site, output, comparer, merger, getComparableString });
   }
 
   private checkTargetTypes({
@@ -801,6 +820,7 @@ class QueryOutcomeChecker {
     site,
     output,
     comparer,
+    merger,
     getComparableString,
   }: CheckAnnotationOptions): CheckSqlFinding[] {
     const { tag, connection, facts, typeParameter } = site;
@@ -819,8 +839,10 @@ class QueryOutcomeChecker {
       return [{ kind: "type-reference-skipped", node: expected.node }];
     }
 
+    const canBeWider = !site.hasEveryVersion && expected !== null && output !== null;
+
     const comparison = comparer.compare({
-      actual: output,
+      actual: canBeWider ? merger.widenColumns(output, expected) : output,
       expected,
       hasAnnotation: Boolean(typeParameter),
     });
