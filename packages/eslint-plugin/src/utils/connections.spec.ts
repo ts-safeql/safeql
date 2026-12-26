@@ -58,6 +58,22 @@ describe("ConnectionOpener", () => {
     expect(seen).toEqual([{ timeout: "7s" }]);
   });
 
+  it("should build a database when its connectionUrl allows one connection", async () => {
+    // ARRANGE
+    const connection = buildMigrationsConnection(writeMigrations({ "1.sql": "SELECT 1" }));
+    const connectionUrl = `${connection.connectionUrl}?max=1`;
+    const request = buildWorkerRequest(projectDir(), { ...connection, connectionUrl });
+    const opener = new ConnectionOpener();
+
+    // ACT
+    const { host } = await opener.open(request);
+
+    // ASSERT
+    const { serverVersion } = await host.getSnapshot();
+    expect(serverVersion).toBeGreaterThan(0);
+    await opener.close(request);
+  });
+
   it("should read an absolute migrations folder that packages of a monorepo share", async () => {
     // ARRANGE
     const migrationsDir = writeMigrations({ "1.sql": "CREATE TABLE shared (id INT)" });

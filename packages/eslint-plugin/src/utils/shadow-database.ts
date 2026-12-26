@@ -43,7 +43,7 @@ export class ShadowDatabase {
   }
 
   async open(build: DatabaseBuild): Promise<ShadowConnection> {
-    const server = postgres(this.connectionUrl, { prepare: false, onnotice: () => {} });
+    const server = postgres(this.connectionUrl, { max: 2, prepare: false, onnotice: () => {} });
 
     const buildAndConnect = async (transaction: TransactionSql) => {
       await this.waitForTurn(transaction);
