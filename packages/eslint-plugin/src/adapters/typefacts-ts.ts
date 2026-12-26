@@ -38,6 +38,10 @@ interface AnnotationContext {
   depth: number;
 }
 
+interface ResolveParameterOptions {
+  readonly isPresent: boolean;
+}
+
 export class TsTypeFactsResolver {
   readonly contexts: PluginContextBuilder;
   private readonly services: ParserServicesWithTypeInformation;
@@ -92,14 +96,16 @@ export class TsTypeFactsResolver {
     return ref;
   }
 
-  resolveParameter(ref: SourceNodeRef): Parameter | { readonly error: string } {
+  resolveParameter(
+    ref: SourceNodeRef,
+    { isPresent }: ResolveParameterOptions,
+  ): Parameter | { readonly error: string } {
     const node = this.resolveTsNode(ref);
-    const type = this.checker.getTypeAtLocation(node);
 
     try {
-      const strategy = TS.isConditionalExpression(node)
-        ? this.resolveConditionalStrategy(node)
-        : this.resolveStrategy(type);
+      const strategy = isPresent
+        ? this.resolvePresentStrategy(node)
+        : this.resolveWrittenStrategy(node);
 
       return { strategy, ...this.resolveFacts(ref) };
     } catch (error) {
@@ -255,6 +261,17 @@ export class TsTypeFactsResolver {
     } catch {
       return null;
     }
+  }
+
+  private resolvePresentStrategy(node: ts.Node): ParameterStrategy | null {
+    const type = this.checker.getNonNullableType(this.checker.getTypeAtLocation(node));
+    return type.flags & this.flags.Never ? null : this.resolveStrategy(type);
+  }
+
+  private resolveWrittenStrategy(node: ts.Node): ParameterStrategy | null {
+    return TS.isConditionalExpression(node)
+      ? this.resolveConditionalStrategy(node)
+      : this.resolveStrategy(this.checker.getTypeAtLocation(node));
   }
 
   private resolveStrategy(type: ts.Type): ParameterStrategy | null {

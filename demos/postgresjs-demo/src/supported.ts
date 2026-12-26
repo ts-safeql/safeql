@@ -253,6 +253,14 @@ section("Supported postgres.js conditional fragments", () => {
     `;
   });
 
+  example("sql function fallback", () => {
+    void sql<PersonRow[]>`
+      SELECT *
+      FROM person
+      WHERE id = ${minId || sql`1`}
+    `;
+  });
+
   example("optional column", async () => {
     const people = await sql<{ id: number }[] | { id: number; name: string }[]>`
       SELECT id ${isHappy ? sql`, name` : sql``} FROM person

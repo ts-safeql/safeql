@@ -2,7 +2,10 @@ import { ast } from "@ts-safeql/plugin-utils";
 import type { TSESTree } from "@typescript-eslint/utils";
 import type { TsTypeFactsResolver } from "./typefacts-ts";
 
+type Question = "truthy" | "nullish";
+
 interface Test {
+  readonly question: Question;
   readonly subject: string;
   readonly text: string;
   readonly opposite: string;
@@ -23,6 +26,7 @@ export interface ConditionOutcome {
 export interface Choice {
   readonly whenTrue: TSESTree.Expression;
   readonly whenFalse: TSESTree.Expression;
+  readonly presentValue: TSESTree.Expression | null;
   readonly listOutcomes: (known: Conditions) => readonly ConditionOutcome[];
 }
 
@@ -32,12 +36,35 @@ export class ConditionReader {
   readChoice(node: TSESTree.Expression): Choice | null {
     const choice = ast.estree.unwrap(node);
 
-    if (choice.type !== "ConditionalExpression") {
+    if (choice.type === "ConditionalExpression") {
+      const { test, consequent: whenTrue, alternate: whenFalse } = choice;
+      const listOutcomes = (known: Conditions) => this.listOutcomes(test, known);
+      return { whenTrue, whenFalse, presentValue: null, listOutcomes };
+    }
+
+    if (choice.type !== "LogicalExpression") {
       return null;
     }
 
-    const { test, consequent: whenTrue, alternate: whenFalse } = choice;
-    return { whenTrue, whenFalse, listOutcomes: (known) => this.listOutcomes(test, known) };
+    const { left, operator, right } = choice;
+
+    switch (operator) {
+      case "??": {
+        const listOutcomes = (known: Conditions) => {
+          return listTestOutcomes(this.readTest(left, "nullish"), known);
+        };
+
+        return { whenTrue: right, whenFalse: left, presentValue: left, listOutcomes };
+      }
+      case "||": {
+        const listOutcomes = (known: Conditions) => this.listOutcomes(left, known);
+        return { whenTrue: left, whenFalse: right, presentValue: left, listOutcomes };
+      }
+      case "&&": {
+        const listOutcomes = (known: Conditions) => this.listOutcomes(left, known);
+        return { whenTrue: right, whenFalse: left, presentValue: null, listOutcomes };
+      }
+    }
   }
 
   private listOutcomes(node: TSESTree.Expression, known: Conditions): readonly ConditionOutcome[] {
@@ -45,15 +72,19 @@ export class ConditionReader {
 
     return value.type === "UnaryExpression" && value.operator === "!"
       ? this.listOutcomes(value.argument, known).map(toOpposite)
-      : listTestOutcomes(this.readTest(value), known);
+      : listTestOutcomes(this.readTest(value, "truthy"), known);
   }
 
-  private readTest(node: TSESTree.Expression): Test {
-    const tsNode = this.facts.contexts.types.getTsNode(node);
+  private readTest(node: TSESTree.Expression, question: Question): Test {
+    const value = ast.estree.unwrap(node);
+    const tsNode = this.facts.contexts.types.getTsNode(value);
     const text = tsNode.getText().replace(/\s+/g, " ");
-    const operand = COMPOSED_TYPES.has(node.type) ? `(${text})` : text;
+    const operand = COMPOSED_TYPES.has(value.type) ? `(${text})` : text;
     const subject = `${tsNode.getSourceFile().fileName}:${text}`;
-    return { subject, text, opposite: `!${operand}` };
+
+    return question === "nullish"
+      ? { question, subject, text: `${operand} == null`, opposite: `${operand} != null` }
+      : { question, subject, text, opposite: `!${operand}` };
   }
 }
 
@@ -91,6 +122,7 @@ function listTestOutcomes(test: Test, known: Conditions): readonly ConditionOutc
     : [{ conditions: known, holds: answer }];
 }
 
-function findAnswer({ subject }: Test, known: Conditions): boolean | null {
-  return known.find(({ test }) => test.subject === subject)?.holds ?? null;
+function findAnswer({ question, subject }: Test, known: Conditions): boolean | null {
+  const same = known.find(({ test }) => test.question === question && test.subject === subject);
+  return same?.holds ?? null;
 }

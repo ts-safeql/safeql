@@ -188,6 +188,65 @@ describe("postgres-js queries that choose between fragments", () => {
           }
         `,
       ),
+      accept(
+        "a fragment used in place of a missing value",
+        dedent`
+          function find(id: number | undefined, name: string | null) {
+            return sql<{ id: number }[]>\`
+              SELECT id FROM member WHERE id = \${id || sql\`1\`} AND name = \${name ?? sql\`'a'\`}
+            \`;
+          }
+        `,
+      ),
+      accept(
+        "a fallback for a value that a fragment writes to a NOT NULL column",
+        dedent`
+          function rename(name: string | null) {
+            return sql\`UPDATE member SET \${sql\`name = \${name ?? sql\`'a'\`}\`}\`;
+          }
+        `,
+      ),
+      accept(
+        "a fallback for a fragment that is only used with a value",
+        dedent`
+          function rename(name: string | null) {
+            return sql\`UPDATE member SET name = \${(name && sql\`lower(\${name})\`) || sql\`'a'\`}\`;
+          }
+        `,
+      ),
+      accept(
+        "a fallback for a fragment that is null or undefined on one side",
+        dedent`
+          function find(first: boolean) {
+            return [
+              sql<{ id: number }[]>\`
+                SELECT id FROM member WHERE id = \${(first ? null : sql\`1\`) ?? sql\`2\`}
+              \`,
+              sql<{ id: number }[]>\`
+                SELECT id FROM member WHERE id = \${(first ? sql\`1\` : undefined) ?? sql\`2\`}
+              \`,
+            ];
+          }
+        `,
+      ),
+      accept(
+        "a fallback for one of two values that may be missing",
+        dedent`
+          function find(first: boolean, name?: string, other?: string) {
+            return sql<{ id: number }[]>\`
+              SELECT id FROM member WHERE name = \${(first ? name : other) ?? sql\`'a'\`}
+            \`;
+          }
+        `,
+      ),
+      accept(
+        "a value helper or null",
+        dedent`
+          function save(tags: string[] | null) {
+            return sql\`UPDATE team SET tags = \${tags ? sql.array(tags) : null} WHERE id = 1\`;
+          }
+        `,
+      ),
     ],
     invalid: [
       {
@@ -317,6 +376,60 @@ describe("postgres-js queries that choose between fragments", () => {
           error: dedent`
             column "nam" does not exist (when \`!full\`)
             Hint: Perhaps you meant to reference the column "member.name".
+          `,
+        },
+      ),
+      report(
+        "a missing default for a column that is not always given",
+        dedent`
+          function add(name: string | undefined) {
+            return sql\`INSERT INTO team (id, title) VALUES (1, \${name ?? sql\`DEFAULT\`})\`;
+          }
+        `,
+        {
+          at: "INSERT",
+          error: dedent`
+            null value in column "title" violates not-null constraint (when \`name == null\`)
+            Hint: Column "title" is not nullable and has no default value.
+          `,
+        },
+      ),
+      report(
+        "a fragment after &&, which sends the condition itself when it is false",
+        dedent`
+          function find(active: boolean) {
+            return sql\`SELECT id FROM member WHERE true \${active && sql\`AND id > 1\`}\`;
+          }
+        `,
+        { at: "active &&", error: 'syntax error at or near "$1" (when `!active`)' },
+      ),
+      report(
+        "a null value before &&, which a NOT NULL column gets",
+        dedent`
+          function rename(name: string | null) {
+            return sql\`UPDATE member SET name = \${name && sql\`lower(\${name})\`}\`;
+          }
+        `,
+        {
+          at: "name && sql",
+          error: dedent`
+            null value in column "name" of relation "member" violates not-null constraint (when \`!name\`)
+            Hint: PostgreSQL prepares this statement but refuses it when this value is null (23502).
+          `,
+        },
+      ),
+      report(
+        "a wrong column in a fragment used in place of a missing value",
+        dedent`
+          function find(id: number | undefined) {
+            return sql\`SELECT id FROM member WHERE id = \${id ?? sql\`idd\`}\`;
+          }
+        `,
+        {
+          at: "idd",
+          error: dedent`
+            column "idd" does not exist (when \`id == null\`)
+            Hint: Perhaps you meant to reference the column "member.id".
           `,
         },
       ),

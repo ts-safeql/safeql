@@ -28,6 +28,7 @@ interface TemplateContext {
 interface InterpolatedExpression {
   readonly node: TSESTree.Expression;
   readonly range: TSESTree.Range;
+  readonly isPresent: boolean;
   readonly template: TemplateContext;
 }
 
@@ -101,7 +102,7 @@ export class TemplateQueryBuilder {
 
     for (const [index, element] of rest.entries()) {
       const range = getInterpolationRange(quasis[index], element);
-      const expression = { node: expressions[index], range, template };
+      const expression = { node: expressions[index], range, isPresent: false, template };
       drafts = drafts.flatMap((each) => this.addExpression(each, expression));
       drafts.forEach((each) => this.addText(each, { element, template }));
 
@@ -183,16 +184,19 @@ export class TemplateQueryBuilder {
       return null;
     }
 
-    const isChosen = [choice.whenTrue, choice.whenFalse]
-      .map((node) => ({ ...expression, node }))
-      .some((branch) => {
-        return (
-          isFragment(this.resolvePluginFragment(draft, branch)) ||
-          this.findFragmentChoice(draft, branch) !== null
-        );
-      });
+    const branches = [choice.whenTrue, choice.whenFalse].map((node) => ({ ...expression, node }));
+    const fragments = branches.map((branch) => this.resolvePluginFragment(draft, branch));
 
-    return isChosen ? choice : null;
+    const hasFragment =
+      fragments.some(isFragment) ||
+      branches.some((branch) => this.findFragmentChoice(draft, branch) !== null);
+
+    if (hasFragment) {
+      return choice;
+    }
+
+    const hasValue = fragments.some((fragment) => fragment !== undefined);
+    return hasValue && "error" in this.resolvePlainValue(expression) ? choice : null;
   }
 
   private addChoice(
@@ -212,10 +216,11 @@ export class TemplateQueryBuilder {
     const { template } = expression;
     const [start, end] = expression.range;
     const [nodeStart, nodeEnd] = node.range;
+    const isPresent = expression.isPresent || node === choice.presentValue;
 
     const version = draft.createFork(outcome.conditions);
     version.addSkipped(this.getOriginal([start, nodeStart], template));
-    const drafts = this.addExpression(version, { node, range: node.range, template });
+    const drafts = this.addExpression(version, { node, range: node.range, isPresent, template });
     drafts.forEach((each) => each.addSkipped(this.getOriginal([nodeEnd, end], template)));
     return drafts;
   }
@@ -224,25 +229,26 @@ export class TemplateQueryBuilder {
     draft: VersionDraft,
     { expression, fragment }: ResolvedExpression,
   ): readonly VersionDraft[] {
-    const { node, range, template } = expression;
+    const { node, range, isPresent, template } = expression;
 
-    const { sql, values, ...options }: ExpressionSql = fragment ?? {
-      sql: "$N",
-      values: [node],
-      plainValues: template.isNested ? [] : [node],
-    };
+    const { sql, values, ...options }: ExpressionSql = fragment ?? { sql: "$N", values: [node] };
 
     const parameters: Parameter[] = [];
     const written = template.usedAt === null ? ast.estree.listDescendants(node) : [];
 
     for (const value of values) {
-      const parameter = this.resolveParameter(value, options);
+      const parameter =
+        fragment === undefined && !template.isNested
+          ? this.resolvePlainValue(expression)
+          : this.resolveParameter(value, options);
 
       if ("error" in parameter) {
         return this.stop({ kind: "invalid", message: parameter.error, node });
       }
 
-      parameters.push(written.includes(value) ? parameter : toCheckedLater(parameter));
+      const nullable = isPresent && value === node ? "no" : parameter.nullable;
+      const known = { ...parameter, nullable };
+      parameters.push(written.includes(value) ? known : toCheckedLater(known));
     }
 
     draft.addFragment({ original: this.getOriginal(range, template), sql, parameters });
@@ -252,6 +258,11 @@ export class TemplateQueryBuilder {
   private stop(stopped: StoppedQuery): readonly VersionDraft[] {
     this.stopped ??= stopped;
     return [];
+  }
+
+  private resolvePlainValue({ node, isPresent }: InterpolatedExpression) {
+    const { facts } = this.context;
+    return facts?.resolveParameter(facts.createRef(node), { isPresent }) ?? UNTYPED_PARAMETER;
   }
 
   private resolveParameter(
@@ -267,7 +278,7 @@ export class TemplateQueryBuilder {
     const ref = facts.createRef(value);
 
     if (plainValues.includes(value)) {
-      return facts.resolveParameter(ref);
+      return facts.resolveParameter(ref, { isPresent: false });
     }
 
     const known = canReplaceValues ? facts.resolveReplaceableFacts(ref) : facts.resolveFacts(ref);
