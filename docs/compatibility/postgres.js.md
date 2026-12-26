@@ -99,7 +99,7 @@ sql`SELECT id FROM users ${name ? sql`WHERE nam = ${name}` : sql``}`;
 //                                          ~~~ Error: column "nam" does not exist (when `name`)
 ```
 
-Choices with the same condition switch together, so a column and the `JOIN` it needs can be behind the same one. SafeQL can't tell that two different conditions never happen together, and reports an error that such a pair would cause.
+Choices with the same condition switch together, so a column and the `JOIN` it needs can be behind the same one. The condition can be written in another way, such as `team !== null` in one place and `team === null` in the other. SafeQL can't tell that two different conditions never happen together, and reports an error that such a pair would cause.
 
 A query with more than 64 versions is skipped.
 
