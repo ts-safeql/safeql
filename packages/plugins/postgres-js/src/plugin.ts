@@ -35,6 +35,7 @@ export default definePlugin({
         return (
           builder.buildValueSQL(node) ??
           builder.buildRowSQL(node, context.precedingSQL) ??
+          builder.buildFragmentSQL(node) ??
           builder.buildExpressionSQL(node, context.precedingSQL)
         );
       },
@@ -126,6 +127,21 @@ class PostgresExpressionSqlBuilder {
     });
 
     return { sql, values, canReplaceValues: true };
+  }
+
+  buildFragmentSQL(node: TSESTree.Expression): ExpressionSql | undefined {
+    const expression = this.resolveExpression(node, new Set());
+
+    if (
+      expression.type !== "TaggedTemplateExpression" ||
+      !this.tags.isPostgresTag(expression.tag)
+    ) {
+      return undefined;
+    }
+
+    const template = expression.quasi;
+    const sql = this.buildTemplateSQL(template);
+    return sql === false ? undefined : { sql, values: [], template };
   }
 
   buildExpressionSQL(node: TSESTree.Expression, precedingSQL: string): string | false | undefined {

@@ -302,9 +302,10 @@ class QueryErrorLocator {
 
   findErrorLocation(tag: TSESTree.Node, error: PositionedDiagnosticError) {
     const { sourcemaps, position } = error;
+    const index = position - 1;
 
     const matchingSourceMap = sourcemaps.find(
-      (sourceMap) => position >= sourceMap.generated.start && position < sourceMap.generated.end,
+      (sourceMap) => index >= sourceMap.generated.start && index < sourceMap.generated.end,
     );
 
     const [sourceStart, sourceEnd]: [number, number] = matchingSourceMap
@@ -367,17 +368,16 @@ class QueryErrorLocator {
     position: number,
     sourceMaps: readonly QuerySourceMapEntry[],
   ): [number, number] {
-    let positionOffset = 0;
+    const before = sourceMaps.findLast(({ generated }) => position > generated.end);
 
-    for (const sourceMap of sourceMaps) {
-      if (position < sourceMap.generated.end) {
-        continue;
-      }
+    const start =
+      before === undefined
+        ? position
+        : before.original.start +
+          before.original.text.length +
+          (position - 1 - before.generated.end);
 
-      positionOffset += sourceMap.original.text.length - sourceMap.generated.text.length;
-    }
-
-    return [position + positionOffset, position + positionOffset + 1];
+    return [start, start + 1];
   }
 
   private findNearestMatchIndex({ text, searchText, position }: FindNearestMatchIndexParams) {

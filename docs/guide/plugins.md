@@ -178,7 +178,7 @@ Called for each interpolated expression inside a matched template.
 **Return values:**
 
 - `string` — inline SQL fragment (`$N` as placeholder, e.g., `"$N::jsonb"`)
-- `{ sql, values }` — the same, with the expression sent for each `$N`, so SafeQL knows which values can be null. List a value in `plainValues` too when SafeQL should type it like a plain `${value}` in the query. Set `canReplaceValues: true` when the library can send something else than a value's type says, such as SQL or a replacement for `undefined`
+- `{ sql, values }` — the same, with the expression sent for each `$N`, so SafeQL knows which values can be null. List a value in `plainValues` too when SafeQL should type it like a plain `${value}` in the query. Set `canReplaceValues: true` when the library can send something else than a value's type says, such as SQL or a replacement for `undefined`. When the expression is a nested template, such as a fragment, return it as `template` too: SafeQL then reads the template itself and calls `onExpression` for each expression in it
 - `false` — skip the entire query (too dynamic to analyze)
 - `undefined` — use SafeQL default behavior
 
@@ -188,6 +188,7 @@ interface ExpressionSql {
   values: readonly TSESTree.Expression[];
   plainValues?: readonly TSESTree.Expression[];
   canReplaceValues?: boolean;
+  template?: TSESTree.TemplateLiteral;
 }
 
 interface ExpressionContext {
