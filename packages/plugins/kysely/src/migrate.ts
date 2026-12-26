@@ -54,6 +54,7 @@ export async function loadKyselyMigration(
 
 const MIGRATION_FILE = /\.(?:m|c)?[jt]s$/;
 const DECLARATION_FILE = /\.d\.(?:m|c)?ts$/;
+const INSTALLED_PACKAGE = /[\\/]node_modules[\\/]/;
 
 class TsxFileMigrationProvider implements MigrationProvider {
   constructor(private readonly migrationFolder: string) {}
@@ -66,20 +67,34 @@ class TsxFileMigrationProvider implements MigrationProvider {
       .sort();
 
     const migrations: Record<string, Migration> = {};
+    const tsx = loadTsx();
+    const cachedBefore = new Set(Object.keys(tsx.require.cache));
 
-    for (const file of files) {
-      const name = file.replace(MIGRATION_FILE, "");
+    try {
+      for (const file of files) {
+        const name = file.replace(MIGRATION_FILE, "");
 
-      if (name in migrations) {
-        throw new Error(
-          `Duplicate Kysely migration name "${name}" (e.g. two files differing only by extension). Migration names must be unique.`,
-        );
+        if (name in migrations) {
+          throw new Error(
+            `Duplicate Kysely migration name "${name}" (e.g. two files differing only by extension). Migration names must be unique.`,
+          );
+        }
+
+        migrations[name] = loadMigrationModule(path.join(folder, file), tsx);
       }
-
-      migrations[name] = loadMigrationModule(path.join(folder, file));
+    } finally {
+      this.forgetProjectFiles(tsx.require.cache, cachedBefore);
     }
 
     return migrations;
+  }
+
+  private forgetProjectFiles(cache: TsxApi["require"]["cache"], cachedBefore: Set<string>): void {
+    for (const file of Object.keys(cache)) {
+      if (!cachedBefore.has(file) && !INSTALLED_PACKAGE.test(file)) {
+        delete cache[file];
+      }
+    }
   }
 }
 
@@ -90,11 +105,14 @@ interface MigrationExports {
 }
 
 interface TsxApi {
-  require(id: string, fromFile: string): MigrationExports | null;
+  require: {
+    (id: string, fromFile: string): MigrationExports | null;
+    cache: Record<string, unknown>;
+  };
 }
 
-function loadMigrationModule(absolutePath: string): Migration {
-  const exports = loadTsx().require(absolutePath, import.meta.url);
+function loadMigrationModule(absolutePath: string, tsx: TsxApi): Migration {
+  const exports = tsx.require(absolutePath, import.meta.url);
   const resolved = exports?.default === undefined ? exports : exports.default;
   const up = resolved?.up;
   const down = resolved?.down;
