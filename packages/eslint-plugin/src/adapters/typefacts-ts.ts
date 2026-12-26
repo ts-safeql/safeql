@@ -215,7 +215,11 @@ export class TsTypeFactsResolver {
 
   private findObjectCast(members: readonly ts.Type[]): string | undefined {
     const objects = members.filter((member) => !(member.flags & this.flags.Null));
-    const casts = new Set(objects.map((member) => this.findObjectMemberCast(member)));
+    const casts = new Set(
+      objects.map((member) => {
+        return this.resolveStrategyOrNull(member)?.cast ?? this.findObjectMemberCast(member);
+      }),
+    );
     const [cast] = casts;
     return casts.size === 1 ? cast : undefined;
   }

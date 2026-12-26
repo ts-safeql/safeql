@@ -311,8 +311,13 @@ describe("TypeORM raw SQL", () => {
           declare const now: Instant;
           dataSource.query("UPDATE member SET created_at = $1", [now]);
           dataSource.query("UPDATE member SET settings = $1", [now]);
+          declare const nowOrSettings: Instant | { theme: string };
+          dataSource.query("UPDATE member SET settings = $1", [nowOrSettings]);
         `),
-        errors: [{ messageId: "invalidQuery", line: 13 }],
+        errors: [
+          { messageId: "invalidQuery", line: 13 },
+          { messageId: "invalidQuery", line: 15 },
+        ],
       },
       {
         name: "should fix a wrong type of an update that returns no rows",
