@@ -114,7 +114,7 @@ const query = sql.unsafe`SELECT * FROM users ${where}`;
 // Analyzed as: SELECT * FROM users WHERE id = 1
 ```
 
-A query inside another query is inlined the same way. A query is skipped when part of its SQL comes from elsewhere, such as a function call, a parameter or a choice between two fragments. The same goes for a fragment or query in a variable declared with `let`, because it may be reassigned. Declare it with `const` to have it checked.
+A query inside another query is inlined the same way. A query is skipped when part of its SQL comes from elsewhere, such as a function call or a parameter. The same goes for a fragment or query in a variable declared with `let`, because it may be reassigned. Declare it with `const` to have it checked.
 
 A plain value in a fragment or a list is typed like one written directly in the query, and SafeQL reports any value whose type differs from its column's. Examples are a `string` against a `uuid`, enum, `date` or `timestamptz` column, a `number` against `text`, and an `any` against `int`. A value of two types, such as `string | number`, reports that union types must result in the same PostgreSQL type. The query's Zod schema and null values are checked too, as they are without a fragment. Use the helper for the column's type, or a cast:
 
@@ -127,6 +127,20 @@ const query = sql.unsafe`SELECT * FROM users ${where}`;
 const where = sql.fragment`WHERE public_id = ${sql.uuid(id)}`;
 const where = sql.fragment`WHERE public_id = ${id}::uuid`;
 ```
+
+### Choosing Between Fragments
+
+A query that picks a fragment with `? :`, `&&`, `||` or `??` is checked in every version it can have. When the versions return different columns, the Zod schema has to accept each of them, with an optional field or a `z.union`:
+
+```typescript
+const User = z.object({ id: z.number(), name: z.string().optional() });
+
+const query = sql.type(User)`
+  SELECT id ${full ? sql.fragment`, name` : sql.fragment``} FROM users
+`;
+```
+
+An error that only some versions have is reported with the condition that leads to it, such as ``column "nam" does not exist (when `full`)``. [`maxQueryVersions`](/api/#connections-maxqueryversions-optional) limits how many versions of one query are checked.
 
 ### Optional Filters
 
@@ -157,6 +171,7 @@ Legend: `✅` supported, `⚠️` partial support, `❌` unsupported.
 | `createSqlTag({ typeAliases })` | ✅ | Queries on the tag are checked like queries on Slonik's own `sql` |
 | `sql.typeAlias("name")` | ✅ | Validated as a query, Zod schema of the alias checked against DB result types, without a fix. Slonik's own `sql` has no alias schemas, so there only the query is checked |
 | Embedded fragment variables like `${sql.fragment\`...\`}` | ✅ | Inlined into the outer query, with plain values typed as in the query itself |
+| `${full ? sql.fragment\`...\` : sql.fragment\`\`}` | ✅ | Checked [in every version](#choosing-between-fragments) |
 | A query inside a query | ✅ | Inlined into the outer query |
 | Standalone `sql.fragment` | ⚠️ | Intentionally skipped because it is not a complete query on its own |
 | `sql.identifier(["schema", "table"])` | ✅ | Inlined as escaped identifiers |
