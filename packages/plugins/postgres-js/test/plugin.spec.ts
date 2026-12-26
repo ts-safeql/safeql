@@ -382,6 +382,111 @@ section("wrapped", () => {
     ],
   });
 
+  ruleTester.run("tags not named sql", rules["check-sql"], {
+    valid: [
+      {
+        name: "should read the rows of a transaction's tag",
+        options: withConnection(),
+        code: toPostgresSource(
+          "sql.begin(async (tx) => { await tx<{ id: number }[]>`SELECT id FROM users`; })",
+        ),
+      },
+      {
+        name: "should read the rows of a client with another name",
+        options: withConnection(),
+        code: 'import postgres from "postgres"; const db = postgres(); db<{ id: number }[]>`SELECT id FROM users`',
+      },
+      {
+        name: "should keep the target's field transform for a tag with another name",
+        options: withConnection({
+          targets: [{ tag: "sql", transform: "{type}[]", fieldTransform: "camel" }],
+        }),
+        code: 'import postgres from "postgres"; const db = postgres(); db<{ aTest: number | null }[]>`SELECT a_test FROM camel_case`',
+      },
+      {
+        name: "should keep the transform of a target that has only a wrapper",
+        options: withConnection({
+          targets: [{ wrapper: "client.query", transform: "{type}[]" }],
+        }),
+        code: toPostgresSource("sql<{ id: number }[]>`SELECT id FROM users`"),
+      },
+      {
+        name: "should keep the options of a wrapper around the tag",
+        options: withConnection({
+          targets: [{ wrapper: "client.query", transform: "{type}[]", skipTypeAnnotations: true }],
+        }),
+        code: toPostgresSource("client.query(sql`SELECT id FROM users`)"),
+      },
+    ],
+    invalid: [
+      {
+        name: "should check the types of a tag that no target names",
+        options: withConnection({
+          targets: [{ tag: "other", transform: "{type}[]", skipTypeAnnotations: true }],
+        }),
+        code: toPostgresSource("sql<{ id: string }[]>`SELECT id FROM users`"),
+        output: toPostgresSource("sql<{ id: number }[]>`SELECT id FROM users`"),
+        errors: [{ messageId: "incorrectTypeAnnotations" }],
+      },
+      {
+        name: "should check a tag against every target that names it",
+        options: withConnection({
+          targets: [
+            { tag: "sql*", transform: "{type}[]", skipTypeAnnotations: true },
+            { tag: "sql", transform: "{type}[]" },
+          ],
+        }),
+        code: toPostgresSource("sql<{ id: string }[]>`SELECT id FROM users`"),
+        output: toPostgresSource("sql<{ id: number }[]>`SELECT id FROM users`"),
+        errors: [{ messageId: "incorrectTypeAnnotations" }],
+      },
+    ],
+  });
+
+  const toTargetOptions = (...targets: { tag: string; skipTypeAnnotations?: boolean }[]) => {
+    const connections = targets.flatMap((target) => {
+      const [options] = withConnection({ targets: [{ ...target, transform: "{type}[]" }] });
+      return options.connections;
+    });
+
+    return [{ connections }];
+  };
+
+  const toTagSource = (code: string) => {
+    return `import postgres from "postgres"; const sqlA = postgres(); const sqlB = postgres(); ${code}`;
+  };
+
+  ruleTester.run("tags with several connections", rules["check-sql"], {
+    valid: [
+      {
+        name: "should check a tag only against the connection that names it",
+        options: toTargetOptions({ tag: "sqlA" }, { tag: "sqlB", skipTypeAnnotations: true }),
+        code: toTagSource("sqlB<{ id: string }[]>`SELECT id FROM users`"),
+      },
+    ],
+    invalid: [
+      {
+        name: "should check a tag that a later connection names",
+        options: toTargetOptions({ tag: "sqlA", skipTypeAnnotations: true }, { tag: "sqlB" }),
+        code: toTagSource("sqlB<{ id: string }[]>`SELECT id FROM users`"),
+        output: toTagSource("sqlB<{ id: number }[]>`SELECT id FROM users`"),
+        errors: [{ messageId: "incorrectTypeAnnotations" }],
+      },
+      {
+        name: "should check a tag against every connection that names it",
+        options: toTargetOptions({ tag: "sqlA" }, { tag: "sql*" }),
+        code: toTagSource("sqlA`SELECT nope FROM users`"),
+        errors: [{ messageId: "invalidQuery" }, { messageId: "invalidQuery" }],
+      },
+      {
+        name: "should check a tag that no connection names against every connection",
+        options: toTargetOptions({ tag: "sqlC" }, { tag: "sqlD" }),
+        code: toTagSource("sqlA`SELECT nope FROM users`"),
+        errors: [{ messageId: "invalidQuery" }, { messageId: "invalidQuery" }],
+      },
+    ],
+  });
+
   ruleTester.run("query modifiers", rules["check-sql"], {
     valid: [
       {

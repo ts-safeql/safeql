@@ -119,6 +119,8 @@ let fatalError: { message: string } | undefined;
 
 const pluginManager = new PluginManager();
 
+const ANY_TAG: ConnectionTarget = { tag: { regex: ".*" } };
+
 interface PluginContext {
   plugins: readonly SafeQLPlugin[];
   targetMatch: TargetMatch | false | undefined;
@@ -204,23 +206,31 @@ class QuerySiteCollector {
   }
 
   collectTag(tag: TSESTree.TaggedTemplateExpression): CheckSqlFinding[] {
-    return this.connections.flatMap((resolved) => {
-      const targetMatch = resolved.plugins.matchTarget(tag, resolved.facts);
-      const pluginCtx: PluginContext = { plugins: resolved.plugins.plugins, targetMatch };
-      const targets = resolved.connection.targets ?? [];
+    const isNamed = this.connections.some(({ connection }) => {
+      return this.listNamingTargets(tag, connection).length > 0;
+    });
 
-      if (targets.length === 0 && targetMatch) {
-        return this.collectSite({
-          tag,
-          resolved,
-          target: { tag: { regex: ".*" }, skipTypeAnnotations: targetMatch.skipTypeAnnotations },
-          pluginCtx,
-          baseNode: tag.tag,
-          typeParameter: tag.typeArguments,
+    return this.connections.flatMap((resolved) => {
+      const { plugins, connection, facts } = resolved;
+      const targetMatch = plugins.matchTarget(tag, facts);
+      const pluginCtx: PluginContext = { plugins: plugins.plugins, targetMatch };
+      const targets = connection.targets ?? [];
+
+      if (!targetMatch) {
+        return targets.flatMap((target) => {
+          return this.checkConnection({ tag, resolved, target, pluginCtx });
         });
       }
 
-      return targets.flatMap((target) => {
+      const naming = this.listNamingTargets(tag, connection);
+
+      if (naming.length === 0 && isNamed && listTagTargets(connection).length > 0) {
+        return [];
+      }
+
+      const checked = naming.length > 0 ? naming : [buildUnnamedTarget(connection)];
+
+      return checked.flatMap((target) => {
         return this.checkConnection({ tag, resolved, target, pluginCtx });
       });
     });
@@ -248,7 +258,7 @@ class QuerySiteCollector {
         return this.collectSite({
           tag: node,
           resolved,
-          target: { tag: { regex: ".*" } },
+          target: ANY_TAG,
           baseNode: node.callee,
           typeParameter: node.typeArguments,
           query,
@@ -257,6 +267,36 @@ class QuerySiteCollector {
     }
 
     return [];
+  }
+
+  private listNamingTargets(
+    tag: TSESTree.TaggedTemplateExpression,
+    connection: RuleOptionConnection,
+  ): ConnectionTarget[] {
+    return (connection.targets ?? []).filter((target) => {
+      return "tag" in target
+        ? this.isTagOf(tag, target)
+        : this.findWrapperCall(tag, target) !== undefined;
+    });
+  }
+
+  private isTagOf(tag: TSESTree.TaggedTemplateExpression, target: TagTarget): boolean {
+    const text = this.context.sourceCode.getText(tag.tag).replace(/^this\./, "");
+    return doesMatchPattern({ pattern: target.tag, text });
+  }
+
+  private findWrapperCall(
+    tag: TSESTree.TaggedTemplateExpression,
+    { wrapper, maxDepth = 0 }: WrapperTarget,
+  ): TSESTree.CallExpression | undefined {
+    const call = isTagMemberValid(tag) ? getValidParentUntilDepth(tag.parent, maxDepth) : null;
+
+    if (call === null) {
+      return undefined;
+    }
+
+    const text = this.context.sourceCode.getText(call.callee).replace(/^this\./, "");
+    return doesMatchPattern({ pattern: wrapper, text }) ? call : undefined;
   }
 
   groupSites(): SiteGroup[] {
@@ -350,9 +390,7 @@ class QuerySiteCollector {
   private checkConnectionByTagExpression(params: ConnectionCheck<TagTarget>): CheckSqlFinding[] {
     const { tag, target } = params;
 
-    const tagAsText = this.context.sourceCode.getText(tag.tag).replace(/^this\./, "");
-
-    if (!doesMatchPattern({ pattern: target.tag, text: tagAsText })) {
+    if (!this.isTagOf(tag, target)) {
       return [];
     }
 
@@ -362,21 +400,9 @@ class QuerySiteCollector {
   private checkConnectionByWrapperExpression(
     params: ConnectionCheck<WrapperTarget>,
   ): CheckSqlFinding[] {
-    const { tag, target } = params;
+    const wrapperNode = this.findWrapperCall(params.tag, params.target);
 
-    if (!isTagMemberValid(tag)) {
-      return [];
-    }
-
-    const wrapperNode = getValidParentUntilDepth(tag.parent, target.maxDepth ?? 0);
-
-    if (wrapperNode === null) {
-      return [];
-    }
-
-    const calleeAsText = this.context.sourceCode.getText(wrapperNode.callee).replace(/^this\./, "");
-
-    if (!doesMatchPattern({ pattern: target.wrapper, text: calleeAsText })) {
+    if (wrapperNode === undefined) {
       return [];
     }
 
@@ -484,6 +510,20 @@ class QuerySiteCollector {
 }
 
 const PRISMA_METHODS = new Set(["$queryRaw", "$executeRaw"]);
+
+function listTagTargets(connection: RuleOptionConnection): TagTarget[] {
+  return (connection.targets ?? []).filter((target) => "tag" in target);
+}
+
+function buildUnnamedTarget(connection: RuleOptionConnection): ConnectionTarget {
+  const [inherited] = [...listTagTargets(connection), ...(connection.targets ?? [])];
+
+  return {
+    ...ANY_TAG,
+    transform: inherited?.transform,
+    fieldTransform: inherited?.fieldTransform,
+  };
+}
 
 function resolveConnectionPlugins(
   connection: RuleOptionConnection,
