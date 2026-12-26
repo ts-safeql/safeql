@@ -142,6 +142,10 @@ export class TsTypeFactsResolver {
     });
   }
 
+  findTypeName(ref: SourceNodeRef): string | undefined {
+    return this.checker.getTypeAtLocation(this.resolveTsNode(ref)).getSymbol()?.getName();
+  }
+
   canCalleeTakeTypeArgument(ref: SourceNodeRef): boolean {
     const call = this.resolveTsNode(ref);
 

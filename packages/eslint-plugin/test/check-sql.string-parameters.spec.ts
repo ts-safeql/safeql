@@ -108,6 +108,29 @@ describe("a string passed to a query", () => {
           },
         ],
       },
+      {
+        name: "should be reported for a uuid with a bound Prisma method",
+        options: withConnection(connections.base, {
+          targets: [{ tag: "$typedQueryRaw", transform: "{type}[]" }],
+        }),
+        code: dedent`
+          declare const prisma: {
+            $queryRaw<T>(text: TemplateStringsArray, ...values: unknown[]): Promise<T>;
+          };
+
+          const $typedQueryRaw = prisma.$queryRaw.bind(prisma) as typeof prisma.$queryRaw;
+
+          function run(text: string) {
+            $typedQueryRaw<{ id: number }[]>\`SELECT id FROM all_types WHERE uuid_column = \${text}\`;
+          }
+        `,
+        errors: [
+          {
+            messageId: "invalidQuery",
+            data: { error: `operator does not exist: uuid = text\n${CAST_HINT}` },
+          },
+        ],
+      },
     ],
   });
 });
