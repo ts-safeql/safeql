@@ -21,7 +21,7 @@ export type Comparison = Readonly<
 >;
 
 export type ComparableType = Readonly<
-  | { kind: "type"; value: string; opaque?: true }
+  | { kind: "type"; value: string; opaque?: true; elements?: readonly ComparableType[] }
   | { kind: "literal"; value: string; base: ComparableType }
   | { kind: "union"; value: readonly ComparableType[] }
   | { kind: "array"; value: ComparableType; syntax?: "array-type" | "type-reference" }
@@ -175,14 +175,24 @@ class TypeTextFormatter {
       }
 
       case "union": {
-        const members = target.value.map((member) => this.parseType(member));
-        return members.every((member) => member !== null) ? buildUnion(members) : null;
+        const members = this.parseTypes(target.value);
+        return members && buildUnion(members);
       }
       case "type":
+        if (target.elements) {
+          const elements = this.parseTypes(target.elements);
+          return elements && { kind: "tuple", elements };
+        }
+
         return target.opaque ? target.value : parse(this.format(target));
       case "literal":
         return parse(this.format(target));
     }
+  }
+
+  private parseTypes(targets: readonly ComparableType[]): Type[] | null {
+    const types = targets.map((target) => this.parseType(target));
+    return types.every((type) => type !== null) ? types : null;
   }
 
   format(target: ComparableType): string {

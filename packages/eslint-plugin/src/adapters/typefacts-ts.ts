@@ -174,7 +174,7 @@ export class TsTypeFactsResolver {
     return this.checker.isArrayType(type);
   }
 
-  private isTuple(type: ts.Type): type is ts.TypeReference {
+  private isTuple(type: ts.Type): type is ts.TupleTypeReference {
     return this.checker.isTupleType(type);
   }
 
@@ -502,6 +502,10 @@ export class TsTypeFactsResolver {
       return { kind: "array", value: read(element) };
     }
 
+    if (this.isTuple(type)) {
+      return this.readTuple(type, context);
+    }
+
     if (this.isLibraryType(type)) {
       return buildNamedType(type.symbol.name);
     }
@@ -531,6 +535,22 @@ export class TsTypeFactsResolver {
     }
 
     return { kind: "object", value: fields.map((field) => this.readProperty(field, context)) };
+  }
+
+  private readTuple(type: ts.TupleTypeReference, context: AnnotationContext): TsType {
+    const { value } = this.getOpaqueType(type, context);
+    const { elementFlags, readonly } = type.target;
+    const isPlain = !readonly && elementFlags.every((flag) => flag === TS.ElementFlags.Required);
+
+    if (!isPlain || context.reserved.has(value)) {
+      return buildNamedType(value);
+    }
+
+    const elements = this.checker.getTypeArguments(type).map((element) => {
+      return this.readAnnotation(element, context);
+    });
+
+    return { ...buildNamedType(value), elements };
   }
 
   private getOpaqueType(type: ts.Type, context: AnnotationContext) {

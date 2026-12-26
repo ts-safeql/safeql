@@ -9,6 +9,8 @@ interface AnnotationResolverOptions {
   reserved: ReadonlySet<string>;
 }
 
+type NamedType = Extract<TsType, { kind: "type" }>;
+
 type Entry = Extract<TsType, { kind: "object" }>["value"][number];
 
 export class AnnotationResolver {
@@ -48,6 +50,10 @@ export class AnnotationResolver {
       }
       case "TSIndexedAccessType":
         return facts?.resolveAnnotation(facts.createRef(node), reserved) ?? buildOpaqueType(text);
+      case "TSTupleType": {
+        const type = facts?.resolveAnnotation(facts.createRef(node), reserved);
+        return type?.kind === "type" && type.elements ? type : buildNamedType(text);
+      }
       case "TSTypeReference":
         return this.readReference(node) ?? buildOpaqueType(text);
       case "TSArrayType":
@@ -125,10 +131,10 @@ export class UnresolvedTypeReference extends Error {
   }
 }
 
-export function buildNamedType(value: string): TsType {
+export function buildNamedType(value: string): NamedType {
   return { kind: "type", value, type: value };
 }
 
-export function buildOpaqueType(value: string): TsType {
+export function buildOpaqueType(value: string): NamedType {
   return { kind: "type", value, type: value, opaque: true };
 }

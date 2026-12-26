@@ -875,16 +875,21 @@ class QueryOutcomeChecker {
       return [{ kind: "type-reference-skipped", node: expected.node }];
     }
 
+    const hasAnnotation = Boolean(typeParameter);
     const isRowless = output === null && pluginTransform !== undefined && expected !== null;
 
-    if (isRowless && isTransformedRow(pluginTransform, getComparableString(expected))) {
+    const matchesRow = (actual: ComparableType) => {
+      return comparer.compare({ actual, expected, hasAnnotation }).kind === "equal";
+    };
+
+    if (isRowless && ROW_WILDCARDS.some(matchesRow)) {
       return [];
     }
 
     const comparison = comparer.compare({
       actual: isRowless ? UNKNOWN_ROW : output,
       expected,
-      hasAnnotation: Boolean(typeParameter),
+      hasAnnotation,
     });
 
     return [
@@ -958,14 +963,14 @@ class QueryOutcomeChecker {
 
 const UNKNOWN_ROW = { kind: "type", value: "unknown" } as const;
 
+const ROW_WILDCARDS = [
+  { kind: "type", value: "any" },
+  { kind: "type", value: "never" },
+] as const;
+
 function resolvePluginTransform(site: QuerySite, statement: StatementKind): string | undefined {
   const transform = site.query?.transform;
   return typeof transform === "function" ? transform(statement) : transform;
-}
-
-function isTransformedRow(transform: string, annotation: string): boolean {
-  const [before, after = ""] = transform.split("{type}");
-  return annotation.startsWith(before) && annotation.endsWith(after);
 }
 
 function isKeptAlive(site: QuerySite) {

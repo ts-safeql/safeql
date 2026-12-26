@@ -61,6 +61,22 @@ describe("TypeORM raw SQL", () => {
         `,
       ),
       accept(
+        "read the parts of an update's type however they are written",
+        dedent`
+          interface Member { name: string; id: number }
+          type Changed = [Member[], number];
+          const update = "UPDATE member SET last_name = 'x' RETURNING id, last_name AS name";
+          dataSource.query<[Member[], number]>(update);
+          dataSource.query<Changed>(update);
+          dataSource.query<[rows: Member[], count: number]>(update);
+          dataSource.query<[
+            { id: number; name: string }[],
+            number,
+          ]>(update);
+          dataSource.query<[unknown[],number]>("DELETE FROM member");
+        `,
+      ),
+      accept(
         "expect only the rows from a merge",
         dedent`
           dataSource.query<unknown[]>(\`
@@ -114,6 +130,13 @@ describe("TypeORM raw SQL", () => {
         output: toSource(
           `dataSource.query<[unknown[], number]>("UPDATE member SET last_name = 'x'");`,
         ),
+        errors: [{ messageId: "incorrectTypeAnnotations" }],
+      },
+      {
+        name: "should fix a type with more parts than an update returns",
+        options: withConnection(),
+        code: toSource('dataSource.query<[string, unknown[], number]>("DELETE FROM member");'),
+        output: toSource('dataSource.query<[unknown[], number]>("DELETE FROM member");'),
         errors: [{ messageId: "incorrectTypeAnnotations" }],
       },
       {
