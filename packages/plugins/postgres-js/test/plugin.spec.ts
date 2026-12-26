@@ -410,6 +410,13 @@ section("wrapped", () => {
         }),
         code: toPostgresSource("sql<{ id: number }[]>`SELECT id FROM users`"),
       },
+      {
+        name: "should keep the options of a wrapper around the tag",
+        options: withConnection({
+          targets: [{ wrapper: "client.query", transform: "{type}[]", skipTypeAnnotations: true }],
+        }),
+        code: toPostgresSource("client.query(sql`SELECT id FROM users`)"),
+      },
     ],
     invalid: [
       {

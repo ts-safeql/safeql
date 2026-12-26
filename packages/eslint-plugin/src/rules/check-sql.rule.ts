@@ -272,13 +272,31 @@ class QuerySiteCollector {
   private listNamingTargets(
     tag: TSESTree.TaggedTemplateExpression,
     connection: RuleOptionConnection,
-  ): TagTarget[] {
-    return listTagTargets(connection).filter((target) => this.isTagOf(tag, target));
+  ): ConnectionTarget[] {
+    return (connection.targets ?? []).filter((target) => {
+      return "tag" in target
+        ? this.isTagOf(tag, target)
+        : this.findWrapperCall(tag, target) !== undefined;
+    });
   }
 
   private isTagOf(tag: TSESTree.TaggedTemplateExpression, target: TagTarget): boolean {
     const text = this.context.sourceCode.getText(tag.tag).replace(/^this\./, "");
     return doesMatchPattern({ pattern: target.tag, text });
+  }
+
+  private findWrapperCall(
+    tag: TSESTree.TaggedTemplateExpression,
+    { wrapper, maxDepth = 0 }: WrapperTarget,
+  ): TSESTree.CallExpression | undefined {
+    const call = isTagMemberValid(tag) ? getValidParentUntilDepth(tag.parent, maxDepth) : null;
+
+    if (call === null) {
+      return undefined;
+    }
+
+    const text = this.context.sourceCode.getText(call.callee).replace(/^this\./, "");
+    return doesMatchPattern({ pattern: wrapper, text }) ? call : undefined;
   }
 
   groupSites(): SiteGroup[] {
@@ -382,21 +400,9 @@ class QuerySiteCollector {
   private checkConnectionByWrapperExpression(
     params: ConnectionCheck<WrapperTarget>,
   ): CheckSqlFinding[] {
-    const { tag, target } = params;
+    const wrapperNode = this.findWrapperCall(params.tag, params.target);
 
-    if (!isTagMemberValid(tag)) {
-      return [];
-    }
-
-    const wrapperNode = getValidParentUntilDepth(tag.parent, target.maxDepth ?? 0);
-
-    if (wrapperNode === null) {
-      return [];
-    }
-
-    const calleeAsText = this.context.sourceCode.getText(wrapperNode.callee).replace(/^this\./, "");
-
-    if (!doesMatchPattern({ pattern: target.wrapper, text: calleeAsText })) {
+    if (wrapperNode === undefined) {
       return [];
     }
 

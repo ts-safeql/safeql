@@ -12,4 +12,4 @@ sql<{ id: string }[]>`SELECT id FROM users`;
 // reported again: id is a number
 ```
 
-A tag with another name, such as the `tx` of a transaction, is checked too. With several connections, a tag goes only to the connections whose targets name it.
+A tag with another name, such as the `tx` of a transaction, is checked too. With several connections, a tag that a target names is checked only on the connections that name it.
