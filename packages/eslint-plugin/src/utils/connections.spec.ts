@@ -5,11 +5,17 @@ import fs from "node:fs";
 import path from "node:path";
 import postgres from "postgres";
 import { afterAll, describe, expect, it, vi } from "vitest";
-import { buildWorkerRequest, useWorkerProjectDir } from "../workers/check-sql.worker.test-utils";
+import {
+  buildPluginsConnection,
+  buildWorkerRequest,
+  useWorkerProjectDir,
+} from "../workers/check-sql.worker.test-utils";
 import { ConnectionOpener } from "./connections";
 import { buildShadowDatabaseUrl } from "./shadow-database";
 
 type PluginSource = Readonly<{ name: string; hooks: string }>;
+
+type DatabasePluginOptions = Readonly<{ name: string; source: string }>;
 
 describe("ConnectionOpener", () => {
   const projectDir = useWorkerProjectDir();
@@ -236,12 +242,12 @@ describe("ConnectionOpener", () => {
 
     const hookless = writePlugin({ name: "hookless", hooks: "" });
     const opener = new ConnectionOpener();
-    const alone = buildWorkerRequest(projectDir(), { kind: "plugins", plugins: [connecting] });
+    const alone = buildWorkerRequest(projectDir(), buildPluginsConnection([connecting]));
 
-    const combined = buildWorkerRequest(projectDir(), {
-      kind: "plugins",
-      plugins: [connecting, hookless],
-    });
+    const combined = buildWorkerRequest(
+      projectDir(),
+      buildPluginsConnection([connecting, hookless]),
+    );
 
     // ACT
     const opened = await opener.open(alone);
@@ -262,7 +268,7 @@ describe("ConnectionOpener", () => {
       }`,
     });
 
-    const request = buildWorkerRequest(projectDir(), { kind: "plugins", plugins: [plugin] });
+    const request = buildWorkerRequest(projectDir(), buildPluginsConnection([plugin]));
     const opener = new ConnectionOpener();
     const opened = await opener.open(request);
 
@@ -281,7 +287,7 @@ describe("ConnectionOpener", () => {
       hooks: `createConnection: { cacheKey: "throwing", handler() { throw new Error("no token"); } }`,
     });
 
-    const request = buildWorkerRequest(projectDir(), { kind: "plugins", plugins: [plugin] });
+    const request = buildWorkerRequest(projectDir(), buildPluginsConnection([plugin]));
 
     // ACT
     const failure = await new ConnectionOpener().open(request).catch((error: unknown) => error);
@@ -289,6 +295,71 @@ describe("ConnectionOpener", () => {
     // ASSERT
     expect(failure).toMatchObject({ fatal: { kind: "plugin", plugin: "throwing" } });
   });
+
+  it("should share a plugin's database between packages with the same files", async () => {
+    // ARRANGE
+    const source = path.join(projectDir(), "shared.txt");
+    fs.writeFileSync(source, "CREATE TABLE shared ()");
+    const connection = { ...buildDatabasePlugin({ name: "sharing", source }), databaseName: null };
+    const otherPackage = fs.mkdtempSync(path.join(projectDir(), "package-"));
+    const opener = new ConnectionOpener();
+    const request = buildWorkerRequest(projectDir(), connection);
+
+    // ACT
+    const first = await opener.open(request);
+    const second = await opener.open(buildWorkerRequest(otherPackage, connection));
+    const databaseName = new URL(first.host.key).pathname.slice(1);
+
+    // ASSERT
+    expect(second.host).toBe(first.host);
+    expect(databaseName).toMatch(/^safeql_sharing_[0-9a-f]{8}$/);
+    databaseNames.push(databaseName);
+    await opener.close(request);
+  });
+
+  it("should reject a migrations folder next to a plugin that finds migrations itself", async () => {
+    // ARRANGE
+    const { plugins } = buildDatabasePlugin({ name: "finding", source: "unused.txt" });
+    const connection = { ...buildMigrationsConnection(writeMigrations({})), plugins };
+    const request = buildWorkerRequest(projectDir(), connection);
+
+    // ACT
+    const failure = await new ConnectionOpener().open(request).catch((error: unknown) => error);
+
+    // ASSERT
+    expect(failure).toMatchObject({
+      fatal: {
+        kind: "plugin",
+        message: "[finding] This plugin finds the migrations itself. Remove `migrationsDir`.",
+      },
+    });
+  });
+
+  function generateDatabaseName(): string {
+    const name = `safeql_connections_${crypto.randomUUID().replaceAll("-", "_")}`;
+    databaseNames.push(name);
+    return name;
+  }
+
+  function buildDatabasePlugin({ name, source }: DatabasePluginOptions) {
+    const databaseName = generateDatabaseName();
+
+    const plugin = writePlugin({
+      name,
+      hooks: `buildDatabase: {
+        cacheKey: () => ${JSON.stringify(source)},
+        async handler({ sql }) {
+          await sql.unsafe(require("node:fs").readFileSync(${JSON.stringify(source)}, "utf8"));
+        },
+      }`,
+    });
+
+    return {
+      ...buildPluginsConnection([plugin]),
+      connectionUrl: provisioner.serverUrl,
+      databaseName,
+    };
+  }
 
   function writeMigrations(files: Record<string, string>): string {
     const migrationsDir = `migrations-${crypto.randomUUID()}`;
@@ -328,8 +399,7 @@ describe("ConnectionOpener", () => {
   }
 
   function buildMigrationsConnection(migrationsDir: string) {
-    const databaseName = `safeql_connections_${crypto.randomUUID().replaceAll("-", "_")}`;
-    databaseNames.push(databaseName);
+    const databaseName = generateDatabaseName();
 
     return {
       kind: "migrations",

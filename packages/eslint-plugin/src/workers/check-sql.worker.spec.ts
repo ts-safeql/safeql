@@ -5,7 +5,11 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { buildShadowDatabaseUrl } from "../utils/shadow-database";
 import { handleRequests } from "./check-sql.worker";
-import { buildWorkerRequest, useWorkerProjectDir } from "./check-sql.worker.test-utils";
+import {
+  buildPluginsConnection,
+  buildWorkerRequest,
+  useWorkerProjectDir,
+} from "./check-sql.worker.test-utils";
 import postgres from "postgres";
 import { setupCheckSqlRuleTester } from "../rules/check-sql/check-sql.test-utils";
 
@@ -39,7 +43,7 @@ export default {
 
     // ACT
     const [response] = await handleRequests([
-      buildWorkerRequest(projectDir(), { kind: "plugins", plugins }),
+      buildWorkerRequest(projectDir(), buildPluginsConnection(plugins)),
     ]);
 
     // ASSERT
@@ -72,7 +76,7 @@ export default {
 
     // ACT
     const [response] = await handleRequests([
-      buildWorkerRequest(projectDir(), { kind: "plugins", plugins }),
+      buildWorkerRequest(projectDir(), buildPluginsConnection(plugins)),
     ]);
 
     // ASSERT
@@ -81,7 +85,7 @@ export default {
       error: {
         kind: "plugin",
         plugin: "plugin-resolution",
-        message: `[plugin-resolution] None of the loaded SafeQL plugins provide a createConnection hook.`,
+        message: `[plugin-resolution] None of the loaded SafeQL plugins provide a createConnection or buildDatabase hook.`,
       },
     });
   });
@@ -135,7 +139,7 @@ describe("check-sql worker", () => {
 
     // ACT
     const [response] = await handleRequests([
-      buildWorkerRequest(projectDir(), { kind: "plugins", plugins }),
+      buildWorkerRequest(projectDir(), buildPluginsConnection(plugins)),
     ]);
 
     // ASSERT

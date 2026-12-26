@@ -1,6 +1,6 @@
 import { createRequire } from "module";
 import path from "path";
-import type { MigrateContext, PluginDescriptor, SafeQLPlugin } from "./index";
+import type { DatabaseBuilder, MigrateContext, PluginDescriptor, SafeQLPlugin } from "./index";
 import type { Sql } from "postgres";
 
 export type ResolvedConnection = {
@@ -12,6 +12,12 @@ export type ResolvedConnection = {
 export type ResolvedMigrate = {
   pluginName: string;
   handler: (context: MigrateContext) => Promise<void>;
+};
+
+export type ResolvedDatabaseBuild = {
+  pluginName: string;
+  cacheKey: string;
+  builder: DatabaseBuilder;
 };
 
 export class PluginManager {
@@ -28,11 +34,23 @@ export class PluginManager {
     descriptors: PluginDescriptor[],
     projectDir: string,
   ): ResolvedConnection | undefined {
-    const plugins = descriptors
-      .map((d) => this.pluginCache.get(this.getCacheKey(d, projectDir)))
-      .filter((p): p is SafeQLPlugin => p !== undefined);
+    return this.pickLastConnection(this.listCachedPlugins(descriptors, projectDir));
+  }
 
-    return this.pickLastConnection(plugins);
+  resolveDatabaseBuild(
+    descriptors: PluginDescriptor[],
+    projectDir: string,
+  ): ResolvedDatabaseBuild | undefined {
+    const plugins = this.resolvePluginsSync(descriptors, projectDir);
+    return this.pickLastDatabaseBuild(plugins, projectDir);
+  }
+
+  getCachedDatabaseBuild(
+    descriptors: PluginDescriptor[],
+    projectDir: string,
+  ): ResolvedDatabaseBuild | undefined {
+    const plugins = this.listCachedPlugins(descriptors, projectDir);
+    return this.pickLastDatabaseBuild(plugins, projectDir);
   }
 
   resolveMigrate(descriptors: PluginDescriptor[], projectDir: string): ResolvedMigrate | undefined {
@@ -47,6 +65,12 @@ export class PluginManager {
     for (const descriptor of descriptors) {
       this.pluginCache.delete(this.getCacheKey(descriptor, projectDir));
     }
+  }
+
+  private listCachedPlugins(descriptors: PluginDescriptor[], projectDir: string): SafeQLPlugin[] {
+    return descriptors
+      .map((d) => this.pluginCache.get(this.getCacheKey(d, projectDir)))
+      .filter((p): p is SafeQLPlugin => p !== undefined);
   }
 
   private pickLastConnection(plugins: SafeQLPlugin[]): ResolvedConnection | undefined {
@@ -71,6 +95,25 @@ export class PluginManager {
     for (const plugin of plugins) {
       if (plugin.migrate) {
         result = { pluginName: plugin.name, handler: plugin.migrate.bind(plugin) };
+      }
+    }
+
+    return result;
+  }
+
+  private pickLastDatabaseBuild(
+    plugins: SafeQLPlugin[],
+    projectDir: string,
+  ): ResolvedDatabaseBuild | undefined {
+    let result: ResolvedDatabaseBuild | undefined;
+
+    for (const { name, buildDatabase } of plugins) {
+      if (buildDatabase) {
+        result = {
+          pluginName: name,
+          cacheKey: buildDatabase.cacheKey(projectDir),
+          builder: buildDatabase,
+        };
       }
     }
 
