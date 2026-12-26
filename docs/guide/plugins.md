@@ -175,7 +175,7 @@ onTarget({ node, context }) {
 
 Called for each call that `queryNodeKinds` selects, such as `[{ kind: "CallExpression", callee: { property: { nameIn: ["query"] } } }]`. Returns the SQL the call runs. The first connection whose plugin resolves the call checks it.
 
-List the expressions sent as `$1`, `$2`, … in `values`, and SafeQL checks their types. It reports a query whose highest `$N` doesn't match their count. With an empty list, it skips a text that holds several statements.
+List the expressions sent as `$1`, `$2`, … in `values`, and SafeQL types them the way `node-postgres` sends them: `undefined` is `NULL`, and an object SafeQL has no type for is `jsonb`, or `bytea` when it holds bytes. SafeQL reports a query whose highest `$N` doesn't match their count. With an empty list, it skips a text that holds several statements.
 
 ### `onExpression`
 

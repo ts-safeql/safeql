@@ -94,21 +94,30 @@ export class TsTypeFactsResolver {
 
   resolveParameter(ref: SourceNodeRef): Parameter | { readonly error: string } {
     const node = this.resolveTsNode(ref);
-    const type = this.checker.getTypeAtLocation(node);
 
-    try {
-      const strategy = TS.isConditionalExpression(node)
+    return this.buildParameter(ref, () => {
+      return TS.isConditionalExpression(node)
         ? this.resolveConditionalStrategy(node)
-        : this.resolveStrategy(type);
+        : this.resolveStrategy(this.checker.getTypeAtLocation(node));
+    });
+  }
 
-      return { strategy, ...this.resolveFacts(ref) };
-    } catch (error) {
-      if (error instanceof NoPgType) {
-        return { error: error.message };
-      }
+  resolveDriverParameter(ref: SourceNodeRef): Parameter | { readonly error: string } {
+    const type = this.checker.getTypeAtLocation(this.resolveTsNode(ref));
+    const members = type.isUnion() ? type.types : [type];
+    const typed = members.filter((member) => !this.isUndefinedOrEmptyList(member));
 
-      throw error;
-    }
+    const parameter = this.buildParameter(ref, () => {
+      return typed.length === members.length
+        ? this.resolveStrategy(type)
+        : this.resolveUnionStrategy(typed);
+    });
+
+    const cast = "error" in parameter ? this.findObjectCast(typed) : undefined;
+
+    return cast === undefined
+      ? parameter
+      : { strategy: { kind: "cast", cast }, ...this.resolveFacts(ref) };
   }
 
   resolveFacts(ref: SourceNodeRef): ParameterFacts {
@@ -156,6 +165,21 @@ export class TsTypeFactsResolver {
     return signatures.some((signature) => (signature.getTypeParameters()?.length ?? 0) > 0);
   }
 
+  private buildParameter(
+    ref: SourceNodeRef,
+    resolveStrategy: () => ParameterStrategy | null,
+  ): Parameter | { readonly error: string } {
+    try {
+      return { strategy: resolveStrategy(), ...this.resolveFacts(ref) };
+    } catch (error) {
+      if (error instanceof NoPgType) {
+        return { error: error.message };
+      }
+
+      throw error;
+    }
+  }
+
   private resolveTsNode(ref: SourceNodeRef): ts.Node {
     const node = this.nodes.get(ref);
 
@@ -176,6 +200,47 @@ export class TsTypeFactsResolver {
 
   private isTuple(type: ts.Type): type is ts.TupleTypeReference {
     return this.checker.isTupleType(type);
+  }
+
+  private isUndefinedOrEmptyList(type: ts.Type): boolean {
+    const { Undefined, Never } = this.flags;
+
+    if (!this.isArray(type)) {
+      return (type.flags & Undefined) !== 0;
+    }
+
+    const [element] = this.checker.getTypeArguments(type);
+    return (element.flags & (Never | Undefined)) !== 0;
+  }
+
+  private findObjectCast(members: readonly ts.Type[]): string | undefined {
+    const objects = members.filter((member) => !(member.flags & this.flags.Null));
+    const casts = new Set(
+      objects.map((member) => {
+        return this.resolveStrategyOrNull(member)?.cast ?? this.findObjectMemberCast(member);
+      }),
+    );
+    const [cast] = casts;
+    return casts.size === 1 ? cast : undefined;
+  }
+
+  private findObjectMemberCast(type: ts.Type): string | undefined {
+    if (this.isArray(type)) {
+      const [elementType] = this.checker.getTypeArguments(type);
+      const elements = elementType.isUnion() ? elementType.types : [elementType];
+      const element = this.findObjectCast(elements);
+      return element === undefined ? undefined : `${element}[]`;
+    }
+
+    if (BYTE_TYPES.has(type.getSymbol()?.getName() ?? "")) {
+      return "bytea";
+    }
+
+    const { Object, NonPrimitive, Intersection } = this.flags;
+    const isObject = (type.flags & (Object | NonPrimitive | Intersection)) !== 0;
+    const isCallable = type.getCallSignatures().length > 0;
+    const isPromise = type.getProperty("then") !== undefined;
+    return isObject && !this.isTuple(type) && !isCallable && !isPromise ? "jsonb" : undefined;
   }
 
   private findOverrideCast(typeText: string): string | undefined {
@@ -650,6 +715,8 @@ const MAX_READ_DEPTH = 100;
 const MAX_READ_TYPES = 2000;
 
 class NoPgType extends Error {}
+
+const BYTE_TYPES = new Set(["Buffer", "Uint8Array"]);
 
 const PRIMITIVES = { number: "int", string: "text", boolean: "boolean", bigint: "bigint" };
 const PRIMITIVE_CASTS = new Map(Object.entries({ ...PRIMITIVES, any: "text", unknown: "text" }));
