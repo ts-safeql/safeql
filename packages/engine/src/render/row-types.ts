@@ -92,8 +92,8 @@ export class RowTypeMerger {
 
     return (
       wide.value.length === columns.length &&
-      sortColumns(wide).every(([name, type, optional], index) => {
-        const [narrowName, narrowType, narrowOptional] = columns[index];
+      sortColumns(wide).every(([name, type, optional = false], index) => {
+        const [narrowName, narrowType, narrowOptional = false] = columns[index];
 
         return name === narrowName && optional === narrowOptional && this.hasType(type, narrowType);
       })

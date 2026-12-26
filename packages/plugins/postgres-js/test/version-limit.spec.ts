@@ -44,6 +44,13 @@ describe("postgres-js queries with more versions than the limit", () => {
         "a nullable column that only an unchecked version returns as null",
         toPhone("<{ phone: string | null }[]>"),
       ),
+      accept(
+        "a nullable JSON field that only an unchecked version returns as null",
+        toPhone(
+          "<{ item: { phone: string | null } }[]>",
+          "json_build_object('phone', phone) AS item",
+        ),
+      ),
     ],
     invalid: [
       report(
@@ -107,10 +114,10 @@ describe("postgres-js queries with more versions than the limit", () => {
   });
 });
 
-function toPhone(type: string) {
+function toPhone(type: string, columns = "phone") {
   return toSearch({
     type,
-    columns: "phone",
+    columns,
     choice:
       "a ? sql`AND phone IS NOT NULL` : sql`AND city_id IS NOT NULL`} ${b ? sql`AND phone > ''` : sql`AND city_id > 0`",
   });
