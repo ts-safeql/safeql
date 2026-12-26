@@ -1,11 +1,18 @@
 import { PostgresDatabaseHost } from "@ts-safeql/engine";
-import { quoteIdentifier } from "@ts-safeql/plugin-utils";
+import { quoteIdentifier, quoteLiteral } from "@ts-safeql/plugin-utils";
 import { buildDatabaseInitializationFatalError } from "@ts-safeql/shared";
-import postgres, { type Sql } from "postgres";
+import crypto from "node:crypto";
+import postgres, { type Sql, type TransactionSql } from "postgres";
+import z from "zod";
 import { runWithFatalError } from "./fatal-worker-error";
 
+export const THIS_PROCESS = `${process.pid} ${performance.timeOrigin}`;
+
 export type DatabaseBuild = Readonly<{
-  run(sql: Sql): Promise<void>;
+  key: readonly unknown[];
+  version: string;
+  isCurrent(sources: unknown): Promise<boolean>;
+  run(sql: Sql): Promise<unknown>;
 }>;
 
 export type ShadowConnection = Readonly<{
@@ -13,6 +20,16 @@ export type ShadowConnection = Readonly<{
 }>;
 
 type ShadowDatabaseParams = Readonly<{ connectionUrl: string; name: string }>;
+
+type BuildParams = Readonly<{
+  server: Sql;
+  transaction: TransactionSql;
+  build: DatabaseBuild;
+}>;
+
+const buildRecordSchema = z.object({ key: z.string(), version: z.string(), sources: z.unknown() });
+
+type BuildRecord = z.infer<typeof buildRecordSchema>;
 
 export class ShadowDatabase {
   private readonly connectionUrl: string;
@@ -28,17 +45,72 @@ export class ShadowDatabase {
   async open(build: DatabaseBuild): Promise<ShadowConnection> {
     const server = postgres(this.connectionUrl, { prepare: false, onnotice: () => {} });
 
-    const buildAndConnect = async () => {
-      await this.createDatabase(server);
-      await this.runBuild(build);
+    const buildAndConnect = async (transaction: TransactionSql) => {
+      await this.waitForTurn(transaction);
+      await this.buildUnlessCurrent({ server, transaction, build });
       return await this.connect();
     };
 
     try {
-      return await runWithFatalError(buildAndConnect, buildDatabaseInitializationFatalError);
+      return await runWithFatalError(
+        () => server.begin(buildAndConnect),
+        buildDatabaseInitializationFatalError,
+      );
     } finally {
       await server.end();
     }
+  }
+
+  private async waitForTurn(transaction: TransactionSql): Promise<void> {
+    await transaction
+      .savepoint(async (attempt) => {
+        await attempt`
+          SELECT pg_advisory_xact_lock(hashtextextended(${`safeql:${this.name}`}, 0))
+        `;
+      })
+      .catch(() => undefined);
+  }
+
+  private async buildUnlessCurrent(params: BuildParams): Promise<void> {
+    const { server, transaction, build } = params;
+    const key = hash(build.key);
+    const { version } = build;
+    const record = await this.readRecord(transaction);
+    const isAccepted = record?.key === key && record.version === version;
+    const isCurrent = isAccepted && (await build.isCurrent(record.sources));
+
+    if (isCurrent) {
+      return;
+    }
+
+    await this.createDatabase(server);
+    const sources = await this.runBuild(build);
+    await this.writeRecord(transaction, { key, version, sources });
+  }
+
+  private async readRecord(transaction: TransactionSql): Promise<BuildRecord | undefined> {
+    try {
+      const [row] = await transaction.savepoint((attempt) => {
+        return attempt`
+          SELECT shobj_description(oid, 'pg_database') AS comment
+          FROM pg_database WHERE datname = ${this.name}::name
+        `;
+      });
+
+      return buildRecordSchema.parse(JSON.parse(row.comment));
+    } catch {
+      return undefined;
+    }
+  }
+
+  private async writeRecord(transaction: TransactionSql, record: BuildRecord): Promise<void> {
+    const comment = quoteLiteral(JSON.stringify(record));
+
+    await transaction
+      .savepoint((attempt) => {
+        return attempt.unsafe(`COMMENT ON DATABASE ${quoteIdentifier(this.name)} IS ${comment}`);
+      })
+      .catch(() => undefined);
   }
 
   private async createDatabase(server: Sql): Promise<void> {
@@ -51,7 +123,10 @@ export class ShadowDatabase {
   private async stopSessions(server: Sql): Promise<void> {
     const name = quoteIdentifier(this.name);
 
-    await server.unsafe(`ALTER DATABASE ${name} ALLOW_CONNECTIONS false`);
+    await server.unsafe(`
+      ALTER DATABASE ${name} ALLOW_CONNECTIONS false;
+      COMMENT ON DATABASE ${name} IS NULL;
+    `);
 
     await server`
       SELECT pg_terminate_backend(pid) FROM pg_stat_activity
@@ -59,11 +134,11 @@ export class ShadowDatabase {
     `;
   }
 
-  private async runBuild(build: DatabaseBuild): Promise<void> {
+  private async runBuild(build: DatabaseBuild): Promise<unknown> {
     const sql = connectToShadowDatabase(this.url);
 
     try {
-      await build.run(sql);
+      return await build.run(sql);
     } finally {
       await sql.end();
     }
@@ -84,4 +159,8 @@ export function buildShadowDatabaseUrl(connectionUrl: string, name: string): str
 
 function connectToShadowDatabase(url: string): Sql {
   return postgres(url, { prepare: false, fetch_types: false, onnotice: () => {} });
+}
+
+function hash(parts: readonly unknown[]): string {
+  return crypto.createHash("sha256").update(JSON.stringify(parts)).digest("hex");
 }
