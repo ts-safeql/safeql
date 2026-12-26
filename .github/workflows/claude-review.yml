@@ -1,7 +1,6 @@
 name: Claude review
 
-# Reviews a PR once the owner adds the "claude review" label, then again on every push
-# and every comment the owner writes. Runs from main, with the PR's code in `pr/`.
+# Runs from main once the owner adds the label, with the PR's code in `pr/`.
 
 on:
   pull_request_target:
@@ -47,7 +46,6 @@ jobs:
         run: node scripts/claude-review.ts start
         env:
           GH_TOKEN: ${{ github.token }}
-          EVENT: ${{ github.event_name }}
           ACTION: ${{ github.event.action }}
 
   review:
@@ -57,13 +55,14 @@ jobs:
     timeout-minutes: 45
     concurrency:
       group: claude-review-${{ github.event.pull_request.number || github.event.issue.number }}
-      cancel-in-progress: true
+      cancel-in-progress: ${{ needs.start.outputs.mode == 'review' }}
     permissions:
       contents: read
       issues: read
       pull-requests: read
     outputs:
       result: ${{ steps.claude.outputs.structured_output }}
+      memory-sha: ${{ steps.context.outputs.memory-sha }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -82,16 +81,18 @@ jobs:
           persist-credentials: false
 
       - name: Save the PR's text for Claude, which has no GitHub token in its commands
+        id: context
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
           mkdir context
           gh pr view "$PR_NUMBER" --json title,body,author,labels,baseRefName,headRefOid,files > context/pr.json
-          gh pr diff "$PR_NUMBER" > context/diff.patch
+          git -C pr diff "origin/$(jq -r .baseRefName context/pr.json)...HEAD" > context/diff.patch
           gh api --paginate --slurp "repos/$GH_REPO/issues/$PR_NUMBER/comments" > context/comments.json
           gh api --paginate --slurp "repos/$GH_REPO/pulls/$PR_NUMBER/comments" > context/review-comments.json
           gh api --paginate --slurp "repos/$GH_REPO/pulls/$PR_NUMBER/reviews" > context/reviews.json
+          echo "memory-sha=$(git -C memory rev-parse HEAD:memory.md)" >> "$GITHUB_OUTPUT"
 
       - if: needs.start.outputs.mode == 'review'
         run: docker compose up -d --wait postgres pg17
@@ -157,3 +158,4 @@ jobs:
           MODE: ${{ needs.start.outputs.mode }}
           HEAD_SHA: ${{ needs.start.outputs.head-sha }}
           RESULT: ${{ needs.review.outputs.result }}
+          MEMORY_SHA: ${{ needs.review.outputs.memory-sha }}

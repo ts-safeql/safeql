@@ -85,7 +85,7 @@ function findMode({ merged, head }: PullRequest): Mode {
     return "skip";
   }
 
-  if (process.env.EVENT !== "pull_request_target") {
+  if (process.env.GITHUB_EVENT_NAME !== "pull_request_target") {
     return "reply";
   }
 
@@ -127,11 +127,11 @@ function sendResult() {
   const sha = readRequiredEnv("HEAD_SHA");
   const result = process.env.RESULT;
 
-  if (!result) {
-    if (mode !== "learn") {
-      setStatus(sha, { state: "error", description: "The review didn't finish" });
-    }
+  if (mode !== "learn") {
+    setStatus(sha, { state: "error", description: "The review didn't finish" });
+  }
 
+  if (!result) {
     stopWithError("Claude returned no result.");
   }
 
@@ -250,15 +250,13 @@ function saveMemory(memory: string) {
     stopWithError(`The memory has ${memory.length} characters. The limit is ${MAX_MEMORY_LENGTH}.`);
   }
 
-  const file: { sha: string } = readGitHub(`contents/memory.md?ref=${MEMORY_BRANCH}`);
-
   sendToGitHub({
     method: "PUT",
     route: "contents/memory.md",
     body: {
       message: `Learn from #${pullNumber}`,
       content: Buffer.from(memory).toString("base64"),
-      sha: file.sha,
+      sha: readRequiredEnv("MEMORY_SHA"),
       branch: MEMORY_BRANCH,
     },
   });

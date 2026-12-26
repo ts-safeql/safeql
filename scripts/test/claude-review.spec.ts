@@ -17,6 +17,8 @@ const finding = {
   proof: '`select "Id"` fails',
 };
 
+const unfinished = toStatus("error", "The review didn't finish");
+
 const review = {
   score: 5,
   summary: "Nothing left.",
@@ -26,7 +28,7 @@ const review = {
   memory: "",
 };
 
-type Trigger = { EVENT?: string; ACTION?: string };
+type Trigger = { GITHUB_EVENT_NAME?: string; ACTION?: string };
 
 type ThreadComment = { databaseId: number; login: string };
 
@@ -62,12 +64,16 @@ class ReviewRun {
   }
 
   start(env: Trigger) {
-    return this.run("start", { EVENT: "pull_request_target", ACTION: "labeled", ...env });
+    return this.run("start", {
+      GITHUB_EVENT_NAME: "pull_request_target",
+      ACTION: "labeled",
+      ...env,
+    });
   }
 
   send(mode: string, result: object | null) {
     const RESULT = result === null ? "" : JSON.stringify({ ...review, ...result });
-    return this.run("send", { MODE: mode, HEAD_SHA: "abc", RESULT });
+    return this.run("send", { MODE: mode, HEAD_SHA: "abc", MEMORY_SHA: "old", RESULT });
   }
 
   private run(command: string, env: Record<string, string>) {
@@ -163,7 +169,7 @@ describe("start of a Claude review", () => {
     const run = new ReviewRun({});
 
     // ACT
-    const { mode } = run.start({ EVENT: "issue_comment", ACTION: "created" });
+    const { mode } = run.start({ GITHUB_EVENT_NAME: "issue_comment", ACTION: "created" });
 
     // ASSERT
     expect(mode).toBe("reply");
@@ -197,6 +203,7 @@ describe("end of a Claude review", () => {
 
     // ASSERT
     expect(requests).toEqual([
+      unfinished,
       {
         route: "pulls/7/reviews",
         body: {
@@ -251,6 +258,7 @@ describe("end of a Claude review", () => {
 
     // ASSERT
     expect(requests).toEqual([
+      unfinished,
       { route: "pulls/7/comments/9/replies", body: { body: "Right." } },
       toStatus("success", "5/5"),
     ]);
@@ -258,7 +266,7 @@ describe("end of a Claude review", () => {
 
   it("should save what it learned without commenting on a merged PR", () => {
     // ARRANGE
-    const run = new ReviewRun({ "contents/memory.md": { sha: "old" } });
+    const run = new ReviewRun({});
 
     // ACT
     const { requests } = run.send("learn", { memory: "- A rule (#7)." });
@@ -286,7 +294,7 @@ describe("end of a Claude review", () => {
 
     // ASSERT
     expect(status).toBe(1);
-    expect(requests).toEqual([toStatus("error", "The review didn't finish")]);
+    expect(requests).toEqual([unfinished]);
   });
 });
 
