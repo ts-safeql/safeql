@@ -367,26 +367,28 @@ describe("ConnectionOpener", () => {
     expect(replies.get("0")).toMatchObject({ kind: "described" });
   });
 
-  it("should keep databases of one folder apart when only one runs a plugin's migrations", async () => {
+  it("should build a database for each configuration of a plugin that runs migrations", async () => {
     // ARRANGE
     const { plugin } = await createPluginDatabase();
 
     const migrating = writePlugin({
-      name: "migrating-one",
-      hooks: `migrate: async ({ sql }) => { await sql.unsafe("CREATE TABLE member (id int)"); }`,
+      name: "configurable",
+      hooks: `migrate: async ({ sql }) => { await sql.unsafe("CREATE TABLE " + config.table + " (id int)"); }`,
     });
 
+    const member = { ...migrating, config: { table: "member" } };
+    const note = { ...migrating, config: { table: "note" } };
     const migrationsDir = writeMigrations({});
-    const plain = buildPluginDatabaseRequest(migrationsDir, [plugin]);
-    const migrated = buildPluginDatabaseRequest(migrationsDir, [plugin, migrating]);
+    const memberRequest = buildPluginDatabaseRequest(migrationsDir, [plugin, member]);
+    const noteRequest = buildPluginDatabaseRequest(migrationsDir, [plugin, note]);
     const opener = new ConnectionOpener();
 
     // ACT
-    await opener.open(plain);
-    const { host } = await opener.open(migrated);
-    const replies = await host.resolveRequests([{ id: "0", sql: "SELECT id FROM member" }]);
-    await opener.close(plain);
-    await opener.close(migrated);
+    await opener.open(memberRequest);
+    const { host } = await opener.open(noteRequest);
+    const replies = await host.resolveRequests([{ id: "0", sql: "SELECT id FROM note" }]);
+    await opener.close(memberRequest);
+    await opener.close(noteRequest);
 
     // ASSERT
     expect(replies.get("0")).toMatchObject({ kind: "described" });
@@ -466,7 +468,7 @@ describe("ConnectionOpener", () => {
 
     fs.writeFileSync(
       file,
-      `import postgres from "postgres"; export default { factory: () => ({ name: "${name}", ${hooks} }) };`,
+      `import postgres from "postgres"; export default { factory: (config) => ({ name: "${name}", ${hooks} }) };`,
     );
 
     return { package: file, config: {} };
@@ -480,10 +482,7 @@ describe("ConnectionOpener", () => {
 
     const plugin = writePlugin({
       name: databaseName,
-      hooks: `createShadowDatabase: {
-        cacheKey: "${databaseName}",
-        handler: async () => postgres(${JSON.stringify(database.url)}, { max: 1 }),
-      }`,
+      hooks: `createShadowDatabase: async () => postgres(${JSON.stringify(database.url)}, { max: 1 })`,
     });
 
     return { databaseName, plugin };

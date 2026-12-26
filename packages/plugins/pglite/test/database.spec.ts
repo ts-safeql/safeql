@@ -66,7 +66,7 @@ describe("the PGlite database", () => {
       throw new Error("The plugin has no createShadowDatabase hook.");
     }
 
-    const sql = await createShadowDatabase.handler({ projectDir: import.meta.dirname });
+    const sql = await createShadowDatabase({ projectDir: import.meta.dirname });
     const database = await create.mock.results[0].value;
     return { sql, database };
   }

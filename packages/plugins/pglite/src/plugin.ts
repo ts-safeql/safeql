@@ -18,10 +18,7 @@ export default definePlugin<PGlitePluginConfig>({
   name: "pglite",
   package: "@ts-safeql/plugin-pglite",
   setup: ({ extensions: packages = [] }) => ({
-    createShadowDatabase: {
-      cacheKey: `pglite:${packages.join()}`,
-      handler: ({ projectDir }) => openDatabase(projectDir, packages),
-    },
+    createShadowDatabase: ({ projectDir }) => openDatabase(projectDir, packages),
   }),
 });
 
