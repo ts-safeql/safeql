@@ -12,7 +12,9 @@ const schema = dedent`
   CREATE TABLE member (
     id INTEGER PRIMARY KEY GENERATED ALWAYS AS IDENTITY,
     first_name TEXT NOT NULL,
-    last_name TEXT
+    last_name TEXT,
+    created_at TIMESTAMPTZ,
+    token UUID
   );
 `;
 
@@ -95,10 +97,39 @@ describe("TypeORM raw SQL", () => {
         `,
       ),
       accept(
+        "accept values that match their parameters",
+        'dataSource.query<{ id: number }[]>("SELECT id FROM member WHERE id = $1 AND first_name = $2", [id, name])',
+      ),
+      accept(
+        "accept a string for a uuid, also when the query uses it twice",
+        'dataSource.query<{ id: number }[]>("SELECT id FROM member WHERE token = $1 OR $1 = token AND id = $2", [name, id])',
+      ),
+      accept(
+        "read a placeholder used twice as one parameter",
+        dedent`
+          dataSource.query<{ day: Date | null }[]>(
+            "SELECT date_trunc($1, created_at) AS day FROM member GROUP BY date_trunc($1, created_at)",
+            [name],
+          );
+          dataSource.query<{ id: number }[]>(
+            "SELECT id FROM member WHERE (first_name = $1 OR $1 IS NULL)",
+            [name],
+          );
+          dataSource.query<{ next: number }[]>(
+            "SELECT DISTINCT id + $1 AS next FROM member ORDER BY id + $1",
+            [id],
+          );
+        `,
+      ),
+      accept(
+        "leave several statements without values, which node-postgres runs in one go",
+        `queryRunner.query("UPDATE member SET last_name = NULL; UPDATE member SET first_name = 'a'")`,
+      ),
+      accept(
         "read a query held in a constant",
         dedent`
-          const listIds = "SELECT id FROM member";
-          dataSource.query<{ id: number }[]>(listIds);
+          const findById = "SELECT id FROM member WHERE id = $1";
+          dataSource.query<{ id: number }[]>(findById, [id]);
         `,
       ),
       accept(
@@ -118,10 +149,38 @@ describe("TypeORM raw SQL", () => {
     ],
     invalid: [
       {
+        name: "should report fewer values than parameters",
+        options: withConnection(),
+        code: toSource(
+          'dataSource.query<{ id: number }[]>("SELECT id FROM member WHERE id = $1 AND first_name = $2", [id]);',
+        ),
+        errors: [{ messageId: "invalidQuery" }],
+      },
+      {
+        name: "should report more values than parameters",
+        options: withConnection(),
+        code: toSource(
+          'dataSource.query<{ id: number }[]>("SELECT id FROM member WHERE id = $1", [id, name]);',
+        ),
+        errors: [{ messageId: "invalidQuery" }],
+      },
+      {
         name: "should report an unknown column where it is written",
         options: withConnection(),
         code: toSource('dataSource.query("SELECT nope FROM member");'),
         errors: [{ messageId: "invalidQuery", line: 10, column: 26, endLine: 10, endColumn: 30 }],
+      },
+      {
+        name: "should report a value whose type does not fit its parameter",
+        options: withConnection(),
+        code: toSource('dataSource.query("SELECT id FROM member WHERE first_name = $1", [id]);'),
+        errors: [{ messageId: "invalidQuery", line: 10 }],
+      },
+      {
+        name: "should report an operator between two parameters where it is written",
+        options: withConnection(),
+        code: toSource('dataSource.query("SELECT id FROM member WHERE id = $1 + $2", [id, id]);'),
+        errors: [{ messageId: "invalidQuery", line: 10, column: 55 }],
       },
       {
         name: "should fix a wrong type of an update that returns no rows",

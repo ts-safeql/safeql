@@ -27,6 +27,7 @@ export default defineConfig(
 
 ```ts
 const members = await dataSource.query<{ id: number; first_name: string }[]>(
-  "SELECT id, first_name FROM member",
+  "SELECT id, first_name FROM member WHERE id = $1",
+  [id],
 );
 ```

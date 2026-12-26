@@ -18,7 +18,7 @@ export class TypeormQueryReader {
   constructor(private readonly types: PluginTypeFacts) {}
 
   resolveCall({ node, unstable_typescript }: ResolveQueryContext): ResolvedQuery | "skip" {
-    const [argument] = node.arguments;
+    const [argument, values] = node.arguments;
 
     if (unstable_typescript === null || !argument || !this.isMethod(node.callee, "query")) {
       return "skip";
@@ -36,6 +36,7 @@ export class TypeormQueryReader {
       kind: "sql",
       text,
       sourcemaps: [buildSourceMap({ node, argument, source, text })],
+      values: readValues(values),
       transform: toResult,
     };
   }
@@ -75,6 +76,27 @@ function buildSourceMap({ node, argument, source, text }: SourceMapParams): Quer
           text: source.slice(start, end),
         },
       };
+}
+
+function readValues(
+  argument: TSESTree.CallExpressionArgument | undefined,
+): TSESTree.Expression[] | undefined {
+  if (argument === undefined) {
+    return [];
+  }
+
+  if (argument.type !== "ArrayExpression") {
+    return undefined;
+  }
+
+  const { elements } = argument;
+  return elements.every(isExpression) ? elements : undefined;
+}
+
+function isExpression(
+  element: TSESTree.Expression | TSESTree.SpreadElement | null,
+): element is TSESTree.Expression {
+  return element !== null && element.type !== "SpreadElement";
 }
 
 function toResult(statement: StatementKind): string {
