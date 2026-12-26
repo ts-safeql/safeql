@@ -40,6 +40,12 @@ describe("a string passed to a query", () => {
         error: `operator does not exist: uuid = text\n${CAST_HINT}`,
       },
       {
+        name: "a uuid whose override takes only a list of strings",
+        sql: "SELECT id FROM all_types WHERE uuid_column = ${text}",
+        types: { uuid: "string[]" },
+        error: `operator does not exist: uuid = text\n${CAST_HINT}`,
+      },
+      {
         name: "an integer next to a uuid",
         sql: "SELECT id FROM all_types WHERE uuid_column = ${text} AND int_column = ${text}",
         error: `operator does not exist: integer = text\n${CAST_HINT}`,
@@ -52,7 +58,15 @@ describe("a string passed to a query", () => {
   });
 
   ruleTester.run("check-sql", checkSqlRule, {
-    valid: [],
+    valid: [
+      {
+        ...toCase({
+          sql: "SELECT id FROM all_types WHERE uuid_column = ANY(${texts})",
+          types: { uuid: "Uuid", _uuid: "string[]" },
+        }),
+        name: "should be accepted for a list of uuids whose own override takes it",
+      },
+    ],
     invalid: [
       {
         ...toCase({

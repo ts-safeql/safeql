@@ -9,6 +9,7 @@ import type {
   Oid,
   ParameterTypeFacts,
   QueryUnit,
+  StringType,
 } from "./types";
 
 interface StringParameterResolverOptions {
@@ -24,11 +25,13 @@ export class StringParameterResolver {
   private readonly unit: QueryUnit;
   private readonly options: EngineOptions;
   private readonly strings: readonly ParameterTypeFacts[];
+  private readonly overrides: ReadonlyMap<string, readonly StringType[]>;
 
   constructor({ catalog, unit, options }: StringParameterResolverOptions) {
     this.catalog = catalog;
     this.unit = unit;
     this.options = options;
+    this.overrides = new Map(Object.entries(options.stringOverrides));
 
     this.strings =
       unit.sent === undefined ? [] : unit.params.filter(({ string }) => string !== undefined);
@@ -63,13 +66,15 @@ export class StringParameterResolver {
       return this.isReadAsString(type);
     }
 
-    return type.kind === "array" && !this.isListRefused(oid) && this.isReadAsString(type.element);
+    return (
+      type.kind === "array" && (this.findListOverride(oid) ?? this.isReadAsString(type.element))
+    );
   }
 
-  private isListRefused(oid: Oid): boolean {
-    const { catalog, options } = this;
-    const type = catalog.snapshot.types.get(oid);
-    return type !== undefined && options.stringOverrides[catalog.toTypeName(type)] === false;
+  private findListOverride(oid: Oid): boolean | undefined {
+    const type = this.catalog.snapshot.types.get(oid);
+    const name = type === undefined ? "" : this.catalog.toTypeName(type);
+    return this.overrides.get(name)?.includes("string[]");
   }
 
   private isReadAsString(type: SqlType): boolean {
@@ -90,8 +95,8 @@ export class StringParameterResolver {
   }
 
   private findOverride({ name, domain }: NamedType): boolean | undefined {
-    const overrides = new Map(Object.entries(this.options.stringOverrides));
-    return overrides.get(domain?.name ?? "") ?? overrides.get(name);
+    const override = this.overrides.get(domain?.name ?? "") ?? this.overrides.get(name);
+    return override?.includes("string");
   }
 }
 
