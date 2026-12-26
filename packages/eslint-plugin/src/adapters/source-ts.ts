@@ -101,7 +101,7 @@ export class TemplateQueryBuilder {
 
   private resolveParameter(
     value: TSESTree.Expression,
-    { plainValues = [], canReplaceValues = false }: Partial<ExpressionSql>,
+    { plainValues = [], driverValues = [], canReplaceValues = false }: Partial<ExpressionSql>,
   ) {
     const { facts } = this.context;
 
@@ -113,6 +113,10 @@ export class TemplateQueryBuilder {
 
     if (plainValues.includes(value)) {
       return facts.resolveParameter(ref);
+    }
+
+    if (driverValues.includes(value)) {
+      return facts.resolveDriverParameter(ref);
     }
 
     const known = canReplaceValues ? facts.resolveReplaceableFacts(ref) : facts.resolveFacts(ref);

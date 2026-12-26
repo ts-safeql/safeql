@@ -54,6 +54,20 @@ describe("check-sql", () => {
     })),
   });
 
+  ruleTester.run("a tag with a transform of its own", checkSqlRule, {
+    valid: [
+      {
+        name: "should use it in place of the transform of the target",
+        options: withConnection({
+          ...driverConnection,
+          targets: [{ tag: "rows", transform: "{type}" }],
+        }),
+        code: "rows<{ id: number }[]>`SELECT id FROM member`;",
+      },
+    ],
+    invalid: [],
+  });
+
   ruleTester.run("where an error of a query with values is reported", checkSqlRule, {
     valid: [],
     invalid: [
