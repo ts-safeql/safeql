@@ -164,7 +164,7 @@ export default definePlugin({
 ```
 
 - `connections` — the connections that use the plugin, in the user's order. Each has the plugin's `config`.
-- `note` — added to the query's errors, to say which database was used.
+- `note` — added when the SQL has an error, to say which database was used.
 
 Connections without the plugin still check the query. Return `undefined` to let every connection decide for itself. If multiple plugins provide this hook, the first one is used.
 

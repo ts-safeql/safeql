@@ -225,7 +225,7 @@ export interface ChooseConnectionParams<TConfig> {
 /** The connection a query belongs to. */
 export interface ConnectionChoice<TConfig> {
   connection: PluginConnection<TConfig>;
-  /** Added to the query's errors, to say which database it was checked against and why. */
+  /** Added when the SQL has an error, to say which database it was checked against and why. */
   note: string;
 }
 
