@@ -110,6 +110,54 @@ turn `check-sql` off for your migration files:
 { files: ["src/migrations/**"], rules: { "@ts-safeql/check-sql": "off" } }
 ```
 
+### Several databases
+
+List one connection per database, and give each the `names` your code uses for it. SafeQL checks each query
+against the one database it belongs to:
+
+```js
+const connectionUrl = "postgres://postgres:postgres@localhost:5432/postgres";
+
+const catalog = {
+  connectionUrl,
+  plugins: [typeorm({ dataSource: "src/catalog/data-source.ts", names: ["catalog"] })],
+};
+
+const billing = {
+  connectionUrl,
+  plugins: [typeorm({ dataSource: "src/billing/data-source.ts", names: ["billing"] })],
+};
+
+export default defineConfig(
+  // ...
+  safeql.configs.connections([catalog, billing]),
+  {
+    files: ["src/billing/**/*.ts"],
+    extends: [safeql.configs.connections([billing, catalog])],
+  },
+);
+```
+
+The first of these that points to one database decides:
+
+1. The name it is injected by: `@InjectDataSource("billing")`, `@InjectEntityManager("billing")` or
+   `@InjectRepository(Invoice, "billing")`. A constant such as `BillingConnection.READER` works too.
+2. The folder: the first connection in the list. Change the order with ESLint's `files`, as above.
+
+`names` match whole words in any case, so `"billing"` matches `readOnlyBillingDb` and `BILLING_READER`.
+`@InjectDataSource()` without a name belongs to the connection that has `"default"` in its `names`.
+
+SafeQL never picks a database by the tables a query names. A billing query that reads a catalog table is an
+error, and the error says which database was used and why:
+
+```typescript
+constructor(@InjectDataSource("billing") private readonly db: DataSource) {}
+
+this.db.query("SELECT title FROM book");
+//                              ~~~~ relation "book" does not exist
+//                                   Checked against "billing": it is injected with "billing".
+```
+
 ## Checking raw SQL
 
 The plugin checks `query()` and the `sql` tag when TypeScript says they come from TypeORM, whatever

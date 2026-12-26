@@ -1,0 +1,189 @@
+import { rules } from "@ts-safeql/eslint-plugin";
+import { TestDatabaseProvisioner } from "@ts-safeql/test-utils";
+import { createPluginRuleTester } from "@ts-safeql/test-utils/rule-tester";
+import dedent from "dedent";
+import path from "path";
+import { afterAll, describe } from "vitest";
+
+type Database = "catalog" | "billing";
+
+type ConnectionOptions = { names?: string[] };
+
+const PLUGIN_PACKAGE = path.resolve(__dirname, "../src/index.ts");
+
+const ruleTester = createPluginRuleTester(path.resolve(__dirname, "./ts-fixture"));
+const provisioner = new TestDatabaseProvisioner();
+
+const databaseNames = {
+  catalog: provisioner.generateDatabaseName(),
+  billing: provisioner.generateDatabaseName(),
+};
+
+const catalog = toConnection("catalog", { names: ["catalog"] });
+const billing = toConnection("billing", { names: ["billing"] });
+
+const defaultCatalog = toConnection("catalog", { names: ["default", "catalog"] });
+
+const CATALOG_FIRST = [{ connections: [catalog, billing] }];
+
+const INVOICE_QUERY = 'query<{ id: number }[]>("SELECT id FROM invoice")';
+const TEAM_QUERY = 'query<{ id: number }[]>("SELECT id FROM team")';
+
+afterAll(async () => {
+  await Promise.all(Object.values(databaseNames).map((name) => provisioner.removeDatabase(name)));
+});
+
+describe("the database a query belongs to", () => {
+  const accept = (name: string, code: string) => {
+    return { name: `should ${name}`, options: CATALOG_FIRST, code: toSource(code) };
+  };
+
+  ruleTester.run("check-sql by the injected name", rules["check-sql"], {
+    valid: [
+      accept(
+        "read the injected expression when its value is a word every database uses",
+        dedent`
+          enum BillingConnection { READER = "default" }
+
+          ${toService(
+            "@InjectEntityManager(BillingConnection.READER) private readonly manager: EntityManager",
+            `this.manager.${INVOICE_QUERY}`,
+          )}
+        `,
+      ),
+      accept(
+        "read the value of an injected constant",
+        dedent`
+          const CONNECTION = "billing-reader";
+
+          export class Service {
+            @InjectDataSource(CONNECTION) private readonly db!: DataSource;
+
+            run = () => this.db.${INVOICE_QUERY};
+          }
+        `,
+      ),
+      accept(
+        "read the token of a provider of the project",
+        toService(
+          '@Inject("BILLING_DATA_SOURCE") private readonly db: DataSource',
+          `this.db.${INVOICE_QUERY}`,
+        ),
+      ),
+      {
+        name: "should read a name in a script without upper and lower case",
+        options: [{ connections: [catalog, toConnection("billing", { names: ["請求"] })] }],
+        code: toSource(
+          toService(
+            '@InjectDataSource("請求") private readonly db: DataSource',
+            `this.db.${INVOICE_QUERY}`,
+          ),
+        ),
+      },
+      {
+        name: "should read an injection without a name as the database called default",
+        options: [{ connections: [billing, defaultCatalog] }],
+        code: toSource(
+          toService(
+            "@InjectDataSource() private readonly billingDb: DataSource",
+            `this.billingDb.${TEAM_QUERY}`,
+          ),
+        ),
+      },
+    ],
+    invalid: [
+      {
+        name: "should report a table of the other database",
+        options: CATALOG_FIRST,
+        code: toSource(
+          toService(
+            '@InjectDataSource("billing") private readonly db: DataSource',
+            `this.db.${TEAM_QUERY}`,
+          ),
+        ),
+        errors: toMissing("team", 'Checked against "billing": it is injected with "billing".'),
+      },
+    ],
+  });
+
+  ruleTester.run("check-sql by the order of the connections", rules["check-sql"], {
+    valid: [
+      {
+        name: "should use billing when it is first",
+        options: [{ connections: [billing, catalog] }],
+        code: toSource(`db.${INVOICE_QUERY};`),
+      },
+    ],
+    invalid: [
+      {
+        name: "should count the connections in the error when they have no names",
+        options: [{ connections: [toConnection("catalog"), toConnection("billing")] }],
+        code: toSource(`billingDb.${INVOICE_QUERY};`),
+        errors: toMissing(
+          "invoice",
+          'Checked against "connection 1": it is the first connection, and nothing here names another.',
+        ),
+      },
+      {
+        name: "should report a table of the other database",
+        options: CATALOG_FIRST,
+        code: toSource(`db.${INVOICE_QUERY};`),
+        errors: toMissing(
+          "invoice",
+          'Checked against "catalog": it is the first connection, and nothing here names another.',
+        ),
+      },
+      {
+        name: "should add nothing to the error of the only connection",
+        options: [{ connections: catalog }],
+        code: toSource(`billingDb.${INVOICE_QUERY};`),
+        errors: [
+          { messageId: "invalidQuery", data: { error: 'relation "invoice" does not exist' } },
+        ],
+      },
+    ],
+  });
+});
+
+function toPlugin(database: Database, names?: string[]) {
+  const dataSource = `test/ts-fixture/${database}/data-source.ts`;
+  return { package: PLUGIN_PACKAGE, config: { dataSource, names } };
+}
+
+function toConnection(database: Database, options?: ConnectionOptions) {
+  return {
+    connectionUrl: provisioner.serverUrl,
+    databaseName: databaseNames[database],
+    plugins: [toPlugin(database, options?.names)],
+  };
+}
+
+function toSource(code: string) {
+  return dedent`
+    import { Inject } from "@nestjs/common";
+    import { InjectDataSource, InjectEntityManager } from "@nestjs/typeorm";
+    import { DataSource, EntityManager } from "typeorm";
+
+    declare const db: DataSource;
+    declare const billingDb: DataSource;
+
+    ${code}
+  `;
+}
+
+function toService(parameter: string, query: string) {
+  return dedent`
+    export class Service {
+      constructor(${parameter}) {}
+
+      run() {
+        return ${query};
+      }
+    }
+  `;
+}
+
+function toMissing(table: string, note: string) {
+  const error = `relation "${table}" does not exist\n${note}`;
+  return [{ messageId: "invalidQuery" as const, data: { error } }];
+}
