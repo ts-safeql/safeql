@@ -2,6 +2,7 @@ import path from "path";
 import { type DatabaseBuilder, definePlugin, NODE_POSTGRES_TYPES } from "@ts-safeql/plugin-utils";
 import { version } from "../package.json";
 import { type BuildConfig, DatabaseBuildProcess, listFiles } from "./build-process";
+import { DatabaseChooser } from "./database-chooser";
 import { TypeormQueryReader } from "./typeorm-queries";
 
 type TypeORMPluginConfig = {
@@ -29,6 +30,14 @@ type TypeORMPluginConfig = {
 
   /** The name of the table TypeORM records migrations in, in place of the `migrationsTableName` of the data source. */
   migrationsTableName?: string;
+
+  /**
+   * The words your code uses for this database when you list several, such as `billing` in
+   * `@InjectDataSource("billing")` or `readOnlyBillingDb`.
+   *
+   * @example ["billing"]
+   */
+  names?: string[];
 };
 
 export default definePlugin({
@@ -47,6 +56,7 @@ export default definePlugin({
       resolveQuery: (context) => new TypeormQueryReader(context.types).resolveCall(context),
     };
   },
+  chooseConnection: (params) => new DatabaseChooser(params.connections).choose(params),
 });
 
 function createDatabaseBuilder(config: TypeORMPluginConfig): DatabaseBuilder | undefined {
