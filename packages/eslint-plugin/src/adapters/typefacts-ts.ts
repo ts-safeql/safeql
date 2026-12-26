@@ -158,6 +158,13 @@ export class TsTypeFactsResolver {
     return signatures.some((signature) => (signature.getTypeParameters()?.length ?? 0) > 0);
   }
 
+  isAlwaysObject(node: TSESTree.Node): boolean {
+    const type = this.checker.getTypeAtLocation(this.contexts.types.getTsNode(node));
+    const members = type.isUnion() ? type.types : [type];
+    const hasEveryMember = this.isStrict || node.type === "TaggedTemplateExpression";
+    return hasEveryMember && members.every((member) => member.flags & this.flags.Object);
+  }
+
   private resolveTsNode(ref: SourceNodeRef): ts.Node {
     const node = this.nodes.get(ref);
 

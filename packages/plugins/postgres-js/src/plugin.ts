@@ -333,13 +333,13 @@ class PostgresTagResolver {
   }
 
   isFragmentVariable(node: TSESTree.TaggedTemplateExpression): boolean {
-    const parent = node.parent;
+    const initializer = getOutermostChoice(node);
 
-    if (parent?.type !== "VariableDeclarator" || parent.init !== node) {
-      return false;
-    }
-
-    return this.isInterpolatedAsFragment(node);
+    return (
+      initializer.parent?.type === "VariableDeclarator" &&
+      initializer.parent.init === initializer &&
+      this.isInterpolatedAsFragment(initializer)
+    );
   }
 
   private isPostgresSqlIdentifier(identifier: TSESTree.Identifier): boolean {
@@ -433,9 +433,28 @@ class PostgresTagResolver {
     }
   }
 
-  private isInterpolatedAsFragment(fragment: TSESTree.TaggedTemplateExpression): boolean {
-    const isReference = (node: TSESTree.Node) => {
-      return node.type === "Identifier" && this.types.resolveInitializer(node) === fragment;
+  private isInterpolatedAsFragment(fragment: TSESTree.Node): boolean {
+    const seen = new Set<TSESTree.Expression>();
+
+    const isReference = (node: TSESTree.Node): boolean => {
+      const isFragment =
+        node.type === "Identifier" && getOutermostChoice(node).parent?.type !== "AwaitExpression";
+
+      const initializer = isFragment ? this.types.resolveInitializer(node) : null;
+
+      if (initializer === null || seen.has(initializer)) {
+        return false;
+      }
+
+      if (initializer === fragment) {
+        return true;
+      }
+
+      seen.add(initializer);
+
+      return estree.hasDescendant(initializer, (child) => {
+        return getOutermostChoice(child) === initializer && isReference(child);
+      });
     };
 
     return estree.hasDescendant(estree.getRoot(fragment), (node) => {

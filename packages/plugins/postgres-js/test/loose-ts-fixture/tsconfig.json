@@ -1,0 +1,5 @@
+{
+  "extends": "../ts-fixture/tsconfig.json",
+  "compilerOptions": { "strict": false },
+  "include": ["**/*"]
+}

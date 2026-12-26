@@ -40,6 +40,8 @@ interface AskedNode {
 }
 
 export class ConditionReader {
+  private readonly openConstants = new Set<TSESTree.Expression>();
+
   constructor(private readonly facts: TsTypeFactsResolver) {}
 
   readChoice(node: TSESTree.Expression): Choice | null {
@@ -76,7 +78,7 @@ export class ConditionReader {
     }
   }
 
-  private listOutcomes(node: TSESTree.Expression, known: Conditions): readonly ConditionOutcome[] {
+  listOutcomes(node: TSESTree.Expression, known: Conditions): readonly ConditionOutcome[] {
     return this.listAnswers({ node, question: TRUTHY, known });
   }
 
@@ -114,42 +116,101 @@ export class ConditionReader {
       return [{ conditions: known, holds: isTrueFor(question, constant.constant) }];
     }
 
-    const outcomes = question.kind === "truthy" ? this.listComposedOutcomes(value, known) : null;
+    if (this.isAlwaysObject(value)) {
+      return [{ conditions: known, holds: question.kind === "truthy" }];
+    }
+
+    const outcomes =
+      value.type === "Identifier"
+        ? this.listConstantAnswers(value, { question, known })
+        : this.listComposedAnswers({ node: value, question, known });
 
     return outcomes === null || outcomes.length > MAX_OUTCOMES
       ? listTestOutcomes(this.readTest(value, question), known)
       : outcomes;
   }
 
-  private listComposedOutcomes(
-    node: TSESTree.Node,
-    known: Conditions,
-  ): readonly ConditionOutcome[] | null {
-    if (node.type === "UnaryExpression" && node.operator === "!") {
+  private listComposedAnswers({
+    node,
+    question,
+    known,
+  }: AskedNode): readonly ConditionOutcome[] | null {
+    if (question.kind === "truthy" && node.type === "UnaryExpression" && node.operator === "!") {
       return this.listOutcomes(node.argument, known).map(toOpposite);
     }
 
-    if (node.type === "BinaryExpression" && EQUALITY_OPERATORS.has(node.operator)) {
+    if (
+      question.kind === "truthy" &&
+      node.type === "BinaryExpression" &&
+      EQUALITY_OPERATORS.has(node.operator)
+    ) {
       const outcomes = this.listEqualityOutcomes(node, known);
       return node.operator.startsWith("!") ? outcomes.map(toOpposite) : outcomes;
     }
 
-    if (isBooleanCall(node)) {
+    if (question.kind === "truthy" && isBooleanCall(node)) {
       const [argument] = node.arguments;
-      return this.listAnswers({ node: argument, question: TRUTHY, known });
+      return this.listAnswers({ node: argument, question, known });
     }
 
-    const choice = isLogicalTest(node) ? this.readChoice(node) : null;
+    const choice = isExpression(node) ? this.readChoice(node) : null;
 
     if (choice === null) {
       return null;
     }
 
     const { whenTrue, whenFalse, listOutcomes } = choice;
+    const isCondition = question.kind === "truthy" && isLogicalTest(node);
+
+    if (!isCondition && ![whenTrue, whenFalse].some(isKnownAnswer)) {
+      return null;
+    }
 
     return listOutcomes(known).flatMap(({ conditions, holds }) => {
-      return this.listOutcomes(holds ? whenTrue : whenFalse, conditions);
+      return this.listAnswers({ node: holds ? whenTrue : whenFalse, question, known: conditions });
     });
+  }
+
+  private listConstantAnswers(
+    identifier: TSESTree.Identifier,
+    { question, known }: Omit<AskedNode, "node">,
+  ): readonly ConditionOutcome[] | null {
+    const { types } = this.facts.contexts;
+
+    const initializer = types.isReassignable(identifier)
+      ? null
+      : types.resolveInitializer(identifier);
+
+    if (initializer === null || this.openConstants.has(initializer)) {
+      return null;
+    }
+
+    const node = ast.estree.unwrap(initializer);
+
+    if (readConstant(node) !== null) {
+      return null;
+    }
+
+    if (this.isAlwaysObject(node)) {
+      return this.listAnswers({ node, question, known });
+    }
+
+    this.openConstants.add(initializer);
+
+    const outcomes =
+      node.type === "Identifier"
+        ? this.listConstantAnswers(node, { question, known })
+        : this.listComposedAnswers({ node, question, known });
+
+    const { subject } = this.readTest(node, question);
+
+    this.openConstants.delete(initializer);
+
+    return outcomes ?? listTestOutcomes({ ...this.readTest(identifier, question), subject }, known);
+  }
+
+  private isAlwaysObject(node: TSESTree.Node): boolean {
+    return isCall(node) && this.facts.isAlwaysObject(node);
   }
 
   private readTest(node: TSESTree.Node, question: Question): Test {
@@ -157,7 +218,9 @@ export class ConditionReader {
     const tsNode = this.facts.contexts.types.getTsNode(value);
     const text = tsNode.getText().replace(/\s+/g, " ");
     const operand = COMPOSED_TYPES.has(value.type) ? `(${text})` : text;
-    const subject = `${tsNode.getSourceFile().fileName}:${text}`;
+    const isKeptResult = this.openConstants.size > 0 && ast.estree.hasDescendant(value, isCall);
+    const place = isKeptResult ? `${value.range[0]}:` : "";
+    const subject = `${tsNode.getSourceFile().fileName}:${place}${text}`;
     return { question, subject, text, operand, opposite: `!${operand}` };
   }
 }
@@ -169,6 +232,10 @@ const MAX_OUTCOMES = 64;
 const EQUALITY_OPERATORS = new Set(["===", "!==", "==", "!="]);
 const COMPOSED_TYPES = new Set(["BinaryExpression", "LogicalExpression", "ConditionalExpression"]);
 
+function isCall({ type }: TSESTree.Node): boolean {
+  return type === "CallExpression" || type === "TaggedTemplateExpression";
+}
+
 function isBooleanCall(node: TSESTree.Node): node is TSESTree.CallExpression {
   return (
     node.type === "CallExpression" &&
@@ -178,8 +245,22 @@ function isBooleanCall(node: TSESTree.Node): node is TSESTree.CallExpression {
   );
 }
 
-function isLogicalTest(node: TSESTree.Node): node is TSESTree.LogicalExpression {
+function isLogicalTest(node: TSESTree.Node): boolean {
   return node.type === "LogicalExpression" && node.operator !== "??";
+}
+
+function isKnownAnswer(node: TSESTree.Expression): boolean {
+  const value = ast.estree.unwrap(node);
+
+  if (value.type === "ConditionalExpression") {
+    return isKnownAnswer(value.consequent) || isKnownAnswer(value.alternate);
+  }
+
+  const constant = readConstant(value);
+
+  return constant === null
+    ? value.type === "TaggedTemplateExpression"
+    : [null, undefined, false].some((absent) => absent === constant.constant);
 }
 
 function isExpression(node: TSESTree.Node): node is TSESTree.Expression {

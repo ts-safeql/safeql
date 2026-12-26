@@ -69,7 +69,7 @@ Legend: `✅` supported, `⚠️` partial support, `❌` unsupported.
 | Direct ordering fragments            | ✅      | Direct fragments like `ORDER BY ${sql\`age DESC\`}` are supported                                                                                              |
 | Copy stream queries                  | ✅      | Copy forms like ``sql`COPY ... FROM STDIN`.writable()`` and ``sql`COPY ... TO STDOUT`.readable()`` are validated through the underlying tagged query           |
 | Conditional fragments                | ✅      | `${name ? sql\`WHERE name = ${name}\` : sql\`\`}` is checked [in every version](#choosing-between-fragments)                                                   |
-| Conditional fragments in a variable  | ❌      | Example: ``const where = name ? sql`WHERE name = ${name}` : sql`` `` before the query                                                                          |
+| Fragments known only at runtime      | ❌      | Examples: a fragment a function returns, and a fragment in a `let` variable                                                                                    |
 | Array-built ordering                 | ❌      | Example: `ORDER BY ${Object.entries(ordering).flatMap(...)}`                                                                                                   |
 | Identifier transforms                | ❌      | Examples: `postgres({ transform: postgres.camel })` and `sql("aTest")`                                                                                         |
 | Multiple statements with `.simple()` | ❌      | Example: ``sql`SELECT 1; SELECT 2;`.simple()``                                                                                                                 |
@@ -97,6 +97,14 @@ An error that only some versions have is reported with the condition that leads 
 ```typescript
 sql`SELECT id FROM users ${name ? sql`WHERE nam = ${name}` : sql``}`;
 //                                          ~~~ Error: column "nam" does not exist (when `name`)
+```
+
+The fragment can also be in a `const`. An error in it is then reported where the query uses it:
+
+```typescript
+const where = name ? sql`WHERE nam = ${name}` : sql``;
+sql`SELECT id FROM users ${where}`;
+//                       ~~~~~~~~ Error: column "nam" does not exist (when `name`)
 ```
 
 Choices with the same condition switch together, so a column and the `JOIN` it needs can be behind the same one. The condition can be written in another way, such as `team !== null` in one place and `team === null` in the other. SafeQL can't tell that two different conditions never happen together, and reports an error that such a pair would cause.
