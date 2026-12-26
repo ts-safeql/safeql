@@ -99,7 +99,7 @@ plugins: [myPlugin({ /* plugin-specific options */ })],
 
 ### `connections.migrationsDir`
 
-The path to the directory where your [database migrations](https://www.prisma.io/dataguide/types/relational/what-are-database-migrations) are located (only `.sql` migration files supported currently). For example:
+The path to the directory where your [database migrations](https://www.prisma.io/dataguide/types/relational/what-are-database-migrations) are located, relative to the `package.json` nearest the linted file, or absolute (only `.sql` migration files supported currently, unless a plugin such as the [Kysely plugin](/compatibility/kysely) runs them). For example:
 
 ```json
 {

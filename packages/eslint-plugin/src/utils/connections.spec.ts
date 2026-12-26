@@ -51,6 +51,24 @@ describe("ConnectionOpener", () => {
     expect(seen).toEqual([{ timeout: "7s" }]);
   });
 
+  it("should read an absolute migrations folder that packages of a monorepo share", async () => {
+    // ARRANGE
+    const migrationsDir = writeMigrations({ "1.sql": "CREATE TABLE shared (id INT)" });
+    const absolute = path.join(projectDir(), migrationsDir);
+    const otherPackage = fs.mkdtempSync(path.join(projectDir(), "package-"));
+    const connection = buildMigrationsConnection(absolute);
+    const request = buildWorkerRequest(otherPackage, connection);
+    const opener = new ConnectionOpener();
+
+    // ACT
+    await opener.open(request);
+    await opener.close(request);
+
+    // ASSERT
+    const tables = await readRows(connection.databaseName, "SELECT to_regclass('shared') AS name");
+    expect(tables).toEqual([{ name: "shared" }]);
+  });
+
   it("should keep one migrations database for requests that differ in watch mode", async () => {
     // ARRANGE
     const connection = buildMigrationsConnection(writeMigrations({ "1.sql": "SELECT 1" }));
