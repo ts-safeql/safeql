@@ -23,7 +23,9 @@ export type BuildSources = Readonly<{
   patterns: readonly string[];
 }>;
 
-export type BuildAnswer = Readonly<{ sources: BuildSources } | { error: string }>;
+export type BuildAnswer = Readonly<
+  { sources: BuildSources } | { error: string; failedSources?: BuildSources }
+>;
 
 type DatabaseBuildProcessParams = { config: BuildConfig; projectDir: string };
 
@@ -53,7 +55,7 @@ export class DatabaseBuildProcess {
     const answer = await this.waitForAnswer(job);
 
     if ("error" in answer) {
-      throw new Error(answer.error);
+      throw Object.assign(new Error(answer.error), { sources: answer.failedSources });
     }
 
     return answer.sources;

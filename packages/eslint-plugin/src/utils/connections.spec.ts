@@ -608,6 +608,39 @@ describe("ConnectionOpener", () => {
     await opener.close(request);
   });
 
+  it("should not repeat a plugin's failed build until a file it read changes", async () => {
+    // ARRANGE
+    const { request, source, listBuilds } = createFailingBuild("failing");
+    const opener = new ConnectionOpener();
+
+    // ACT
+    const failures = [await readFailure(opener, request), await readFailure(opener, request)];
+    const buildsOfFailures = listBuilds();
+    fs.writeFileSync(source, "SELECT 'fixed'");
+    const fixed = await readFailure(opener, request);
+
+    // ASSERT
+    expect(failures).toEqual(["[failing] broken file", "[failing] broken file"]);
+    expect(buildsOfFailures).toBe("built;");
+    expect(fixed).toBeUndefined();
+    await opener.close(request);
+  });
+
+  it("should repeat a plugin's failed build after a minute", async () => {
+    // ARRANGE
+    const { request, listBuilds } = createFailingBuild("expiring");
+    const opener = new ConnectionOpener();
+    await readFailure(opener, request);
+
+    // ACT
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 61_000 });
+    await readFailure(opener, request);
+    vi.useRealTimers();
+
+    // ASSERT
+    expect(listBuilds()).toBe("built;built;");
+  });
+
   it("should build a plugin's database again when its version changes", async () => {
     // ARRANGE
     const source = path.join(projectDir(), "updated.txt");
@@ -735,9 +768,29 @@ describe("ConnectionOpener", () => {
     };
   }
 
+  function createFailingBuild(name: string) {
+    const source = path.join(projectDir(), `${name}.txt`);
+    const log = path.join(projectDir(), `${name}.log`);
+    fs.writeFileSync(source, "SELECT 'broken'");
+
+    const connection = buildDatabasePlugin({
+      name,
+      source,
+      afterBuild: dedent`
+        require("node:fs").appendFileSync(${JSON.stringify(log)}, "built;");
+        if (sources.text.includes("broken")) {
+          throw Object.assign(new Error("broken file"), { sources });
+        }
+      `,
+    });
+
+    const request = buildWorkerRequest(projectDir(), connection);
+    return { request, source, listBuilds: () => fs.readFileSync(log, "utf8") };
+  }
+
   function readFailure(
     opener: ConnectionOpener,
-    request: Parameters<ConnectionOpener["open"]>[0],
+    request: ReturnType<typeof createFailingBuild>["request"],
   ): Promise<string | undefined> {
     return opener.open(request).then(
       () => undefined,

@@ -9,6 +9,7 @@ import { buildDatabaseInitializationFatalError, buildPluginFatalError } from "@t
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { BuildFailures } from "./build-failures";
 import { FatalWorkerError, runWithFatalError } from "./fatal-worker-error";
 import { PluginMigrations, SqlMigrations } from "./migrations";
 import { PluginDatabase } from "./plugin-database";
@@ -41,6 +42,7 @@ export class ConnectionOpener {
   private readonly connections = new Map<string, Promise<Connection>>();
   private readonly outdated = new Set<string>();
   private readonly snapshots = new Map<string, SourceSnapshot | undefined>();
+  private readonly failures = new BuildFailures();
 
   constructor(options?: Readonly<{ watchFolder?: typeof fs.watch }>) {
     this.watcher = new DirectoryWatcher(options?.watchFolder ?? fs.watch);
@@ -216,8 +218,12 @@ export class ConnectionOpener {
       const database = new PluginDatabase({ build, context: { databaseUrl, projectDir } });
       const shadowDatabase = new ShadowDatabase({ connectionUrl: connection.connectionUrl, name });
 
-      const connected = await shadowDatabase.open(database, {
-        acceptAnyVersion: reason === "replaced",
+      const connected = await this.failures.run({
+        key,
+        builder: build.builder,
+        build: () => {
+          return shadowDatabase.open(database, { acceptAnyVersion: reason === "replaced" });
+        },
       });
 
       this.snapshots.set(key, database.getSnapshot());
