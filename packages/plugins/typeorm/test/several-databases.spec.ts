@@ -72,6 +72,13 @@ describe("the database a query belongs to", () => {
         ),
       ),
       accept(
+        "put it before the name of the property",
+        toService(
+          '@InjectDataSource("billing") private readonly catalogDb: DataSource',
+          `this.catalogDb.${INVOICE_QUERY}`,
+        ),
+      ),
+      accept(
         "use the next signal when it names two databases",
         toService(
           '@InjectRepository(Invoice, "catalog_billing") private readonly invoices: Repository<Invoice>',
@@ -161,6 +168,14 @@ describe("the database a query belongs to", () => {
           members.${INVOICE_QUERY};
         `,
       ),
+      accept(
+        "use the next signal when both databases list the entity",
+        dedent`
+          export const run = (billingEntries: Repository<AuditEntry>) => {
+            return billingEntries.${INVOICE_QUERY};
+          };
+        `,
+      ),
     ],
     invalid: [
       {
@@ -171,6 +186,96 @@ describe("the database a query belongs to", () => {
           "team",
           'Checked against "billing": its data source lists the entity Invoice.',
         ),
+      },
+    ],
+  });
+
+  ruleTester.run("check-sql by the name of the variable", rules["check-sql"], {
+    valid: [
+      accept(
+        "read a word inside a property",
+        toService(
+          "private readonly readOnlyBillingDb: DataSource",
+          `this.readOnlyBillingDb.${INVOICE_QUERY}`,
+        ),
+      ),
+      accept(
+        "read the object that holds the data source",
+        dedent`
+          declare const sources: { billing: { reader: DataSource } };
+          sources.billing.reader.${INVOICE_QUERY};
+        `,
+      ),
+      accept(
+        "read the key that looks a data source up",
+        dedent`
+          declare const sources: Record<string, DataSource>;
+          declare const billingSources: Map<string, DataSource[]>;
+          declare const sourceMap: Map<string, DataSource>;
+          declare function getDataSource(name: string): DataSource;
+          declare function getRepository<T extends object>(entity: { new (): T }, name: string): Repository<T>;
+          const READER = "billing-reader";
+          sources["billing"].${INVOICE_QUERY};
+          sourceMap.get("billing")!.${INVOICE_QUERY};
+          getDataSource("billing").${INVOICE_QUERY};
+          billingSources.get("reader")![0].${INVOICE_QUERY};
+          getDataSource(READER).manager.${INVOICE_QUERY};
+          getRepository(AuditEntry, "billing").${INVOICE_QUERY};
+        `,
+      ),
+      accept(
+        "leave an argument that isn't a string",
+        dedent`
+          declare function getManager(member: BillingMember): EntityManager;
+          export const run = (billingMember: BillingMember) => getManager(billingMember).${TEAM_QUERY};
+        `,
+      ),
+      accept(
+        "use the first connection when it names two databases",
+        `export const run = (catalogOrBillingDb: DataSource) => catalogOrBillingDb.${TEAM_QUERY};`,
+      ),
+      accept(
+        "leave a word that only starts with the name",
+        `export const run = (billings: DataSource) => billings.${TEAM_QUERY};`,
+      ),
+      {
+        name: "should prefer the name that matches more words",
+        options: [
+          {
+            connections: [
+              toConnection("catalog", { names: ["billing"] }),
+              toConnection("billing", { names: ["billing-archive"] }),
+            ],
+          },
+        ],
+        code: toSource(dedent`
+          declare const billingArchiveDb: DataSource;
+          billingArchiveDb.${INVOICE_QUERY};
+          billingDb.${TEAM_QUERY};
+        `),
+      },
+      {
+        name: "should tell apart names that differ by a number",
+        options: [
+          {
+            connections: [
+              toConnection("catalog", { names: ["shard1"] }),
+              toConnection("billing", { names: ["shard2"] }),
+            ],
+          },
+        ],
+        code: toSource(dedent`
+          declare const shard2Db: DataSource;
+          shard2Db.${INVOICE_QUERY};
+        `),
+      },
+    ],
+    invalid: [
+      {
+        name: "should report a table of the other database",
+        options: CATALOG_FIRST,
+        code: toSource(`billingDb.${TEAM_QUERY};`),
+        errors: toMissing("team", 'Checked against "billing": the query runs on billingDb.'),
       },
     ],
   });
@@ -316,6 +421,7 @@ function toSource(code: string) {
     import { Inject } from "@nestjs/common";
     import { InjectDataSource, InjectEntityManager, InjectRepository } from "@nestjs/typeorm";
     import { DataSource, EntityManager, Repository } from "typeorm";
+    import { AuditEntry } from "./audit-entry.entity";
     import { Invoice } from "./billing/invoice.entity";
     import { Member as BillingMember } from "./billing/member.entity";
     import { Member } from "./catalog/member.entity";

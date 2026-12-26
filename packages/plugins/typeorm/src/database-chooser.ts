@@ -39,8 +39,12 @@ export class DatabaseChooser<Config extends DatabaseConfig> {
     return { connection, note: `Checked against "${this.toLabel(connection)}": ${reason}.` };
   }
 
-  private findByOrigin({ injection, entity }: QueryOrigin) {
-    return (injection && this.findInjected(injection)) ?? this.findByEntity(entity);
+  private findByOrigin({ injection, entity, names }: QueryOrigin) {
+    return (
+      (injection && this.findInjected(injection)) ??
+      this.findByEntity(entity) ??
+      this.findByName(names)
+    );
   }
 
   private findInjected({ name }: Injection) {
@@ -57,6 +61,12 @@ export class DatabaseChooser<Config extends DatabaseConfig> {
     const reason = `its data source lists the entity ${entity.name}`;
     const owners = this.connections.filter((connection) => connection.hasEntity(entity));
     return pickAgreed(owners.map((connection) => ({ connection, reason })));
+  }
+
+  private findByName(names: readonly DataSourceName[]) {
+    return names
+      .map((name) => this.findByLongestName(name, `the query runs on ${name.text}`))
+      .find((found) => found !== undefined);
   }
 
   private findByLongestName({ text, value = text }: DataSourceName, reason: string) {

@@ -14,7 +14,7 @@ dataSource.query<{ id: number }[]>("SELECT id FROM member WHERE id = $1", [first
 
 It checks `query()` and the `sql` tag of data sources, entity managers, repositories and query runners.
 
-A project with several databases gets each query checked against the one it belongs to. List a connection per database with the `names` your code uses for it, and SafeQL finds the database from the injected name or the entity. A billing query that reads a catalog table is an error, and the error says which database was used:
+A project with several databases gets each query checked against the one it belongs to. List a connection per database with the `names` your code uses for it, and SafeQL finds the database from the injected name, the entity or the variable. A billing query that reads a catalog table is an error, and the error says which database was used:
 
 ```ts
 constructor(@InjectDataSource("billing") private readonly db: DataSource) {}
