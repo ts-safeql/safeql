@@ -7,7 +7,7 @@ import type {
 } from "@ts-safeql/engine";
 import type { StatementKind } from "@ts-safeql/plugin-utils";
 
-type PluginEntry = Readonly<{ package: string; config: Readonly<Record<string, unknown>> }>;
+export type PluginEntry = Readonly<{ package: string; config: Readonly<Record<string, unknown>> }>;
 
 export interface MigrationsConnection {
   readonly kind: "migrations";

@@ -19,8 +19,13 @@ export type Connection = Readonly<{
   pluginName?: string;
 }>;
 
+type ReopenReason = "outdated";
+
 /** How to open a database, and the key that tells whether it is already open. */
-type Opening = Readonly<{ key: string; connect: () => Promise<Connection> }>;
+type Opening = Readonly<{
+  key: string;
+  connect: (reason?: ReopenReason) => Promise<Connection>;
+}>;
 
 type BuildOpeningParams = Readonly<{
   request: WorkerRequest;
@@ -48,7 +53,10 @@ export class ConnectionOpener {
     }
 
     if (this.outdated.delete(key)) {
-      this.connections.set(key, this.closeConnection(key).then(connect));
+      this.connections.set(
+        key,
+        this.closeConnection(key).then(() => connect("outdated")),
+      );
     }
 
     const pending = this.connections.get(key) ?? connect();
@@ -174,7 +182,7 @@ export class ConnectionOpener {
     connection: MigrationsConnection,
   ): Opening {
     const { projectDir } = request;
-    const { connectionUrl, migrationsDir } = connection;
+    const { connectionUrl, migrationsDir, plugins } = connection;
 
     const name =
       connection.databaseName ??
@@ -183,12 +191,12 @@ export class ConnectionOpener {
     const databaseUrl = buildShadowDatabaseUrl(connectionUrl, name);
     const migrationsPath = path.resolve(projectDir, migrationsDir);
 
-    const connect = async () => {
+    const connect = async (reason?: ReopenReason) => {
       const migrate = this.resolvePluginMigrate(connection, projectDir);
       const context = { databaseUrl, migrationsDir: migrationsPath, projectDir };
 
       const build = migrate
-        ? new PluginMigrations({ migrate, context })
+        ? new PluginMigrations({ migrate, context, plugins, isOutdated: reason === "outdated" })
         : new SqlMigrations(migrationsPath);
 
       return await new ShadowDatabase({ connectionUrl, name }).open(build);

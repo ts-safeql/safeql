@@ -192,7 +192,7 @@ export async function down(db: Kysely<unknown>): Promise<void> {
 }
 ```
 
-Migrations run in alpha-numeric filename order. TypeScript migration files are loaded directly —
+Each ESLint process builds the database again, and its threads share it. Migrations run in alpha-numeric filename order. TypeScript migration files are loaded directly —
 no build step required.
 
 ## CamelCasePlugin

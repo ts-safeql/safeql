@@ -4,18 +4,27 @@ import {
   buildMigrationsPathFatalError,
   buildPluginFatalError,
 } from "@ts-safeql/shared";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import type { Sql } from "postgres";
+import type { PluginEntry } from "../workers/check-sql.messages";
 import { runWithFatalError } from "./fatal-worker-error";
-import type { DatabaseBuild } from "./shadow-database";
+import { type DatabaseBuild, THIS_PROCESS } from "./shadow-database";
 
 type SqlFile = Readonly<{ file: string; text: string }>;
 
 export class SqlMigrations implements DatabaseBuild {
+  readonly key = ["sql"];
+  readonly version = THIS_PROCESS;
+
   constructor(private readonly migrationsPath: string) {}
 
-  async run(sql: Sql): Promise<void> {
+  async isCurrent(sources: unknown): Promise<boolean> {
+    return sources === this.hashFiles(await this.readFiles());
+  }
+
+  async run(sql: Sql): Promise<string> {
     const files = await this.readFiles();
 
     for (const { file, text } of files) {
@@ -24,6 +33,8 @@ export class SqlMigrations implements DatabaseBuild {
         (error) => buildMigrationFatalError({ file, error }),
       );
     }
+
+    return this.hashFiles(files);
   }
 
   private async readFiles(): Promise<SqlFile[]> {
@@ -43,23 +54,41 @@ export class SqlMigrations implements DatabaseBuild {
       (error) => buildMigrationFatalError({ file, error }),
     );
   }
+
+  private hashFiles(files: readonly SqlFile[]): string {
+    const parts = files.map(({ file, text }) => [path.relative(this.migrationsPath, file), text]);
+    return crypto.createHash("sha256").update(JSON.stringify(parts)).digest("hex");
+  }
 }
 
 type PluginMigrationsParams = Readonly<{
   migrate: NonNullable<ReturnType<PluginManager["resolveMigrate"]>>;
   context: Readonly<{ databaseUrl: string; migrationsDir: string; projectDir: string }>;
+  plugins: readonly PluginEntry[];
+  isOutdated: boolean;
 }>;
 
 export class PluginMigrations implements DatabaseBuild {
-  constructor(private readonly params: PluginMigrationsParams) {}
+  readonly key: readonly unknown[];
+  readonly version = THIS_PROCESS;
 
-  async run(sql: Sql): Promise<void> {
+  constructor(private readonly params: PluginMigrationsParams) {
+    this.key = [params.context.migrationsDir, params.plugins];
+  }
+
+  async isCurrent(): Promise<boolean> {
+    return !this.params.isOutdated;
+  }
+
+  async run(sql: Sql): Promise<null> {
     const { migrate, context } = this.params;
 
     await runWithFatalError(
       () => migrate.handler({ ...context, sql }),
       (error) => buildPluginFatalError({ plugin: migrate.pluginName, error }),
     );
+
+    return null;
   }
 }
 
