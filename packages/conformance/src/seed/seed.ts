@@ -203,12 +203,14 @@ export class ColumnSampleReader {
     }
 
     const elements = await this.listAcceptedValues(column, column.element);
-    return [NULL_VALUE, ...(await this.filterAccepted(buildArrayValues(column, elements)))];
+    return [NULL_VALUE, ...(await this.session.filterAccepted(buildArrayValues(column, elements)))];
   }
 
   private async listAcceptedValues(column: SeedColumn, type: string): Promise<string[]> {
-    const typed = await this.filterAccepted(await this.listCandidates(column, type));
-    return typed.length > 0 ? typed : this.filterAccepted(toCastLiterals(type, SHAPED_TEXT));
+    const typed = await this.session.filterAccepted(await this.listCandidates(column, type));
+    return typed.length > 0
+      ? typed
+      : this.session.filterAccepted(toCastLiterals(type, SHAPED_TEXT));
   }
 
   private async listCandidates(column: SeedColumn, type: string): Promise<string[]> {
@@ -221,20 +223,6 @@ export class ColumnSampleReader {
 
     const literals = [...column.constraintLiterals, ...listScalarLiterals(column, this.valueSet)];
     return toCastLiterals(type, [...new Set(literals)]);
-  }
-
-  private async filterAccepted(candidates: readonly string[]): Promise<string[]> {
-    const accepted: string[] = [];
-
-    for (const value of candidates) {
-      const isValueAccepted = await this.session.isAccepted(value);
-
-      if (isValueAccepted) {
-        accepted.push(value);
-      }
-    }
-
-    return accepted;
   }
 }
 

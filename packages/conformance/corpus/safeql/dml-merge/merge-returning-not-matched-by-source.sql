@@ -33,6 +33,9 @@ create table item_note (
   note text not null
 );
 
+create function current_rate() returns table (currency text, rate numeric)
+  language plpgsql as $$ begin return query select null::text, null::numeric; end $$;
+
 insert into item values (-1, 'Z-1', 'Lamp', 10, null);
 insert into item_import values ('Y-1', 'Desk', 20, true);
 insert into price_update values ('Z-1', 12);
@@ -127,3 +130,11 @@ using price_update u left join item_note n on n.note_sku = u.update_sku on p.sku
 when matched then update set price = u.new_price
 returning *
 --> { update_sku: string; new_price: string; note_sku: string | null; note: string | null; id: number; sku: string; title: string; price: string; discontinued_at: Date | null }
+
+--# then a PL/pgSQL function in the source doesn't change that
+merge into item p
+using price_update u cross join current_rate() on p.sku = u.update_sku
+when matched then update set price = u.new_price
+when not matched by source then delete
+returning *
+--> { update_sku: string | null; new_price: string | null; currency: string | null; rate: string | null; id: number; sku: string; title: string; price: string; discontinued_at: Date | null }

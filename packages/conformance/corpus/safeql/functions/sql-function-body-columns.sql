@@ -49,6 +49,10 @@ CREATE FUNCTION member_surnames(OUT member_id integer, OUT surname text)
 RETURNS SETOF record
 LANGUAGE sql STABLE AS $$ SELECT id, last_name FROM member $$;
 
+CREATE FUNCTION counted_members()
+RETURNS SETOF member
+LANGUAGE sql AS $$ SELECT count(*) FROM member; SELECT * FROM member $$;
+
 CREATE VIEW named_member AS SELECT id, first_name FROM member;
 
 CREATE FUNCTION named_members()
@@ -137,6 +141,11 @@ SELECT * FROM first_names_of_members()
 --# when a SQL function's body is an UPDATE with RETURNING
 --# then the columns keep the table's nullability
 SELECT * FROM touched_members()
+--> { id: number; first_name: string; last_name: string | null }
+
+--# when a SQL function's body has several statements
+--# then the columns take the nullability of the last one
+SELECT * FROM counted_members()
 --> { id: number; first_name: string; last_name: string | null }
 
 --# when a SQL function has overloads

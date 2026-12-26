@@ -1,22 +1,17 @@
 import type { A_Expr, CaseExpr, CaseWhen, FuncCall, Node, SubLink } from "@pgsql/types";
 import { ast } from "./ast";
 import { scopeBuilder } from "./relations";
-import { isArrayType, type CatalogType } from "./catalog";
+import { isArrayType } from "./catalog";
 import {
   type FunctionRule,
   functionRules,
   NONNULL_EXTENSION_FUNCTIONS,
+  type OperatorRule,
   operatorRules,
   type RejectedKey,
   type BuiltinCall,
 } from "./rules";
-import { type ArgType, type ExpressionScope, scopes } from "./scope";
-
-interface ResolveArgTypesOptions {
-  readonly scope: ExpressionScope;
-  readonly name: string;
-  readonly args: readonly Node[];
-}
+import { type ExpressionScope, scopes } from "./scope";
 
 interface FindFunctionRuleOptions {
   readonly scope: ExpressionScope;
@@ -24,11 +19,10 @@ interface FindFunctionRuleOptions {
   readonly call: FuncCall;
 }
 
-interface ListUnexcludedRulesOptions {
+interface ListOperationRejectedOptions {
   readonly scope: ExpressionScope;
-  readonly name: string;
-  readonly call: FuncCall;
-  readonly rules: readonly FunctionRule[];
+  readonly condition: Node | undefined;
+  readonly negated: boolean;
 }
 
 class CallRuleResolver {
@@ -108,35 +102,24 @@ class CallRuleResolver {
     return this.findFunctionRule({ scope, name, call }) ?? undefined;
   }
 
-  findOperatorRule(scope: ExpressionScope, expression: A_Expr) {
-    const name = ast.getOperatorName(expression);
+  findOperatorRule(scope: ExpressionScope, expression: A_Expr): OperatorRule | undefined {
+    const name = ast.getOperatorName(expression) ?? "";
 
-    const types = ast
-      .listOperands(expression)
-      .map((operand) => this.resolveBaseType(scope, scopes.resolveArgType(scope, operand)));
-
-    const arrays = types.filter(
-      (type) => typeof type === "object" && type !== null && isArrayType(type),
-    );
-
-    const canFit = (allowed: readonly string[]) => {
-      if (allowed.includes("anyarray")) {
-        return arrays.length > 0;
+    const canApply = ({ operandTypes, result }: OperatorRule) => {
+      if (operandTypes === undefined) {
+        return true;
       }
 
-      return (
-        types.some((type) => type !== "unknown-literal") &&
-        types.every((type) => allowed.some((parameter) => this.canAcceptArg(parameter, type)))
-      );
+      const signatures = scope.builtins.listOperatorSignatures(scope, expression);
+
+      const listed = signatures.filter((types) => {
+        return types.every((type) => operandTypes.includes(type));
+      });
+
+      return listed.length > 0 && (result === "maybe-null" || listed.length === signatures.length);
     };
 
-    return operatorRules.find(({ names, operandTypes }) => {
-      return (
-        name !== null &&
-        names.includes(name) &&
-        (operandTypes === undefined || canFit(operandTypes))
-      );
-    });
+    return operatorRules.find((rule) => rule.names.includes(name) && canApply(rule));
   }
 
   listNullRejected(scope: ExpressionScope, condition: Node | undefined): readonly RejectedKey[] {
@@ -147,11 +130,11 @@ class CallRuleResolver {
     }
 
     if (bool?.boolop === "OR_EXPR") {
-      return this.listRejectedByEvery(scope, bool.args ?? []);
+      return listSharedKeys((bool.args ?? []).map((arg) => this.listNullRejected(scope, arg)));
     }
 
     if (bool?.boolop === "NOT_EXPR") {
-      return (bool.args ?? []).flatMap((arg) => this.listFailedNullTests(scope, arg));
+      return (bool.args ?? []).flatMap((arg) => this.listNegatedRejected(scope, arg));
     }
 
     const sublink = ast.unwrap(condition, "SubLink");
@@ -170,7 +153,7 @@ class CallRuleResolver {
       return this.listStrictKeys(scope, test.arg);
     }
 
-    return this.listOperationRejected(scope, condition);
+    return this.listOperationRejected({ scope, condition, negated: false });
   }
 
   listCaseResults(scope: ExpressionScope, caseExpr: CaseExpr) {
@@ -226,18 +209,6 @@ class CallRuleResolver {
     return this.listStrictKeys(scope, test.arg);
   }
 
-  private canAcceptArg(parameter: string, arg: ArgType): boolean {
-    if (arg === "unknown-literal") {
-      return POLYMORPHIC_KIND[parameter] === undefined;
-    }
-
-    if (arg === null) {
-      return false;
-    }
-
-    return POLYMORPHIC_KIND[parameter]?.(arg) ?? arg.name === parameter;
-  }
-
   private isArrayConcat(scope: ExpressionScope, expression: A_Expr): boolean {
     const { lexpr, rexpr } = expression;
 
@@ -248,78 +219,31 @@ class CallRuleResolver {
     );
   }
 
-  private resolveBaseType(scope: ExpressionScope, type: ArgType): ArgType {
-    if (typeof type !== "object" || type?.kind !== "domain") {
-      return type;
-    }
-
-    return this.resolveBaseType(scope, scope.snapshot.types.get(type.domainBase) ?? null);
-  }
-
-  private resolveArgTypes({ scope, name, args }: ResolveArgTypesOptions) {
-    const types = args.map((arg) => scope.builtins.resolveType(scope, arg));
-    const castable = scope.catalog.isTypeName(name);
-    return castable ? types : types.map((type) => this.resolveBaseType(scope, type));
-  }
-
   private findFunctionRule({ scope, name, call }: FindFunctionRuleOptions) {
-    const types = this.resolveArgTypes({ scope, name, args: call.args ?? [] });
-
-    const canFit = (signature: readonly string[]) => {
-      return (
-        signature.length === types.length &&
-        signature.every((parameter, index) => this.canAcceptArg(parameter, types[index]))
-      );
-    };
-
     const named = functionRules.filter((rule) => rule.name === name);
 
     const [first] = call.args ?? [];
     const field = ast.getStringConstant(first);
 
+    const everyOverload = named.filter((rule) => rule.argTypes === "every-overload");
+
+    const signature =
+      everyOverload.length < named.length
+        ? scope.builtins.findCalledSignature(scope, call)?.join()
+        : undefined;
+
     const specific = named.filter(({ argTypes, fields }) => {
       return (
         argTypes !== "every-overload" &&
-        argTypes.some(canFit) &&
+        argTypes.some((types) => types.join() === signature) &&
         (fields === undefined || (field !== null && fields.includes(field.toLowerCase())))
       );
     });
 
-    const everyOverload = named.filter((rule) => rule.argTypes === "every-overload");
-
-    const fallback =
-      everyOverload.length > 0
-        ? everyOverload
-        : this.listUnexcludedRules({ scope, name, call, rules: named });
-
-    const matching = specific.length > 0 ? specific : fallback;
+    const matching = specific.length > 0 ? specific : everyOverload;
     const classes = new Set(matching.map((rule) => rule.result));
     const [matched] = matching;
     return classes.size === 1 && scope.builtins.isBuiltinCall(scope, call) ? matched : null;
-  }
-
-  private listUnexcludedRules({ scope, name, call, rules }: ListUnexcludedRulesOptions) {
-    if (scope.catalog.isTypeName(name)) {
-      return [];
-    }
-
-    const types = (call.args ?? []).map((arg) => {
-      return this.resolveBaseType(scope, scope.builtins.resolveType(scope, arg));
-    });
-
-    const isExcluded = (signature: readonly string[]) => {
-      return signature.some((parameter, index) => {
-        const type = types[index];
-        const accepts = POLYMORPHIC_KIND[parameter];
-        return accepts !== undefined && typeof type === "object" && type !== null && !accepts(type);
-      });
-    };
-
-    const unexcluded = rules.filter(({ argTypes }) => {
-      return argTypes !== "every-overload" && !argTypes.every(isExcluded);
-    });
-
-    return unexcluded.length < rules.length ? unexcluded : [];
   }
 
   private isRowEquality(expression: A_Expr): boolean {
@@ -371,6 +295,12 @@ class CallRuleResolver {
             )
           : [];
       case "FuncCall": {
+        const cast = scope.builtins.findFunctionCast(scope, body);
+
+        if (cast !== null) {
+          return this.listStrictInputs(scope, { TypeCast: cast });
+        }
+
         const rule = this.resolvePlainFunctionRule(scope, body);
 
         if (typeof rule === "string" || !rule.strict) {
@@ -405,8 +335,7 @@ class CallRuleResolver {
       return [];
     }
 
-    const keys = this.listNullRejected(inner(), select?.whereClause);
-    return keys.filter(({ key }) => key.startsWith(`${scope.depth}:`));
+    return inner().rejectedByWhere.filter(({ key }) => key.startsWith(`${scope.depth}:`));
   }
 
   private listAnyRejected(scope: ExpressionScope, sublink: SubLink): readonly RejectedKey[] {
@@ -433,21 +362,24 @@ class CallRuleResolver {
     return isStrict ? tested.flatMap((field) => this.listStrictKeys(scope, field)) : [];
   }
 
-  private listRejectedByEvery(
-    scope: ExpressionScope,
-    branches: readonly Node[],
-  ): readonly RejectedKey[] {
-    const [first = [], ...rest] = branches.map((branch) => this.listNullRejected(scope, branch));
+  private listNegatedRejected(scope: ExpressionScope, condition: Node): readonly RejectedKey[] {
+    const { boolop, args = [] } = ast.unwrap(condition, "BoolExpr") ?? {};
 
-    return first.flatMap(({ key, builtins }) => {
-      const matches = rest.map((keys) => keys.filter((each) => each.key === key));
+    switch (boolop) {
+      case "AND_EXPR":
+        return listSharedKeys(args.map((arg) => this.listNegatedRejected(scope, arg)));
+      case "OR_EXPR":
+        return args.flatMap((arg) => this.listNegatedRejected(scope, arg));
+      case "NOT_EXPR":
+        return args.flatMap((arg) => this.listNullRejected(scope, arg));
+      default: {
+        const test = ast.findNullTest(condition);
 
-      if (matches.some((match) => match.length === 0)) {
-        return [];
+        return test?.nulltesttype === "IS_NULL"
+          ? this.listStrictKeys(scope, test.arg)
+          : this.listOperationRejected({ scope, condition, negated: true });
       }
-
-      return [{ key, builtins: [...builtins, ...matches.flat().flatMap((each) => each.builtins)] }];
-    });
+    }
   }
 
   private listRowEqualityRejected(
@@ -464,17 +396,23 @@ class CallRuleResolver {
     });
   }
 
-  private listOperationRejected(
-    scope: ExpressionScope,
-    condition: Node | undefined,
-  ): readonly RejectedKey[] {
-    const expression = ast.unwrap(condition, "A_Expr");
-    const kind = String(expression?.kind);
+  private listOperationRejected({
+    scope,
+    condition,
+    negated,
+  }: ListOperationRejectedOptions): readonly RejectedKey[] {
+    if (!scope.builtins.isBuiltinCast(scope, { arg: condition, typeName: BOOLEAN })) {
+      return [];
+    }
 
-    if (expression !== undefined && this.isRowEquality(expression)) {
+    const expression = ast.unwrap(condition, "A_Expr");
+
+    if (!negated && expression !== undefined && this.isRowEquality(expression)) {
       return this.listRowEqualityRejected(scope, expression);
     }
 
+    const written = String(expression?.kind);
+    const kind = negated ? (NEGATED_KINDS[written] ?? written) : written;
     const leftOnly = NULL_REJECTING_LEFT.has(kind);
     const everyOperand = NULL_REJECTING_EVERY_OPERAND.has(kind);
 
@@ -564,12 +502,6 @@ class CallRuleResolver {
 }
 
 export const callRules = new CallRuleResolver();
-
-const POLYMORPHIC_KIND: Readonly<Record<string, (type: CatalogType) => boolean>> = {
-  anyrange: (type) => type.kind === "range",
-  anymultirange: (type) => type.kind === "multirange",
-  anyarray: isArrayType,
-};
 
 const WHOLE_ROW_FUNCTIONS: ReadonlySet<string> = new Set([
   "any_out",
@@ -676,4 +608,26 @@ function toCaseCondition(arg: Node | undefined, when: CaseWhen | undefined): Nod
   return { A_Expr: { kind: "AEXPR_OP", name: EQUALS, lexpr: arg, rexpr: expr, location } };
 }
 
+const BOOLEAN = { names: ast.buildNames(["pg_catalog", "bool"]) };
 const EQUALS = [{ String: { sval: "=" } }];
+
+const NEGATED_KINDS: Readonly<Record<string, string>> = {
+  AEXPR_OP_ANY: "AEXPR_OP_ALL",
+  AEXPR_OP_ALL: "AEXPR_OP_ANY",
+  AEXPR_BETWEEN: "AEXPR_NOT_BETWEEN",
+  AEXPR_NOT_BETWEEN: "AEXPR_BETWEEN",
+};
+
+function listSharedKeys(branches: readonly (readonly RejectedKey[])[]): readonly RejectedKey[] {
+  const [first = [], ...rest] = branches;
+
+  return first.flatMap(({ key, builtins }) => {
+    const matches = rest.map((keys) => keys.filter((each) => each.key === key));
+
+    if (matches.some((match) => match.length === 0)) {
+      return [];
+    }
+
+    return [{ key, builtins: [...builtins, ...matches.flat().flatMap((each) => each.builtins)] }];
+  });
+}

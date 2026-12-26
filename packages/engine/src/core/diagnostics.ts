@@ -2,11 +2,9 @@ import type {
   FuncCall,
   InferClause,
   InsertStmt,
-  MergeWhenClause,
   Node,
   OnConflictClause,
   ParseResult,
-  RangeVar,
   ResTarget,
   SelectStmt,
 } from "@pgsql/types";
@@ -474,17 +472,6 @@ function toOneBased(location: number | undefined): number {
   return (typeof location === "number" ? location : 0) + 1;
 }
 
-function buildMergeInsert(relation: RangeVar | undefined, clause: MergeWhenClause): InsertStmt {
-  const { values } = clause;
-
-  const rows =
-    values === undefined
-      ? undefined
-      : { SelectStmt: { valuesLists: [{ List: { items: values } }] } };
-
-  return { relation, cols: clause.targetList, selectStmt: rows };
-}
-
 function listInserts(tree: ParseResult): readonly InsertStmt[] {
   const [kind, body] = ast.getFirstStatement(tree);
 
@@ -493,11 +480,10 @@ function listInserts(tree: ParseResult): readonly InsertStmt[] {
   return [...(kind === "insert" ? [body] : []), ...nested, ...merges.flatMap(listMergeInserts)];
 }
 
-function listMergeInserts({ relation, mergeWhenClauses }: Query): readonly InsertStmt[] {
-  return ast
-    .collectNodes(mergeWhenClauses, "MergeWhenClause")
-    .filter((clause) => clause.commandType === "CMD_INSERT")
-    .map((clause) => buildMergeInsert(relation, clause));
+function listMergeInserts(merge: Query): readonly InsertStmt[] {
+  return ast.listMergeActions(merge).flatMap(({ statement: [kind, body] }) => {
+    return kind === "insert" ? [body] : [];
+  });
 }
 
 function formatMissingColumnsMessage(missing: readonly CatalogRelationColumn[]): string {

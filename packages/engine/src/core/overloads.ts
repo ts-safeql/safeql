@@ -64,21 +64,28 @@ export class OverloadResolver {
     return this.listCandidates({ overloads, types, exactTypes });
   }
 
-  listFunctions(
+  listFunctions(call: FuncCall, types: readonly ArgType[]): readonly Overload[] {
+    const overloads = this.listFunctionOverloads(call, types.length);
+    return this.listCandidates({ overloads, types, exactTypes: types });
+  }
+
+  hasExactFunction(call: FuncCall, type: CatalogType): boolean {
+    return this.listFunctionOverloads(call, 1).some(({ args }) => args.includes(type.oid));
+  }
+
+  private listFunctionOverloads(
     { funcname, func_variadic: takesArray }: FuncCall,
-    types: readonly ArgType[],
+    count: number,
   ): readonly Overload[] {
     const rows = this.catalog
       .findFunctionRows(ast.listNames(funcname).at(-1) ?? "")
       .toSorted((a, b) => Number(a.variadicType !== 0) - Number(b.variadicType !== 0));
 
-    const overloads = this.listVisibleRows(funcname, rows).flatMap((row) => {
+    return this.listVisibleRows(funcname, rows).flatMap((row) => {
       const declared = takesArray ? { ...row, variadicType: 0 } : row;
-      const args = buildArgumentTypes(declared, types.length);
-      return args.length === types.length ? [{ row, args }] : [];
+      const args = buildArgumentTypes(declared, count);
+      return args.length === count ? [{ row, args }] : [];
     });
-
-    return this.listCandidates({ overloads, types, exactTypes: types });
   }
 
   resolveResultType(candidates: readonly Overload[], types: readonly ArgType[]): ArgType {
@@ -102,7 +109,7 @@ export class OverloadResolver {
       return only;
     }
 
-    return isType(first) ? first : null;
+    return isType(first) ? this.catalog.findBaseType(first) : null;
   }
 
   findCommonType(types: readonly ArgType[]): ArgType {

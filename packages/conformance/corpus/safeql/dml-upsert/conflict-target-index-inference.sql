@@ -64,13 +64,12 @@ insert into item (sku, title, price) values ('A-1', 'Lamp', 10) on conflict do u
 --> !! postgres-error: ON CONFLICT DO UPDATE requires inference specification or constraint name
 
 --# when the conflict target is a partial unique index
---# then the index WHERE matches, and note and placed_at are nullable
+--# then the index WHERE matches, and only placed_at is nullable
 insert into request (member_id, status, note) values (1, 'draft', 'cart')
 on conflict (member_id) where status = 'draft' do update set note = excluded.note
 returning id, note, placed_at
---> { id: string; note: string | null; placed_at: Date | null }
+--> { id: string; note: string; placed_at: Date | null }
 --~ runtime error: insert or update on table "request" violates foreign key constraint "request_member_id_fkey" (23503)
---~ note is never null: both the insert and the update write 'cart'
 
 --# then a target without the index WHERE fails
 insert into request (member_id, status) values (1, 'draft') on conflict (member_id) do nothing

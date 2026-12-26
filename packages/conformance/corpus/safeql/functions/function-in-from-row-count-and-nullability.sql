@@ -33,11 +33,9 @@ SELECT x FROM lower('ABC') AS x
 --> { x: string }
 
 --# when a function returning a composite is called in FROM
---# then the fields of split_name() are nullable
+--# then the fields of split_name() are non-null, as in its body
 SELECT p.left_part, p.right_part FROM split_name('a b') AS p
---> { left_part: string | null; right_part: string | null }
---~ left_part is never null: split_part() of 'a b' gives 'a' and 'b'
---~ right_part is never null: split_part() of 'a b' gives 'a' and 'b'
+--> { left_part: string; right_part: string }
 
 --# then the fields of no_pair(), which returns NULL, are nullable
 SELECT p.left_part, p.right_part FROM no_pair() AS p
@@ -50,8 +48,6 @@ SELECT t.id, n.name FROM team t LEFT JOIN team_names() AS n (name) ON n.name = t
 --~ name is never null: team_names() returns the name of every team
 
 --# when a user function with one output column is called in FROM
---# then shout() of a not-null column is nullable in FROM and in SELECT
+--# then shout() of a not-null column is non-null in FROM and in SELECT
 SELECT s, shout(m.first_name) AS direct FROM member m CROSS JOIN shout(m.first_name) AS s
---> { s: string | null; direct: string | null }
---~ s is never null: shout() returns NULL only for a NULL argument, and first_name is not null
---~ direct is never null: shout() returns NULL only for a NULL argument, and first_name is not null
+--> { s: string; direct: string }

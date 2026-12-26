@@ -227,11 +227,33 @@ export class ReservedSessionHandle {
     }
   }
 
-  async isAccepted(literal: string): Promise<boolean> {
-    return (await this.runInSavepoint(`select ${literal} is null`)) === undefined;
+  async filterAccepted(literals: readonly string[]): Promise<string[]> {
+    return await this.runInRolledBackSavepoint(async () => {
+      await this.connection.unsafe(CREATE_RUNS_FUNCTION);
+
+      const rows = await this.connection.unsafe<{ runs: boolean }[]>(STATEMENTS_THAT_RUN_QUERY, [
+        literals.map((literal) => `select ${literal} is null`),
+      ]);
+
+      return literals.filter((_, index) => rows[index].runs);
+    });
   }
 }
 
 const OPEN_SAVEPOINT = "savepoint conformance_attempt";
 const ROLLBACK_SAVEPOINT = "rollback to savepoint conformance_attempt";
 const RELEASE_SAVEPOINT = "release savepoint conformance_attempt";
+
+const CREATE_RUNS_FUNCTION = `
+  create function pg_temp.runs(statement text) returns boolean language plpgsql as $$
+  begin
+    execute statement;
+    return true;
+  exception when others or assert_failure or query_canceled then
+    return false;
+  end $$`;
+
+const STATEMENTS_THAT_RUN_QUERY = `
+  select pg_temp.runs(statement) as runs
+    from pg_catalog.unnest($1::text[]) with ordinality item(statement, position)
+   order by position`;

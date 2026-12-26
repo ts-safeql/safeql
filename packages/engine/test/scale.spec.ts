@@ -8,11 +8,15 @@ import {
   buildComputedColumn,
   buildDescribedReply,
   buildFunctionRow,
+  buildOperatorRow,
   buildRelation,
 } from "../src/core/testing/catalog-fixture";
-import { createEngine, type DescribedColumn } from "../src";
+import { type CatalogSnapshot, createEngine, type DescribedColumn } from "../src";
 import { ast } from "../src/core/ast";
+import type { FunctionRow } from "../src/core/catalog";
 import { parseTree, resolveAnalysis } from "../src/core/testing/engine";
+
+const MEMBERS = "SELECT m.id FROM member m";
 
 describe("analysis work", () => {
   it("should scale linearly with the depth of nested JSON constructors", () => {
@@ -73,8 +77,48 @@ describe("analysis work", () => {
 
   it("should scale linearly with SQL functions that each call the one below twice", () => {
     // ACT
-    const small = countFunctionReads(10);
-    const large = countFunctionReads(20);
+    const small = countFunctionReads("SELECT x FROM layer_10(1)", buildSetLayers(10));
+    const large = countFunctionReads("SELECT x FROM layer_20(1)", buildSetLayers(20));
+
+    // ASSERT
+    expect(large).toBeLessThanOrEqual(2.1 * small);
+  });
+
+  it("should scale linearly with SQL functions that each return the one below twice", () => {
+    // ACT
+    const small = countFunctionReads("SELECT layer_10(1) AS x", buildValueLayers(10));
+    const large = countFunctionReads("SELECT layer_20(1) AS x", buildValueLayers(20));
+
+    // ASSERT
+    expect(large).toBeLessThanOrEqual(2.1 * small);
+  });
+
+  it("should scale linearly with SQL functions that each call both functions below", () => {
+    // ACT
+    const small = countFunctionReads("SELECT layer_10(1) AS x", buildPairedLayers(5));
+    const large = countFunctionReads("SELECT layer_20(1) AS x", buildPairedLayers(10));
+
+    // ASSERT
+    expect(large).toBeLessThanOrEqual(2.1 * small);
+  });
+
+  it.each([
+    ["EXISTS in WHERE", (query: string) => `${MEMBERS} WHERE m.id > 0 AND EXISTS (${query})`],
+    ["EXISTS in ON", (query: string) => `${MEMBERS} JOIN team t ON m.id > 0 AND EXISTS (${query})`],
+    ["a compared value in WHERE", (query: string) => `${MEMBERS} WHERE m.id = (${query})`],
+    ["a compared value in ON", (query: string) => `${MEMBERS} JOIN team t ON m.id = (${query})`],
+    [
+      "a selected value",
+      (query: string) => `SELECT (${MEMBERS} WHERE m.id = (${query})) AS id FROM member m`,
+    ],
+    [
+      "a selected IN test",
+      (query: string) => `SELECT (m.id > 0 AND m.id IN (${query}))::int AS id FROM member m`,
+    ],
+  ])("should scale linearly with the depth of subqueries nested as %s", (_, nest) => {
+    // ACT
+    const small = countSubqueryReads(4, nest);
+    const large = countSubqueryReads(8, nest);
 
     // ASSERT
     expect(large).toBeLessThanOrEqual(2.1 * small);
@@ -117,9 +161,10 @@ interface CountReadsOptions {
   readonly sql: string;
   readonly columns: DescribedColumn[];
   readonly read: "args" | "lexpr";
+  readonly snapshot?: CatalogSnapshot;
 }
 
-function countReads({ sql, columns, read }: CountReadsOptions) {
+function countReads({ sql, columns, read, snapshot = SNAPSHOT }: CountReadsOptions) {
   const tree = parseTree(sql);
   const nodes = ast.collectNodes(tree, read === "args" ? "FuncCall" : "A_Expr");
   let reads = 0;
@@ -141,7 +186,7 @@ function countReads({ sql, columns, read }: CountReadsOptions) {
   const analysis = engine.resolveAnalysis({
     parsedUnit,
     options: OPTIONS,
-    snapshot: SNAPSHOT,
+    snapshot,
     replies: new Map([[`main:${sql}`, buildDescribedReply(...columns)]]),
   });
 
@@ -153,6 +198,18 @@ function countReads({ sql, columns, read }: CountReadsOptions) {
 function countOperatorReads(length: number) {
   const sql = `SELECT jsonb_build_object('a', ${Array(length).fill("m.id").join(" + ")}) AS c0 FROM member m`;
   return countReads({ sql, columns: [buildComputedColumn("c0", OID.json)], read: "lexpr" });
+}
+
+function countSubqueryReads(depth: number, nest: (query: string) => string) {
+  const sql = Array.from({ length: depth }).reduce<string>(nest, `${MEMBERS} WHERE m.id = 1`);
+  const equals = { name: "=", schema: "public", left: OID.text, right: OID.text, result: OID.bool };
+
+  return countReads({
+    sql,
+    columns: [buildComputedColumn("id", OID.int4)],
+    read: "lexpr",
+    snapshot: buildCatalog({ operators: [buildOperatorRow({ ...equals, oid: 73_000 })] }),
+  });
 }
 
 function countTableReads(depth: number) {
@@ -193,7 +250,7 @@ function countTableReads(depth: number) {
   return reads;
 }
 
-function countFunctionReads(depth: number) {
+function countFunctionReads(sql: string, functions: readonly FunctionRow[]) {
   const id = buildColumn({ number: 1, name: "id", typeOid: OID.int4 });
   let reads = 0;
 
@@ -209,42 +266,61 @@ function countFunctionReads(depth: number) {
   );
 
   const analysis = resolveAnalysis({
-    sql: `SELECT x FROM layer_${depth}(1)`,
+    sql,
     main: buildDescribedReply(buildComputedColumn("x", OID.int4)),
-    settings: { snapshot: buildCatalog({ relations: [table], functions: buildLayers(depth) }) },
+    settings: { snapshot: buildCatalog({ relations: [table], functions }) },
   });
 
   expect(analysis.columns).toMatchObject([{ nullability: { kind: "nonnull" } }]);
   return reads;
 }
 
-function buildLayers(depth: number) {
+function buildSetLayers(depth: number) {
   return Array.from({ length: depth + 1 }, (_, index) => {
     const below = `layer_${index - 1}`;
     const read = `SELECT a.x FROM ${below}(p) a, ${below}(p) b`;
-
-    return {
-      ...buildFunctionRow({
-        name: `layer_${index}`,
-        schema: "public",
-        oid: 72_001 + index,
-        args: [OID.int4],
-        result: OID.int4,
-      }),
-      returnsSet: true,
-      body: {
-        sql: index === 0 ? "SELECT id AS x FROM layer_member WHERE id > p" : read,
-        atomic: false,
-        strict: false,
-        argNames: ["p"],
-        argDefaults: null,
-        resultColumns: ["x"],
-        resultTypes: [OID.int4],
-        searchPath: null,
-        definer: null,
-      },
-    };
+    const sql = index === 0 ? "SELECT id AS x FROM layer_member WHERE id > p" : read;
+    return { ...buildLayer(index, sql), returnsSet: true };
   });
+}
+
+function buildValueLayers(depth: number) {
+  return Array.from({ length: depth + 1 }, (_, index) => {
+    const below = `layer_${index - 1}`;
+    const read = `SELECT coalesce(${below}(p), ${below}(coalesce(p, 1)))`;
+    return buildLayer(index, index === 0 ? "SELECT count(id)::int4 FROM layer_member" : read);
+  });
+}
+
+function buildPairedLayers(depth: number) {
+  return Array.from({ length: 2 * depth + 2 }, (_, index) => {
+    const below = index - (index % 2) - 2;
+    const read = `SELECT coalesce(layer_${below}(p), layer_${below + 1}(p))`;
+    return buildLayer(index, below < 0 ? "SELECT count(id)::int4 FROM layer_member" : read);
+  });
+}
+
+function buildLayer(index: number, sql: string): FunctionRow {
+  return {
+    ...buildFunctionRow({
+      name: `layer_${index}`,
+      schema: "public",
+      oid: 72_001 + index,
+      args: [OID.int4],
+      result: OID.int4,
+    }),
+    resultColumns: ["x"],
+    resultTypes: [OID.int4],
+    body: {
+      sql,
+      atomic: false,
+      strict: false,
+      argNames: ["p"],
+      argDefaults: null,
+      searchPath: null,
+      definer: null,
+    },
+  };
 }
 
 function buildNestedObject(depth: number): string {

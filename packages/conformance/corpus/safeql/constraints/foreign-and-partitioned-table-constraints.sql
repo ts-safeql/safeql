@@ -54,3 +54,8 @@ SELECT member_id, region, note FROM item_log_archive
 --~ member_id is never null: file_fdw reads no rows from /dev/null
 --~ region is never null: file_fdw reads no rows from /dev/null
 --~ note is never null: file_fdw reads no rows from /dev/null
+
+--# then a note an UPDATE sets through the mixed parent is nullable
+UPDATE item_log SET note = 'checked' RETURNING note
+--> { note: string | null }
+--~ runtime error: cannot update foreign table "item_log_archive" (0A000)

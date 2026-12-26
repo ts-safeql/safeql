@@ -100,10 +100,9 @@ SELECT handle FROM public.member
 WITH team AS (SELECT 99 AS id, 'x' AS name) INSERT INTO team (id, name) SELECT id, name FROM team RETURNING id, name, motto
 --> { id: number; name: string; motto: string | null }
 
---# then UPDATE RETURNING returns the table columns with a nullable nickname
+--# then UPDATE RETURNING returns the table columns with the nickname it sets
 WITH member AS (SELECT 1 AS id) UPDATE member SET nickname = 'n' WHERE id IN (SELECT id FROM member) RETURNING id, nickname, team_id
---> { id: number; nickname: string | null; team_id: number | null }
---~ nickname is never null: the statement sets nickname to 'n'
+--> { id: number; nickname: string; team_id: number | null }
 
 --# then DELETE RETURNING narrows motto by the IN subquery over the WITH query
 WITH team AS (SELECT 'gone'::text AS motto) DELETE FROM team WHERE motto IN (SELECT motto FROM team) RETURNING name, motto

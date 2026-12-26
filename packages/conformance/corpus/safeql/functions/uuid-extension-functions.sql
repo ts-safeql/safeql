@@ -19,6 +19,10 @@ CREATE OR REPLACE FUNCTION uuid_generate_v1() RETURNS uuid LANGUAGE sql AS 'SELE
 SELECT uuid_generate_v4() AS id
 --> { id: string }
 
+--# then uuid_generate_v4() in FROM is non-null
+SELECT id FROM uuid_generate_v4() AS id
+--> { id: string }
+
 --# then a user's own function with the name of an extension function is nullable
 SELECT uuid_generate_v1() AS id
 --> { id: string | null }

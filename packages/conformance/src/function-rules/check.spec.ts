@@ -412,8 +412,8 @@ describe("checkFunctionRules", { skip: SERVER_URL === undefined }, () => {
 
     const untyped: FunctionRule = {
       id: "function-under-test",
-      name: "lseg",
-      argTypes: [["point", "point"]],
+      name: "regtypeout",
+      argTypes: [["regtype"]],
       result: "all-args",
       strict: true,
     };
@@ -425,7 +425,7 @@ describe("checkFunctionRules", { skip: SERVER_URL === undefined }, () => {
     // ASSERT
     expect(problems).toEqual([
       "never ran: every sample raised an error",
-      "no argument samples for point",
+      "no argument samples for regtype",
     ]);
   });
 
@@ -446,6 +446,41 @@ describe("checkFunctionRules", { skip: SERVER_URL === undefined }, () => {
       "anycompatible || anycompatiblearray",
       "anycompatiblearray || anycompatiblearray",
     ]);
+  });
+
+  it("should report a built-in operator that returns NULL for non-null operands", async () => {
+    // ARRANGE
+    const operatorRules: OperatorRule[] = [
+      { id: "distance-under-test", names: ["<->"], result: "all-args", strict: true },
+      { id: "match-under-test", names: ["@@", "@?"], result: "all-args", strict: true },
+    ];
+
+    // ACT
+    const report = await runCheckFunctionRules({ operatorRules });
+    const targets = report.violations.map((violation) => violation.target);
+
+    // ASSERT
+    expect(targets).toEqual(["path <-> path", "jsonb @? jsonpath", "jsonb @@ jsonpath"]);
+  });
+
+  it("should check an operator only with the first rule that takes its operand types", async () => {
+    // ARRANGE
+    const operatorRules: OperatorRule[] = [
+      {
+        id: "path-distance-under-test",
+        names: ["<->"],
+        result: "maybe-null",
+        strict: true,
+        operandTypes: ["path"],
+      },
+      { id: "distance-under-test", names: ["<->"], result: "all-args", strict: true },
+    ];
+
+    // ACT
+    const report = await runCheckFunctionRules({ operatorRules });
+
+    // ASSERT
+    expect(report.violations).toEqual([]);
   });
 });
 

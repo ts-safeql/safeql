@@ -22,8 +22,7 @@ SELECT to_jsonb(s) AS label FROM item s
 
 --# then json_build_object() with an exact user overload calls the user function
 SELECT json_build_object('n', s.id) AS n FROM item s
---> { n: number | null }
---~ n is never null: the user function returns the not-null id
+--> { n: number }
 
 --# then a call that matches no user overload calls the built-in
 SELECT to_jsonb(t) AS j, json_build_object('n', t.name) AS o FROM team t

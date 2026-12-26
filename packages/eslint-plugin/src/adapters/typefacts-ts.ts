@@ -117,6 +117,13 @@ export class TsTypeFactsResolver {
     return { nullable, source: node.getText() };
   }
 
+  resolveReplaceableFacts(ref: SourceNodeRef): ParameterFacts {
+    const { nullable, source } = this.resolveFacts(ref);
+    const type = this.checker.getTypeAtLocation(this.resolveTsNode(ref));
+    const isKnown = nullable === "yes" && !this.canBeUndefined(type);
+    return { nullable: isKnown ? "yes" : "unknown", source };
+  }
+
   resolveAnnotation(ref: SourceNodeRef, reserved: ReadonlySet<string>): TsType | null {
     const node = this.resolveTsNode(ref);
 
@@ -355,6 +362,12 @@ export class TsTypeFactsResolver {
     });
 
     return (["unknown", "yes"] as const).find((each) => found.includes(each)) ?? "no";
+  }
+
+  private canBeUndefined(type: ts.Type): boolean {
+    const bound = this.checker.getBaseConstraintOfType(type) ?? type;
+    const members = bound.isUnion() ? bound.types : [bound];
+    return members.some((member) => member.flags & this.flags.Undefined);
   }
 
   private readAnnotation(type: ts.Type, context: AnnotationContext): TsType {

@@ -160,10 +160,26 @@ describe("built-in resolution", () => {
       buildComputedColumn("id", OID.int4),
     );
 
-    const buildCall = (token: string) => ({ location: sql.indexOf(token), id: null });
+    const functions = [
+      buildFunctionRow({
+        name: "lower",
+        schema: "pg_catalog",
+        oid: 870,
+        args: [OID.text],
+        result: OID.text,
+      }),
+    ];
+
+    const buildCall = (token: string, id: number | null) => {
+      return { location: sql.indexOf(token), id };
+    };
 
     // ACT
-    const columns = resolveAnalysis({ sql, main }).columns;
+    const columns = resolveAnalysis({
+      sql,
+      main,
+      settings: { snapshot: buildCatalog({ functions }) },
+    }).columns;
 
     // ASSERT
     expect(columns).toMatchObject([
@@ -172,11 +188,13 @@ describe("built-in resolution", () => {
           proof: {
             kind: "narrowed",
             by: "where",
-            builtins: [buildCall("="), buildCall("lower"), buildCall("::")],
+            builtins: [buildCall("=", null), buildCall("lower", 870), buildCall("::", null)],
           },
         },
       },
-      { nullability: { proof: { kind: "narrowed", by: "where", builtins: [buildCall(">")] } } },
+      {
+        nullability: { proof: { kind: "narrowed", by: "where", builtins: [buildCall(">", null)] } },
+      },
     ]);
   });
 

@@ -14,6 +14,11 @@ import {
 } from "kysely";
 import { ast } from "@ts-safeql/plugin-utils";
 
+interface CompiledFragment {
+  sql: string;
+  parameters: readonly unknown[];
+}
+
 interface BuilderMethodCall {
   receiver: unknown;
   name: string;
@@ -31,12 +36,11 @@ class KyselyRuntimeAccessor {
     return this.createDatabase(new PostgresQueryCompiler(), plugins);
   }
 
-  compileFragment(fragment: unknown, plugins: KyselyPlugin[]): string | undefined {
+  compileFragment(fragment: unknown, plugins: KyselyPlugin[]): CompiledFragment | undefined {
     const database = this.createDatabase(new UnnumberedQueryCompiler(), plugins);
 
-    return this.getCompiledSql(
-      this.applyMethod({ receiver: fragment, name: "compile", args: [database] }),
-    );
+    const compiled = this.applyMethod({ receiver: fragment, name: "compile", args: [database] });
+    return this.isCompiledFragment(compiled) ? compiled : undefined;
   }
 
   getMember(receiver: unknown, name: string): unknown {
@@ -89,16 +93,18 @@ class KyselyRuntimeAccessor {
   }
 
   getCompiledSql(compiled: unknown): string | undefined {
-    if (
-      typeof compiled === "object" &&
-      compiled !== null &&
-      "sql" in compiled &&
-      typeof compiled.sql === "string"
-    ) {
-      return compiled.sql;
-    }
+    return this.isCompiledFragment(compiled) ? compiled.sql : undefined;
+  }
 
-    return undefined;
+  private isCompiledFragment(value: unknown): value is CompiledFragment {
+    return (
+      typeof value === "object" &&
+      value !== null &&
+      "sql" in value &&
+      typeof value.sql === "string" &&
+      "parameters" in value &&
+      Array.isArray(value.parameters)
+    );
   }
 
   private createDatabase(compiler: QueryCompiler, plugins: KyselyPlugin[]): unknown {

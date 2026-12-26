@@ -1,5 +1,5 @@
 import type { ParameterTypeFacts, QuerySourceMapEntry, QueryUnit } from "@ts-safeql/engine";
-import { quoteLiteral, type ExpressionSql, type SafeQLPlugin } from "@ts-safeql/plugin-utils";
+import { ast, quoteLiteral, type ExpressionSql, type SafeQLPlugin } from "@ts-safeql/plugin-utils";
 import type { TSESLint, TSESTree } from "@typescript-eslint/utils";
 import type { Parameter, ParameterFacts, TsTypeFactsResolver } from "./typefacts-ts";
 
@@ -64,29 +64,33 @@ export class TemplateQueryBuilder {
       return { kind: "skip" };
     }
 
-    const {
-      sql,
-      values,
-      plainValues = [],
-    } = fragment ?? { sql: "$N", values: [expression], plainValues: [expression] };
+    const { sql, values, ...options }: ExpressionSql = fragment ?? {
+      sql: "$N",
+      values: [expression],
+      plainValues: [expression],
+    };
 
     const parameters: Parameter[] = [];
+    const written = ast.estree.listDescendants(expression);
 
     for (const value of values) {
-      const parameter = this.resolveParameter(value, plainValues.includes(value));
+      const parameter = this.resolveParameter(value, options);
 
       if ("error" in parameter) {
         return { kind: "invalid", message: parameter.error, node: expression };
       }
 
-      parameters.push(parameter);
+      parameters.push(written.includes(value) ? parameter : allowLaterNullCheck(parameter));
     }
 
     this.drafts.forEach((draft) => draft.addFragment({ original, sql, parameters }));
     return null;
   }
 
-  private resolveParameter(value: TSESTree.Expression, isPlain: boolean) {
+  private resolveParameter(
+    value: TSESTree.Expression,
+    { plainValues = [], canReplaceValues = false }: Partial<ExpressionSql>,
+  ) {
     const { facts } = this.context;
 
     if (facts === null) {
@@ -95,7 +99,12 @@ export class TemplateQueryBuilder {
 
     const ref = facts.createRef(value);
 
-    return isPlain ? facts.resolveParameter(ref) : { strategy: null, ...facts.resolveFacts(ref) };
+    if (plainValues.includes(value)) {
+      return facts.resolveParameter(ref);
+    }
+
+    const known = canReplaceValues ? facts.resolveReplaceableFacts(ref) : facts.resolveFacts(ref);
+    return { strategy: null, ...known };
   }
 
   private getOriginal(expression: TSESTree.Expression): Original {
@@ -130,6 +139,10 @@ export class TemplateQueryBuilder {
 
     return undefined;
   }
+}
+
+function allowLaterNullCheck(parameter: Parameter): Parameter {
+  return parameter.nullable === "yes" ? { ...parameter, nullable: "unknown" } : parameter;
 }
 
 interface AddFragmentOptions {
