@@ -161,7 +161,8 @@ export class TsTypeFactsResolver {
   isAlwaysObject(node: TSESTree.Node): boolean {
     const type = this.checker.getTypeAtLocation(this.contexts.types.getTsNode(node));
     const members = type.isUnion() ? type.types : [type];
-    return this.isStrict && members.every((member) => member.flags & this.flags.Object);
+    const hasEveryMember = this.isStrict || node.type === "TaggedTemplateExpression";
+    return hasEveryMember && members.every((member) => member.flags & this.flags.Object);
   }
 
   private resolveTsNode(ref: SourceNodeRef): ts.Node {

@@ -6,6 +6,7 @@ import { describe } from "vitest";
 import { createQueryCases } from "./query-cases";
 
 const ruleTester = createPluginRuleTester(path.resolve(__dirname, "./ts-fixture"));
+const looseRuleTester = createPluginRuleTester(path.resolve(__dirname, "./loose-ts-fixture"));
 
 describe("postgres-js fragments held in a variable", () => {
   const withConnection = usePluginTestDatabase({
@@ -198,5 +199,18 @@ describe("postgres-js fragments held in a variable", () => {
         },
       ),
     ],
+  });
+
+  looseRuleTester.run("check-sql without strict mode", rules["check-sql"], {
+    valid: [
+      accept(
+        "a join that is always there",
+        dedent`
+          const join = sql\`JOIN member friend ON friend.id = member.id\`;
+          sql<{ id: number }[]>\`SELECT friend.id FROM member \${join ? join : sql\`\`}\`;
+        `,
+      ),
+    ],
+    invalid: [],
   });
 });
