@@ -38,15 +38,23 @@ export class RowTypeMerger {
     return { kind: "object", value };
   }
 
-  hasRow(annotation: ComparableType, row: ComparableType): boolean {
-    switch (annotation.kind) {
-      case "array":
-        return this.hasType(annotation.value, row);
-      case "union":
-        return annotation.value.some((member) => this.hasRow(member, row));
-      default:
-        return this.hasType(annotation, row);
+  widenColumns(row: ComparableType, annotation: ComparableType): ComparableType {
+    if (annotation.kind === "array") {
+      return this.widenColumns(row, annotation.value);
     }
+
+    if (row.kind !== "object" || annotation.kind !== "object") {
+      return row;
+    }
+
+    const written = new Map(annotation.value.map(([name, type]) => [name, type]));
+
+    const value = row.value.map(([name, type, optional]) => {
+      const wide = written.get(name);
+      return [name, wide && this.hasType(wide, type) ? wide : type, optional] as const;
+    });
+
+    return { kind: "object", value };
   }
 
   hasType(wide: ComparableType, narrow: ComparableType): boolean {
@@ -84,8 +92,8 @@ export class RowTypeMerger {
 
     return (
       wide.value.length === columns.length &&
-      sortColumns(wide).every(([name, type, optional = false], index) => {
-        const [narrowName, narrowType, narrowOptional = false] = columns[index];
+      sortColumns(wide).every(([name, type, optional], index) => {
+        const [narrowName, narrowType, narrowOptional] = columns[index];
 
         return name === narrowName && optional === narrowOptional && this.hasType(type, narrowType);
       })

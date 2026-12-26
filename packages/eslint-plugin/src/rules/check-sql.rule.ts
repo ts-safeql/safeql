@@ -839,12 +839,10 @@ class QueryOutcomeChecker {
       return [{ kind: "type-reference-skipped", node: expected.node }];
     }
 
-    if (!site.hasEveryVersion && expected && output && merger.hasRow(expected, output)) {
-      return [];
-    }
+    const canBeWider = !site.hasEveryVersion && expected !== null && output !== null;
 
     const comparison = comparer.compare({
-      actual: output,
+      actual: canBeWider ? merger.widenColumns(output, expected) : output,
       expected,
       hasAnnotation: Boolean(typeParameter),
     });

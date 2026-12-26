@@ -42,12 +42,7 @@ describe("postgres-js queries with more versions than the limit", () => {
       ),
       accept(
         "a nullable column that only an unchecked version returns as null",
-        toSearch({
-          type: "<{ phone: string | null }[]>",
-          columns: "phone",
-          choice:
-            "a ? sql`AND phone IS NOT NULL` : sql`AND city_id IS NOT NULL`} ${b ? sql`AND phone > ''` : sql`AND city_id > 0`",
-        }),
+        toPhone("<{ phone: string | null }[]>"),
       ),
     ],
     invalid: [
@@ -84,6 +79,12 @@ describe("postgres-js queries with more versions than the limit", () => {
         `,
         { at: "${noPhone}", error: "column item.phone does not exist (when `a` and `b`)" },
       ),
+      {
+        ...accept("", toPhone("<{ phone: string | null }>")),
+        name: "should report a result type that isn't an array",
+        errors: [{ messageId: "incorrectTypeAnnotations" }],
+        output: toSource(toPhone("<{ phone: string | null }[]>")),
+      },
       reportType(
         "the result type when the fragments only filter and sort the rows",
         "id, phone",
@@ -105,6 +106,15 @@ describe("postgres-js queries with more versions than the limit", () => {
     ],
   });
 });
+
+function toPhone(type: string) {
+  return toSearch({
+    type,
+    columns: "phone",
+    choice:
+      "a ? sql`AND phone IS NOT NULL` : sql`AND city_id IS NOT NULL`} ${b ? sql`AND phone > ''` : sql`AND city_id > 0`",
+  });
+}
 
 type Search = { type: string; columns: string; choice: string };
 
