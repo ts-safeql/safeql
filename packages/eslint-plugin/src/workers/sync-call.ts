@@ -9,7 +9,9 @@ import { pathToFileURL } from "node:url";
 
 type AsyncHandler = (...args: never[]) => Promise<unknown>;
 
-type Call = Readonly<{ id: number; args: never[] }>;
+type AsyncHandlers = Readonly<Record<string, AsyncHandler>>;
+
+type Call = Readonly<{ id: number; name: string; args: never[] }>;
 
 /** Answers one call, or every call when the worker itself failed and `id` is `null`. */
 type Reply = Readonly<{ id: number | null; result?: unknown; error?: unknown }>;
@@ -25,7 +27,7 @@ interface WorkerChannel {
   readonly signal: Int32Array;
 }
 
-export function createSyncCall<Handler extends AsyncHandler>(file: string, timeout: number) {
+export function createSyncCall<Handlers extends AsyncHandlers>(file: string, timeout: number) {
   let channel: WorkerChannel | null = null;
   let lastId = 0;
 
@@ -45,11 +47,14 @@ export function createSyncCall<Handler extends AsyncHandler>(file: string, timeo
     return error;
   };
 
-  return (...args: Parameters<Handler>): Awaited<ReturnType<Handler>> => {
+  return <Name extends keyof Handlers>(
+    name: Name,
+    ...args: Parameters<Handlers[Name]>
+  ): Awaited<ReturnType<Handlers[Name]>> => {
     const current = (channel ??= start());
     const id = ++lastId;
     Atomics.store(current.signal, 0, 0);
-    current.port.postMessage({ id, args });
+    current.port.postMessage({ id, name, args });
 
     if (Atomics.wait(current.signal, 0, 0, timeout) === "timed-out") {
       const message = `The SafeQL worker did not answer within ${timeout / 1000} seconds`;
@@ -66,11 +71,11 @@ export function createSyncCall<Handler extends AsyncHandler>(file: string, timeo
       throw reply.error;
     }
 
-    return reply.result as Awaited<ReturnType<Handler>>;
+    return reply.result as Awaited<ReturnType<Handlers[Name]>>;
   };
 }
 
-export function handleSyncCalls(handler: AsyncHandler): void {
+export function handleSyncCalls(handlers: AsyncHandlers): void {
   if (!isChannel(workerData)) {
     return;
   }
@@ -79,7 +84,7 @@ export function handleSyncCalls(handler: AsyncHandler): void {
 
   port.on("message", async (call: Call) => {
     try {
-      port.postMessage({ id: call.id, result: await handler(...call.args) });
+      port.postMessage({ id: call.id, result: await handlers[call.name](...call.args) });
     } catch (error) {
       port.postMessage({ id: call.id, error });
     }

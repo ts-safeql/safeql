@@ -118,6 +118,8 @@ const engine = createEngine(parser);
 const cache = new ResultCache();
 const opener = new ConnectionOpener();
 
-export type CheckSQLWorkerHandler = typeof handleRequests;
+const handlers = { check: handleRequests };
 
-handleSyncCalls(handleRequests);
+export type CheckSQLWorkerHandlers = typeof handlers;
+
+handleSyncCalls(handlers);
