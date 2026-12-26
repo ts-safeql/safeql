@@ -38,16 +38,17 @@ async function handleRequest(request: WorkerRequest): Promise<WorkerResponse> {
   let pluginName: string | undefined;
 
   try {
-    const connected = await opener.open(request);
-    pluginName = connected.pluginName;
+    const outcomes = await opener.run(request, (connected) => {
+      pluginName = connected.pluginName;
 
-    const outcomes = await runBatch({
-      engine,
-      host: connected.host,
-      cache,
-      units: request.units,
-      options: request.options,
-      renderOptions: request.renderOptions,
+      return runBatch({
+        engine,
+        host: connected.host,
+        cache,
+        units: request.units,
+        options: request.options,
+        renderOptions: request.renderOptions,
+      });
     });
 
     return { version: 2, kind: "outcomes", outcomes: outcomes.map(toQueryOutcome) };

@@ -161,9 +161,12 @@ const TRANSIENT_CODE_PREFIXES = ["40", "55P03", "57014"];
 const SERVER_STATE_CODE_PREFIXES = ["08", "53", "57", "58"];
 
 function isServerStateError(error: postgres.PostgresError): boolean {
+  const isConnectionLost = error.severity === "FATAL";
+
   return (
-    hasCodePrefix(error, SERVER_STATE_CODE_PREFIXES) &&
-    !hasCodePrefix(error, TRANSIENT_CODE_PREFIXES)
+    isConnectionLost ||
+    (hasCodePrefix(error, SERVER_STATE_CODE_PREFIXES) &&
+      !hasCodePrefix(error, TRANSIENT_CODE_PREFIXES))
   );
 }
 

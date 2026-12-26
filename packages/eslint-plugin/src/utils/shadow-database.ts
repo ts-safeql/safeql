@@ -18,14 +18,18 @@ export type DatabaseBuild = Readonly<{
 
 export type ShadowConnection = Readonly<{
   host: PostgresDatabaseHost;
+  isReplaced(): Promise<boolean>;
 }>;
 
 type ShadowDatabaseParams = Readonly<{ connectionUrl: string; name: string }>;
+
+type OpenOptions = Readonly<{ acceptAnyVersion: boolean }>;
 
 type BuildParams = Readonly<{
   server: Sql;
   transaction: TransactionSql;
   build: DatabaseBuild;
+  acceptAnyVersion: boolean;
 }>;
 
 const buildRecordSchema = z.object({ key: z.string(), version: z.string(), sources: z.unknown() });
@@ -43,12 +47,12 @@ export class ShadowDatabase {
     this.url = buildShadowDatabaseUrl(connectionUrl, name);
   }
 
-  async open(build: DatabaseBuild): Promise<ShadowConnection> {
+  async open(build: DatabaseBuild, options: OpenOptions): Promise<ShadowConnection> {
     const server = postgres(this.connectionUrl, { max: 2, prepare: false, onnotice: () => {} });
 
     const buildAndConnect = async (transaction: TransactionSql) => {
       await this.waitForTurn(transaction);
-      await this.buildUnlessCurrent({ server, transaction, build });
+      await this.buildUnlessCurrent({ server, transaction, build, ...options });
       return await this.connect();
     };
 
@@ -66,6 +70,10 @@ export class ShadowDatabase {
     await transaction
       .savepoint(async (attempt) => {
         await attempt`
+          SELECT set_config(name, '0', true) FROM pg_settings WHERE name IN ${attempt(TIMEOUTS)}
+        `;
+
+        await attempt`
           SELECT pg_advisory_xact_lock(hashtextextended(${`safeql:${this.name}`}, 0))
         `;
       })
@@ -73,12 +81,12 @@ export class ShadowDatabase {
   }
 
   private async buildUnlessCurrent(params: BuildParams): Promise<void> {
-    const { server, transaction, build } = params;
+    const { server, transaction, build, acceptAnyVersion } = params;
     const { user, connection } = server.options;
     const key = hash(build.key);
     const version = hash([safeqlVersion, user, connection, build.version]);
     const record = await this.readRecord(transaction);
-    const isAccepted = record?.key === key && record.version === version;
+    const isAccepted = record?.key === key && (acceptAnyVersion || record.version === version);
     const isCurrent = isAccepted && (await build.isCurrent(record.sources));
 
     if (isCurrent) {
@@ -149,9 +157,21 @@ export class ShadowDatabase {
   private async connect(): Promise<ShadowConnection> {
     const sql = connectToShadowDatabase(this.url);
     const host = new PostgresDatabaseHost({ key: this.url, sql, checkCatalogChanges: false });
-    return { host };
+    const id = await readDatabaseId(sql);
+
+    return {
+      host,
+      isReplaced: async () => (await readDatabaseId(sql).catch(() => undefined)) !== id,
+    };
   }
 }
+
+const TIMEOUTS = [
+  "statement_timeout",
+  "lock_timeout",
+  "idle_in_transaction_session_timeout",
+  "transaction_timeout",
+];
 
 export function buildShadowDatabaseUrl(connectionUrl: string, name: string): string {
   const url = new URL(connectionUrl);
@@ -161,6 +181,11 @@ export function buildShadowDatabaseUrl(connectionUrl: string, name: string): str
 
 function connectToShadowDatabase(url: string): Sql {
   return postgres(url, { prepare: false, fetch_types: false, onnotice: () => {} });
+}
+
+async function readDatabaseId(sql: Sql): Promise<number> {
+  const [{ oid }] = await sql`SELECT oid FROM pg_database WHERE datname = current_database()`;
+  return oid;
 }
 
 function hash(parts: readonly unknown[]): string {
