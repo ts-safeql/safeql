@@ -795,7 +795,7 @@ class ExpressionScopeBuilder {
   private showOldRow(scope: ExpressionScope, old: NamespaceItem | null): ExpressionScope | null {
     const [target, ...rest] = scope.namespace;
     const relation = scope.catalog.findRangeRelation(scope.query.relation);
-    const ruled = relation === null || relation.insteadOf.includes(scope.kind);
+    const ruled = relation === null || replacesWrite(relation, scope.kind);
 
     if (target === undefined || old === null || ruled) {
       return null;
@@ -1030,7 +1030,7 @@ class ExpressionScopeBuilder {
     const relation = level.catalog.findRangeRelation(rangeVar);
     const inherited = rangeVar?.inh === true;
     const viewed = relation === null ? null : this.resolveViewOutput({ level, relation, kind });
-    const instead = relation?.insteadOf.includes(kind) === true;
+    const instead = relation !== null && replacesWrite(relation, kind);
 
     const ruled =
       instead && place.inserted
@@ -1942,6 +1942,10 @@ const ORDINALITY = { ...NEVER_NULL, typeOid: 20 } as const;
 const ROW_NUMBER = { ...NEVER_NULL, typeOid: 23 } as const;
 const JSON_ELEMENTS = new Set(["json_array_elements", "jsonb_array_elements"]);
 const KEYED = new Set(["json_each", "jsonb_each", "json_each_text", "jsonb_each_text"]);
+function replacesWrite({ insteadOf }: CatalogRelation, kind: StatementKind): boolean {
+  return kind === "merge" ? insteadOf.length > 0 : insteadOf.includes(kind);
+}
+
 const MODIFIES_RELATION = new Set<StatementKind>(["update", "delete", "insert", "merge"]);
 
 type FiguredName = readonly [string, number] | null;
