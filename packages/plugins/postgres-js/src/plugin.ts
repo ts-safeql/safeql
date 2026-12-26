@@ -333,13 +333,13 @@ class PostgresTagResolver {
   }
 
   isFragmentVariable(node: TSESTree.TaggedTemplateExpression): boolean {
-    const parent = node.parent;
+    const initializer = getOutermostChoice(node);
 
-    if (parent?.type !== "VariableDeclarator" || parent.init !== node) {
-      return false;
-    }
-
-    return this.isInterpolatedAsFragment(node);
+    return (
+      initializer.parent?.type === "VariableDeclarator" &&
+      initializer.parent.init === initializer &&
+      this.isInterpolatedAsFragment(initializer)
+    );
   }
 
   private isPostgresSqlIdentifier(identifier: TSESTree.Identifier): boolean {
@@ -433,7 +433,7 @@ class PostgresTagResolver {
     }
   }
 
-  private isInterpolatedAsFragment(fragment: TSESTree.TaggedTemplateExpression): boolean {
+  private isInterpolatedAsFragment(fragment: TSESTree.Node): boolean {
     const isReference = (node: TSESTree.Node) => {
       return node.type === "Identifier" && this.types.resolveInitializer(node) === fragment;
     };

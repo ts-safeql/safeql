@@ -261,6 +261,16 @@ section("Supported postgres.js conditional fragments", () => {
     `;
   });
 
+  example("chosen fragment in a variable", () => {
+    const filter = isHappy ? sql`WHERE mood = 'happy'` : sql``;
+
+    void sql<PersonRow[]>`
+      SELECT *
+      FROM person
+      ${filter}
+    `;
+  });
+
   example("optional column", async () => {
     const people = await sql<{ id: number }[] | { id: number; name: string }[]>`
       SELECT id ${isHappy ? sql`, name` : sql``} FROM person
