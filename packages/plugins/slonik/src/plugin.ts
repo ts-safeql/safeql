@@ -103,9 +103,9 @@ export default definePlugin({
   },
 });
 
-type SqlSource = Pick<ExpressionSql, "template" | "parts">;
+type SqlParts = NonNullable<ExpressionSql["parts"]>;
 
-type SqlParts = readonly (string | TSESTree.Expression)[];
+type SqlSource = { template: TSESTree.TemplateLiteral } | { parts: SqlParts };
 
 type Argument = TSESTree.CallExpressionArgument | undefined;
 

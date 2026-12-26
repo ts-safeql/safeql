@@ -1,5 +1,4 @@
-import type { ParameterTypeFacts, QuerySourceMapEntry, QueryUnit } from "@ts-safeql/engine";
-import { ast, quoteLiteral, type ExpressionSql, type SafeQLPlugin } from "@ts-safeql/plugin-utils";
+import { ast, type ExpressionSql, type SafeQLPlugin } from "@ts-safeql/plugin-utils";
 import type { TSESLint, TSESTree } from "@typescript-eslint/utils";
 import {
   canHold,
@@ -10,8 +9,8 @@ import {
   type Conditions,
 } from "./conditions";
 import { readMaxQueryVersions, SettingCommentReader } from "./setting-comments";
-import { SqlTextScanner } from "./sql-text";
-import type { Parameter, ParameterFacts, TsTypeFactsResolver } from "./typefacts-ts";
+import type { Parameter, TsTypeFactsResolver } from "./typefacts-ts";
+import { UNTYPED_PARAMETER, VersionDraft, type Original, type QueryVersion } from "./version-draft";
 
 interface SourceContext {
   readonly facts: TsTypeFactsResolver | null;
@@ -19,15 +18,6 @@ interface SourceContext {
   readonly plugins: readonly SafeQLPlugin[];
   readonly sendsTypes: boolean;
   readonly maxVersions: number;
-}
-
-export interface QueryVersion {
-  readonly conditions: Conditions;
-  readonly path: Conditions;
-  readonly sql: QueryUnit["sql"];
-  readonly params: QueryUnit["params"];
-  readonly sourcemaps: QueryUnit["sourcemaps"];
-  readonly sent: QueryUnit["sent"];
 }
 
 interface InvalidQuery {
@@ -41,8 +31,6 @@ export type SourceQuery =
   | { kind: "query"; versions: readonly QueryVersion[]; hasEveryVersion: boolean }
   | { kind: "skip" }
   | InvalidQuery;
-
-type Original = QuerySourceMapEntry["original"];
 
 type StoppedQuery = Exclude<SourceQuery, { kind: "query" }>;
 
@@ -527,130 +515,3 @@ function getInterpolationRange(
 function allowLaterNullCheck(parameter: Parameter): Parameter {
   return parameter.nullable === "yes" ? { ...parameter, nullable: "unknown" } : parameter;
 }
-
-interface AddFragmentOptions {
-  readonly original: Original;
-  readonly sql: string;
-  readonly parameters: readonly Parameter[];
-}
-
-interface AddPlaceholderOptions extends ParameterFacts {
-  readonly values?: ParameterTypeFacts["values"];
-  readonly cast?: string;
-}
-
-class VersionDraft {
-  private readonly checked = new QueryDraft("checked");
-  private readonly sent = new QueryDraft("sent");
-
-  constructor(
-    readonly conditions: Conditions,
-    private readonly path: Conditions,
-  ) {}
-
-  get sql(): string {
-    return this.checked.sql;
-  }
-
-  createFork(conditions: Conditions): VersionDraft {
-    const fork = new VersionDraft(conditions, this.path);
-    fork.checked.addDraft(this.checked);
-    fork.sent.addDraft(this.sent);
-    return fork;
-  }
-
-  build(sendsTypes: boolean): QueryVersion {
-    const checked = this.checked.build();
-    const sent = this.sent.build();
-    const isSame = sendsTypes || sent.sql === checked.sql;
-    const { conditions, path } = this;
-    return { conditions, path, ...checked, sent: isSame ? undefined : sent };
-  }
-
-  addSource(text: string) {
-    this.checked.addSource(text);
-    this.sent.addSource(text);
-  }
-
-  addSkipped(original: Original) {
-    this.addFragment({ original, sql: "", parameters: [] });
-  }
-
-  addFragment(fragment: AddFragmentOptions) {
-    this.checked.addFragment(fragment);
-    this.sent.addFragment(fragment);
-  }
-}
-
-class QueryDraft {
-  sql = "";
-  private readonly params: ParameterTypeFacts[] = [];
-  private readonly sourcemaps: QuerySourceMapEntry[] = [];
-
-  constructor(private readonly purpose: "checked" | "sent") {}
-
-  addDraft({ sql, params, sourcemaps }: QueryDraft) {
-    this.sql += sql;
-    this.params.push(...params);
-    this.sourcemaps.push(...sourcemaps);
-  }
-
-  build() {
-    const { sql, params, sourcemaps } = this;
-    return { sql, params, sourcemaps };
-  }
-
-  addSource(text: string) {
-    this.sql += text;
-  }
-
-  addFragment({ original, sql, parameters }: AddFragmentOptions) {
-    const text = new SqlTextScanner(sql).replacePlaceholders((position) => {
-      return this.addParameter(parameters.at(position) ?? UNTYPED_PARAMETER);
-    });
-
-    const generated = { start: this.sql.length, end: this.sql.length + text.length, text };
-    this.sourcemaps.push({ original, generated });
-    this.sql += text;
-  }
-
-  private addParameter({ strategy, ...facts }: Parameter): string {
-    switch (strategy?.kind) {
-      case "literal": {
-        const { value, cast } = strategy;
-
-        if (cast === "text") {
-          return quoteLiteral(value);
-        }
-
-        return this.purpose === "checked"
-          ? value
-          : this.addPlaceholder({ ...facts, cast: findSentCast(cast) });
-      }
-      case "one-of": {
-        const values = { oneOf: strategy.values, isList: strategy.isList };
-        return this.addPlaceholder({ ...facts, values });
-      }
-      case "cast": {
-        const cast = this.purpose === "checked" ? strategy.cast : findSentCast(strategy.cast);
-        return this.addPlaceholder({ ...facts, cast });
-      }
-      case undefined:
-        return this.addPlaceholder(facts);
-    }
-  }
-
-  private addPlaceholder({ cast, ...facts }: AddPlaceholderOptions): string {
-    const index = this.params.length + 1;
-    this.params.push({ index, ...facts });
-    return cast === undefined ? `$${index}` : `$${index}::${cast}`;
-  }
-}
-
-function findSentCast(cast: string): string | undefined {
-  return SENT_WITHOUT_TYPE.test(cast) ? undefined : cast;
-}
-
-const SENT_WITHOUT_TYPE = /^(int|text)(\[\])*$/;
-
-const UNTYPED_PARAMETER = { strategy: null, nullable: "unknown" } as const;
