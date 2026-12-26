@@ -134,7 +134,7 @@ const EQUAL: Comparison = { kind: "equal" };
 const AS_WRITTEN = { nullAsOptional: false, nullAsUndefined: false } as const;
 
 class TypeTextFormatter {
-  private readonly objects = new WeakMap<ComparableType, Type>();
+  private readonly types = new WeakMap<ComparableType, Type | null>();
   private readonly texts = new WeakMap<ComparableType, string>();
 
   constructor(
@@ -143,14 +143,20 @@ class TypeTextFormatter {
   ) {}
 
   parseType(target: ComparableType): Type | null {
+    const cached = this.types.get(target);
+
+    if (cached !== undefined) {
+      return cached;
+    }
+
+    const type = this.readType(target);
+    this.types.set(target, type);
+    return type;
+  }
+
+  private readType(target: ComparableType): Type | null {
     switch (target.kind) {
       case "object": {
-        const cached = this.objects.get(target);
-
-        if (cached) {
-          return cached;
-        }
-
         const fields: Fields = new Map();
 
         for (const entry of target.value) {
@@ -164,9 +170,7 @@ class TypeTextFormatter {
           fields.set(key, { type, optional: this.isOptional(entry) });
         }
 
-        const result = { kind: "object", fields } as const;
-        this.objects.set(target, result);
-        return result;
+        return { kind: "object", fields };
       }
 
       case "array": {

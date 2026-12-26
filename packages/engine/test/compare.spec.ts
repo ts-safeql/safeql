@@ -620,6 +620,8 @@ describe("AnnotationComparer", () => {
 
   it("should compare deeply nested nullable rows in linear time", checkDeepRow);
 
+  it("should compare tuples that repeat a nested type in linear time", checkRepeatedTuple);
+
   it("should isolate opaque spellings from other fields in a wide row", checkWideRow);
 
   function checkDeepUnion() {
@@ -632,6 +634,20 @@ describe("AnnotationComparer", () => {
     const result = new AnnotationComparer(OPTIONS).compare({
       actual: buildNested(NUMBER, STRING),
       expected: buildNested(STRING, NUMBER),
+      hasAnnotation: true,
+    });
+
+    expect(result.kind).toBe("equal");
+  }
+
+  function checkRepeatedTuple() {
+    const pairs = Array.from({ length: 60 }).reduce<ComparableType>((inner) => {
+      return { kind: "type", value: "[Inner, Inner]", elements: [inner, inner] };
+    }, NUMBER);
+
+    const result = new AnnotationComparer(OPTIONS).compare({
+      actual: buildRow(["pairs", ANY]),
+      expected: buildRow(["pairs", pairs]),
       hasAnnotation: true,
     });
 
