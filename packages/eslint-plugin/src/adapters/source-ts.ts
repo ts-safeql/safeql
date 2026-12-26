@@ -117,8 +117,7 @@ export class TemplateQueryBuilder {
     private readonly context: SourceContext,
   ) {
     const checksChoices = context.plugins.some((plugin) => plugin.checksChoices);
-    const types = checksChoices ? context.facts?.contexts.types : undefined;
-    this.conditions = types === undefined ? null : new ConditionReader(types);
+    this.conditions = checksChoices && context.facts ? new ConditionReader(context.facts) : null;
     this.settings = new SettingCommentReader(context.sourceCode);
     this.maxVersions = context.maxVersions;
   }

@@ -79,6 +79,24 @@ describe("postgres-js fragments held in a variable", () => {
           }
         `,
       ),
+      ...[
+        { kept: "Boolean(name)", written: "name" },
+        { kept: "names.length > 1", written: "names.length > 1" },
+      ].map(({ kept, written }) => {
+        return accept(
+          `the condition ${kept} kept in a variable, used beside ${written}`,
+          dedent`
+            function find(names: string[], name: string | undefined) {
+              const isJoined = ${kept};
+              return sql<{ id: number }[]>\`
+                SELECT member.id
+                FROM member \${isJoined ? sql\`JOIN member friend ON friend.id = member.id\` : sql\`\`}
+                WHERE true \${${written} ? sql\`AND friend.name IS NOT NULL\` : sql\`\`}
+              \`;
+            }
+          `,
+        );
+      }),
       accept(
         "a condition kept in a variable and written out",
         dedent`

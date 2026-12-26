@@ -31,17 +31,11 @@ export class RowTypeMerger {
       const found = columns.filter(([other]) => other === name);
       const isAlwaysThere = found.length === rows.value.length;
       const isOptional = !isAlwaysThere || found.some(([, , optional]) => optional);
-      return [name, this.mergeTypes(found.map(([, type]) => type)), isOptional] as const;
+      const types = found.flatMap(([, type]) => (type.kind === "union" ? type.value : [type]));
+      return [name, this.merge(types) ?? { kind: "union", value: types }, isOptional] as const;
     });
 
     return { kind: "object", value };
-  }
-
-  private mergeTypes(types: readonly ComparableType[]): ComparableType {
-    const members = types.flatMap((type) => (type.kind === "union" ? type.value : [type]));
-    const unique = new Map(members.map((member) => [this.toText(member), member]));
-    const [first, ...others] = unique.values();
-    return others.length === 0 ? first : { kind: "union", value: [first, ...others] };
   }
 
   hasType(wide: ComparableType, narrow: ComparableType): boolean {
@@ -59,6 +53,10 @@ export class RowTypeMerger {
 
     if (narrow.kind === "literal") {
       return this.hasType(wide, narrow.base);
+    }
+
+    if (wide.kind === "type" && narrow.kind === "type") {
+      return wide.value === "string" && narrow.value.startsWith("'");
     }
 
     if (wide.kind === "array" && narrow.kind === "array") {

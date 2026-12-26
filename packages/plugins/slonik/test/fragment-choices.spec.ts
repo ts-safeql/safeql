@@ -113,6 +113,19 @@ describe("Slonik queries that choose between fragments", () => {
         "export const find = (full: boolean) => sql.type(z.object({ id: z.number(), title: z.string().optional() }))`SELECT id ${full ? sql.fragment`, title` : sql.fragment``} FROM product`;",
       ),
       accept(
+        "a condition that may be null, built by a helper and used for a join too",
+        dedent`
+          export const find = (city?: string) => {
+            const inCity = city ? sql.and([sql.fragment\`store.city = \${city}\`]) : null;
+            return sql.unsafe\`
+              SELECT product.id
+              FROM product \${inCity ? sql.fragment\`JOIN store ON store.id = product.store_id\` : sql.fragment\`\`}
+              WHERE \${inCity ?? sql.fragment\`true\`}
+            \`;
+          };
+        `,
+      ),
+      accept(
         "a const that may be null, with a fallback",
         dedent`
           export const find = (id?: number) => {

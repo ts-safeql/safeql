@@ -42,7 +42,7 @@ interface AskedNode {
 export class ConditionReader {
   private readonly openConstants = new Set<TSESTree.Expression>();
 
-  constructor(private readonly types: TsTypeFactsResolver["contexts"]["types"]) {}
+  constructor(private readonly facts: TsTypeFactsResolver) {}
 
   readChoice(node: TSESTree.Expression): Choice | null {
     const choice = ast.estree.unwrap(node);
@@ -116,7 +116,7 @@ export class ConditionReader {
       return [{ conditions: known, holds: isTrueFor(question, constant.constant) }];
     }
 
-    if (value.type === "TaggedTemplateExpression") {
+    if (this.isAlwaysObject(value)) {
       return [{ conditions: known, holds: question.kind === "truthy" }];
     }
 
@@ -148,6 +148,11 @@ export class ConditionReader {
       return node.operator.startsWith("!") ? outcomes.map(toOpposite) : outcomes;
     }
 
+    if (question.kind === "truthy" && isBooleanCall(node)) {
+      const [argument] = node.arguments;
+      return this.listAnswers({ node: argument, question, known });
+    }
+
     const choice = isExpression(node) ? this.readChoice(node) : null;
 
     if (choice === null) {
@@ -170,29 +175,53 @@ export class ConditionReader {
     identifier: TSESTree.Identifier,
     { question, known }: Omit<AskedNode, "node">,
   ): readonly ConditionOutcome[] | null {
-    const initializer = this.types.isReassignable(identifier)
+    const { types } = this.facts.contexts;
+
+    const initializer = types.isReassignable(identifier)
       ? null
-      : this.types.resolveInitializer(identifier);
+      : types.resolveInitializer(identifier);
 
     if (initializer === null || this.openConstants.has(initializer)) {
       return null;
     }
 
+    const node = ast.estree.unwrap(initializer);
+
+    if (readConstant(node) !== null) {
+      return null;
+    }
+
+    if (this.isAlwaysObject(node)) {
+      return this.listAnswers({ node, question, known });
+    }
+
     this.openConstants.add(initializer);
-    const value = ast.estree.unwrap(initializer);
 
     const outcomes =
-      value.type === "TaggedTemplateExpression"
-        ? this.listAnswers({ node: value, question, known })
-        : this.listComposedAnswers({ node: value, question, known });
+      node.type === "Identifier"
+        ? this.listConstantAnswers(node, { question, known })
+        : this.listComposedAnswers({ node, question, known });
 
     this.openConstants.delete(initializer);
-    return outcomes;
+
+    if (outcomes !== null) {
+      return outcomes;
+    }
+
+    const { subject } = this.readTest(node, question);
+    return listTestOutcomes({ ...this.readTest(identifier, question), subject }, known);
+  }
+
+  private isAlwaysObject(node: TSESTree.Node): boolean {
+    return (
+      node.type === "TaggedTemplateExpression" ||
+      (node.type === "CallExpression" && this.facts.isAlwaysObject(node))
+    );
   }
 
   private readTest(node: TSESTree.Node, question: Question): Test {
     const value = unwrapNode(node);
-    const tsNode = this.types.getTsNode(value);
+    const tsNode = this.facts.contexts.types.getTsNode(value);
     const text = tsNode.getText().replace(/\s+/g, " ");
     const operand = COMPOSED_TYPES.has(value.type) ? `(${text})` : text;
     const subject = `${tsNode.getSourceFile().fileName}:${text}`;
@@ -206,6 +235,15 @@ const MAX_OUTCOMES = 64;
 
 const EQUALITY_OPERATORS = new Set(["===", "!==", "==", "!="]);
 const COMPOSED_TYPES = new Set(["BinaryExpression", "LogicalExpression", "ConditionalExpression"]);
+
+function isBooleanCall(node: TSESTree.Node): node is TSESTree.CallExpression {
+  return (
+    node.type === "CallExpression" &&
+    node.callee.type === "Identifier" &&
+    node.callee.name === "Boolean" &&
+    node.arguments.length === 1
+  );
+}
 
 function isLogicalTest(node: TSESTree.Node): boolean {
   return node.type === "LogicalExpression" && node.operator !== "??";

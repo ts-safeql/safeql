@@ -15,4 +15,4 @@ sql<{ id: number }[] | { id: number; name: string }[]>`
 
 An error in only some versions says when it happens: ``column "nam" does not exist (when `full`)``. The new `maxQueryVersions` setting limits how many versions of one query are checked.
 
-A null that a nested Postgres.js fragment writes to a `NOT NULL` column is now reported too.
+SafeQL also reads which values in a nested Postgres.js fragment can be null. You may see new errors for a null written to a `NOT NULL` column, or for a type that lists a `null` the query never returns, as in ``sql`coalesce(email, ${"none"})` ``.

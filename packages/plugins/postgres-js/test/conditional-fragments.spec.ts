@@ -11,11 +11,13 @@ describe("postgres-js queries that choose between fragments", () => {
   const withConnection = usePluginTestDatabase({
     plugins: [{ package: "@ts-safeql/plugin-postgres-js", config: {} }],
     schema: `
+      CREATE TYPE mood AS ENUM ('sad', 'happy');
       CREATE TABLE team (id INTEGER PRIMARY KEY, title TEXT NOT NULL, tags TEXT[]);
       CREATE TABLE member (
         id INTEGER PRIMARY KEY,
         name TEXT NOT NULL,
         email TEXT,
+        mood mood NOT NULL,
         team_id INTEGER NOT NULL REFERENCES team (id)
       );
     `,
@@ -80,6 +82,11 @@ describe("postgres-js queries that choose between fragments", () => {
           function find(full: boolean) {
             return sql<{ id: number; name?: string }[]>\`
               SELECT id \${full ? sql\`, name\` : sql\`\`} FROM member
+            \`;
+          }
+          function label(byMood: boolean) {
+            return sql<{ value: string }[]>\`
+              SELECT \${byMood ? sql\`mood\` : sql\`name\`} AS value FROM member
             \`;
           }
           function pick(byName: boolean) {
