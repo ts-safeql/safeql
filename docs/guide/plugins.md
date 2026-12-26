@@ -122,18 +122,20 @@ Fills the lint database of a connection that has no `databaseUrl` or `migrations
 SafeQL keeps the database, and stores the sources with it as JSON. The next ESLint process passes them to `listFiles` without calling `handler`, so return plain data:
 
 ```ts
-type Sources = { globs: string[] };
+type Sources = { files: string[]; globs: string[] };
 
 const buildDatabase: DatabaseBuilder<Sources> = {
   version: packageJson.version,
   cacheKey: (projectDir) => JSON.stringify([projectDir, config.globs]),
   async handler({ sql, projectDir }) {
-    for (const file of globSync(config.globs, { cwd: projectDir, absolute: true }).sort()) {
+    const globs = config.globs.map((glob) => path.join(projectDir, glob));
+    const files = globSync(globs).sort();
+    for (const file of files) {
       await sql.unsafe(readFileSync(file, "utf8"));
     }
-    return { globs: config.globs.map((glob) => path.join(projectDir, glob)) };
+    return { files, globs };
   },
-  listFiles: ({ globs }) => globSync(globs),
+  listFiles: ({ files, globs }) => [...files, ...globSync(globs)],
 };
 ```
 
