@@ -100,8 +100,7 @@ class ParseTreeAccessor {
   }
 
   unwrap<Tag extends NodeTag>(node: Node | undefined, tag: Tag): NodeOf<Tag> | undefined {
-    const [key, body] = this.getEntry(node);
-    return key === tag ? (body as NodeOf<Tag>) : undefined;
+    return node && (findOwnValue(node, tag) as NodeOf<Tag> | undefined);
   }
 
   toLooseShape(node: object | undefined): string | undefined {
@@ -418,8 +417,7 @@ function getConstantText({ ival, fval, sval, boolval, bsval }: A_Const): string 
 }
 
 function findOwnValue(node: object, key: string): unknown {
-  const [, value] = Object.entries(node).find(([name]) => name === key) ?? [];
-  return value;
+  return Object.hasOwn(node, key) ? node[key as keyof typeof node] : undefined;
 }
 
 function listOwnObjects(value: unknown): readonly object[] {
@@ -457,14 +455,17 @@ function walkObjects(value: unknown): readonly object[] {
 
   while (pending.length > 0) {
     const next = pending.pop();
-    const [node] = Array.isArray(next) ? [] : listOwnObjects(next);
-    const children: unknown[] = Array.isArray(next) ? next : Object.values(node ?? {});
 
-    if (node !== undefined) {
-      found.push(node);
+    if (typeof next !== "object" || next === null) {
+      continue;
     }
 
-    pending.push(...[...children].reverse());
+    if (!Array.isArray(next)) {
+      found.push(next);
+    }
+
+    const children: unknown[] = Array.isArray(next) ? next : Object.values(next);
+    for (let at = children.length - 1; at >= 0; at--) pending.push(children[at]);
   }
 
   return found;

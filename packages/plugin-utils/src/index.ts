@@ -80,6 +80,8 @@ export interface ExpressionSql {
   driverValues?: readonly TSESTree.Expression[];
   /** Set it when the library can send something else than a value's type says, such as SQL or a replacement for `undefined`. SafeQL then uses only that a value can be `null`. */
   canReplaceValues?: boolean;
+  /** Set it when the expression is a nested template, such as a fragment. SafeQL then reads the template instead of `sql` and `values`, which older versions of SafeQL still use. It calls `onExpression` for each expression in it, where `precedingSQL` starts at this template. */
+  template?: TSESTree.TemplateLiteral;
 }
 
 export interface TargetContext {
@@ -284,6 +286,9 @@ export interface SafeQLPlugin {
   /** Non-tag query entrypoints (e.g. builder chains), resolved by `resolveQuery`. Rule-only: runs in the checker process. */
   queryNodeKinds?: QueryNodeSelector[];
   resolveQuery?(params: ResolveQueryContext): ResolvedQuery | "skip";
+
+  /** Set it when an expression can choose between SQL fragments, as in ``a ? sql`x` : sql`y` ``. SafeQL then calls `onExpression` for each side and checks every version of the query. */
+  checksChoices?: boolean;
 
   /** Per interpolated expression: SQL with `$N` placeholders, `false` to skip, or `undefined` for the default `$N::type`. */
   onExpression?(params: {

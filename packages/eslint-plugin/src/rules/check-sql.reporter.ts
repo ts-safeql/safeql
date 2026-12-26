@@ -2,6 +2,7 @@ import { AnnotationDiffer, type Comparison, type Diagnostic } from "@ts-safeql/e
 import type { QuerySourceMapEntry, TypeCheckReport } from "@ts-safeql/plugin-utils";
 import type { TSESLint, TSESTree } from "@typescript-eslint/utils";
 import type { RuleFixer, SourceCode } from "@typescript-eslint/utils/ts-eslint";
+import { formatConditions, findNeededConditions, type Conditions } from "../adapters/conditions";
 import { EnforceTypeOption, RuleOptions } from "./RuleOptions";
 
 export const messages = {
@@ -21,13 +22,17 @@ export type RuleMessage = keyof typeof messages;
 
 export type RuleContext = Readonly<TSESLint.RuleContext<RuleMessage, RuleOptions>>;
 
-type DiagnosticError = {
-  message: string;
-  hint: string | null;
-  position: number | null;
-  sourcemaps: readonly QuerySourceMapEntry[];
-  note?: string;
-};
+interface FailedVersion {
+  readonly conditions: Conditions;
+  readonly diagnostic: Diagnostic;
+  readonly sourcemaps: readonly QuerySourceMapEntry[];
+}
+
+interface DiagnosticParams {
+  readonly tag: TSESTree.Node;
+  readonly failure: FailedVersion;
+  readonly note?: string;
+}
 
 interface PositionedDiagnosticError {
   readonly message: string;
@@ -41,8 +46,10 @@ interface ErrorText {
   readonly note?: string;
 }
 
-interface InvalidQueryParams {
+interface InvalidQueryFinding {
+  readonly kind: "invalid-query";
   readonly node: TSESTree.Node;
+  readonly loc?: TSESTree.SourceLocation;
   readonly message: string;
 }
 
@@ -67,8 +74,8 @@ interface IncorrectTypeAnnotationsParams {
 type DiagnosticsFinding = {
   kind: "diagnostics";
   tag: TSESTree.Node;
-  diagnostics: readonly Diagnostic[];
-  sourcemaps: readonly QuerySourceMapEntry[];
+  failures: readonly FailedVersion[];
+  accepted: readonly Conditions[];
   note?: string;
 };
 
@@ -91,7 +98,7 @@ type ComparisonFinding = {
 export type CheckSqlFinding = Readonly<
   | { kind: "base-error"; tag: TSESTree.Node; error: { message: string }; hint?: string }
   | { kind: "invalid-config"; tag: TSESTree.Node; message: string }
-  | { kind: "invalid-query"; node: TSESTree.Node; message: string }
+  | InvalidQueryFinding
   | { kind: "type-reference-skipped"; node: TSESTree.Node }
   | DiagnosticsFinding
   | TypeCheckFinding
@@ -126,7 +133,7 @@ export class CheckSqlReporter {
       case "type-reference-skipped":
         return this.reportTypeReferenceSkipped(finding.node);
       case "diagnostics":
-        return this.reportFirstDiagnostic(finding);
+        return this.reportDiagnostics(finding);
       case "type-check":
         return this.reportTypeCheckResult(finding);
       case "comparison":
@@ -134,10 +141,11 @@ export class CheckSqlReporter {
     }
   }
 
-  private reportInvalidQuery(params: InvalidQueryParams) {
+  private reportInvalidQuery(params: InvalidQueryFinding) {
     this.context.report({
       messageId: "invalidQuery",
       node: params.node,
+      loc: params.loc ?? params.node.loc,
       data: { error: params.message },
     });
   }
@@ -162,19 +170,36 @@ export class CheckSqlReporter {
     this.context.report({ node, messageId: "typeReferenceSkipped", data: { type } });
   }
 
-  private reportFirstDiagnostic(params: DiagnosticsFinding) {
-    const [diagnostic] = params.diagnostics;
+  private reportDiagnostics({ tag, failures, accepted, note }: DiagnosticsFinding) {
+    const groups = Object.values(
+      Object.groupBy(failures, (failure) => this.getErrorKey(tag, failure)),
+    ).filter((group) => group !== undefined);
 
-    switch (diagnostic.code) {
-      case "internal":
-        return this.reportBaseError({ tag: params.tag, error: diagnostic });
-      default:
-        return this.reportDiagnostic(params.tag, {
-          ...diagnostic,
-          sourcemaps: params.sourcemaps,
-          note: params.note,
-        });
+    for (const group of groups) {
+      const [failure] = group;
+      const otherFailures = failures.filter((each) => !group.includes(each));
+
+      const conditions = findNeededConditions(
+        failure.conditions,
+        accepted.length > 0 ? accepted : otherFailures.map((each) => each.conditions),
+      );
+
+      this.reportDiagnostic({ tag, note, failure: { ...failure, conditions } });
     }
+  }
+
+  private getErrorKey(tag: TSESTree.Node, failure: FailedVersion): string {
+    const loc = this.findErrorLocation(tag, failure);
+    const message = failure.diagnostic.message.replaceAll(/\$\d+/g, "$");
+    return JSON.stringify([loc?.start, message]);
+  }
+
+  private findErrorLocation(tag: TSESTree.Node, { diagnostic, sourcemaps }: FailedVersion) {
+    const { message, position } = diagnostic;
+
+    return position === null
+      ? null
+      : this.locator.findErrorLocation(tag, { message, position, sourcemaps });
   }
 
   private reportTypeCheckResult(params: TypeCheckFinding) {
@@ -234,19 +259,21 @@ export class CheckSqlReporter {
     }
   }
 
-  private reportDiagnostic(tag: TSESTree.Node, error: DiagnosticError) {
-    const { position } = error;
-    const data = { error: formatError(error) };
+  private reportDiagnostic({ tag, failure, note }: DiagnosticParams) {
+    const { conditions, diagnostic } = failure;
+    const { code, hint } = diagnostic;
+    const suffix = conditions.length > 0 ? ` (when ${formatConditions(conditions)})` : "";
+    const message = diagnostic.message.replace(/^.*/, (line) => `${line}${suffix}`);
 
-    if (position === null) {
-      return this.context.report({ node: tag, messageId: "invalidQuery", data });
+    if (code === "internal") {
+      return this.reportBaseError({ tag, error: { message } });
     }
 
     this.context.report({
       node: tag,
       messageId: "invalidQuery",
-      loc: this.locator.findErrorLocation(tag, { ...error, position }),
-      data,
+      loc: this.findErrorLocation(tag, failure) ?? tag.loc,
+      data: { error: formatError({ message, hint, note }) },
     });
   }
 
@@ -314,9 +341,10 @@ class QueryErrorLocator {
 
   findErrorLocation(tag: TSESTree.Node, error: PositionedDiagnosticError) {
     const { sourcemaps, position } = error;
+    const index = position - 1;
 
     const matchingSourceMap = sourcemaps.find(
-      (sourceMap) => position >= sourceMap.generated.start && position < sourceMap.generated.end,
+      (sourceMap) => index >= sourceMap.generated.start && index < sourceMap.generated.end,
     );
 
     const [sourceStart, sourceEnd]: [number, number] = matchingSourceMap
@@ -379,17 +407,16 @@ class QueryErrorLocator {
     position: number,
     sourceMaps: readonly QuerySourceMapEntry[],
   ): [number, number] {
-    let positionOffset = 0;
+    const before = sourceMaps.findLast(({ generated }) => position > generated.end);
 
-    for (const sourceMap of sourceMaps) {
-      if (position < sourceMap.generated.end) {
-        continue;
-      }
+    const start =
+      before === undefined
+        ? position
+        : before.original.start +
+          before.original.text.length +
+          (position - 1 - before.generated.end);
 
-      positionOffset += sourceMap.original.text.length - sourceMap.generated.text.length;
-    }
-
-    return [position + positionOffset, position + positionOffset + 1];
+    return [start, start + 1];
   }
 
   private findNearestMatchIndex({ text, searchText, position }: FindNearestMatchIndexParams) {

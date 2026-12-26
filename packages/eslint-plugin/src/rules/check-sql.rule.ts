@@ -3,7 +3,7 @@ import {
   type ComparableType,
   type CompareOptions,
   type EngineOptions,
-  type QueryUnit,
+  RowTypeMerger,
   type TsType,
 } from "@ts-safeql/engine";
 import type { QueryOutcome, WorkerRequest, WorkerResponse } from "../workers/check-sql.messages";
@@ -18,14 +18,15 @@ import {
   type ResultTransform,
   type SafeQLPlugin,
   type StatementKind,
-  type QuerySourceMapEntry,
   type TargetMatch,
 } from "@ts-safeql/plugin-utils";
 import { deepMergeDefaults, doesMatchPattern, InvalidConfigError } from "@ts-safeql/shared";
 import type { TSESLint, TSESTree } from "@typescript-eslint/utils";
 import type { JSONSchema4 } from "@typescript-eslint/utils/json-schema";
 import { AnnotationResolver, UnresolvedTypeReference } from "../adapters/annotation-ts";
-import { PluginQueryBuilder, TemplateQueryBuilder, type SourceQuery } from "../adapters/source-ts";
+import { PluginQueryBuilder } from "../adapters/plugin-query";
+import type { QueryVersion } from "../adapters/query-draft";
+import { TemplateQueryBuilder, type SourceQuery } from "../adapters/source-ts";
 import { TsTypeFactsResolver } from "../adapters/typefacts-ts";
 import { isInEditorEnv } from "../utils/is-in-editor";
 import { memoize } from "../utils/memoize";
@@ -42,6 +43,7 @@ import {
   TagTarget,
   WrapperTarget,
   defaultInferLiteralOptions,
+  defaultMaxQueryVersions,
 } from "./RuleOptions";
 import { getConfigFromFileWithContext } from "./check-sql.config";
 import {
@@ -162,10 +164,13 @@ interface QuerySite {
   annotations: AnnotationResolver;
   note?: string;
   facts: TsTypeFactsResolver | null;
-  sql: string;
-  params: QueryUnit["params"];
-  sourcemaps: QuerySourceMapEntry[];
-  sent?: QueryUnit["sent"];
+  versions: readonly QueryVersion[];
+  hasEveryVersion: boolean;
+}
+
+interface SourceQueryOptions {
+  facts: TsTypeFactsResolver | null;
+  maxVersions: number;
 }
 
 interface SourceQuerySite {
@@ -370,7 +375,9 @@ class QuerySiteCollector {
     }
 
     return [...groups.values()].map(({ request, sites }) => {
-      const units = sites.map(({ sql, params, sourcemaps, sent }, index) => {
+      const versions = sites.flatMap((site) => site.versions);
+
+      const units = versions.map(({ sql, params, sourcemaps, sent }, index) => {
         return { id: String(index), sql, params, sourcemaps, sent };
       });
 
@@ -503,10 +510,11 @@ class QuerySiteCollector {
     }
 
     const typedFacts = facts === "linter-without-types" ? null : facts;
-    const query = this.resolveSourceQuery(draft, typedFacts);
+    const maxVersions = connection.maxQueryVersions ?? defaultMaxQueryVersions;
+    const query = this.resolveSourceQuery(draft, { facts: typedFacts, maxVersions });
 
     if (query.kind === "invalid") {
-      return [{ kind: "invalid-query", message: query.message, node: query.node }];
+      return [{ ...query, kind: "invalid-query" }];
     }
 
     if (query.kind === "query") {
@@ -517,19 +525,16 @@ class QuerySiteCollector {
         note,
         facts: typedFacts,
         ...query,
-        sourcemaps: [...query.sourcemaps],
       });
     }
 
     return [];
   }
 
-  private resolveSourceQuery(
-    draft: SourceQuerySite,
-    facts: TsTypeFactsResolver | null,
-  ): SourceQuery {
+  private resolveSourceQuery(draft: SourceQuerySite, options: SourceQueryOptions): SourceQuery {
     const { tag, baseNode, query } = draft;
     const { sourceCode } = this.context;
+    const { facts } = options;
 
     if (query !== undefined && facts !== null) {
       return new PluginQueryBuilder(tag, query, { facts, sourceCode }).build();
@@ -541,7 +546,8 @@ class QuerySiteCollector {
 
     const plugins = draft.pluginCtx?.plugins ?? [];
     const sendsTypes = this.isPrismaTag(baseNode, facts);
-    return new TemplateQueryBuilder(tag.quasi, { facts, sourceCode, plugins, sendsTypes }).build();
+    const context = { ...options, sourceCode, plugins, sendsTypes };
+    return new TemplateQueryBuilder(tag.quasi, context).build();
   }
 
   private isPrismaTag(node: TSESTree.Node, facts: TsTypeFactsResolver | null): boolean {
@@ -799,6 +805,7 @@ type CheckAnnotationOptions = {
   output: ComparableType | null;
   pluginTransform: string | undefined;
   comparer: AnnotationComparer;
+  merger: RowTypeMerger;
   getComparableString: GetComparableString;
 };
 
@@ -833,32 +840,45 @@ class QueryOutcomeChecker {
   check(groups: readonly SiteGroup[], responses: readonly WorkerResponse[]): CheckSqlFinding[] {
     return groups.flatMap(({ sites }, index) => {
       const response = responses[index];
+      let checked = 0;
 
-      return sites.flatMap((site, siteIndex): CheckSqlFinding[] => {
-        if (response.kind === "outcomes") {
-          return this.checkOutcome(site, response.outcomes[siteIndex]);
+      return sites.flatMap((site): CheckSqlFinding[] => {
+        if (response.kind !== "outcomes") {
+          return [{ kind: "base-error", error: response.error, tag: site.tag }];
         }
 
-        return [{ kind: "base-error", error: response.error, tag: site.tag }];
+        const start = checked;
+        checked += site.versions.length;
+        return this.checkOutcomes(site, response.outcomes.slice(start, checked));
       });
     });
   }
 
-  private checkOutcome(site: QuerySite, outcome: QueryOutcome): CheckSqlFinding[] {
-    const { tag, facts, sourcemaps, note } = site;
+  private checkOutcomes(site: QuerySite, outcomes: readonly QueryOutcome[]): CheckSqlFinding[] {
+    const { tag, facts, versions, note } = site;
 
-    if (outcome.kind === "diagnostics") {
-      return [{ kind: "diagnostics", tag, sourcemaps, diagnostics: outcome.diagnostics, note }];
+    const failures = outcomes.flatMap((outcome, index) => {
+      const { conditions, sourcemaps } = versions[index];
+      const [diagnostic] = outcome.kind === "diagnostics" ? outcome.diagnostics : [];
+      return diagnostic === undefined ? [] : [{ conditions, sourcemaps, diagnostic }];
+    });
+
+    if (failures.length > 0) {
+      const working = versions.filter((_, index) => outcomes[index].kind === "ok");
+      const accepted = working.map(({ conditions }) => conditions);
+      return [{ kind: "diagnostics", tag, failures, accepted, note }];
     }
 
     const { typeCheck, renameFields } = site.pluginCtx?.targetMatch || {};
 
-    const output =
-      renameFields && outcome.output
-        ? renameFields(toPluginTarget(outcome.output))
-        : outcome.output;
+    const passed = outcomes.filter((outcome) => outcome.kind === "ok");
 
-    const pluginTransform = resolvePluginTransform(site, outcome.statement);
+    const rows = passed.map(({ output }) => {
+      return renameFields && output ? renameFields(toPluginTarget(output)) : output;
+    });
+
+    const [{ statement }] = passed;
+    const pluginTransform = resolvePluginTransform(site, statement);
 
     const comparer = new AnnotationComparer({
       ...toCompareOptions(site.connection),
@@ -866,6 +886,19 @@ class QueryOutcomeChecker {
     });
 
     const getComparableString = (target: ComparableType) => comparer.toComparableText(target);
+    const merger = new RowTypeMerger(getComparableString);
+
+    const [shortest] = rows;
+
+    const isTypeKnown =
+      site.hasEveryVersion ||
+      rows.every((row) => row === null || (shortest && merger.hasType(shortest, row)));
+
+    if (!isTypeKnown) {
+      return [];
+    }
+
+    const output = merger.merge(rows);
 
     if (typeCheck && output && facts && tag.type === "TaggedTemplateExpression") {
       return this.checkTargetTypes({ site, tag, facts, output, typeCheck, getComparableString });
@@ -875,7 +908,14 @@ class QueryOutcomeChecker {
       return [];
     }
 
-    return this.checkAnnotation({ site, output, pluginTransform, comparer, getComparableString });
+    return this.checkAnnotation({
+      site,
+      output,
+      pluginTransform,
+      comparer,
+      merger,
+      getComparableString,
+    });
   }
 
   private checkTargetTypes({
@@ -913,6 +953,7 @@ class QueryOutcomeChecker {
     output,
     pluginTransform,
     comparer,
+    merger,
     getComparableString,
   }: CheckAnnotationOptions): CheckSqlFinding[] {
     const { tag, connection, facts, typeParameter } = site;
@@ -942,8 +983,11 @@ class QueryOutcomeChecker {
       return [];
     }
 
+    const canBeWider = !site.hasEveryVersion && expected !== null && output !== null;
+    const row = canBeWider ? merger.widenColumns(output, expected) : output;
+
     const comparison = comparer.compare({
-      actual: isRowless ? UNKNOWN_ROW : output,
+      actual: isRowless ? UNKNOWN_ROW : row,
       expected,
       hasAnnotation,
     });

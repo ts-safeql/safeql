@@ -43,6 +43,10 @@ interface AnnotationContext {
   depth: number;
 }
 
+interface ResolveParameterOptions {
+  readonly isPresent: boolean;
+}
+
 export class TsTypeFactsResolver {
   readonly contexts: PluginContextBuilder;
   private readonly services: ParserServicesWithTypeInformation;
@@ -97,13 +101,14 @@ export class TsTypeFactsResolver {
     return ref;
   }
 
-  resolveParameter(ref: SourceNodeRef): Parameter | { readonly error: string } {
+  resolveParameter(
+    ref: SourceNodeRef,
+    { isPresent }: ResolveParameterOptions,
+  ): Parameter | { readonly error: string } {
     const node = this.resolveTsNode(ref);
 
     return this.buildParameter(ref, () => {
-      return TS.isConditionalExpression(node)
-        ? this.resolveConditionalStrategy(node)
-        : this.resolveStrategy(this.checker.getTypeAtLocation(node));
+      return isPresent ? this.resolvePresentStrategy(node) : this.resolveWrittenStrategy(node);
     });
   }
 
@@ -168,6 +173,13 @@ export class TsTypeFactsResolver {
       : [];
 
     return signatures.some((signature) => (signature.getTypeParameters()?.length ?? 0) > 0);
+  }
+
+  isAlwaysObject(node: TSESTree.Node): boolean {
+    const type = this.checker.getTypeAtLocation(this.contexts.types.getTsNode(node));
+    const members = type.isUnion() ? type.types : [type];
+    const hasEveryMember = this.isStrict || node.type === "TaggedTemplateExpression";
+    return hasEveryMember && members.every((member) => member.flags & this.flags.Object);
   }
 
   private buildParameter(
@@ -329,6 +341,17 @@ export class TsTypeFactsResolver {
     } catch {
       return null;
     }
+  }
+
+  private resolvePresentStrategy(node: ts.Node): ParameterStrategy | null {
+    const type = this.checker.getNonNullableType(this.checker.getTypeAtLocation(node));
+    return type.flags & this.flags.Never ? null : this.resolveStrategy(type);
+  }
+
+  private resolveWrittenStrategy(node: ts.Node): ParameterStrategy | null {
+    return TS.isConditionalExpression(node)
+      ? this.resolveConditionalStrategy(node)
+      : this.resolveStrategy(this.checker.getTypeAtLocation(node));
   }
 
   private resolveStrategy(type: ts.Type): ParameterStrategy | null {
