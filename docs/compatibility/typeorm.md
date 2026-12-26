@@ -7,6 +7,10 @@ layout: doc
 SafeQL is compatible with [TypeORM](https://typeorm.io). The TypeORM plugin checks the raw SQL you
 run through TypeORM against your database, and can build that database from your TypeORM migrations.
 
+::: tip DEMO
+Check out [@ts-safeql-demos/plugin-typeorm](https://github.com/ts-safeql/safeql/tree/main/demos/plugin-typeorm) for a working example.
+:::
+
 ## Installation
 
 ```bash
@@ -201,7 +205,11 @@ parse, such as `citext[]` or an array of an enum, is a `string`.
 With `parseInt8: true` in your data source, set the type of `bigint` columns yourself:
 
 ```js
-{ databaseUrl, plugins: [typeorm()], overrides: { types: { int8: "number" } } }
+{
+  connectionUrl,
+  plugins: [typeorm({ dataSource: "src/data-source.ts" })],
+  overrides: { types: { int8: "number" } },
+}
 ```
 
 ### Values
@@ -233,8 +241,8 @@ behind the `...`:
 
 ```js
 {
-  databaseUrl,
-  plugins: [typeorm()],
+  connectionUrl,
+  plugins: [typeorm({ dataSource: "src/data-source.ts" })],
   targets: [{ wrapper: "*.query", maxDepth: 2 }],
 }
 ```
