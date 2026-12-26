@@ -12,4 +12,4 @@ dataSource.query<{ id: number }[]>("SELECT id FROM member WHERE id = $1", [first
 //                                                                 ~ operator does not exist: integer = text
 ```
 
-It checks `query()` of data sources, entity managers, repositories and query runners.
+It checks `query()` and the `sql` tag of data sources, entity managers, repositories and query runners.

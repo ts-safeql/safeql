@@ -30,12 +30,14 @@ Called for each TaggedTemplateExpression. Return:
 - `false` to skip entirely (e.g., `sql.fragment`)
 - `undefined` to defer to SafeQL default
 
+A tag gets the options of the target that names it. A tag no target names, such as postgres.js's `tx`, gets the `transform` and `fieldTransform` of the first tag target, unless your plugin sets a `transform` in the match.
+
 ### `onExpression({ node, context })`
 
 Called for each interpolated expression. Return:
 
 - `string` - SQL fragment (use `$N` for placeholder)
-- `{ sql, values }` - the same, with the expression sent for each `$N`, so SafeQL knows which can be null
+- `{ sql, values }` - the same, with the expression sent for each `$N`, so SafeQL knows which can be null. List those that node-postgres sends itself in `driverValues`, and SafeQL gives them a type
 - `false` - skip the entire query
 - `undefined` - use default `$N::type` behavior
 

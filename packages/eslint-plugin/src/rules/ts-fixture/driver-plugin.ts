@@ -6,6 +6,11 @@ export default definePlugin({
   package: "./src/rules/ts-fixture/driver-plugin.ts",
   setup() {
     return {
+      onTarget({ node }) {
+        return node.tag.type === "Identifier" && node.tag.name === "rows"
+          ? { transform: "{type}[]" }
+          : undefined;
+      },
       queryNodeKinds: [{ kind: "CallExpression", callee: { property: { nameIn: ["run"] } } }],
       resolveQuery({ node, unstable_typescript }) {
         const [template, values] = node.arguments;

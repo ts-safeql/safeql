@@ -1,12 +1,16 @@
 import {
   ast,
+  type ExpressionContext,
   type PluginTypeFacts,
   type QuerySourceMapEntry,
   type ResolvedQuery,
   type ResolveQueryContext,
   type StatementKind,
+  type TargetMatch,
 } from "@ts-safeql/plugin-utils";
 import type { TSESTree } from "@typescript-eslint/utils";
+
+type MatchValueParams = { node: TSESTree.Expression; context: ExpressionContext };
 
 type SourceMapParams = {
   node: TSESTree.CallExpression;
@@ -17,6 +21,20 @@ type SourceMapParams = {
 
 export class TypeormQueryReader {
   constructor(private readonly types: PluginTypeFacts) {}
+
+  matchTag(node: TSESTree.TaggedTemplateExpression): TargetMatch | undefined {
+    return this.isMethod(node.tag, "sql") ? { transform: toResult } : undefined;
+  }
+
+  matchValue({ node, context }: MatchValueParams) {
+    const tag = node.parent?.parent;
+
+    if (tag?.type !== "TaggedTemplateExpression" || !this.isMethod(tag.tag, "sql")) {
+      return undefined;
+    }
+
+    return isCallable(context) ? false : { sql: "$N", values: [node], driverValues: [node] };
+  }
 
   resolveCall({ node, unstable_typescript }: ResolveQueryContext): ResolvedQuery | "skip" {
     const [argument, values] = node.arguments;
@@ -113,4 +131,15 @@ function toResult(statement: StatementKind): string {
     case "command":
       return "{type}[]";
   }
+}
+
+function isCallable({ unstable_typescript }: ExpressionContext): boolean {
+  if (unstable_typescript === null) {
+    return false;
+  }
+
+  const { checker, tsNode } = unstable_typescript;
+  const type = checker.getTypeAtLocation(tsNode);
+  const members = type.isUnion() ? type.types : [type];
+  return members.some((member) => member.getCallSignatures().length > 0);
 }

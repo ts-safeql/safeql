@@ -49,8 +49,26 @@ describe("TypeORM raw SQL", () => {
         'queryRunner.query("SELECT id FROM member")',
       ),
       accept(
+        "check the sql tag of a data source, an entity manager, a repository and a query runner",
+        dedent`
+          dataSource.sql<{ id: number }[]>\`SELECT id FROM member WHERE id = \${id}\`;
+          manager.sql<{ id: number }[]>\`SELECT id FROM member\`;
+          repository.sql<{ id: number }[]>\`SELECT id FROM member\`;
+          queryRunner.sql<{ id: number }[]>\`SELECT id FROM member\`;
+        `,
+      ),
+      accept(
         "expect the rows and their count from an update",
         "dataSource.query<[{ id: number }[], number]>(\"UPDATE member SET first_name = 'a' RETURNING id\")",
+      ),
+      accept(
+        "expect the rows and their count from a delete after a common table expression",
+        dedent`
+          dataSource.sql<[{ id: number }[], number]>\`
+            WITH old (id) AS (SELECT id FROM member WHERE first_name = ')')
+            DELETE FROM member WHERE id IN (SELECT id FROM old) RETURNING id
+          \`;
+        `,
       ),
       accept(
         "expect no type from an update that returns no rows",
@@ -63,6 +81,7 @@ describe("TypeORM raw SQL", () => {
           dataSource.query<[unknown[], number]>("UPDATE member SET last_name = 'x'");
           dataSource.query<[{ id: number }[], number]>("DELETE FROM member");
           dataSource.query<Changed>("DELETE FROM member");
+          dataSource.sql<[never[], number]>\`UPDATE member SET last_name = \${name}\`;
         `,
       ),
       accept(
@@ -125,6 +144,14 @@ describe("TypeORM raw SQL", () => {
         `,
       ),
       accept(
+        "accept an object, bytes and a list of objects in a sql tag",
+        dedent`
+          declare const avatar: Buffer;
+          dataSource.sql\`UPDATE member SET settings = \${{ theme: "dark" }}, avatar = \${avatar}\`;
+          dataSource.sql\`UPDATE member SET settings = to_jsonb(\${[{ theme: "dark" }]})\`;
+        `,
+      ),
+      accept(
         "accept an optional value, which node-postgres sends as NULL",
         dedent`
           declare const member: { lastName?: string; settings?: { theme: string }; joined?: Date };
@@ -133,6 +160,8 @@ describe("TypeORM raw SQL", () => {
           dataSource.query("UPDATE member SET last_name = $1", [name ? name : undefined]);
           dataSource.query("UPDATE member SET settings = $1", [member.settings]);
           dataSource.query("UPDATE member SET created_at = $1", [member.joined]);
+          dataSource.sql\`UPDATE member SET last_name = \${member.lastName}\`;
+          dataSource.sql\`UPDATE member SET settings = \${member.settings}\`;
         `,
       ),
       accept(
@@ -141,6 +170,7 @@ describe("TypeORM raw SQL", () => {
           dataSource.query("UPDATE member SET tags = $1", [[]]);
           dataSource.query("UPDATE member SET tags = $1", [name ? [name] : []]);
           dataSource.query<{ id: number }[]>("SELECT id FROM member WHERE id = ANY($1)", [[]]);
+          dataSource.sql\`UPDATE member SET tags = \${[]}\`;
         `,
       ),
       accept(
@@ -150,6 +180,7 @@ describe("TypeORM raw SQL", () => {
           dataSource.query<{ id: number }[]>("SELECT id FROM member WHERE id = (10-$1)", [delta]);
           dataSource.query<{ id: number }[]>("SELECT id FROM member ORDER BY $1", [delta]);
           dataSource.query<{ id: number }[]>("SELECT id FROM member WHERE first_name = $1::text", [delta]);
+          dataSource.sql<{ id: number }[]>\`SELECT id FROM member ORDER BY \${2}\`;
         `,
       ),
       accept(
@@ -202,6 +233,13 @@ describe("TypeORM raw SQL", () => {
           dataSource.query(...buildQuery());
         `,
       ),
+      accept(
+        "leave a sql tag that runs a function value, which TypeORM expands at runtime",
+        dedent`
+          declare const ids: number[];
+          dataSource.sql\`SELECT nope FROM member WHERE id IN (\${() => ids})\`;
+        `,
+      ),
     ],
     invalid: [
       {
@@ -240,8 +278,12 @@ describe("TypeORM raw SQL", () => {
         code: toSource(dedent`
           const key = "name";
           dataSource.query("SELECT jsonb_build_object($1, first_name) FROM member", [key]);
+          dataSource.sql\`SELECT jsonb_build_object(\${key}, first_name) FROM member\`;
         `),
-        errors: [{ messageId: "invalidQuery", line: 11 }],
+        errors: [
+          { messageId: "invalidQuery", line: 11 },
+          { messageId: "invalidQuery", line: 12 },
+        ],
       },
       {
         name: "should report $0, since parameters start at $1",
@@ -268,10 +310,12 @@ describe("TypeORM raw SQL", () => {
           declare const member: { id?: number; name?: string };
           dataSource.query("SELECT id FROM member WHERE first_name = $1", [member.id]);
           dataSource.query("INSERT INTO member (first_name) VALUES ($1)", [member.name]);
+          dataSource.sql\`INSERT INTO member (first_name) VALUES (\${member.name})\`;
         `),
         errors: [
           { messageId: "invalidQuery", line: 11 },
           { messageId: "invalidQuery", line: 12 },
+          { messageId: "invalidQuery", line: 13 },
         ],
       },
       {
@@ -360,6 +404,58 @@ describe("TypeORM raw SQL", () => {
         output: toSource(
           'dataSource.query<[{ id: number }[], number]>("DELETE FROM member RETURNING id");',
         ),
+        errors: [{ messageId: "incorrectTypeAnnotations" }],
+      },
+      {
+        name: "should report a sql tag once when the connection also has targets",
+        options: withConnection({ targets: [{ tag: "*.sql" }, { wrapper: "client.query" }] }),
+        code: toSource("dataSource.sql<{ id: string }[]>`SELECT id FROM member`;"),
+        output: toSource("dataSource.sql<{ id: number }[]>`SELECT id FROM member`;"),
+        errors: [{ messageId: "incorrectTypeAnnotations" }],
+      },
+      {
+        name: "should check the sql tag of an entity manager, a repository and a query runner",
+        options: withConnection(),
+        code: toSource(dedent`
+          manager.sql\`SELECT nope FROM member\`;
+          repository.sql\`SELECT nope FROM member\`;
+          queryRunner.sql\`SELECT nope FROM member\`;
+        `),
+        errors: [
+          { messageId: "invalidQuery", line: 10 },
+          { messageId: "invalidQuery", line: 11 },
+          { messageId: "invalidQuery", line: 12 },
+        ],
+      },
+      {
+        name: "should fix the type of a sql tag",
+        options: withConnection(),
+        code: toSource("dataSource.sql<{ id: number }>`SELECT id FROM member`;"),
+        output: toSource("dataSource.sql<{ id: number }[]>`SELECT id FROM member`;"),
+        errors: [{ messageId: "incorrectTypeAnnotations" }],
+      },
+    ],
+  });
+
+  ruleTester.run("check-sql next to a tag target of the project", rules["check-sql"], {
+    valid: [
+      {
+        name: "should leave the types of a sql tag that a target names",
+        options: withConnection({ targets: [{ tag: "*.sql", skipTypeAnnotations: true }] }),
+        code: toSource("dataSource.sql<{ id: string }[]>`SELECT id FROM member`;"),
+      },
+      {
+        name: "should name the columns of a sql tag as the database does",
+        options: withConnection({ targets: [{ tag: "SQL", fieldTransform: "camel" }] }),
+        code: toSource("dataSource.sql<{ first_name: string }[]>`SELECT first_name FROM member`;"),
+      },
+    ],
+    invalid: [
+      {
+        name: "should check the types of a sql tag that no target names",
+        options: withConnection({ targets: [{ tag: "SQL", skipTypeAnnotations: true }] }),
+        code: toSource("dataSource.sql<{ id: string }[]>`SELECT id FROM member`;"),
+        output: toSource("dataSource.sql<{ id: number }[]>`SELECT id FROM member`;"),
         errors: [{ messageId: "incorrectTypeAnnotations" }],
       },
     ],

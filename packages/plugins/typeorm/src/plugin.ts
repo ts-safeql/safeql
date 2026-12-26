@@ -7,6 +7,10 @@ export default definePlugin({
   setup() {
     return {
       connectionDefaults: { overrides: { types: NODE_POSTGRES_TYPES } },
+      onTarget: ({ node, context }) => new TypeormQueryReader(context.types).matchTag(node),
+      onExpression: ({ node, context }) => {
+        return new TypeormQueryReader(context.types).matchValue({ node, context });
+      },
       queryNodeKinds: [{ kind: "CallExpression", callee: { property: { nameIn: ["query"] } } }],
       resolveQuery: (context) => new TypeormQueryReader(context.types).resolveCall(context),
     };
