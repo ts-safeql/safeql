@@ -1,0 +1,53 @@
+{
+  "name": "@ts-safeql/plugin-typeorm",
+  "version": "6.1.0",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ts-safeql/safeql.git",
+    "directory": "packages/plugins/typeorm"
+  },
+  "files": [
+    "dist",
+    "package.json"
+  ],
+  "type": "module",
+  "types": "dist/index.d.mts",
+  "main": "dist/index.mjs",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.mts",
+      "default": "./dist/index.mjs"
+    }
+  },
+  "scripts": {
+    "build": "unbuild",
+    "dev": "unbuild --stub",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint src test",
+    "test": "vitest",
+    "clean": "rm -rf dist",
+    "publint": "publint --strict"
+  },
+  "devDependencies": {
+    "@ts-safeql/eslint-plugin": "workspace:*",
+    "@ts-safeql/test-utils": "workspace:*",
+    "@types/node": "catalog:",
+    "@typescript-eslint/utils": "catalog:",
+    "dedent": "catalog:",
+    "publint": "catalog:",
+    "typeorm": "1.1.2",
+    "typescript": "catalog:",
+    "unbuild": "catalog:",
+    "vitest": "catalog:"
+  },
+  "peerDependencies": {
+    "typeorm": ">=0.3.0"
+  },
+  "dependencies": {
+    "@ts-safeql/plugin-utils": "workspace:*"
+  },
+  "engines": {
+    "node": ">=22.12.0"
+  }
+}

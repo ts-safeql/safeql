@@ -802,7 +802,7 @@ class QueryOutcomeChecker {
 
     const comparer = new AnnotationComparer({
       ...toCompareOptions(site.connection),
-      transform: site.target.transform,
+      transform: site.query?.transform ?? site.target.transform,
     });
 
     const getComparableString = (target: ComparableType) => comparer.toComparableText(target);
