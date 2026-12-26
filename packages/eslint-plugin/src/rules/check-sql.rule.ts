@@ -561,10 +561,13 @@ function resolveStringOverrides({ overrides }: RuleOptionConnection): Record<str
   return Object.fromEntries(
     Object.entries(overrides?.types ?? {}).map(([name, override]) => {
       const pattern = typeof override === "string" ? override : override.parameter;
-      return [name, doesMatchPattern({ pattern, text: "string" })];
+      const matches = STRING_TYPES.map((text) => doesMatchPattern({ pattern, text }));
+      return [name, matches.includes(true)];
     }),
   );
 }
+
+const STRING_TYPES = ["string", "string[]"];
 
 function toConnectionDescriptor(connection: RuleOptionConnection): ConnectionDescriptor {
   if ("databaseUrl" in connection) {

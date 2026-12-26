@@ -26,11 +26,6 @@ describe("a string passed to a query", () => {
         name: "a uuid next to a number and a string that is cast",
         sql: "SELECT id FROM all_types WHERE uuid_column = ${text} AND numeric_column > ${count} AND int_column = ${text}::int",
       },
-      {
-        name: "a uuid when it has the type of the override",
-        sql: "SELECT id FROM all_types WHERE uuid_column = ${uuid}",
-        types: { uuid: "Uuid" },
-      },
     ].map(({ name, ...query }) => ({ ...toCase(query), name: `should be accepted for ${name}` })),
     invalid: [
       {
@@ -59,6 +54,19 @@ describe("a string passed to a query", () => {
   ruleTester.run("check-sql", checkSqlRule, {
     valid: [],
     invalid: [
+      {
+        ...toCase({
+          sql: "SELECT id FROM all_types WHERE uuid_column = ANY(${texts})",
+          types: { _uuid: "UuidList" },
+        }),
+        name: "should be reported for a list of uuids whose override names another type",
+        errors: [
+          {
+            messageId: "invalidQuery",
+            data: { error: `operator does not exist: uuid = text\n${CAST_HINT}` },
+          },
+        ],
+      },
       {
         ...toCase({
           sql: "SELECT id FROM all_types WHERE uuid_column = ${text} AND text_column = ${count}",

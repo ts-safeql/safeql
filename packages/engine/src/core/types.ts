@@ -49,7 +49,7 @@ export type ArrayElementPolicy = "assume-non-null" | "strict";
 export interface EngineOptions {
   readonly arrayElements: ArrayElementPolicy;
   readonly checkUnions: boolean;
-  /** Says for each overridden type whether it takes a string. */
+  /** Says for each overridden type whether it takes a string or a list of strings. */
   readonly stringOverrides: Readonly<Record<string, boolean>>;
 }
 

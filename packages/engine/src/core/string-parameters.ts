@@ -59,9 +59,17 @@ export class StringParameterResolver {
   private isAccepted({ string }: ParameterTypeFacts, oid: Oid): boolean {
     const type = this.catalog.resolveSqlType(oid, this.options.arrayElements);
 
-    return string?.isList
-      ? type.kind === "array" && this.isReadAsString(type.element)
-      : this.isReadAsString(type);
+    if (string?.isList !== true) {
+      return this.isReadAsString(type);
+    }
+
+    return type.kind === "array" && !this.isListRefused(oid) && this.isReadAsString(type.element);
+  }
+
+  private isListRefused(oid: Oid): boolean {
+    const { catalog, options } = this;
+    const type = catalog.snapshot.types.get(oid);
+    return type !== undefined && options.stringOverrides[catalog.toTypeName(type)] === false;
   }
 
   private isReadAsString(type: SqlType): boolean {
