@@ -229,7 +229,7 @@ export class TemplateQueryBuilder {
     draft: VersionDraft,
     { expression, fragment }: ResolvedExpression,
   ): readonly VersionDraft[] {
-    const { node, range, template } = expression;
+    const { node, range, isPresent, template } = expression;
 
     const { sql, values, ...options }: ExpressionSql = fragment ?? { sql: "$N", values: [node] };
 
@@ -246,7 +246,9 @@ export class TemplateQueryBuilder {
         return this.stop({ kind: "invalid", message: parameter.error, node });
       }
 
-      parameters.push(written.includes(value) ? parameter : toCheckedLater(parameter));
+      const nullable = isPresent && value === node ? "no" : parameter.nullable;
+      const known = { ...parameter, nullable };
+      parameters.push(written.includes(value) ? known : toCheckedLater(known));
     }
 
     draft.addFragment({ original: this.getOriginal(range, template), sql, parameters });

@@ -199,6 +199,24 @@ describe("postgres-js queries that choose between fragments", () => {
         `,
       ),
       accept(
+        "a fallback for a value that a fragment writes to a NOT NULL column",
+        dedent`
+          function rename(name: string | null) {
+            return sql\`UPDATE member SET \${sql\`name = \${name ?? sql\`'a'\`}\`}\`;
+          }
+        `,
+      ),
+      accept(
+        "a fallback for one of two values that may be missing",
+        dedent`
+          function find(first: boolean, name?: string, other?: string) {
+            return sql<{ id: number }[]>\`
+              SELECT id FROM member WHERE name = \${(first ? name : other) ?? sql\`'a'\`}
+            \`;
+          }
+        `,
+      ),
+      accept(
         "a value helper or null",
         dedent`
           function save(tags: string[] | null) {

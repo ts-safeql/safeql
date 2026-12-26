@@ -105,12 +105,12 @@ export class TsTypeFactsResolver {
     const type = isPresent ? this.checker.getNonNullableType(written) : written;
 
     try {
-      const strategy = TS.isConditionalExpression(node)
-        ? this.resolveConditionalStrategy(node)
-        : this.resolveStrategy(type);
+      const strategy =
+        TS.isConditionalExpression(node) && !isPresent
+          ? this.resolveConditionalStrategy(node)
+          : this.resolveStrategy(type);
 
-      const facts = this.resolveFacts(ref);
-      return { strategy, ...facts, nullable: isPresent ? "no" : facts.nullable };
+      return { strategy, ...this.resolveFacts(ref) };
     } catch (error) {
       if (error instanceof NoPgType) {
         return { error: error.message };
