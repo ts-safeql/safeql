@@ -60,9 +60,9 @@ dataSource.query("SELECT id FROM member WHERE id = $1", [firstName]);
 //                                               ~ operator does not exist: integer = text
 ```
 
-A string fits every column TypeORM returns as a string, such as `uuid` and `bigint`. To accept only
-[your own type](/api/#connections-overrides-types-optional) there, name it in the overrides. A string is
-reported where the column is a `timestamptz`, `jsonb` or an enum. Cast it to the column's type:
+A string fits every column TypeORM returns as a string, such as `uuid` and `bigint`, and an `interval`,
+`point` or `circle`. To accept only [your own type](/api/#connections-overrides-types-optional) there, name
+it in the overrides. A string is reported where the column is a `timestamptz`, `jsonb` or an enum. Cast it to the column's type:
 
 ```typescript
 dataSource.query("SELECT id FROM member WHERE joined_at > $1::timestamptz", [since]);
