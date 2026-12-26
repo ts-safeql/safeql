@@ -110,6 +110,7 @@ export class TemplateQueryBuilder {
   private maxVersions: number;
   private stopped: StoppedQuery | null = null;
   private isOverLimit = false;
+  private hasUnknownParts = false;
   private paths: Map<string, Conditions> | null = null;
   private readonly choicePaths = new Map<TSESTree.Expression, Set<string>>();
   private readonly shortestLengths = new Map<TSESTree.Expression, number>();
@@ -136,7 +137,7 @@ export class TemplateQueryBuilder {
       this.maxVersions = maxVersions;
     }
 
-    const every = this.buildVersion([]);
+    const every = this.buildEveryVersion();
     const drafts = this.isOverLimit ? this.buildVersionPerPath() : every;
 
     if (this.stopped !== null) {
@@ -145,6 +146,14 @@ export class TemplateQueryBuilder {
 
     const versions = drafts.map((draft) => draft.build(this.context.sendsTypes));
     return { kind: "query", versions, hasEveryVersion: !this.isOverLimit };
+  }
+
+  private buildEveryVersion(): readonly VersionDraft[] {
+    const drafts = this.buildVersion([]);
+
+    return this.hasUnknownParts && drafts.length > 1
+      ? drafts.flatMap(({ conditions }) => this.buildVersion(conditions))
+      : drafts;
   }
 
   private buildVersion(conditions: Conditions): readonly VersionDraft[] {
@@ -302,6 +311,7 @@ export class TemplateQueryBuilder {
     const [holds, ...others] = new Set(outcomes.map((outcome) => outcome.holds));
 
     if (holds === undefined || others.length > 0) {
+      this.hasUnknownParts = true;
       return part.whenUnknown;
     }
 

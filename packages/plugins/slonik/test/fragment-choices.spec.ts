@@ -109,6 +109,15 @@ describe("Slonik queries that choose between fragments", () => {
         });
       }),
       accept(
+        "a filter that is left out with a join that comes after it",
+        dedent`
+          export const find = (city?: string) => sql.unsafe\`
+            SELECT \${sql.and([sql.fragment\`product.id > 0\`, city ? sql.fragment\`store.city = \${city}\` : null])} AS matches
+            FROM product \${city ? sql.fragment\`JOIN store ON store.id = product.store_id\` : sql.fragment\`\`}
+          \`;
+        `,
+      ),
+      accept(
         "an optional column with an optional field",
         "export const find = (full: boolean) => sql.type(z.object({ id: z.number(), title: z.string().optional() }))`SELECT id ${full ? sql.fragment`, title` : sql.fragment``} FROM product`;",
       ),
