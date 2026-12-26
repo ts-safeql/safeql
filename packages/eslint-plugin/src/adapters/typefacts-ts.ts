@@ -92,16 +92,21 @@ export class TsTypeFactsResolver {
     return ref;
   }
 
-  resolveParameter(ref: SourceNodeRef): Parameter | { readonly error: string } {
+  resolveParameter(
+    ref: SourceNodeRef,
+    { isPresent }: { readonly isPresent: boolean },
+  ): Parameter | { readonly error: string } {
     const node = this.resolveTsNode(ref);
-    const type = this.checker.getTypeAtLocation(node);
+    const written = this.checker.getTypeAtLocation(node);
+    const type = isPresent ? this.checker.getNonNullableType(written) : written;
 
     try {
       const strategy = TS.isConditionalExpression(node)
         ? this.resolveConditionalStrategy(node)
         : this.resolveStrategy(type);
 
-      return { strategy, ...this.resolveFacts(ref) };
+      const facts = this.resolveFacts(ref);
+      return { strategy, ...facts, nullable: isPresent ? "no" : facts.nullable };
     } catch (error) {
       if (error instanceof NoPgType) {
         return { error: error.message };

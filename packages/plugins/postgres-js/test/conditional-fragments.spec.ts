@@ -3,6 +3,7 @@ import { createPluginRuleTester, usePluginTestDatabase } from "@ts-safeql/test-u
 import dedent from "dedent";
 import path from "path";
 import { describe } from "vitest";
+import { createQueryCases, toSource } from "./query-cases";
 
 const ruleTester = createPluginRuleTester(path.resolve(__dirname, "./ts-fixture"));
 
@@ -10,7 +11,7 @@ describe("postgres-js queries that choose between fragments", () => {
   const withConnection = usePluginTestDatabase({
     plugins: [{ package: "@ts-safeql/plugin-postgres-js", config: {} }],
     schema: `
-      CREATE TABLE team (id INTEGER PRIMARY KEY, title TEXT NOT NULL);
+      CREATE TABLE team (id INTEGER PRIMARY KEY, title TEXT NOT NULL, tags TEXT[]);
       CREATE TABLE member (
         id INTEGER PRIMARY KEY,
         name TEXT NOT NULL,
@@ -20,21 +21,7 @@ describe("postgres-js queries that choose between fragments", () => {
     `,
   });
 
-  const accept = (name: string, code: string, options = {}) => ({
-    name: `should accept ${name}`,
-    options: withConnection(options),
-    code: toSource(code),
-  });
-
-  const report = (name: string, code: string, ...reports: Report[]) => ({
-    ...accept(name, code),
-    name: `should report ${name}`,
-    errors: reports.map(({ error, at }) => ({
-      messageId: "invalidQuery" as const,
-      data: { error },
-      ...findPosition(toSource(code), at),
-    })),
-  });
+  const { accept, report } = createQueryCases(withConnection);
 
   ruleTester.run("check-sql", rules["check-sql"], {
     valid: [
@@ -159,6 +146,24 @@ describe("postgres-js queries that choose between fragments", () => {
             return sql<{ contact: string | null }[]>\`
               SELECT \${withEmail ? sql\`email\` : sql\`name\`} AS contact FROM member
             \`;
+          }
+        `,
+      ),
+      accept(
+        "a fragment used in place of a missing value",
+        dedent`
+          function find(id: number | undefined, name: string | null) {
+            return sql<{ id: number }[]>\`
+              SELECT id FROM member WHERE id = \${id || sql\`1\`} AND name = \${name ?? sql\`'a'\`}
+            \`;
+          }
+        `,
+      ),
+      accept(
+        "a value helper or null",
+        dedent`
+          function save(tags: string[] | null) {
+            return sql\`UPDATE team SET tags = \${tags ? sql.array(tags) : null} WHERE id = 1\`;
           }
         `,
       ),
@@ -379,6 +384,98 @@ describe("postgres-js queries that choose between fragments", () => {
         },
       ),
       report(
+        "a wrong column above the limit, in a fragment that either of two conditions leads to",
+        dedent`
+          function find(name?: string, email?: string) {
+            return sql\`
+              -- @safeql maxQueryVersions=1
+              SELECT id FROM member
+              \${name || email ? sql\`WHERE \${name ? sql\`nam = \${name}\` : sql\`true\`}\` : sql\`\`}
+            \`;
+          }
+        `,
+        {
+          at: "nam =",
+          error: dedent`
+            column "nam" does not exist (when \`name\`)
+            Hint: Perhaps you meant to reference the column "member.name".
+          `,
+        },
+      ),
+      report(
+        "a wrong column above the limit, after a choice that needs both conditions",
+        dedent`
+          function find(from?: number, to?: number) {
+            return sql\`
+              -- @safeql maxQueryVersions=1
+              SELECT id FROM member
+              \${from && to ? sql\`WHERE id > \${from}\` : from ? sql\`WHERE idd > \${from}\` : sql\`\`}
+            \`;
+          }
+        `,
+        {
+          at: "idd",
+          error: dedent`
+            column "idd" does not exist (when \`from\` and \`!to\`)
+            Hint: Perhaps you meant to reference the column "member.id".
+          `,
+        },
+      ),
+      report(
+        "a missing default for a column that is not always given",
+        dedent`
+          function add(name: string | undefined) {
+            return sql\`INSERT INTO team (id, title) VALUES (1, \${name ?? sql\`DEFAULT\`})\`;
+          }
+        `,
+        {
+          at: "INSERT",
+          error: dedent`
+            null value in column "title" violates not-null constraint (when \`name == null\`)
+            Hint: Column "title" is not nullable and has no default value.
+          `,
+        },
+      ),
+      report(
+        "a condition with its parentheses",
+        dedent`
+          function find(order?: string) {
+            return sql\`SELECT id FROM member \${(order ?? "asc") === "asc" ? sql\`WHERE nope\` : sql\`\`}\`;
+          }
+        `,
+        {
+          at: "nope",
+          error: dedent`
+            column "nope" does not exist (when \`(order ?? "asc") === "asc"\`)
+            Hint: Perhaps you meant to reference the column "member.name".
+          `,
+        },
+      ),
+      report(
+        "a fragment after &&, which sends the condition itself when it is false",
+        dedent`
+          function find(active: boolean) {
+            return sql\`SELECT id FROM member WHERE true \${active && sql\`AND id > 1\`}\`;
+          }
+        `,
+        { at: "active &&", error: 'syntax error at or near "$1" (when `!active`)' },
+      ),
+      report(
+        "a wrong column in a fragment used in place of a missing value",
+        dedent`
+          function find(id: number | undefined) {
+            return sql\`SELECT id FROM member WHERE id = \${id ?? sql\`idd\`}\`;
+          }
+        `,
+        {
+          at: "idd",
+          error: dedent`
+            column "idd" does not exist (when \`id == null\`)
+            Hint: Perhaps you meant to reference the column "member.id".
+          `,
+        },
+      ),
+      report(
         "a setting comment it cannot read",
         dedent`
           const query = sql\`
@@ -409,15 +506,4 @@ function toFilters(idType: string) {
       \`;
     }
   `;
-}
-
-type Report = { error: string; at: string };
-
-function findPosition(code: string, text: string) {
-  const before = code.slice(0, code.indexOf(text)).split("\n");
-  return { line: before.length, column: (before.at(-1) ?? "").length + 1 };
-}
-
-function toSource(code: string) {
-  return `import postgres from "postgres";\nconst sql = postgres();\n${code}`;
 }

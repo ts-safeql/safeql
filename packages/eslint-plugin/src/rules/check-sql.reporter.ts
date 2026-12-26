@@ -250,7 +250,7 @@ export class CheckSqlReporter {
     const { conditions, diagnostic } = failure;
     const { code, hint } = diagnostic;
     const suffix = conditions.length > 0 ? ` (when ${formatConditions(conditions)})` : "";
-    const message = `${diagnostic.message}${suffix}`;
+    const message = diagnostic.message.replace(/^.*/, (line) => `${line}${suffix}`);
 
     if (code === "internal") {
       return this.reportBaseError({ tag, error: { message } });
@@ -394,17 +394,16 @@ class QueryErrorLocator {
     position: number,
     sourceMaps: readonly QuerySourceMapEntry[],
   ): [number, number] {
-    let positionOffset = 0;
+    const before = sourceMaps.findLast(({ generated }) => position > generated.end);
 
-    for (const sourceMap of sourceMaps) {
-      if (position <= sourceMap.generated.end) {
-        continue;
-      }
+    const start =
+      before === undefined
+        ? position
+        : before.original.start +
+          before.original.text.length +
+          (position - 1 - before.generated.end);
 
-      positionOffset += sourceMap.original.text.length - sourceMap.generated.text.length;
-    }
-
-    return [position + positionOffset, position + positionOffset + 1];
+    return [start, start + 1];
   }
 
   private findNearestMatchIndex({ text, searchText, position }: FindNearestMatchIndexParams) {

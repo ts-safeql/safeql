@@ -3,9 +3,14 @@ import type { TSESLint, TSESTree } from "@typescript-eslint/utils";
 
 type Test = Readonly<
   | { kind: "truthy"; subject: string; opposite: string }
-  | { kind: "nullish"; subject: string }
-  | { kind: "equals"; subject: string; constant: unknown }
+  | { kind: "nullish"; subject: string; operand: string }
+  | { kind: "equals"; subject: string; operand: string; constant: unknown }
 >;
+
+interface Operand {
+  readonly subject: string;
+  readonly operand: string;
+}
 
 interface Condition {
   readonly test: Test;
@@ -19,8 +24,41 @@ export interface ConditionOutcome {
   readonly holds: boolean;
 }
 
+export interface Choice {
+  readonly whenTrue: TSESTree.Expression;
+  readonly whenFalse: TSESTree.Expression;
+  readonly presentValue: TSESTree.Expression | null;
+  readonly listOutcomes: (known: Conditions) => readonly ConditionOutcome[];
+}
+
 export class ConditionReader {
   constructor(private readonly sourceCode: Readonly<TSESLint.SourceCode>) {}
+
+  readChoice(node: TSESTree.Expression): Choice | null {
+    const choice = ast.estree.unwrap(node);
+
+    if (choice.type === "ConditionalExpression") {
+      const { test, consequent: whenTrue, alternate: whenFalse } = choice;
+      const listOutcomes = (known: Conditions) => this.listOutcomes(test, known);
+      return { whenTrue, whenFalse, presentValue: null, listOutcomes };
+    }
+
+    if (choice.type !== "LogicalExpression") {
+      return null;
+    }
+
+    const { left, operator, right } = choice;
+
+    if (operator === "??") {
+      const test = { kind: "nullish", ...this.readOperand(left) } as const;
+      const listOutcomes = (known: Conditions) => listTestOutcomes(test, known);
+      return { whenTrue: right, whenFalse: left, presentValue: left, listOutcomes };
+    }
+
+    const [whenTrue, whenFalse] = operator === "&&" ? [right, left] : [left, right];
+    const listOutcomes = (known: Conditions) => this.listOutcomes(left, known);
+    return { whenTrue, whenFalse, presentValue: left, listOutcomes };
+  }
 
   listOutcomes(node: TSESTree.Expression, known: Conditions): readonly ConditionOutcome[] {
     const condition = ast.estree.unwrap(node);
@@ -38,9 +76,8 @@ export class ConditionReader {
       return condition.operator.startsWith("!") ? outcomes.map(toOpposite) : outcomes;
     }
 
-    const subject = this.getText(condition);
-    const opposite = NEGATED_WITHOUT_PARENTHESES.has(condition.type) ? subject : `(${subject})`;
-    return listTestOutcomes({ kind: "truthy", subject, opposite: `!${opposite}` }, known);
+    const { subject, operand } = this.readOperand(condition);
+    return listTestOutcomes({ kind: "truthy", subject, opposite: `!${operand}` }, known);
   }
 
   private listLogicalOutcomes(
@@ -57,30 +94,32 @@ export class ConditionReader {
     const isStrict = operator === "===" || operator === "!==";
     const onRight = readConstant(right);
     const written = onRight ?? readConstant(left);
-    const subject = this.getText(onRight === null ? right : left);
+    const tested = this.readOperand(onRight === null ? right : left);
 
     if (written !== null && isStrict) {
-      return { kind: "equals", subject, constant: written.constant };
+      return { kind: "equals", ...tested, constant: written.constant };
     }
 
     if (written !== null && (written.constant ?? null) === null) {
-      return { kind: "nullish", subject };
+      return { kind: "nullish", ...tested };
     }
 
     const [equals, differs] = isStrict ? ["===", "!=="] : ["==", "!="];
-    const [first, second] = [this.getText(left), this.getText(right)];
+    const [first, second] = [left, right].map((side) => this.readOperand(side).operand);
     const opposite = `${first} ${differs} ${second}`;
     return { kind: "truthy", subject: `${first} ${equals} ${second}`, opposite };
   }
 
-  private getText(node: TSESTree.Node): string {
-    return this.sourceCode.getText(ast.estree.unwrap(node));
+  private readOperand(node: TSESTree.Node): Operand {
+    const operand = ast.estree.unwrap(node);
+    const subject = this.sourceCode.getText(operand);
+    return { subject, operand: COMPOSED_TYPES.has(operand.type) ? `(${subject})` : subject };
   }
 }
 
 const EQUALITY_OPERATORS = new Set(["===", "!==", "==", "!="]);
 
-const NEGATED_WITHOUT_PARENTHESES = new Set(["Identifier", "MemberExpression", "CallExpression"]);
+const COMPOSED_TYPES = new Set(["BinaryExpression", "LogicalExpression", "ConditionalExpression"]);
 
 export function findNeededConditions(
   conditions: Conditions,
@@ -92,7 +131,7 @@ export function findNeededConditions(
   }, conditions);
 }
 
-function canHold(conditions: Conditions, known: Conditions): boolean {
+export function canHold(conditions: Conditions, known: Conditions): boolean {
   return conditions.every(({ test, holds }) => findAnswer(test, known) !== !holds);
 }
 
@@ -101,15 +140,13 @@ export function formatConditions(conditions: Conditions): string {
 }
 
 function formatCondition({ test, holds }: Condition): string {
-  const { subject } = test;
-
   switch (test.kind) {
     case "truthy":
-      return holds ? subject : test.opposite;
+      return holds ? test.subject : test.opposite;
     case "nullish":
-      return `${subject} ${holds ? "==" : "!="} null`;
+      return `${test.operand} ${holds ? "==" : "!="} null`;
     case "equals":
-      return `${subject} ${holds ? "===" : "!=="} ${formatConstant(test.constant)}`;
+      return `${test.operand} ${holds ? "===" : "!=="} ${formatConstant(test.constant)}`;
   }
 }
 
