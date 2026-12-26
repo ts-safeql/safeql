@@ -2,6 +2,7 @@ import dedent from "dedent";
 import fs from "fs";
 import path from "path";
 import { type TestDatabaseHandle, TestDatabaseProvisioner } from "@ts-safeql/test-utils";
+import type { EntityClass } from "@ts-safeql/plugin-utils";
 import type { Sql } from "postgres";
 import { afterAll, afterEach, beforeAll } from "vitest";
 import plugin from "../src/index";
@@ -83,6 +84,11 @@ export class TypeormProjects {
     const { buildDatabase } = plugin.factory(DEFAULT_CONFIG);
     const files = buildDatabase?.listFiles(JSON.parse(JSON.stringify(sources))) ?? [];
     return [...new Set(files)].map((file) => path.relative(projectDir, file)).sort();
+  }
+
+  hasEntity(sources: unknown, entity: EntityClass): boolean {
+    const { buildDatabase } = plugin.factory(DEFAULT_CONFIG);
+    return buildDatabase?.hasEntity?.(sources, entity) ?? false;
   }
 
   async clearDatabase() {

@@ -142,10 +142,13 @@ The first of these that points to one database decides:
 
 1. The name it is injected by: `@InjectDataSource("billing")`, `@InjectEntityManager("billing")` or
    `@InjectRepository(Invoice, "billing")`. A constant such as `BillingConnection.READER` works too.
-2. The folder: the first connection in the list. Change the order with ESLint's `files`, as above.
+2. The entity: a `Repository<Invoice>` belongs to the database whose data source lists `Invoice`.
+3. The folder: the first connection in the list. Change the order with ESLint's `files`, as above.
 
 `names` match whole words in any case, so `"billing"` matches `readOnlyBillingDb` and `BILLING_READER`.
 `@InjectDataSource()` without a name belongs to the connection that has `"default"` in its `names`.
+Entities are read from your source files, so a glob that points at build output, such as
+`dist/**/*.entity.js`, doesn't help to place a query.
 
 SafeQL never picks a database by the tables a query names. A billing query that reads a catalog table is an
 error, and the error says which database was used and why:

@@ -18,6 +18,10 @@ export function findPackageFolder(folder: string): string {
   return manifest === undefined ? folder : path.dirname(manifest);
 }
 
+export function findRealPath(file: string): string {
+  return fs.existsSync(file) ? fs.realpathSync.native(file) : file;
+}
+
 export function listSourceFiles(pattern: string): string[] {
   return globSync(toGlob(pattern), { absolute: true })
     .filter((file) => /(?<!\.d)\.[cm]?[jt]s$/.test(file))

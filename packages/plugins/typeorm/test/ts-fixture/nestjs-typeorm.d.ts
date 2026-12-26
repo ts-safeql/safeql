@@ -3,4 +3,5 @@ declare module "@nestjs/typeorm" {
 
   export function InjectDataSource(name?: string): InjectDecorator;
   export function InjectEntityManager(name?: string): InjectDecorator;
+  export function InjectRepository(entity: unknown, name?: string): InjectDecorator;
 }

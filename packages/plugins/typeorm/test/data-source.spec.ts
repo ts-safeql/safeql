@@ -165,17 +165,21 @@ describe("the data source file", () => {
     projects.write(project, {
       ...MEMBER_MIGRATIONS,
       "package.json": "{}",
+      "src/member.entity.ts": "export class Member {}",
       "src/data-source.ts": toDataSource(dedent`
+        entities: [__dirname + "/*.entity{.ts,.js}"],
         migrations: [__dirname + "/migrations/*{.ts,.js}"],
       `),
     });
 
     // ACT
-    await projects.build(project);
+    const sources = await projects.build(project);
 
     // ASSERT
     const applied = await projects.listAppliedMigrations();
+    const file = path.join(project, "src/member.entity.ts");
     expect(applied).toEqual(BOTH_MIGRATIONS);
+    expect(projects.hasEntity(sources, { name: "Member", file })).toBe(true);
   });
 
   it("should resolve its globs from its own package when another package is linted", async () => {

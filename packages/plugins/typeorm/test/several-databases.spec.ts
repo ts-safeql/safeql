@@ -3,7 +3,7 @@ import { TestDatabaseProvisioner } from "@ts-safeql/test-utils";
 import { createPluginRuleTester } from "@ts-safeql/test-utils/rule-tester";
 import dedent from "dedent";
 import path from "path";
-import { afterAll, describe } from "vitest";
+import { afterAll, beforeAll, describe } from "vitest";
 
 type Database = "catalog" | "billing";
 
@@ -64,6 +64,20 @@ describe("the database a query belongs to", () => {
         `,
       ),
       accept(
+        "put it before the entity",
+        toService(
+          '@InjectRepository(Team, "billing") private readonly teams: Repository<Team>',
+          `this.teams.${INVOICE_QUERY}`,
+        ),
+      ),
+      accept(
+        "use the next signal when it names two databases",
+        toService(
+          '@InjectRepository(Invoice, "catalog_billing") private readonly invoices: Repository<Invoice>',
+          `this.invoices.${INVOICE_QUERY}`,
+        ),
+      ),
+      accept(
         "read the token of a provider of the project",
         toService(
           '@Inject("BILLING_DATA_SOURCE") private readonly db: DataSource',
@@ -106,12 +120,62 @@ describe("the database a query belongs to", () => {
     ],
   });
 
+  ruleTester.run("check-sql by the entity", rules["check-sql"], {
+    valid: [
+      accept(
+        "read the entity of an injected repository",
+        toService(
+          "@InjectRepository(Invoice) private readonly invoices: Repository<Invoice>",
+          `this.invoices.${INVOICE_QUERY}`,
+        ),
+      ),
+      accept(
+        "read the entity of a repository class",
+        dedent`
+          class BaseRepository<T extends object> extends Repository<T> {}
+
+          export class InvoiceRepository extends BaseRepository<Invoice> {
+            run = () => this.${INVOICE_QUERY};
+          }
+        `,
+      ),
+      accept(
+        "read the entity of an extended repository",
+        dedent`
+          export const invoices = db.getRepository(Invoice).extend({
+            findAll() {
+              return this.${INVOICE_QUERY};
+            },
+          });
+
+          export const run = () => invoices.${INVOICE_QUERY};
+        `,
+      ),
+    ],
+    invalid: [
+      {
+        name: "should report a table of the other database",
+        options: CATALOG_FIRST,
+        code: toSource(`db.getRepository(Invoice).${TEAM_QUERY};`),
+        errors: toMissing(
+          "team",
+          'Checked against "billing": its data source lists the entity Invoice.',
+        ),
+      },
+    ],
+  });
+
   ruleTester.run("check-sql by the order of the connections", rules["check-sql"], {
     valid: [
       {
         name: "should use billing when it is first",
         options: [{ connections: [billing, catalog] }],
         code: toSource(`db.${INVOICE_QUERY};`),
+      },
+      {
+        name: "should still go by the entity when no connection has names",
+        options: [{ connections: [toConnection("catalog"), toConnection("billing")] }],
+        code: toSource(`db.getRepository(Invoice).${INVOICE_QUERY};`),
       },
     ],
     invalid: [
@@ -145,6 +209,47 @@ describe("the database a query belongs to", () => {
   });
 });
 
+describe("the entities of ready databases", () => {
+  const names = {
+    catalog: provisioner.generateDatabaseName(),
+    billing: provisioner.generateDatabaseName(),
+  };
+
+  const toReadyConnection = (database: Database) => ({
+    databaseUrl: provisioner.buildDatabaseUrl(names[database]),
+    plugins: [toPlugin(database, [database])],
+  });
+
+  beforeAll(async () => {
+    const databases = [
+      { databaseName: names.catalog, table: "team" },
+      { databaseName: names.billing, table: "invoice" },
+    ];
+
+    for (const { databaseName, table } of databases) {
+      const { sql } = await provisioner.create({ databaseName });
+      await sql`CREATE TABLE ${sql(table)} (id INTEGER PRIMARY KEY)`;
+      await sql.end();
+    }
+  });
+
+  afterAll(async () => {
+    await provisioner.removeDatabase(names.catalog);
+    await provisioner.removeDatabase(names.billing);
+  });
+
+  ruleTester.run("check-sql", rules["check-sql"], {
+    valid: [
+      {
+        name: "should read the data source files without building a database",
+        options: [{ connections: [toReadyConnection("catalog"), toReadyConnection("billing")] }],
+        code: toSource(`db.getRepository(Invoice).${INVOICE_QUERY};`),
+      },
+    ],
+    invalid: [],
+  });
+});
+
 function toPlugin(database: Database, names?: string[]) {
   const dataSource = `test/ts-fixture/${database}/data-source.ts`;
   return { package: PLUGIN_PACKAGE, config: { dataSource, names } };
@@ -161,8 +266,10 @@ function toConnection(database: Database, options?: ConnectionOptions) {
 function toSource(code: string) {
   return dedent`
     import { Inject } from "@nestjs/common";
-    import { InjectDataSource, InjectEntityManager } from "@nestjs/typeorm";
-    import { DataSource, EntityManager } from "typeorm";
+    import { InjectDataSource, InjectEntityManager, InjectRepository } from "@nestjs/typeorm";
+    import { DataSource, EntityManager, Repository } from "typeorm";
+    import { Invoice } from "./billing/invoice.entity";
+    import { Team } from "./catalog/team.entity";
 
     declare const db: DataSource;
     declare const billingDb: DataSource;

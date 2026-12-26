@@ -1,6 +1,7 @@
 import type {
   ChooseConnectionParams,
   ConnectionChoice,
+  EntityClass,
   PluginConnection,
 } from "@ts-safeql/plugin-utils";
 import {
@@ -38,14 +39,24 @@ export class DatabaseChooser<Config extends DatabaseConfig> {
     return { connection, note: `Checked against "${this.toLabel(connection)}": ${reason}.` };
   }
 
-  private findByOrigin({ injection }: QueryOrigin) {
-    return injection && this.findInjected(injection);
+  private findByOrigin({ injection, entity }: QueryOrigin) {
+    return (injection && this.findInjected(injection)) ?? this.findByEntity(entity);
   }
 
   private findInjected({ name }: Injection) {
     return name === undefined
       ? this.findByLongestName({ text: "default" }, "it is injected without a name")
       : this.findByLongestName(name, `it is injected with ${name.text}`);
+  }
+
+  private findByEntity(entity: EntityClass | undefined) {
+    if (entity === undefined) {
+      return undefined;
+    }
+
+    const reason = `its data source lists the entity ${entity.name}`;
+    const owners = this.connections.filter((connection) => connection.hasEntity(entity));
+    return pickAgreed(owners.map((connection) => ({ connection, reason })));
   }
 
   private findByLongestName({ text, value = text }: DataSourceName, reason: string) {
