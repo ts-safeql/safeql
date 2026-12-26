@@ -93,6 +93,13 @@ describe("a string passed to a query", () => {
         }),
         name: "should be accepted for a list of uuids whose own override takes it",
       },
+      {
+        ...toCase({
+          sql: "SELECT id FROM all_types WHERE numeric_column = ANY(${texts})",
+          types: { _numeric: { parameter: "string", return: "number[]" } },
+        }),
+        name: "should be accepted for a list of numerics whose own override takes its text form",
+      },
     ],
     invalid: [
       {

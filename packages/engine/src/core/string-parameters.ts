@@ -74,7 +74,8 @@ export class StringParameterResolver {
   private findListOverride(oid: Oid): boolean | undefined {
     const type = this.catalog.snapshot.types.get(oid);
     const name = type === undefined ? "" : this.catalog.toTypeName(type);
-    return this.overrides.get(name)?.includes("string[]");
+    const override = this.overrides.get(name);
+    return override === undefined ? undefined : override.length > 0;
   }
 
   private isReadAsString(type: SqlType): boolean {
