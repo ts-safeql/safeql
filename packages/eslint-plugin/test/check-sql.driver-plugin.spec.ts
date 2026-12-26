@@ -1,0 +1,54 @@
+import path from "node:path";
+import { describe } from "vitest";
+import {
+  checkSqlRule,
+  ruleTester,
+  setupCheckSqlRuleTester,
+} from "../src/rules/check-sql/check-sql.test-utils";
+
+const { connections, invalidQueryAt } = setupCheckSqlRuleTester();
+
+const driverConnection = {
+  ...connections.base,
+  keepAlive: false,
+  targets: [],
+  plugins: [
+    { package: path.resolve(__dirname, "../src/rules/ts-fixture/driver-plugin.ts"), config: {} },
+  ],
+};
+
+describe("check-sql", () => {
+  ruleTester.run("where an error of a query with values is reported", checkSqlRule, {
+    valid: [],
+    invalid: [
+      invalidQueryAt({
+        connection: driverConnection,
+        code: 'db.run(`UPDATE ${"member"} SET id = $1`, [isActive]); declare const isActive: boolean;',
+        error: `column "id" is of type integer but expression is of type boolean\nHint: You will need to rewrite or cast the expression.`,
+        line: 1,
+        columns: [37, 39],
+      }),
+      invalidQueryAt({
+        connection: driverConnection,
+        code: 'db.run(`SELECT id FROM member WHERE id = $1 AND age ${"ORDER BY id"}`, [id]); declare const id: number;',
+        error: 'column "age" does not exist',
+        line: 1,
+        columns: [49, 52],
+      }),
+      invalidQueryAt({
+        connection: driverConnection,
+        code: 'db.run(`SELECT id FROM member WHERE id = $1 ${"AND first_name > 1"}`, [id]); declare const id: number;',
+        error: `operator does not exist: text > integer\nHint: No operator matches the given name and argument types. You might need to add explicit type casts.`,
+        line: 1,
+        columns: [45, 68],
+      }),
+      invalidQueryAt({
+        connection: driverConnection,
+        code: 'db.run(`SELECT id FROM member ${"WHERE id = $1"} AND first_name > 1`, [id]); declare const id: number;',
+        error: `operator does not exist: text > integer\nHint: No operator matches the given name and argument types. You might need to add explicit type casts.`,
+        line: 1,
+        columns: [65, 66],
+      }),
+    ],
+  });
+});
