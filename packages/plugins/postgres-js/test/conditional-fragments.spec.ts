@@ -18,6 +18,7 @@ describe("postgres-js queries that choose between fragments", () => {
         name TEXT NOT NULL,
         email TEXT,
         mood mood NOT NULL,
+        settings JSONB NOT NULL,
         team_id INTEGER NOT NULL REFERENCES team (id)
       );
     `,
@@ -190,6 +191,12 @@ describe("postgres-js queries that choose between fragments", () => {
     ],
     invalid: [
       {
+        ...accept("", toJsonOrText("")),
+        name: "should suggest any for a column that is JSON in one version",
+        errors: [{ messageId: "missingTypeAnnotations", data: { fix: "{ value: any }[]" } }],
+        output: toSource(toJsonOrText("<{ value: any }[]>")),
+      },
+      {
         ...accept("", toOptionalColumn("{ id: number }[]")),
         name: "should report a type that leaves out the column of one version",
         errors: [{ messageId: "incorrectTypeAnnotations" }],
@@ -316,6 +323,10 @@ describe("postgres-js queries that choose between fragments", () => {
     ],
   });
 });
+
+function toJsonOrText(type: string) {
+  return `const find = (full: boolean) => sql${type}\`SELECT \${full ? sql\`settings\` : sql\`name\`} AS value FROM member\`;`;
+}
 
 function toOptionalColumn(type: string) {
   return `const find = (full: boolean) => sql<${type}>\`SELECT id \${full ? sql\`, name\` : sql\`\`} FROM member\`;`;

@@ -39,7 +39,9 @@ export class RowTypeMerger {
   }
 
   private hasType(wide: ComparableType, narrow: ComparableType): boolean {
-    if (this.toText(wide) === this.toText(narrow)) {
+    const wideText = this.toText(wide);
+
+    if (["any", "unknown", this.toText(narrow)].includes(wideText)) {
       return true;
     }
 
@@ -56,7 +58,7 @@ export class RowTypeMerger {
     }
 
     if (wide.kind === "type" && narrow.kind === "type") {
-      return wide.value === "string" && narrow.value.startsWith("'");
+      return wide.value === "string" && STRING_LITERAL.test(narrow.value);
     }
 
     if (wide.kind === "array" && narrow.kind === "array") {
@@ -79,6 +81,8 @@ export class RowTypeMerger {
     );
   }
 }
+
+const STRING_LITERAL = /^'(?:[^'\\]|\\.)*'$/;
 
 function isRowType(type: ComparableType): type is RowType {
   return type.kind === "object";
