@@ -567,9 +567,14 @@ function isNestedFragment(node: TSESTree.TaggedTemplateExpression): boolean {
 function getOutermostChoice(node: TSESTree.Node): TSESTree.Node {
   const { parent } = node;
 
-  return parent?.type === "ConditionalExpression" && parent.test !== node
-    ? getOutermostChoice(parent)
-    : node;
+  if (parent?.type === "ConditionalExpression" && parent.test !== node) {
+    return getOutermostChoice(parent);
+  }
+
+  const isTypeAssertion =
+    parent && parent.type !== "AwaitExpression" && estree.unwrap(parent) !== parent;
+
+  return isTypeAssertion ? getOutermostChoice(parent) : node;
 }
 
 function buildTypedPlaceholder(type: string | undefined): string {

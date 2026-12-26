@@ -2,54 +2,61 @@ import type { ComparableType } from "./compare";
 
 type RowType = Extract<ComparableType, { kind: "object" }>;
 
-export function mergeRowTypes(rows: readonly (ComparableType | null)[]): ComparableType | null {
-  const returned = rows.filter((row) => row !== null);
+export class RowTypeMerger {
+  constructor(private readonly toText: (type: ComparableType) => string) {}
 
-  const members = returned.filter((row, index) => {
-    return !returned.some((other, position) => {
-      return position !== index && covers(other, row) && (position < index || !covers(row, other));
+  merge(rows: readonly (ComparableType | null)[]): ComparableType | null {
+    const returned = rows.filter((row) => row !== null);
+
+    const members = returned.filter((row, index) => {
+      return !returned.some((other, position) => {
+        const isKeptInstead = position < index || !this.hasType(row, other);
+        return position !== index && isKeptInstead && this.hasType(other, row);
+      });
     });
-  });
 
-  const [first = null] = members;
-  return members.length > 1 ? { kind: "union", value: members } : first;
-}
-
-function covers(wide: ComparableType, narrow: ComparableType): boolean {
-  if (wide.kind !== "object" || narrow.kind !== "object") {
-    return false;
+    const [first = null] = members;
+    return members.length > 1 ? { kind: "union", value: members } : first;
   }
 
-  const wideColumns = sortColumns(wide);
-  const narrowColumns = sortColumns(narrow);
+  private hasType(wide: ComparableType, narrow: ComparableType): boolean {
+    if (this.toText(wide) === this.toText(narrow)) {
+      return true;
+    }
 
-  return (
-    wideColumns.length === narrowColumns.length &&
-    wideColumns.every(([name, type], index) => {
-      const [narrowName, narrowType] = narrowColumns[index];
-      return name === narrowName && hasEveryMember(type, narrowType);
-    })
-  );
-}
+    if (narrow.kind === "union") {
+      return narrow.value.every((member) => this.hasType(wide, member));
+    }
 
-function sortColumns(row: RowType) {
-  return row.value.toSorted(([first], [second]) => Number(first > second) - Number(first < second));
-}
+    if (wide.kind === "union") {
+      return wide.value.some((member) => this.hasType(member, narrow));
+    }
 
-function hasEveryMember(wide: ComparableType, narrow: ComparableType): boolean {
-  const members = new Set(listMembers(wide).map(toKey));
+    if (narrow.kind === "literal") {
+      return this.hasType(wide, narrow.base);
+    }
 
-  return listMembers(narrow).every((member) => {
+    if (wide.kind === "array" && narrow.kind === "array") {
+      return this.hasType(wide.value, narrow.value);
+    }
+
+    return wide.kind === "object" && narrow.kind === "object" && this.hasColumns(wide, narrow);
+  }
+
+  private hasColumns(wide: RowType, narrow: RowType): boolean {
+    const columns = sortColumns(narrow);
+
     return (
-      members.has(toKey(member)) || (member.kind === "literal" && members.has(toKey(member.base)))
+      wide.value.length === columns.length &&
+      sortColumns(wide).every(([name, type, optional], index) => {
+        const [narrowName, narrowType, narrowOptional] = columns[index];
+
+        return name === narrowName && optional === narrowOptional && this.hasType(type, narrowType);
+      })
     );
-  });
+  }
 }
 
-function listMembers(type: ComparableType): readonly ComparableType[] {
-  return type.kind === "union" ? type.value.flatMap(listMembers) : [type];
-}
-
-function toKey(type: ComparableType): string {
-  return JSON.stringify(type);
+function sortColumns({ value }: RowType): RowType["value"] {
+  return value.toSorted(([first], [second]) => Number(first > second) - Number(first < second));
 }

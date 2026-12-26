@@ -85,23 +85,28 @@ export class AnnotationComparer {
 
     const fixText = actual === null ? "" : this.formatRows(actual, this.display);
 
-    if (actual && inferred === null && matchTypes(annotation, parse(fixText))) {
+    const grouped =
+      actual?.kind === "union" ? this.transform(`(${this.display.format(actual)})`) : fixText;
+
+    if (
+      actual &&
+      inferred === null &&
+      [fixText, grouped].some((text) => matchTypes(annotation, parse(text)))
+    ) {
       return EQUAL;
     }
 
     if (actual && transformed) {
       const compact = this.formatRows(actual, this.compact);
-      const grouped = this.transform(`(${this.display.format(actual)})`);
-      const texts = actual.kind === "union" ? [compact, grouped] : [compact];
 
-      if (texts.some((text) => text !== fixText && matchTypes(annotation, parse(text)))) {
+      if (compact !== fixText && matchTypes(annotation, parse(compact))) {
         return EQUAL;
       }
     }
 
     const expectedText = written.format(expected);
 
-    if (actual !== null && expectedText === fixText) {
+    if (actual !== null && [fixText, grouped].includes(expectedText)) {
       return EQUAL;
     }
 

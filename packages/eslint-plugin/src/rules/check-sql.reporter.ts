@@ -164,11 +164,11 @@ export class CheckSqlReporter {
 
     for (const group of groups) {
       const [failure] = group;
-      const rejected = failures.filter((each) => !group.includes(each));
+      const otherFailures = failures.filter((each) => !group.includes(each));
 
       const conditions = findNeededConditions(
         failure.conditions,
-        accepted.length > 0 ? accepted : rejected.map((each) => each.conditions),
+        accepted.length > 0 ? accepted : otherFailures.map((each) => each.conditions),
       );
 
       this.reportDiagnostic(tag, { ...failure, conditions });
@@ -177,10 +177,8 @@ export class CheckSqlReporter {
 
   private getErrorKey(tag: TSESTree.Node, failure: FailedVersion): string {
     const loc = this.findErrorLocation(tag, failure);
-
-    return loc === null
-      ? failure.diagnostic.message.replaceAll(/\$\d+/g, "$")
-      : JSON.stringify(loc.start);
+    const message = failure.diagnostic.message.replaceAll(/\$\d+/g, "$");
+    return JSON.stringify([loc?.start, message]);
   }
 
   private findErrorLocation(tag: TSESTree.Node, { diagnostic, sourcemaps }: FailedVersion) {

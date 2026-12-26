@@ -26,7 +26,7 @@ describe("postgres-js queries that choose between fragments", () => {
     code: toSource(code),
   });
 
-  const reject = (name: string, code: string, ...reports: Report[]) => ({
+  const report = (name: string, code: string, ...reports: Report[]) => ({
     ...accept(name, code),
     name: `should report ${name}`,
     errors: reports.map(({ error, at }) => ({
@@ -102,6 +102,52 @@ describe("postgres-js queries that choose between fragments", () => {
               SELECT member.id \${mode === "full" ? sql\`, team.title\` : sql\`\`}
               FROM member
               \${mode !== 'full' ? sql\`\` : sql\`JOIN team ON team.id = member.team_id\`}
+            \`;
+          }
+        `,
+      ),
+      accept(
+        "an enum member compared in both ways",
+        dedent`
+          enum Mode { Short, Full }
+          function find(mode: Mode) {
+            return sql<{ id: number }[] | { id: number; title: string }[]>\`
+              SELECT member.id \${mode === Mode.Full ? sql\`, team.title\` : sql\`\`}
+              FROM member
+              \${mode !== Mode.Full ? sql\`\` : sql\`JOIN team ON team.id = member.team_id\`}
+            \`;
+          }
+        `,
+      ),
+      accept(
+        "an order picked from a list of columns",
+        dedent`
+          function list(order: "name" | "email" | "id") {
+            return sql<{ id: number }[]>\`
+              SELECT id FROM member
+              ORDER BY \${order === "name" ? sql\`name\` : order === "email" ? sql\`email\` : sql\`id\`}
+            \`;
+          }
+        `,
+      ),
+      accept(
+        "a column name or a fragment from elsewhere inside a fragment",
+        dedent`
+          function find(column: string, filter: postgres.Fragment) {
+            return [
+              sql<{ id: number }[]>\`SELECT id FROM member \${sql\`ORDER BY \${sql(column)}\`}\`,
+              sql<{ id: number }[]>\`SELECT id FROM member \${sql\`WHERE \${filter}\`}\`,
+            ];
+          }
+        `,
+      ),
+      accept(
+        "a choice with a type assertion",
+        dedent`
+          function find(first: boolean) {
+            return sql<{ id: number }[]>\`
+              SELECT id FROM member
+              \${(first ? sql\`WHERE id = 1\` : sql\`\`) as postgres.PendingQuery<postgres.Row[]>}
             \`;
           }
         `,
@@ -189,7 +235,27 @@ describe("postgres-js queries that choose between fragments", () => {
           "const find = (full: boolean) => sql<{ id: number }[] | { id: number; name: string }[]>`SELECT id ${full ? sql`, name` : sql``} FROM member`;",
         ),
       },
-      reject(
+      {
+        ...accept("", toFilters("string")),
+        name: "should report a wrong type in a query with several filters",
+        errors: [
+          {
+            messageId: "incorrectTypeAnnotations",
+            data: {
+              diff: dedent`
+                Type annotation doesn't match the query (- annotation, + query):
+
+                  {
+                -   id: string;
+                +   id: number;
+                  }[]
+              `,
+            },
+          },
+        ],
+        output: toSource(toFilters("number")),
+      },
+      report(
         "a wrong column in a fragment, with the condition that adds it",
         dedent`
           function find(name: string, full: boolean, old: boolean) {
@@ -209,7 +275,7 @@ describe("postgres-js queries that choose between fragments", () => {
           `,
         },
       ),
-      reject(
+      report(
         "an error outside the fragments once and without a condition",
         dedent`
           function find(name: string | undefined, old: boolean) {
@@ -229,7 +295,7 @@ describe("postgres-js queries that choose between fragments", () => {
           `,
         },
       ),
-      reject(
+      report(
         "a join that makes a column ambiguous",
         dedent`
           function find(withTeam: boolean) {
@@ -241,7 +307,7 @@ describe("postgres-js queries that choose between fragments", () => {
         `,
         { at: "id FROM", error: 'column reference "id" is ambiguous (when `withTeam`)' },
       ),
-      reject(
+      report(
         "a null value that a fragment writes to a NOT NULL column",
         dedent`
           function rename(name: string | null, all: boolean) {
@@ -256,7 +322,7 @@ describe("postgres-js queries that choose between fragments", () => {
           `,
         },
       ),
-      reject(
+      report(
         "a wrong column in a fragment above the limit",
         dedent`
           function find(full: boolean) {
@@ -274,7 +340,45 @@ describe("postgres-js queries that choose between fragments", () => {
           `,
         },
       ),
-      reject(
+      report(
+        "a wrong column name in the helper of one version",
+        dedent`
+          function find(full: boolean) {
+            return sql\`SELECT \${full ? sql(["name"]) : sql(["nam"])} FROM member\`;
+          }
+        `,
+        {
+          at: 'nam"])',
+          error: dedent`
+            column "nam" does not exist (when \`!full\`)
+            Hint: Perhaps you meant to reference the column "member.name".
+          `,
+        },
+      ),
+      report(
+        "a wrong column above the limit, in a fragment that needs two conditions",
+        dedent`
+          function find(a: boolean, b: boolean, c: boolean) {
+            return sql\`
+              -- @safeql maxQueryVersions=4
+              SELECT id FROM member
+              WHERE true
+              \${a ? sql\`AND id > 1\` : sql\`\`}
+              \${b ? sql\`AND id > 2\` : sql\`\`}
+              \${c ? sql\`AND id > 3\` : sql\`\`}
+              \${a && b ? sql\`AND nope\` : sql\`\`}
+            \`;
+          }
+        `,
+        {
+          at: "nope",
+          error: dedent`
+            column "nope" does not exist (when \`a\` and \`b\`)
+            Hint: Perhaps you meant to reference the column "member.name".
+          `,
+        },
+      ),
+      report(
         "a setting comment it cannot read",
         dedent`
           const query = sql\`
@@ -291,6 +395,21 @@ describe("postgres-js queries that choose between fragments", () => {
     ],
   });
 });
+
+function toFilters(idType: string) {
+  return dedent`
+    function find(a?: number | null, b?: string | null, c?: string | null, d?: number | null) {
+      return sql<{ id: ${idType} }[]>\`
+        SELECT id FROM member
+        WHERE true
+        \${a != null ? sql\`AND id = \${a}\` : sql\`\`}
+        \${b != null ? sql\`AND name = \${b}\` : sql\`\`}
+        \${c != null ? sql\`AND email = \${c}\` : sql\`\`}
+        \${d != null ? sql\`AND team_id = \${d}\` : sql\`\`}
+      \`;
+    }
+  `;
+}
 
 type Report = { error: string; at: string };
 

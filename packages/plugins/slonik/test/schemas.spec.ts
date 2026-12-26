@@ -22,6 +22,8 @@ describe("Zod schemas of Slonik queries", () => {
         tags TEXT[] NOT NULL,
         available DATERANGE NOT NULL
       );
+
+      CREATE TABLE file (id SERIAL PRIMARY KEY, a BYTEA, b BYTEA, c BYTEA, d BYTEA);
     `,
   });
 
@@ -138,6 +140,12 @@ describe("Zod schemas of Slonik queries", () => {
         'sql.type(z.object({ mood: z.enum(["sad", "ok"]) }))`SELECT mood FROM person`;',
         `sql.type(z.object({ mood: z.enum(['sad', 'ok', 'it\\'s "fine"']) }))\`SELECT mood FROM person\`;`,
         "z.object({ mood: z.enum(['sad', 'ok', 'it\\'s \"fine\"']) })",
+      ),
+      fix(
+        "correct the schema of a query with several values or null",
+        toInsert("z.string()"),
+        toInsert("z.number()"),
+        "z.object({ id: z.number() })",
       ),
       fix(
         "replace only the wrong value and keep comments and layout",
@@ -357,3 +365,19 @@ describe("Zod schemas of Slonik queries", () => {
     ],
   });
 });
+
+function toInsert(idSchema: string) {
+  return dedent`
+    declare const a: Buffer | null, b: Buffer | null, c: Buffer | null, d: Buffer | null;
+    sql.type(z.object({ id: ${idSchema} }))\`
+      INSERT INTO file (a, b, c, d)
+      VALUES (
+        \${a ? sql.binary(a) : null},
+        \${b ? sql.binary(b) : null},
+        \${c ? sql.binary(c) : null},
+        \${d ? sql.binary(d) : null}
+      )
+      RETURNING id
+    \`;
+  `;
+}

@@ -2,7 +2,7 @@ import {
   AnnotationComparer,
   type ComparableType,
   type CompareOptions,
-  mergeRowTypes,
+  RowTypeMerger,
   type TsType,
 } from "@ts-safeql/engine";
 import type {
@@ -757,14 +757,13 @@ class QueryOutcomeChecker {
       return renameFields && row ? renameFields(toPluginTarget(row)) : row;
     });
 
-    const output = mergeRowTypes(rows);
-
     const comparer = new AnnotationComparer({
       ...toCompareOptions(site.connection),
       transform: site.target.transform,
     });
 
     const getComparableString = (target: ComparableType) => comparer.toComparableText(target);
+    const output = new RowTypeMerger(getComparableString).merge(rows);
 
     if (typeCheck && output && facts && tag.type === "TaggedTemplateExpression") {
       return this.checkTargetTypes({ site, tag, facts, output, typeCheck, getComparableString });
