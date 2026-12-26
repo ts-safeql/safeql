@@ -101,14 +101,11 @@ export class TsTypeFactsResolver {
     { isPresent }: ResolveParameterOptions,
   ): Parameter | { readonly error: string } {
     const node = this.resolveTsNode(ref);
-    const written = this.checker.getTypeAtLocation(node);
-    const type = isPresent ? this.checker.getNonNullableType(written) : written;
 
     try {
-      const strategy =
-        TS.isConditionalExpression(node) && !isPresent
-          ? this.resolveConditionalStrategy(node)
-          : this.resolveStrategy(type);
+      const strategy = isPresent
+        ? this.resolvePresentStrategy(node)
+        : this.resolveWrittenStrategy(node);
 
       return { strategy, ...this.resolveFacts(ref) };
     } catch (error) {
@@ -264,6 +261,17 @@ export class TsTypeFactsResolver {
     } catch {
       return null;
     }
+  }
+
+  private resolvePresentStrategy(node: ts.Node): ParameterStrategy | null {
+    const type = this.checker.getNonNullableType(this.checker.getTypeAtLocation(node));
+    return type.flags & this.flags.Never ? null : this.resolveStrategy(type);
+  }
+
+  private resolveWrittenStrategy(node: ts.Node): ParameterStrategy | null {
+    return TS.isConditionalExpression(node)
+      ? this.resolveConditionalStrategy(node)
+      : this.resolveStrategy(this.checker.getTypeAtLocation(node));
   }
 
   private resolveStrategy(type: ts.Type): ParameterStrategy | null {

@@ -215,6 +215,21 @@ describe("postgres-js queries that choose between fragments", () => {
         `,
       ),
       accept(
+        "a fallback for a fragment that is null or undefined on one side",
+        dedent`
+          function find(first: boolean) {
+            return [
+              sql<{ id: number }[]>\`
+                SELECT id FROM member WHERE id = \${(first ? null : sql\`1\`) ?? sql\`2\`}
+              \`,
+              sql<{ id: number }[]>\`
+                SELECT id FROM member WHERE id = \${(first ? sql\`1\` : undefined) ?? sql\`2\`}
+              \`,
+            ];
+          }
+        `,
+      ),
+      accept(
         "a fallback for one of two values that may be missing",
         dedent`
           function find(first: boolean, name?: string, other?: string) {
