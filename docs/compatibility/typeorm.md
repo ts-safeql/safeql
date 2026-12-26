@@ -44,6 +44,11 @@ monorepo whose packages have their own `package.json`, use an absolute path:
 typeorm({ dataSource: path.join(import.meta.dirname, "packages/db/src/data-source.ts") });
 ```
 
+SafeQL keeps the database and uses it the next time ESLint starts. It builds the database again when you add,
+edit or remove a migration, and when the data source, a file they import or read, or an installed package they
+use changes. It doesn't notice a changed environment variable of your shell, so drop the `safeql_…` database when
+your migrations depend on one.
+
 To check your queries against a database you already have, set `databaseUrl` instead of `connectionUrl`.
 
 ### Your data source file

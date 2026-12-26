@@ -3,7 +3,18 @@ import dedent from "dedent";
 import path from "path";
 import { afterAll, describe, expect, it } from "vitest";
 import { type EslintConnection, runEslint } from "./eslint-run";
-import { CREATE_MEMBER, toDataSource, TypeormProjects } from "./typeorm-project";
+import { CREATE_MEMBER, toDataSource, toMigration, TypeormProjects } from "./typeorm-project";
+
+const ADD_NICKNAME = toMigration(
+  "AddNickname1700000000001",
+  'await queryRunner.query("ALTER TABLE member ADD nickname TEXT");',
+);
+
+const LOG_RUN = dedent`
+  import { appendFileSync } from "fs";
+
+  appendFileSync("runs.log", "run;");
+`;
 
 describe("the database of a TypeORM project", { timeout: 120_000 }, () => {
   const projects = TypeormProjects.use();
@@ -11,6 +22,34 @@ describe("the database of a TypeORM project", { timeout: 120_000 }, () => {
   const databaseNames: string[] = [];
 
   afterAll(() => Promise.all(databaseNames.map((name) => provisioner.removeDatabase(name))));
+
+  it("should be used by the next ESLint process without running the project's files", async () => {
+    // ARRANGE
+    const { project, connection } = createProject(LOG_RUN);
+    const first = await runEslint(project, connection);
+    const runs = projects.read(project, "runs.log");
+
+    // ACT
+    const second = await runEslint(project, connection);
+
+    // ASSERT
+    expect(second).toEqual(['Invalid Query: column "nickname" does not exist']);
+    expect(second).toEqual(first);
+    expect(projects.read(project, "runs.log")).toBe(runs);
+  });
+
+  it("should be built again when the project adds a migration", async () => {
+    // ARRANGE
+    const { project, connection } = createProject("");
+    await runEslint(project, connection);
+
+    // ACT
+    projects.write(project, { "src/migrations/2-add-nickname.ts": ADD_NICKNAME });
+    const messages = await runEslint(project, connection);
+
+    // ASSERT
+    expect(messages).toEqual(["Query is missing type annotation"]);
+  });
 
   it("should be linted against when its data source prints and rejects a promise", async () => {
     // ARRANGE
