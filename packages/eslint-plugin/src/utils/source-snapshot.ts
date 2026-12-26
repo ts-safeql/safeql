@@ -1,4 +1,4 @@
-import type { DatabaseBuilder } from "@ts-safeql/plugin-utils";
+import type { DatabaseBuilder, EntityClass } from "@ts-safeql/plugin-utils";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -37,6 +37,10 @@ export class SourceSnapshot {
   hashFiles(): string {
     const contents = this.listFiles().map((file) => [file, readText(file)]);
     return crypto.createHash("sha256").update(JSON.stringify(contents)).digest("hex");
+  }
+
+  hasEntity(entity: EntityClass): boolean {
+    return this.builder.hasEntity?.(this.sources, entity) ?? false;
   }
 
   private listFiles(): readonly string[] {

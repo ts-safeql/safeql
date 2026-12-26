@@ -51,7 +51,7 @@ import {
   type RuleContext,
   type RuleMessage,
 } from "./check-sql.reporter";
-import { ConnectionChooser } from "./connection-chooser";
+import { ConnectionChooser, EntityLookupError } from "./connection-chooser";
 import { toConnectionDescriptor } from "./connection-descriptor";
 import z from "zod";
 
@@ -204,7 +204,7 @@ class QuerySiteCollector {
       return this.resolveConnection(connection);
     });
 
-    this.chooser = new ConnectionChooser(this.connections);
+    this.chooser = new ConnectionChooser(this.connections, projectDir);
 
     this.callSelectors = this.connections.flatMap(({ plugins }) => {
       return plugins.listCallSelectors();
@@ -212,7 +212,7 @@ class QuerySiteCollector {
   }
 
   collectTag(tag: TSESTree.TaggedTemplateExpression): CheckSqlFinding[] {
-    return this.collectTagOn(tag, this.chooser.listConnections(tag));
+    return this.collectOnChosen(tag, (connections) => this.collectTagOn(tag, connections));
   }
 
   collectCall(node: TSESTree.CallExpression): CheckSqlFinding[] {
@@ -220,7 +220,22 @@ class QuerySiteCollector {
       return [];
     }
 
-    return this.collectCallOn(node, this.chooser.listConnections(node));
+    return this.collectOnChosen(node, (connections) => this.collectCallOn(node, connections));
+  }
+
+  private collectOnChosen(
+    node: TSESTree.TaggedTemplateExpression | TSESTree.CallExpression,
+    collect: (connections: readonly ResolvedConnection[]) => CheckSqlFinding[],
+  ): CheckSqlFinding[] {
+    try {
+      return collect(this.chooser.listConnections(node));
+    } catch (error) {
+      if (!(error instanceof EntityLookupError)) {
+        throw error;
+      }
+
+      return [{ kind: "base-error", error, tag: node }];
+    }
   }
 
   private collectTagOn(

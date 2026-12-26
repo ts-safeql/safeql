@@ -12,7 +12,14 @@ import { ParseError, parse } from "@ts-safeql/parser";
 import { ConnectionOpener } from "../utils/connections";
 import { FatalWorkerError } from "../utils/fatal-worker-error";
 import { handleSyncCalls } from "./sync-call";
-import type { FatalError, QueryOutcome, WorkerRequest, WorkerResponse } from "./check-sql.messages";
+import type {
+  EntityRequest,
+  EntityResponse,
+  FatalError,
+  QueryOutcome,
+  WorkerRequest,
+  WorkerResponse,
+} from "./check-sql.messages";
 
 const parser: Parser = {
   parse(sql) {
@@ -54,6 +61,24 @@ async function handleRequest(request: WorkerRequest): Promise<WorkerResponse> {
     return { version: 2, kind: "outcomes", outcomes: outcomes.map(toQueryOutcome) };
   } catch (error) {
     return { version: 2, kind: "fatal", error: toFatalError(error, pluginName) };
+  } finally {
+    if (!request.keepAlive) {
+      await opener.close(request);
+    }
+  }
+}
+
+export async function handleEntityRequests(
+  requests: readonly EntityRequest[],
+): Promise<EntityResponse[]> {
+  return await Promise.all(requests.map(handleEntityRequest));
+}
+
+async function handleEntityRequest(request: EntityRequest): Promise<EntityResponse> {
+  try {
+    return { kind: "answer", hasEntity: await opener.hasEntity(request) };
+  } catch (error) {
+    return { kind: "fatal", error: toFatalError(error, undefined) };
   } finally {
     if (!request.keepAlive) {
       await opener.close(request);
@@ -118,7 +143,7 @@ const engine = createEngine(parser);
 const cache = new ResultCache();
 const opener = new ConnectionOpener();
 
-const handlers = { check: handleRequests };
+const handlers = { check: handleRequests, hasEntity: handleEntityRequests };
 
 export type CheckSQLWorkerHandlers = typeof handlers;
 

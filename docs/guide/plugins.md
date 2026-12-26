@@ -120,8 +120,10 @@ Fills the lint database of a connection that has no `databaseUrl` or `migrations
 - `handler` — fills the empty database, and returns what it was built from. When it throws, add the same data to the error as `sources`. SafeQL then waits for one of the files to change, for up to a minute, before it builds again. Without `sources`, every linted file repeats a build that fails.
 - `listFiles` — returns every file the database depends on, with the ones added since. SafeQL builds the database again when one of them changes, or when the list does.
 - `version` — changes when the plugin can build something else from the same files. The version of your package is enough. Without it, every ESLint process builds the database again.
+- `hasEntity` — returns whether the project maps a class to a table of the database, for [`chooseConnection`](#chooseconnection).
+- `readSources` — returns the same as `handler` without building anything. `chooseConnection` uses it for a connection that has a `databaseUrl`.
 
-SafeQL keeps the database, and stores the sources with it as JSON. The next ESLint process passes them to `listFiles` without calling `handler`, so return plain data:
+SafeQL keeps the database, and stores the sources with it as JSON. The next ESLint process passes them to `listFiles` and `hasEntity` without calling `handler`, so return plain data:
 
 ```ts
 type Sources = { files: string[]; globs: string[] };
@@ -163,7 +165,7 @@ export default definePlugin({
 });
 ```
 
-- `connections` — the connections that use the plugin, in the user's order. Each has the plugin's `config`.
+- `connections` — the connections that use the plugin, in the user's order. Each has the plugin's `config`, and `hasEntity({ name, file })`, which asks the `hasEntity` of [`buildDatabase`](#builddatabase). It builds the databases that no query has needed yet, so call it only when nothing cheaper decides. A database that can't be built counts as `false` when another one has the entity, and is reported when none has.
 - `note` — added when the SQL has an error, to say which database was used.
 
 Connections without the plugin still check the query. Return `undefined` to let every connection decide for itself. If multiple plugins provide this hook, the first one is used.

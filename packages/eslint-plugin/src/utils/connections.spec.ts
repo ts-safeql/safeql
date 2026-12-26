@@ -6,6 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 import postgres from "postgres";
 import { afterAll, describe, expect, it, vi } from "vitest";
+import type { EntityRequest, PluginEntry } from "../workers/check-sql.messages";
 import {
   buildPluginsConnection,
   buildWorkerRequest,
@@ -641,6 +642,30 @@ describe("ConnectionOpener", () => {
     expect(listBuilds()).toBe("built;built;");
   });
 
+  it("should find entities in a plugin's database that another process built", async () => {
+    // ARRANGE
+    const source = path.join(projectDir(), "reused.txt");
+    fs.writeFileSync(source, "CREATE TABLE invoice ()");
+    const connection = buildDatabasePlugin({ name: "reused", source });
+    const request = buildWorkerRequest(projectDir(), connection);
+    const [first, second] = [new ConnectionOpener(), new ConnectionOpener()];
+    const { isReplaced } = await first.open(request);
+
+    // ACT
+    const answers = await Promise.all(
+      ["invoice", "team"].map((name) => {
+        const entity = { name, file: "entity.ts" };
+        return second.hasEntity({ ...request, plugins: connection.plugins, entity });
+      }),
+    );
+
+    // ASSERT
+    const wasReplaced = await isReplaced?.();
+    expect(answers).toEqual([true, false]);
+    expect(wasReplaced).toBe(false);
+    await Promise.all([first.close(request), second.close(request)]);
+  });
+
   it("should build a plugin's database again when its version changes", async () => {
     // ARRANGE
     const source = path.join(projectDir(), "updated.txt");
@@ -730,6 +755,85 @@ describe("ConnectionOpener", () => {
     });
   });
 
+  it.each(["plugins", "databaseUrl"] as const)(
+    "should find an entity added after it read the sources of a %s connection",
+    async (kind) => {
+      // ARRANGE
+      const source = path.join(projectDir(), `entities-${kind}.sql`);
+      fs.writeFileSync(source, "CREATE TABLE team ()");
+      const built = buildDatabasePlugin({ name: `entities-${kind}`, source });
+
+      const entityRequest = buildEntityRequest(built.plugins);
+      const request = kind === "plugins" ? { ...entityRequest, connection: built } : entityRequest;
+      const opener = new ConnectionOpener();
+
+      // ACT
+      const before = await opener.hasEntity(request);
+      fs.writeFileSync(source, "CREATE TABLE team (); CREATE TABLE invoice ()");
+      const after = await opener.hasEntity(request);
+      await opener.close(request);
+
+      // ASSERT
+      expect([before, after]).toEqual([false, true]);
+    },
+  );
+
+  it("should read a plugin's sources once for the entities of a databaseUrl connection", async () => {
+    // ARRANGE
+    const log = path.join(projectDir(), "reads.log");
+
+    const plugin = writePlugin({
+      name: "reading",
+      hooks: `buildDatabase: {
+        cacheKey: () => "reading",
+        handler: async () => ({}),
+        readSources: async () => require("node:fs").appendFileSync(${JSON.stringify(log)}, "read;"),
+        listFiles: () => [],
+        hasEntity: () => true,
+      }`,
+    });
+
+    const request = buildEntityRequest([plugin]);
+    const opener = new ConnectionOpener();
+
+    // ACT
+    const answers = [await opener.hasEntity(request), await opener.hasEntity(request)];
+
+    // ASSERT
+    const reads = fs.readFileSync(log, "utf8");
+    expect(answers).toEqual([true, true]);
+    expect(reads).toBe("read;");
+  });
+
+  it("should find no entity on a databaseUrl connection when readSources is missing", async () => {
+    // ARRANGE
+    const plugin = writePlugin({
+      name: "unreadable",
+      hooks: `buildDatabase: {
+        cacheKey: () => "unreadable",
+        handler: async () => ({}),
+        listFiles: () => [],
+        hasEntity: () => true,
+      }`,
+    });
+
+    // ACT
+    const answer = await new ConnectionOpener().hasEntity(buildEntityRequest([plugin]));
+
+    // ASSERT
+    expect(answer).toBe(false);
+  });
+
+  function buildEntityRequest(plugins: readonly PluginEntry[]): EntityRequest {
+    return {
+      projectDir: projectDir(),
+      connection: { kind: "databaseUrl", databaseUrl: "postgres://localhost:1/unused" },
+      plugins,
+      keepAlive: true,
+      entity: { name: "invoice", file: "invoice.ts" },
+    };
+  }
+
   function generateDatabaseName(): string {
     const name = `safeql_connections_${crypto.randomUUID().replaceAll("-", "_")}`;
     databaseNames.push(name);
@@ -757,6 +861,7 @@ describe("ConnectionOpener", () => {
           return { ${filesKey}: files, text: require("node:fs").readFileSync(files[0], "utf8") };
         },
         listFiles: ({ ${filesKey}: files }) => [...files],
+        hasEntity: ({ text }, { name }) => text.includes(name),
       }`,
     });
 
