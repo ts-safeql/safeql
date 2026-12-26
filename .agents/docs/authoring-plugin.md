@@ -32,6 +32,10 @@ Called for each TaggedTemplateExpression. Return:
 
 A tag gets the options of the target that names it. A tag no target names, such as postgres.js's `tx`, gets the `transform` and `fieldTransform` of the first tag target, unless your plugin sets a `transform` in the match.
 
+### `onWrapper({ node, context })`
+
+Called for a call that a `wrapper` target names. Return how the library turns the row type into its result, such as `"{type}[]"`, or `undefined` to defer. The target's own `transform` wins.
+
 ### `onExpression({ node, context })`
 
 Called for each interpolated expression. Return:
