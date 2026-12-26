@@ -242,7 +242,10 @@ export default defineConfig(
 
 ::: info Why do we need a shadow database?
 The shadow database is used to run the migrations on it, and then compare the raw queries against it.
-The shadow database is dropped and recreated every time ESLint initializes (When VSCode boots up, or when you run ESLint from the terminal).
+SafeQL builds it once and keeps it on the server. Every ESLint process and thread uses the same one, until a migration file changes or you update SafeQL.
+When a [plugin](/guide/plugins) runs your migrations, as the [Kysely plugin](/compatibility/kysely) does, each new ESLint process builds it again.
+
+SafeQL doesn't see changes made to your PostgreSQL server outside the migrations, such as an extension added to `template1`. Drop the shadow database after one, and SafeQL builds it again.
 :::
 
 ### What is `connectionUrl` and should I configure it?

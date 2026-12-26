@@ -16,7 +16,7 @@ type SqlFile = Readonly<{ file: string; text: string }>;
 
 export class SqlMigrations implements DatabaseBuild {
   readonly key = ["sql"];
-  readonly version = THIS_PROCESS;
+  readonly version = "";
 
   constructor(private readonly migrationsPath: string) {}
 
