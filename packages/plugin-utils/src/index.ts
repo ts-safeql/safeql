@@ -215,6 +215,12 @@ export interface SafeQLPlugin {
     context: TargetContext;
   }): TargetMatch | false | undefined;
 
+  /** Returns the `transform` of a call that a `wrapper` target names, or `undefined` to defer. The target's own wins. */
+  onWrapper?(params: {
+    node: TSESTree.CallExpression;
+    context: TargetContext;
+  }): ResultTransform | undefined;
+
   /** Non-tag query entrypoints (e.g. builder chains), resolved by `resolveQuery`. Rule-only: runs in the checker process. */
   queryNodeKinds?: QueryNodeSelector[];
   resolveQuery?(params: ResolveQueryContext): ResolvedQuery | "skip";

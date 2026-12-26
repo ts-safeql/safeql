@@ -1,0 +1,105 @@
+---
+layout: doc
+---
+
+# SafeQL :heart: TypeORM
+
+SafeQL is compatible with [TypeORM](https://typeorm.io). The TypeORM plugin checks the raw SQL you
+run through TypeORM against your database.
+
+## Installation
+
+```bash
+npm install -D @ts-safeql/plugin-typeorm
+```
+
+The plugin uses the `typeorm` installed in your project.
+
+## Checking raw SQL
+
+The plugin checks `query()` and the `sql` tag when TypeScript says they come from TypeORM, whatever
+your variables are called:
+
+| Method               | `DataSource` | `EntityManager` | `Repository` | `QueryRunner` |
+| -------------------- | ------------ | --------------- | ------------ | ------------- |
+| `query(sql, values)` | ✅           | ✅              | ✅           | ✅            |
+| `` sql`...` ``       | ✅           | ✅              | ✅           | ✅            |
+
+```typescript
+const members = await dataSource.query<{ id: number; first_name: string }[]>(
+  "SELECT id, first_name FROM member WHERE id = $1",
+  [id],
+);
+
+const renamed = await dataSource.manager.sql<[{ id: number }[], number]>`
+  UPDATE member SET first_name = ${firstName} WHERE id = ${id} RETURNING id
+`;
+```
+
+TypeORM returns an array of rows, so SafeQL expects `<Row[]>`. For `UPDATE` and `DELETE` it returns
+the rows and the number of rows changed, so SafeQL expects `<[Row[], number]>`. Without `RETURNING` it
+asks for no type, and accepts `[X[], number]` with any `X`. Columns get the types node-postgres
+returns, so an `interval` is an object and a `numeric[]` is a `number[]`. An array node-postgres doesn't
+parse, such as `citext[]` or an array of an enum, is a `string`.
+
+With `parseInt8: true` in your data source, set the type of `bigint` columns yourself:
+
+```js
+{ databaseUrl, plugins: [typeorm()], overrides: { types: { int8: "number" } } }
+```
+
+### Values
+
+The values in the array you pass to `query()` are checked like the values of a tag: SafeQL reports a
+value whose TypeScript type doesn't fit where `$1`, `$2`, … are used, and an array with more or fewer
+values than the query has parameters. An object is sent as JSON, so it can go in a `json` or `jsonb`
+column, and a `Buffer` can go in a `bytea` column. An optional value is sent as `NULL`.
+
+```typescript
+dataSource.query("SELECT id FROM member WHERE id = $1", [firstName]);
+//                                               ~ operator does not exist: integer = text
+```
+
+A string fits every column TypeORM returns as a string, such as `uuid` and `bigint`. To accept only
+[your own type](/api/#connections-overrides-types-optional) there, name it in the overrides. A string is
+reported where the column is a `timestamptz`, `jsonb` or an enum. Cast it to the column's type:
+
+```typescript
+dataSource.query("SELECT id FROM member WHERE joined_at > $1::timestamptz", [since]);
+```
+
+An object is `jsonb`, so cast it for a function that takes only `json`, as in `json_each_text($1::json)`.
+
+### Your own tag
+
+To check a tag of your own that you pass to `query()`, add a target. `maxDepth` lets SafeQL find the tag
+behind the `...`:
+
+```js
+{
+  databaseUrl,
+  plugins: [typeorm()],
+  targets: [{ wrapper: "*.query", maxDepth: 2 }],
+}
+```
+
+```typescript
+dataSource.query<[{ id: number }[], number]>(...SQL`DELETE FROM member RETURNING id`);
+```
+
+This also works for a class of yours that wraps the data source, when its method is called `query` and returns
+what TypeORM's does. If it returns something else, add a target for it with a
+[`transform`](/api/#connections-targets-transform-optional).
+
+### What isn't checked
+
+A `query()` method of your own class isn't checked, even when it calls TypeORM's, except for
+[a tag](#your-own-tag) you pass to it.
+
+`QueryRunner.query()` takes no type parameter, so SafeQL checks its SQL but not its result. The same goes
+for the other `query()` methods in TypeORM versions where they take none.
+
+SafeQL reads the SQL of `query()` from a string, a template literal without `${}`, or a constant
+that holds one. It skips a query whose text is built at runtime, and a `sql` tag with a function in
+`${}`, which TypeORM expands when it runs. Several statements in one `query()` without values run
+in one go, which SafeQL can't check, so it skips them.

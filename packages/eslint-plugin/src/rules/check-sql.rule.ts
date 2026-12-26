@@ -20,6 +20,7 @@ import {
   type PluginResolvedTarget,
   type QueryNodeSelector,
   type ResolvedQuery,
+  type ResultTransform,
   type SafeQLPlugin,
   type StatementKind,
   type QuerySourceMapEntry,
@@ -144,6 +145,7 @@ interface SiteDraft {
   baseNode: TSESTree.Node;
   query?: ResolvedQuery;
   pluginCtx?: PluginContext;
+  wrapperTransform?: ResultTransform;
 }
 
 interface QuerySite {
@@ -153,6 +155,7 @@ interface QuerySite {
   baseNode: TSESTree.Node;
   query?: ResolvedQuery;
   pluginCtx?: PluginContext;
+  wrapperTransform?: ResultTransform;
   connection: RuleOptionConnection;
   annotations: AnnotationResolver;
   facts: TsTypeFactsResolver | null;
@@ -401,16 +404,23 @@ class QuerySiteCollector {
   private checkConnectionByWrapperExpression(
     params: ConnectionCheck<WrapperTarget>,
   ): CheckSqlFinding[] {
-    const wrapperNode = this.findWrapperCall(params.tag, params.target);
+    const { tag, target } = params;
+    const wrapperNode = this.findWrapperCall(tag, target);
 
     if (wrapperNode === undefined) {
       return [];
     }
 
+    const { plugins, facts } = params.resolved;
+    const wrapperTransform = plugins.findWrapperTransform(wrapperNode, facts);
+    const canAnnotate = wrapperTransform === undefined || canTakeTypeArgument(wrapperNode, facts);
+
     return this.collectSite({
       ...params,
+      target: canAnnotate ? target : { ...target, skipTypeAnnotations: true },
       baseNode: wrapperNode.callee,
       typeParameter: wrapperNode.typeArguments,
+      wrapperTransform: target.transform === undefined ? wrapperTransform : undefined,
     });
   }
 
@@ -582,6 +592,12 @@ function getValidParentUntilDepth(node: TSESTree.Node, depth: number) {
   return null;
 }
 
+function canTakeTypeArgument(call: TSESTree.CallExpression, facts: TypeFactsLookup): boolean {
+  return facts instanceof TsTypeFactsResolver
+    ? facts.canCalleeTakeTypeArgument(facts.createRef(call))
+    : true;
+}
+
 function buildWorkerRequest(site: QuerySite, projectDir: string): WorkerRequest {
   const { connection, target } = site;
 
@@ -701,6 +717,21 @@ class ConnectionPluginsAccessor {
     }
 
     return undefined;
+  }
+
+  findWrapperTransform(
+    call: TSESTree.CallExpression,
+    facts: TypeFactsLookup,
+  ): ResultTransform | undefined {
+    if (!(facts instanceof TsTypeFactsResolver)) {
+      return undefined;
+    }
+
+    const context = facts.contexts.buildTargetContext(call);
+
+    return this.plugins
+      .map((plugin) => plugin.onWrapper?.({ node: call, context }))
+      .find((transform) => transform !== undefined);
   }
 
   applyDefaults(
@@ -973,7 +1004,7 @@ const ROW_WILDCARDS = [
 
 function resolvePluginTransform(site: QuerySite, statement: StatementKind): string | undefined {
   const { transform: tagTransform } = site.pluginCtx?.targetMatch || {};
-  const transform = tagTransform ?? site.query?.transform;
+  const transform = tagTransform ?? site.query?.transform ?? site.wrapperTransform;
   return typeof transform === "function" ? transform(statement) : transform;
 }
 
