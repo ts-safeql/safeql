@@ -1,7 +1,6 @@
 import { createHash } from "node:crypto";
 import type {
   EngineOptions,
-  HostReplies,
   HostReply,
   HostRequest,
   QueryAnalysis,
@@ -63,16 +62,23 @@ export async function runBatch(params: RunBatchParams): Promise<readonly UnitOut
     return outcomes;
   }
 
-  const describes = pending.flatMap(({ parsedUnit }) => parsedUnit.describes);
-  const described = await host.resolveRequests(pickUniqueById(describes));
+  const replies = new Map<string, HostReply>();
+  const asked = new Set<string>();
 
-  const listValueChecks = (parsedUnit: ParsedUnit) => {
-    return engine.listValueChecks({ parsedUnit, snapshot, replies: described });
+  const listFollowUps = (parsedUnit: ParsedUnit) => {
+    return engine.listFollowUps({ parsedUnit, snapshot, replies, options });
   };
 
-  const checks = pending.flatMap(({ parsedUnit }) => listValueChecks(parsedUnit));
-  const checked = checks.length > 0 ? await host.resolveRequests(pickUniqueById(checks)) : [];
-  const replies: HostReplies = new Map([...described, ...checked]);
+  let requests = pending.flatMap(({ parsedUnit }) => parsedUnit.describes);
+
+  while (requests.length > 0) {
+    const replied = await host.resolveRequests(pickUniqueById(requests));
+    replied.forEach((reply, id) => replies.set(id, reply));
+    requests.forEach(({ id }) => asked.add(id));
+
+    const followUps = pending.flatMap(({ parsedUnit }) => listFollowUps(parsedUnit));
+    requests = followUps.filter(({ id }) => !asked.has(id));
+  }
 
   const buildOutcome = (id: string, analysis: QueryAnalysis): UnitOutcome => {
     if (analysis.diagnostics.length > 0) {
@@ -90,7 +96,7 @@ export async function runBatch(params: RunBatchParams): Promise<readonly UnitOut
     try {
       const analysis = engine.resolveAnalysis({ parsedUnit, snapshot, replies, options });
       const outcome = buildOutcome(id, analysis);
-      const requests = [...parsedUnit.describes, ...listValueChecks(parsedUnit)];
+      const requests = [...parsedUnit.describes, ...listFollowUps(parsedUnit)];
 
       if (!requests.some((request) => isTransientError(replies.get(request.id)))) {
         cache.set(key, outcome);

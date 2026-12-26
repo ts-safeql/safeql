@@ -153,6 +153,7 @@ interface AddFragmentOptions {
 
 interface AddPlaceholderOptions extends ParameterFacts {
   readonly values?: ParameterTypeFacts["values"];
+  readonly string?: ParameterTypeFacts["string"];
   readonly cast?: string;
 }
 
@@ -202,7 +203,9 @@ class QueryDraft {
       }
       case "cast": {
         const cast = this.purpose === "checked" ? strategy.cast : findSentCast(strategy.cast);
-        return this.addPlaceholder({ ...facts, cast });
+        const isString = /^text(\[\])*$/.test(strategy.cast);
+        const string = isString ? { isList: strategy.cast !== "text" } : undefined;
+        return this.addPlaceholder({ ...facts, string, cast });
       }
       case undefined:
         return this.addPlaceholder(facts);

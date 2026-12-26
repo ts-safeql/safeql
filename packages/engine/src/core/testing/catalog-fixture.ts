@@ -229,7 +229,11 @@ export function buildCatalog({
   };
 }
 
-export const OPTIONS: EngineOptions = { arrayElements: "assume-non-null", checkUnions: false };
+export const OPTIONS: EngineOptions = {
+  arrayElements: "assume-non-null",
+  checkUnions: false,
+  stringOverrides: {},
+};
 
 export const RENDER_OPTIONS: RenderOptions = {
   overrides: { types: {}, columns: {} },

@@ -249,7 +249,7 @@ function checkSql(sql: string) {
 
       const { outcomes } = await new EngineAdapter().runUnits(units, {
         url: db.url,
-        engine: { arrayElements: "assume-non-null", checkUnions: false },
+        engine: { arrayElements: "assume-non-null", checkUnions: false, stringOverrides: {} },
         render: { fieldTransform: null, overrides: { types: {}, columns: {} } },
       });
 

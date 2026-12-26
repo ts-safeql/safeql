@@ -2,6 +2,7 @@ import {
   AnnotationComparer,
   type ComparableType,
   type CompareOptions,
+  type EngineOptions,
   type QueryUnit,
   type TsType,
 } from "@ts-safeql/engine";
@@ -447,26 +448,28 @@ class QuerySiteCollector {
 
     const plugins = draft.pluginCtx?.plugins ?? [];
     const sourceCode = this.context.sourceCode;
-    const sendsTypes = this.isPrismaMethod(baseNode);
+    const sendsTypes = this.isPrismaTag(baseNode, facts);
     return new TemplateQueryBuilder(tag.quasi, { facts, sourceCode, plugins, sendsTypes }).build();
   }
 
-  private isPrismaMethod(node: TSESTree.Node): boolean {
+  private isPrismaTag(node: TSESTree.Node, facts: TsTypeFactsResolver | null): boolean {
+    const typeName = facts?.findTypeName(facts.createRef(node)) ?? "";
+
+    if (PRISMA_METHODS.has(typeName)) {
+      return true;
+    }
+
     if (node.type !== "MemberExpression" || node.property.type !== "Identifier") {
       return false;
     }
 
     const { object, property } = node;
 
-    switch (property.name) {
-      case "$queryRaw":
-      case "$executeRaw":
-        return true;
-      case "sql":
-        return object.type === "Identifier" && this.getImportedName(object) === "Prisma";
-      default:
-        return false;
+    if (property.name === "sql") {
+      return object.type === "Identifier" && this.getImportedName(object) === "Prisma";
     }
+
+    return PRISMA_METHODS.has(property.name);
   }
 
   private getImportedName(identifier: TSESTree.Identifier): string {
@@ -479,6 +482,8 @@ class QuerySiteCollector {
       : identifier.name;
   }
 }
+
+const PRISMA_METHODS = new Set(["$queryRaw", "$executeRaw"]);
 
 function resolveConnectionPlugins(
   connection: RuleOptionConnection,
@@ -541,7 +546,11 @@ function buildWorkerRequest(site: QuerySite, projectDir: string): WorkerRequest 
     projectDir,
     connection: toConnectionDescriptor(connection),
     keepAlive: connection.keepAlive ?? true,
-    options: { arrayElements: "assume-non-null", checkUnions: false },
+    options: {
+      arrayElements: "assume-non-null",
+      checkUnions: false,
+      stringOverrides: resolveStringOverrides(connection),
+    },
     renderOptions: {
       overrides: {
         types: connection.overrides?.types ?? {},
@@ -552,6 +561,19 @@ function buildWorkerRequest(site: QuerySite, projectDir: string): WorkerRequest 
     units: [],
   };
 }
+
+function resolveStringOverrides({
+  overrides,
+}: RuleOptionConnection): EngineOptions["stringOverrides"] {
+  return Object.fromEntries(
+    Object.entries(overrides?.types ?? {}).map(([name, override]) => {
+      const pattern = typeof override === "string" ? override : override.parameter;
+      return [name, STRING_TYPES.filter((text) => doesMatchPattern({ pattern, text }))];
+    }),
+  );
+}
+
+const STRING_TYPES = ["string", "string[]"] as const;
 
 function toConnectionDescriptor(connection: RuleOptionConnection): ConnectionDescriptor {
   if ("databaseUrl" in connection) {
