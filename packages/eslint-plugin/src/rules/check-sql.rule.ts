@@ -695,11 +695,13 @@ type CheckCallTypesOptions = {
   getComparableString: GetComparableString;
 };
 
-function hasEveryResult(
-  versions: readonly QueryVersion[],
-  rows: readonly (ComparableType | null)[],
-  merger: RowTypeMerger,
-): boolean {
+interface CheckedVersions {
+  readonly versions: readonly QueryVersion[];
+  readonly rows: readonly (ComparableType | null)[];
+  readonly merger: RowTypeMerger;
+}
+
+function hasEveryResult({ versions, rows, merger }: CheckedVersions): boolean {
   const [plain] = rows;
 
   const changes = versions.filter((_, index) => {
@@ -779,7 +781,7 @@ class QueryOutcomeChecker {
     const getComparableString = (target: ComparableType) => comparer.toComparableText(target);
     const merger = new RowTypeMerger(getComparableString);
 
-    if (!site.hasEveryVersion && !hasEveryResult(versions, rows, merger)) {
+    if (!site.hasEveryVersion && !hasEveryResult({ versions, rows, merger })) {
       return [];
     }
 

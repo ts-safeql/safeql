@@ -69,7 +69,7 @@ Legend: `✅` supported, `⚠️` partial support, `❌` unsupported.
 | Direct ordering fragments            | ✅      | Direct fragments like `ORDER BY ${sql\`age DESC\`}` are supported                                                                                              |
 | Copy stream queries                  | ✅      | Copy forms like ``sql`COPY ... FROM STDIN`.writable()`` and ``sql`COPY ... TO STDOUT`.readable()`` are validated through the underlying tagged query           |
 | Conditional fragments                | ✅      | `${name ? sql\`WHERE name = ${name}\` : sql\`\`}` is checked [in every version](#choosing-between-fragments)                                                   |
-| Other fragment choices               | ❌      | Examples: a chosen fragment in a variable, `${id ?? sql\`1\`}`, `${name && sql\`...\`}`, and `${data ? sql.json(data) : null}`                                 |
+| Fragments known only at runtime      | ❌      | Examples: a fragment a function returns, and a fragment in a `let` variable                                                                                    |
 | Array-built ordering                 | ❌      | Example: `ORDER BY ${Object.entries(ordering).flatMap(...)}`                                                                                                   |
 | Identifier transforms                | ❌      | Examples: `postgres({ transform: postgres.camel })` and `sql("aTest")`                                                                                         |
 | Multiple statements with `.simple()` | ❌      | Example: ``sql`SELECT 1; SELECT 2;`.simple()``                                                                                                                 |
@@ -80,7 +80,7 @@ The [postgres.js demo](https://github.com/ts-safeql/safeql/tree/master/demos/pos
 
 ### Choosing between fragments
 
-When a query picks a fragment with `? :`, SafeQL checks the query in every version it can have. An optional filter keeps one result type. An optional column gives a type for each version:
+When a query picks a fragment with `? :`, `&&`, `||` or `??`, SafeQL checks the query in every version it can have. An optional filter keeps one result type. An optional column gives a type for each version:
 
 ```typescript
 const users = await sql<{ id: number }[] | { id: number; name: string }[]>`
@@ -95,9 +95,17 @@ sql`SELECT id FROM users ${name ? sql`WHERE nam = ${name}` : sql``}`;
 //                                          ~~~ Error: column "nam" does not exist (when `name`)
 ```
 
+The fragment can also be in a `const`. An error in it is then reported where the query uses it:
+
+```typescript
+const where = name ? sql`WHERE nam = ${name}` : sql``;
+sql`SELECT id FROM users ${where}`;
+//                       ~~~~~~~~ Error: column "nam" does not exist (when `name`)
+```
+
 Choices with the same condition switch together, so a column and the `JOIN` it needs can be behind the same one. SafeQL can't tell that two different conditions never happen together, and reports an error that such a pair would cause.
 
-A query with more than 64 versions is checked for errors only. Use [`maxQueryVersions`](/api/#connections-maxqueryversions-optional) to change the limit.
+A query with more than 64 versions is checked with one fragment changed at a time, which is enough for a search with many optional filters. Its result type isn't checked when two fragments that change it can be used together. Use [`maxQueryVersions`](/api/#connections-maxqueryversions-optional) to change the limit.
 
 ## Manual Configuration
 

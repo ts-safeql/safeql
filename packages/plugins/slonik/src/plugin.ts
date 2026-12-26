@@ -273,9 +273,10 @@ class SlonikExpressionSqlBuilder {
   }
 
   private buildPartsSql(parts: SqlParts | undefined): string | false {
-    const texts = parts?.map((part) =>
-      typeof part === "string" ? part : this.buildValueSql(part),
-    );
+    const texts = parts?.map((part) => {
+      return typeof part === "string" ? part : this.buildValueSql(part);
+    });
+
     return texts === undefined || texts.includes(false) ? false : texts.join("");
   }
 

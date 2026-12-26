@@ -76,7 +76,9 @@ describe("postgres-js queries with more versions than the limit", () => {
   });
 });
 
-function toSearch({ type, columns, choice }: { type: string; columns: string; choice: string }) {
+type Search = { type: string; columns: string; choice: string };
+
+function toSearch({ type, columns, choice }: Search) {
   return dedent`
     function search(a: boolean, b: boolean, c: boolean, title?: string, city?: number) {
       return sql${type}\`

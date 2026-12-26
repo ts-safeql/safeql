@@ -92,7 +92,9 @@ interface FragmentChoice {
   readonly expression: InterpolatedExpression;
 }
 
-interface ChosenBranch extends FragmentChoice {
+interface ChosenBranch {
+  readonly choice: Choice;
+  readonly expression: InterpolatedExpression;
   readonly outcome: ConditionOutcome;
 }
 
@@ -151,7 +153,10 @@ export class TemplateQueryBuilder {
       plainValues: [],
     };
 
-    return this.addTemplate(new VersionDraft(conditions), { template: this.quasi, context });
+    return this.addTemplate(new VersionDraft(conditions, conditions), {
+      template: this.quasi,
+      context,
+    });
   }
 
   private buildVersionPerPath(): readonly VersionDraft[] {
@@ -540,7 +545,7 @@ class VersionDraft {
 
   constructor(
     readonly conditions: Conditions,
-    private readonly path = conditions,
+    private readonly path: Conditions,
   ) {}
 
   get sql(): string {

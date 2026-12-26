@@ -38,6 +38,10 @@ interface AnnotationContext {
   depth: number;
 }
 
+interface ResolveParameterOptions {
+  readonly isPresent: boolean;
+}
+
 export class TsTypeFactsResolver {
   readonly contexts: PluginContextBuilder;
   private readonly services: ParserServicesWithTypeInformation;
@@ -94,7 +98,7 @@ export class TsTypeFactsResolver {
 
   resolveParameter(
     ref: SourceNodeRef,
-    { isPresent }: { readonly isPresent: boolean },
+    { isPresent }: ResolveParameterOptions,
   ): Parameter | { readonly error: string } {
     const node = this.resolveTsNode(ref);
     const written = this.checker.getTypeAtLocation(node);

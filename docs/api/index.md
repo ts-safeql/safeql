@@ -406,7 +406,7 @@ Controls how SafeQL enforces type annotations on your queries. Can be one of the
 
 A query that [chooses between fragments](/compatibility/postgres.js#choosing-between-fragments) has a version for each combination of its conditions, and SafeQL checks them all. This is how many versions of one query it checks, `64` by default.
 
-A query with more versions is still checked for errors in each of its fragments, but its result type isn't. `0` skips queries that choose between fragments.
+A query with more versions is checked with one fragment changed at a time. Its result type isn't checked when two fragments that change it can be used together. `0` skips queries that choose between fragments.
 
 ```json
 {
