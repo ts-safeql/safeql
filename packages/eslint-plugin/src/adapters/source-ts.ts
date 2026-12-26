@@ -215,10 +215,11 @@ export class TemplateQueryBuilder {
         : this.addNestedTemplate(draft, { expression, template: fragment.template });
     }
 
-    const choice = this.findFragmentChoice(draft, expression);
+    const source = this.findChoiceVariable(expression) ?? expression;
+    const choice = this.findFragmentChoice(draft, source);
 
     if (choice !== null) {
-      return this.addChoice(draft, { choice, expression });
+      return this.addChoice(draft, { choice, expression: source });
     }
 
     return fragment === false
@@ -255,6 +256,21 @@ export class TemplateQueryBuilder {
     return drafts;
   }
 
+  private findChoiceVariable(expression: InterpolatedExpression): InterpolatedExpression | null {
+    const node = ast.estree.unwrap(expression.node);
+    const types = this.context.facts?.contexts.types;
+
+    if (node.type !== "Identifier" || types === undefined || types.isReassignable(node)) {
+      return null;
+    }
+
+    const initializer = types.resolveInitializer(node);
+
+    return initializer === null || expression.template.openVariables.includes(initializer)
+      ? null
+      : { ...expression, node: initializer, template: toVariableContext(expression, initializer) };
+  }
+
   private findFragmentChoice(
     draft: VersionDraft,
     expression: InterpolatedExpression,
@@ -265,7 +281,10 @@ export class TemplateQueryBuilder {
       return null;
     }
 
-    const branches = [choice.whenTrue, choice.whenFalse].map((node) => ({ ...expression, node }));
+    const branches = [choice.whenTrue, choice.whenFalse]
+      .map((node) => ({ ...expression, node }))
+      .map((branch) => this.findChoiceVariable(branch) ?? branch);
+
     const fragments = branches.map((branch) => this.resolvePluginFragment(draft, branch));
 
     const hasFragment =
@@ -364,7 +383,8 @@ export class TemplateQueryBuilder {
           ]);
     }
 
-    const choice = this.findFragmentChoice(draft, expression);
+    const source = this.findChoiceVariable(expression) ?? expression;
+    const choice = this.findFragmentChoice(draft, source);
     return choice ? Math.min(getLength(choice.whenTrue), getLength(choice.whenFalse)) : 1;
   }
 
