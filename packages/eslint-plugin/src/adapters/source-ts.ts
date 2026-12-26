@@ -197,6 +197,14 @@ export class PluginQueryBuilder {
       return { kind: "invalid", message, node: this.node };
     }
 
+    const used = new Set(placeholders.map(({ number }) => number));
+    const unused = values.findIndex((_, index) => !used.has(index + 1));
+
+    if (unused !== -1) {
+      const message = `The query never uses $${unused + 1}, so PostgreSQL cannot tell its type`;
+      return { kind: "invalid", message, node: values[unused] };
+    }
+
     const parameters: Parameter[] = [];
 
     for (const value of values) {
@@ -284,7 +292,7 @@ function getGrowth(growths: readonly Growth[], index: number): number {
 
 function readPlaceholders(sql: string): readonly Placeholder[] | null {
   try {
-    return findParameters(sql);
+    return findParameters(sql).filter(({ number }) => number > 0);
   } catch (error) {
     if (error instanceof ParseError) {
       return null;
@@ -346,9 +354,11 @@ class QueryDraft {
           return quoteLiteral(value);
         }
 
-        return this.purpose === "checked"
-          ? value
-          : this.addPlaceholder({ ...facts, cast: findSentCast(cast) });
+        if (this.purpose === "sent") {
+          return this.addPlaceholder({ ...facts, cast: findSentCast(cast) });
+        }
+
+        return value.startsWith("-") ? `(${value})` : value;
       }
       case "one-of": {
         const values = { oneOf: strategy.values, isList: strategy.isList };

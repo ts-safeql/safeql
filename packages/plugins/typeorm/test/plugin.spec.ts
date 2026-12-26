@@ -105,6 +105,14 @@ describe("TypeORM raw SQL", () => {
         'dataSource.query<{ id: number }[]>("SELECT id FROM member WHERE token = $1 OR $1 = token AND id = $2", [name, id])',
       ),
       accept(
+        "accept a negative number after an operator and before a cast",
+        dedent`
+          const delta = -1 as const;
+          dataSource.query<{ id: number }[]>("SELECT id FROM member WHERE id = (10-$1)", [delta]);
+          dataSource.query<{ id: number }[]>("SELECT id FROM member WHERE first_name = $1::text", [delta]);
+        `,
+      ),
+      accept(
         "read a placeholder used twice as one parameter",
         dedent`
           dataSource.query<{ day: Date | null }[]>(
@@ -163,6 +171,18 @@ describe("TypeORM raw SQL", () => {
           'dataSource.query<{ id: number }[]>("SELECT id FROM member WHERE id = $1", [id, name]);',
         ),
         errors: [{ messageId: "invalidQuery" }],
+      },
+      {
+        name: "should report a value that no parameter uses",
+        options: withConnection(),
+        code: toSource('dataSource.query("SELECT id FROM member WHERE id = $2", [name, id]);'),
+        errors: [{ messageId: "invalidQuery", line: 10 }],
+      },
+      {
+        name: "should report $0, since parameters start at $1",
+        options: withConnection(),
+        code: toSource('dataSource.query("SELECT id FROM member WHERE id IN ($0, $1)", [id]);'),
+        errors: [{ messageId: "invalidQuery", line: 10 }],
       },
       {
         name: "should report an unknown column where it is written",
