@@ -105,10 +105,11 @@ describe("TypeORM raw SQL", () => {
         'dataSource.query<{ id: number }[]>("SELECT id FROM member WHERE token = $1 OR $1 = token AND id = $2", [name, id])',
       ),
       accept(
-        "accept a negative number after an operator and before a cast",
+        "accept a constant number wherever a number fits",
         dedent`
           const delta = -1 as const;
           dataSource.query<{ id: number }[]>("SELECT id FROM member WHERE id = (10-$1)", [delta]);
+          dataSource.query<{ id: number }[]>("SELECT id FROM member ORDER BY $1", [delta]);
           dataSource.query<{ id: number }[]>("SELECT id FROM member WHERE first_name = $1::text", [delta]);
         `,
       ),

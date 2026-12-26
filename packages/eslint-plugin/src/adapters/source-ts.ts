@@ -217,7 +217,11 @@ export class PluginQueryBuilder {
       parameters.push(parameter);
     }
 
-    const checked = this.buildDraft({ purpose: "checked", placeholders, parameters });
+    const checked = this.buildDraft({
+      purpose: "checked",
+      placeholders,
+      parameters: parameters.map(toCheckedParameter),
+    });
 
     const sent = this.buildDraft({
       purpose: "sent",
@@ -292,9 +296,16 @@ export class PluginQueryBuilder {
 
 const POSTGRES_FIRST_POSITION = 1;
 
-function toSentParameter({ strategy, ...facts }: Parameter): Parameter {
-  const isText = strategy?.kind === "literal" && strategy.cast === "text";
-  return { strategy: isText ? { kind: "cast", cast: "text" } : strategy, ...facts };
+function toCheckedParameter(parameter: Parameter): Parameter {
+  return parameter.strategy?.cast === "text" ? parameter : toSentParameter(parameter);
+}
+
+function toSentParameter(parameter: Parameter): Parameter {
+  const { strategy } = parameter;
+
+  return strategy?.kind === "literal"
+    ? { ...parameter, strategy: { kind: "cast", cast: strategy.cast } }
+    : parameter;
 }
 
 function getGrowth(growths: readonly Growth[], index: number): number {
