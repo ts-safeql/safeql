@@ -1,5 +1,5 @@
 import { aggregates } from "./aggregates";
-import type { ColumnRef, FuncCall, Node, SubLink, TypeCast, TypeName } from "@pgsql/types";
+import type { ColumnRef, FuncCall, Node, TypeCast, TypeName } from "@pgsql/types";
 import { ast, type NodeHandlers } from "./ast";
 import {
   type Constant,
@@ -273,7 +273,7 @@ export class DerivedNullabilityResolver implements DerivedNullability {
         return this.collectSourceConstants(findReferencedSource(scope, body));
       case "SubLink":
         return body.subLinkType === "EXPR_SUBLINK"
-          ? this.collectSourceConstants(findSubqueryColumn(scope, body).source)
+          ? this.collectSourceConstants(scopeBuilder.findSubqueryColumn(scope, body).source)
           : null;
       case "FuncCall": {
         const source = scopeBuilder.resolveFunctionSource(scope, body);
@@ -297,7 +297,7 @@ export class DerivedNullabilityResolver implements DerivedNullability {
         return this.collectElementConstants(findReferencedSource(scope, body));
       case "SubLink":
         return body.subLinkType === "EXPR_SUBLINK"
-          ? this.collectElementConstants(findSubqueryColumn(scope, body).source)
+          ? this.collectElementConstants(scopeBuilder.findSubqueryColumn(scope, body).source)
           : null;
       case "A_ArrayExpr":
         return mergeConstants(
@@ -543,7 +543,7 @@ export class DerivedNullabilityResolver implements DerivedNullability {
         return this.mergeElements({ scope, nodes: items, each: resolveItem });
       },
       SubLink: (scope, sublink) => {
-        const { inner, source } = findSubqueryColumn(scope, sublink);
+        const { inner, source } = scopeBuilder.findSubqueryColumn(scope, sublink);
 
         if (sublink.subLinkType !== "ARRAY_SUBLINK") {
           return this.resolveSourceElements(source);
@@ -574,6 +574,13 @@ export class DerivedNullabilityResolver implements DerivedNullability {
           return this.mergeElements({ scope, nodes: args, each: resolveElements });
         }
 
+        if (isNonnullElements(name, args) || isNullRemoval(scope, call)) {
+          return buildCitedNonnull(
+            "array-function-elements-never-null",
+            scope.builtins.listCallBuiltins(scope, call),
+          );
+        }
+
         const { arrays, items } = listElementSources(scope, call);
 
         if (arrays.length + items.length > 0) {
@@ -583,12 +590,7 @@ export class DerivedNullabilityResolver implements DerivedNullability {
           ]);
         }
 
-        return isNonnullElements(name, args)
-          ? buildCitedNonnull(
-              "array-function-elements-never-null",
-              scope.builtins.listCallBuiltins(scope, call),
-            )
-          : UNPROVEN;
+        return UNPROVEN;
       },
       A_Const: (_, body) => resolveLiteralElements(body.sval?.sval ?? "{}", this.declared),
       A_Expr: (scope, body) => {
@@ -729,11 +731,11 @@ class ArrayDepthResolver {
       SubLink: ({ scope }, body) => {
         switch (body.subLinkType) {
           case "ARRAY_SUBLINK": {
-            const { inner, source } = findSubqueryColumn(scope, body);
+            const { inner, source } = scopeBuilder.findSubqueryColumn(scope, body);
             return addLevel(this.resolveItemDepth(inner, source));
           }
           case "EXPR_SUBLINK": {
-            const { inner, source } = findSubqueryColumn(scope, body);
+            const { inner, source } = scopeBuilder.findSubqueryColumn(scope, body);
             return this.resolveSourceDepth(inner, source);
           }
           default:
@@ -951,12 +953,6 @@ function isSameColumn(column: RecursiveColumn, other: RecursiveColumn | undefine
   );
 }
 
-function findSubqueryColumn(scope: ExpressionScope, sublink: SubLink) {
-  const inner = scopeBuilder.getSubqueryTarget(scope, sublink).inner();
-  const [column] = scopeBuilder.buildOutputColumns(inner).columns;
-  return { inner, source: column?.source ?? null };
-}
-
 function findReferencedSource(scope: ExpressionScope, reference: ColumnRef): ColumnSource | null {
   const slot = scopes.findLocated(scope, reference)?.slot;
   return typeof slot === "object" ? (slot?.target?.column.source ?? null) : null;
@@ -1042,6 +1038,12 @@ function isNonnullElements(name: string | null, args: readonly Node[]): boolean 
   return NONNULL_ELEMENTS.has(name) && !nullString;
 }
 
+function isNullRemoval(scope: ExpressionScope, { funcname, args }: FuncCall): boolean {
+  const [removed, ...others] = constantLiterals.collectConstants(scope.catalog, args?.[1]) ?? [];
+  const isNull = removed?.kind === "null" && others.length === 0;
+  return isNull && ast.getBuiltinName(funcname) === "array_remove";
+}
+
 function resolveLiteralElements(text: string, declared: Nullability): Nullability {
   const items = removeBounds(text.trim()).replace(/"(?:[^"\\]|\\.)*"/g, "x");
 
@@ -1061,7 +1063,8 @@ function buildNestedArray(leaf: Extract<SqlType, { kind: "array" }>, depth: numb
     return leaf;
   }
 
-  return { ...leaf, element: buildNestedArray(leaf, depth - 1), elements: SUBARRAYS };
+  const element = buildNestedArray({ ...leaf, domain: null }, depth - 1);
+  return { ...leaf, element, elements: SUBARRAYS };
 }
 
 function addLevel(depth: Depth) {

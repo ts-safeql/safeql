@@ -1,10 +1,12 @@
+import { type MergeAction, ast } from "./ast";
 import { callRules } from "./calls";
 import type { CatalogRelationColumn } from "./catalog";
+import { joins } from "./joins";
 import type { NamespaceItem } from "./relations";
 import type { InsertedLookup } from "./rule-returning";
 import { type BuiltinCall, type RejectedKey, listBuiltins } from "./rules";
 import { type ColumnSource, type ExpressionScope, scopes } from "./scope";
-import { findReturnedWrites } from "./writes";
+import { findReturnedWrites, listInsertFills } from "./writes";
 
 export interface ConflictRows {
   readonly stored: NamespaceItem;
@@ -16,12 +18,14 @@ interface WrittenColumn {
   readonly builtins: readonly BuiltinCall[];
 }
 
-interface ListWrittenKeysOptions {
+interface StatementWritesOptions {
   readonly scope: ExpressionScope;
   readonly before: ExpressionScope | null;
   readonly inserted: InsertedLookup | undefined;
   readonly conflict: ConflictRows | null;
-  readonly returned: readonly NamespaceItem[];
+  readonly modified: readonly NamespaceItem[];
+  readonly updated: readonly NamespaceItem[];
+  readonly sources: readonly NamespaceItem[];
 }
 
 interface BuildConflictScopeOptions {
@@ -36,39 +40,83 @@ interface ListNonNullWriteOptions {
   readonly source: ColumnSource | null;
 }
 
-export function listWrittenKeys(options: ListWrittenKeysOptions): readonly RejectedKey[] {
-  const { scope, before, conflict, returned } = options;
+export function listWrittenKeys(options: StatementWritesOptions): readonly RejectedKey[] {
+  const [first = [], ...rest] = listBranchWrites(options);
+  const written = rest.reduce(keepCommonWrites, first);
+  return [...options.modified, ...options.updated].flatMap((row) => listRowKeys(row, written));
+}
+
+type BranchWrites = readonly WrittenColumn[];
+
+function listBranchWrites(options: StatementWritesOptions): readonly BranchWrites[] {
+  const { scope, before, conflict } = options;
+  const actions = ast.listMergeActions(scope.query);
+
+  if (actions.length > 0) {
+    return actions.flatMap((action) => listBranchWrites(toActionOptions(options, action)));
+  }
+
   const writes = findReturnedWrites({ ...scope, body: scope.query });
 
   if (writes === null) {
-    return [];
+    return [[]];
   }
 
   const { relation, updates } = writes;
 
   const inserted = relation.columns.flatMap((column) => {
-    const source = options.inserted?.(relation, column.name) ?? null;
-
-    return scope.kind === "update"
-      ? [{ column, builtins: [] }]
-      : listNonNullWrite({ scope, column, source });
+    return listNonNullWrite({
+      scope,
+      column,
+      source: options.inserted?.(relation, column.name) ?? null,
+    });
   });
+
+  const branches = scope.kind === "insert" ? [inserted] : [];
+
+  if (updates === null) {
+    return branches;
+  }
 
   const read = conflict === null ? before : buildConflictScope({ scope, conflict, inserted });
 
-  const listUpdated = ({ column, builtins }: WrittenColumn) => {
-    if (read === null) {
-      return [];
-    }
+  const updated = relation.columns.flatMap((column) => {
+    const node = updates.find((fill) => fill.name === column.name)?.value;
+    const source = read === null ? null : ({ kind: "expression", scope: read, node } as const);
+    return listNonNullWrite({ scope, column, source });
+  });
 
-    const node = updates?.find((fill) => fill.name === column.name)?.value;
-    const source = { kind: "expression", scope: read, node } as const;
-    const updated = listNonNullWrite({ scope, column, source });
-    return updated.map((write) => ({ column, builtins: [...builtins, ...write.builtins] }));
+  return [...branches, updated];
+}
+
+function toActionOptions(
+  options: StatementWritesOptions,
+  { matchKind, statement: [kind, query] }: MergeAction,
+): StatementWritesOptions {
+  const { scope, modified, sources } = options;
+  const source = ast.findOptionalSource(scope.query);
+  const matched = joins.keepMatchedRows(scope, source === undefined ? [] : [source]);
+  const reads = { source: matchKind !== BY_SOURCE, target: matchKind !== BY_TARGET };
+  const namespace = [...(reads.source ? sources : []), ...(reads.target ? modified : [])];
+  const before = { ...matched, namespace };
+  const [row = []] = kind === "insert" ? listInsertFills(scope.catalog, query) : [];
+
+  const inserted: InsertedLookup = (_, name) => {
+    const node = row.find((fill) => fill.name === name)?.value;
+    return { kind: "expression", scope: before, node };
   };
 
-  const written = updates === null ? inserted : inserted.flatMap(listUpdated);
-  return returned.flatMap((row) => listRowKeys(row, written));
+  return { ...options, scope: { ...scope, kind, query }, before, inserted };
+}
+
+const BY_SOURCE = "MERGE_WHEN_NOT_MATCHED_BY_SOURCE";
+const BY_TARGET = "MERGE_WHEN_NOT_MATCHED_BY_TARGET";
+
+function keepCommonWrites(written: BranchWrites, others: BranchWrites): BranchWrites {
+  return written.flatMap(({ column, builtins }) => {
+    const other = others.find((write) => write.column === column);
+    return other === undefined ? [] : [{ column, builtins: [...builtins, ...other.builtins] }];
+  });
 }
 
 function buildConflictScope({ scope, conflict, inserted }: BuildConflictScopeOptions) {

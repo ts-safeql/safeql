@@ -303,7 +303,8 @@ export class JsonShapeBuilder {
       return output?.columns[source.index]?.source ?? null;
     });
 
-    return buildUnion(this.collectSharedShapes(source.scope, arms));
+    const filled = arms.filter((arm) => arm?.kind !== "expression" || isFilled(arm.node));
+    return buildUnion(this.collectSharedShapes(source.scope, filled));
   }
 
   private fromType(scope: ExpressionScope, type: CatalogType | undefined): JsonShape {
@@ -625,20 +626,29 @@ export class JsonShapeBuilder {
   }
 
   private fromSublink(scope: ExpressionScope, sublink: SubLink): JsonShape {
-    const { select, value, single, inner } = scopeBuilder.getSubqueryTarget(scope, sublink);
     const kind = String(sublink.subLinkType);
 
     if (/^(EXISTS|ANY|ALL)_SUBLINK$/.test(kind)) {
       return BOOLEAN_LEAF;
     }
 
-    if (!single || ast.isSetOperation(select) || !/^(EXPR|ARRAY)_SUBLINK$/.test(kind)) {
+    if (!/^(EXPR|ARRAY)_SUBLINK$/.test(kind)) {
       return ANY;
     }
 
-    const nested = inner();
-    const shape = this.fromNode(nested, value);
-    return kind === "EXPR_SUBLINK" ? shape : listOf(shape, this.resolveNullability(nested, value));
+    const { inner, source } = scopeBuilder.findSubqueryColumn(scope, sublink);
+    const shape = this.fromSource(inner, source);
+
+    if (kind === "EXPR_SUBLINK") {
+      return shape;
+    }
+
+    const elements =
+      source?.kind === "expression"
+        ? this.resolveNullability(source.scope, source.node)
+        : scopes.resolveSourceNullability(inner, source);
+
+    return listOf(shape, elements);
   }
 
   private fromStandard(scope: ExpressionScope, built: StandardConstructor): JsonShape {

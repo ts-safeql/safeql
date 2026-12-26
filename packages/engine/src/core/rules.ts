@@ -253,6 +253,7 @@ export const expressionClasses: ReadonlyMap<string, NullClass> = new Map([
     "pattern-match-nonnull-with-nonnull-args",
     "between-nonnull-with-nonnull-args",
     "any-all-array-nonnull-with-nonnull-args",
+    "any-all-subquery-nonnull-with-nonnull-args",
     "case-nonnull-with-nonnull-results",
     "collate-nonnull-with-nonnull-input",
     "json-serialize-nonnull-with-nonnull-input",
@@ -267,7 +268,7 @@ export const expressionClasses: ReadonlyMap<string, NullClass> = new Map([
 export const operatorRules: readonly OperatorRule[] = [
   buildOperatorRule({
     id: "comparison-nonnull-with-nonnull-args",
-    names: "= <> < > <= >=",
+    names: "= <> < > <= >= ~=",
     result: "all-args",
   }),
   buildOperatorRule({
@@ -283,7 +284,7 @@ export const operatorRules: readonly OperatorRule[] = [
   }),
   buildOperatorRule({
     id: "pattern-operator-nonnull-with-nonnull-args",
-    names: "~~ !~~ ~~* !~~* ~ !~ ~* !~*",
+    names: "~~ !~~ ~~* !~~* ~ !~ ~* !~* ^@",
     result: "all-args",
   }),
   buildOperatorRule({
@@ -293,7 +294,7 @@ export const operatorRules: readonly OperatorRule[] = [
   }),
   buildOperatorRule({
     id: "overlap-containment-nonnull-with-nonnull-args",
-    names: "&& @> <@",
+    names: "&& @> <@ <<= >>= &< &> -|-",
     result: "all-args",
   }),
   buildOperatorRule({
@@ -319,6 +320,24 @@ export const operatorRules: readonly OperatorRule[] = [
     types: "int2 int4 int8 bit",
   }),
   buildOperatorRule({ id: "hash-operator-can-be-null", names: "#", result: "maybe-null" }),
+  buildOperatorRule({
+    id: "text-search-nonnull-with-nonnull-args",
+    names: "@@ !!",
+    result: "all-args",
+    types: "tsvector tsquery text",
+  }),
+  buildOperatorRule({ id: "jsonpath-match-can-be-null", names: "@@ @?", result: "maybe-null" }),
+  buildOperatorRule({
+    id: "path-distance-can-be-null",
+    names: "<->",
+    result: "maybe-null",
+    types: "path",
+  }),
+  buildOperatorRule({
+    id: "distance-nonnull-with-nonnull-args",
+    names: "<->",
+    result: "all-args",
+  }),
 ];
 
 export const functionRules: readonly FunctionRule[] = [

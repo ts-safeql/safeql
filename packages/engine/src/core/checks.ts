@@ -1,14 +1,25 @@
 import type { StoredColumn, CatalogSnapshotAccessor } from "./catalog";
 import type { A_Expr, Node, TypeName } from "@pgsql/types";
 import { ast } from "./ast";
-import type { DescribedColumn, EngineOptions } from "./types";
-import { getColumnName, unwrapCast, type CheckConditionReader } from "./check-conditions";
+import type { DescribedColumn, EngineOptions, Oid } from "./types";
+import {
+  type CheckConditionReader,
+  type CheckedValue,
+  getColumnName,
+  unwrapCast,
+} from "./check-conditions";
 import type { SqlType } from "../render/render";
 
 interface CheckedTypeResolverOptions {
   readonly catalog: CatalogSnapshotAccessor;
   readonly options: EngineOptions;
   readonly conditions: CheckConditionReader;
+}
+
+interface ResolveCheckedTypeOptions {
+  readonly described: DescribedColumn;
+  readonly stored: StoredColumn | null;
+  readonly sourceOid: Oid;
 }
 
 type Allowed = readonly string[] | null;
@@ -32,19 +43,19 @@ export class CheckedTypeResolver {
     this.conditions = conditions;
   }
 
-  resolve(described: DescribedColumn, stored: StoredColumn | null): SqlType {
+  resolve({ described, stored, sourceOid }: ResolveCheckedTypeOptions): SqlType {
     const { catalog, options } = this;
-
-    const type = catalog.resolveDescribedType({
-      describedOid: described.typeOid,
-      stored,
-      policy: options.arrayElements,
-    });
-
-    return stored === null ? type : this.resolveStored(stored, type);
+    const declaredOid = stored?.column.typeOid ?? sourceOid;
+    const typeOid = catalog.resolveDescribedOid(described.typeOid, declaredOid);
+    const type = catalog.resolveSqlType(typeOid, options.arrayElements);
+    return this.resolveChecked({ typeOid, stored }, type);
   }
 
   resolveStored(stored: StoredColumn, type: SqlType): SqlType {
+    return this.resolveChecked({ typeOid: stored.column.typeOid, stored }, toUncheckedType(type));
+  }
+
+  private resolveChecked(value: CheckedValue, type: SqlType): SqlType {
     const { catalog, options } = this;
 
     if (!options.checkUnions) {
@@ -53,18 +64,16 @@ export class CheckedTypeResolver {
 
     if (type.kind === "array") {
       const builtinContainment = !catalog.hasUserOperator("<@");
-      const sets = builtinContainment ? this.listAllowedSets(stored, CONTAINED) : [];
+      const sets = builtinContainment ? this.listAllowedSets(value, CONTAINED) : [];
       return { ...type, element: toAllowedType(type.element, sets) };
     }
 
     const builtinEquality = !catalog.hasUserOperator("=");
-    return toAllowedType(type, builtinEquality ? this.listAllowedSets(stored, "=") : []);
+    return toAllowedType(type, builtinEquality ? this.listAllowedSets(value, "=") : []);
   }
 
-  private listAllowedSets(stored: StoredColumn, test: CheckTest) {
-    const { typeOid } = stored.column;
-
-    return this.conditions.listConditions({ typeOid, stored }).flatMap((condition) => {
+  private listAllowedSets(value: CheckedValue, test: CheckTest) {
+    return this.conditions.listConditions(value).flatMap((condition) => {
       const allowed = extractAllowedValues({ ...condition, test });
       return allowed === null ? [] : [allowed];
     });
@@ -90,6 +99,11 @@ function unwrapStringCast(node: Node | undefined): Node | undefined {
 
 function isAllStrings(values: readonly (string | null)[]): values is readonly string[] {
   return values.length > 0 && values.every((value) => value !== null);
+}
+
+function toUncheckedType(type: SqlType): SqlType {
+  const [first = type] = type.kind === "union" ? type.members : [];
+  return first.kind === "literal" ? first.base : first;
 }
 
 function toAllowedType(type: SqlType, sets: readonly (readonly string[])[]): SqlType {

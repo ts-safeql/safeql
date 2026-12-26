@@ -107,13 +107,7 @@ async function buildParamSamples(
     return samples;
   }
 
-  const isFreshAccepted = await session.isAccepted(fresh);
-
-  if (isFreshAccepted) {
-    samples.push(fresh);
-  }
-
-  return samples;
+  return [...samples, ...(await session.filterAccepted([fresh]))];
 }
 
 const FRESH_PARAMETER_KEY = 4_000;

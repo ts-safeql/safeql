@@ -36,11 +36,11 @@ SELECT to_jsonb(j) AS doc FROM (ticket CROSS JOIN (VALUES (1)) AS v (n)) AS j (n
 --# when unnest() of a composite array renames the fields
 --# then the JSON of its row keeps the field names of the type
 SELECT to_jsonb(s) AS doc FROM unnest(ARRAY[ROW(NULL, NULL)::size]) AS s (w, u)
---> { doc: { width: any; unit: any } }
+--> { doc: { width: number | null; unit: string | null } }
 
 --# then a row number next to the fields brings the new names back
 SELECT to_jsonb(s) AS doc FROM unnest(ARRAY[ROW(NULL, NULL)::size]) WITH ORDINALITY AS s (w, u, n)
---> { doc: { w: any; u: any; n: number } }
+--> { doc: { w: number | null; u: string | null; n: number } }
 
 --# when a function in FROM returns a value that is not a row
 --# then the JSON of its whole row is the function's value

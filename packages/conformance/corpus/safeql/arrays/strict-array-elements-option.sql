@@ -32,6 +32,9 @@ CREATE TABLE item (
 CREATE FUNCTION list_pairs() RETURNS SETOF int[]
 LANGUAGE plpgsql AS $$ BEGIN RETURN NEXT ARRAY[1, NULL]; RETURN NEXT ARRAY[3, 4]; END $$;
 
+CREATE FUNCTION array_remove(boolean[], boolean) RETURNS boolean[]
+LANGUAGE sql AS $$ SELECT ARRAY[NULL::boolean] $$;
+
 --# when the arrayElements option is strict
 --# then the elements of array columns are nullable
 SELECT p.tags, p.scores, a.links
@@ -83,3 +86,13 @@ FROM item p
 --# then ARRAY() of the arrays a function returns has nullable elements
 SELECT ARRAY(SELECT p FROM list_pairs() AS p) AS pairs, ARRAY(SELECT p[2] FROM list_pairs() AS p) AS seconds
 --> { pairs: (number | null)[][]; seconds: (number | null)[] }
+
+--# then array_remove() of NULL leaves no NULL elements
+SELECT array_remove(p.tags, NULL) AS tags, array_remove(p.scores, NULL) AS scores
+FROM item p
+--> { tags: string[] | null; scores: number[] }
+
+--# then a user function named array_remove() has nullable elements
+SELECT array_remove(ARRAY[p.id > 1], NULL) AS flags
+FROM item p
+--> { flags: (boolean | null)[] }

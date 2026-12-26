@@ -34,6 +34,11 @@ CREATE TABLE request (
 
 CREATE TABLE open_request PARTITION OF request FOR VALUES IN ('open');
 
+CREATE TYPE contact AS (name text, address member_address);
+
+CREATE FUNCTION list_contacts() RETURNS SETOF contact
+LANGUAGE plpgsql AS $$ BEGIN RETURN NEXT ROW('ann', '{"city": "Rome", "zip": 1}')::contact; RETURN NEXT NULL; END $$;
+
 INSERT INTO request VALUES (1, 'open', '[1, 2]'), (2, 'open', NULL);
 
 INSERT INTO member VALUES
@@ -74,6 +79,10 @@ SELECT json_agg(profile) AS profiles FROM member
 --# then to_jsonb() of the row types each column that has a schema
 SELECT to_jsonb(m) AS member FROM member m
 --> { member: { id: number; profile: { name: string; age?: number }; settings: { theme: 'light' | 'dark'; beta: boolean } | null; tags: string[]; address: { city: string; zip: number } | null; extra: any } }
+
+--# then a row that a function returns keeps the schema of a domain
+SELECT to_jsonb(c) AS contact FROM list_contacts() c
+--> { contact: { name: string | null; address: { city: string; zip: number } | null } }
 
 --# then a coalesce to an empty object makes the keys optional
 SELECT coalesce(settings, '{}') AS settings, coalesce(address, '{}') AS address FROM member
