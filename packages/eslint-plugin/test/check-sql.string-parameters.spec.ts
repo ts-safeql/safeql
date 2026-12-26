@@ -1,5 +1,6 @@
 import dedent from "dedent";
 import { describe } from "vitest";
+import type { TypeOverride } from "../src/rules/RuleOptions";
 import {
   checkSqlRule,
   ruleTester,
@@ -11,12 +12,13 @@ const { connections, withConnection } = setupCheckSqlRuleTester();
 const CAST_HINT =
   "Hint: No operator matches the given name and argument types. You might need to add explicit type casts.";
 
-type Query = { sql: string; types?: Record<string, string> };
+type Query = { sql: string; types?: Record<string, TypeOverride> };
 
 describe("a string passed to a query", () => {
   ruleTester.run("check-sql", checkSqlRule, {
     valid: [
       { name: "a uuid", sql: "SELECT id FROM all_types WHERE uuid_column = ${text}" },
+      { name: "a bigint", sql: "SELECT id FROM all_types WHERE bigint_column > ${text}" },
       { name: "a numeric", sql: "UPDATE all_types SET numeric_column = ${text} RETURNING id" },
       {
         name: "a list of uuids",
@@ -26,12 +28,37 @@ describe("a string passed to a query", () => {
         name: "a uuid next to a number and a string that is cast",
         sql: "SELECT id FROM all_types WHERE uuid_column = ${text} AND numeric_column > ${count} AND int_column = ${text}::int",
       },
+      {
+        name: "a uuid whose override also takes a string",
+        sql: "SELECT id FROM all_types WHERE uuid_column = ${text}",
+        types: { uuid: { parameter: "+(Uuid|string)", return: "Uuid" } },
+      },
+      {
+        name: "a uuid when it has the type of the override",
+        sql: "SELECT id FROM all_types WHERE uuid_column = ${uuid}",
+        types: { uuid: "Uuid" },
+      },
     ].map(({ name, ...query }) => ({ ...toCase(query), name: `should be accepted for ${name}` })),
     invalid: [
       {
         name: "an integer",
         sql: "SELECT id FROM all_types WHERE int_column = ${text}",
         error: `operator does not exist: integer = text\n${CAST_HINT}`,
+      },
+      {
+        name: "a date",
+        sql: "SELECT id FROM all_types WHERE date_column = ${text}",
+        error: `operator does not exist: date = text\n${CAST_HINT}`,
+      },
+      {
+        name: "an enum",
+        sql: "SELECT id FROM member WHERE role = ${text}",
+        error: `operator does not exist: role = text\n${CAST_HINT}`,
+      },
+      {
+        name: "a list of uuids",
+        sql: "SELECT id FROM all_types WHERE uuid_column = ANY(${text})",
+        error: "op ANY/ALL (array) requires array on right side",
       },
       {
         name: "a uuid whose override names another type",
