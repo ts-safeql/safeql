@@ -38,6 +38,17 @@ export class RowTypeMerger {
     return { kind: "object", value };
   }
 
+  hasRow(annotation: ComparableType, row: ComparableType): boolean {
+    switch (annotation.kind) {
+      case "array":
+        return this.hasType(annotation.value, row);
+      case "union":
+        return annotation.value.some((member) => this.hasRow(member, row));
+      default:
+        return this.hasType(annotation, row);
+    }
+  }
+
   hasType(wide: ComparableType, narrow: ComparableType): boolean {
     const wideText = this.toText(wide);
 
@@ -73,8 +84,8 @@ export class RowTypeMerger {
 
     return (
       wide.value.length === columns.length &&
-      sortColumns(wide).every(([name, type, optional], index) => {
-        const [narrowName, narrowType, narrowOptional] = columns[index];
+      sortColumns(wide).every(([name, type, optional = false], index) => {
+        const [narrowName, narrowType, narrowOptional = false] = columns[index];
 
         return name === narrowName && optional === narrowOptional && this.hasType(type, narrowType);
       })

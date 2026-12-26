@@ -39,6 +39,7 @@ interface TemplateContext {
   readonly isNested: boolean;
   readonly conditions: Conditions;
   readonly usedAt: TSESTree.Range | null;
+  readonly usedBy: TSESTree.Expression | null;
   readonly openVariables: readonly TSESTree.Expression[];
 }
 
@@ -70,6 +71,7 @@ interface FragmentChoice {
 }
 
 interface ChoicePaths {
+  readonly usedBy: TSESTree.Expression | null;
   readonly known: Conditions;
   readonly paths: readonly Conditions[];
 }
@@ -134,6 +136,7 @@ export class TemplateQueryBuilder {
       isNested: false,
       conditions: [],
       usedAt: null,
+      usedBy: null,
       openVariables: [],
     };
 
@@ -296,9 +299,9 @@ export class TemplateQueryBuilder {
     }
 
     const { template } = expression;
-    const known = template.conditions;
+    const { conditions: known, usedBy } = template;
     const paths = choice.listOutcomes(known).map(({ conditions }) => conditions);
-    this.addPaths(choice, { known, paths });
+    this.addPaths(choice, { usedBy, known, paths });
 
     const [outcome] = outcomes.toSorted((first, second) => {
       const [length, other] = [first, second].map(({ holds }) => {
@@ -314,12 +317,13 @@ export class TemplateQueryBuilder {
     return this.addBranch(draft, { choice, expression: branch, outcome });
   }
 
-  private addPaths({ whenTrue }: Choice, { known, paths }: ChoicePaths) {
+  private addPaths({ whenTrue }: Choice, { usedBy, known, paths }: ChoicePaths) {
     const added = this.choicePaths.get(whenTrue) ?? new Set();
     this.choicePaths.set(whenTrue, added);
+    const [usedFrom] = usedBy?.range ?? [];
 
     for (const path of paths) {
-      const key = toConditionsKey(path.slice(known.length));
+      const key = `${usedFrom} ${toConditionsKey(path.slice(known.length))}`;
 
       if (!added.has(key)) {
         added.add(key);
@@ -479,13 +483,14 @@ export class TemplateQueryBuilder {
 }
 
 function toVariableContext(
-  { range, template }: InterpolatedExpression,
+  { node, range, template }: InterpolatedExpression,
   initializer: TSESTree.Expression,
 ): TemplateContext {
   return {
     ...template,
     isNested: true,
     usedAt: template.usedAt ?? range,
+    usedBy: node,
     openVariables: [...template.openVariables, initializer],
   };
 }

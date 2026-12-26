@@ -684,6 +684,7 @@ type CheckAnnotationOptions = {
   site: QuerySite;
   output: ComparableType | null;
   comparer: AnnotationComparer;
+  merger: RowTypeMerger;
   getComparableString: GetComparableString;
 };
 
@@ -782,7 +783,7 @@ class QueryOutcomeChecker {
       return [];
     }
 
-    return this.checkAnnotation({ site, output, comparer, getComparableString });
+    return this.checkAnnotation({ site, output, comparer, merger, getComparableString });
   }
 
   private checkTargetTypes({
@@ -819,6 +820,7 @@ class QueryOutcomeChecker {
     site,
     output,
     comparer,
+    merger,
     getComparableString,
   }: CheckAnnotationOptions): CheckSqlFinding[] {
     const { tag, connection, facts, typeParameter } = site;
@@ -835,6 +837,10 @@ class QueryOutcomeChecker {
 
     if (expected instanceof UnresolvedTypeReference) {
       return [{ kind: "type-reference-skipped", node: expected.node }];
+    }
+
+    if (!site.hasEveryVersion && expected && output && merger.hasRow(expected, output)) {
+      return [];
     }
 
     const comparison = comparer.compare({

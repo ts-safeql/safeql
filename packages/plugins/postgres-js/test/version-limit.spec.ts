@@ -40,6 +40,15 @@ describe("postgres-js queries with more versions than the limit", () => {
           choice: "b ? sql`AND phone IS NOT NULL` : sql`AND id = 1`",
         }),
       ),
+      accept(
+        "a nullable column that only an unchecked version returns as null",
+        toSearch({
+          type: "<{ phone: string | null }[]>",
+          columns: "phone",
+          choice:
+            "a ? sql`AND phone IS NOT NULL` : sql`AND city_id IS NOT NULL`} ${b ? sql`AND phone > ''` : sql`AND city_id > 0`",
+        }),
+      ),
     ],
     invalid: [
       report(
@@ -56,6 +65,24 @@ describe("postgres-js queries with more versions than the limit", () => {
           at: "-- @safeql",
           error: "SafeQL reads this setting only in the query itself, not in a fragment.",
         },
+      ),
+      report(
+        "a wrong column in a fragment that two others use",
+        dedent`
+          function find(a: boolean, b: boolean) {
+            const noPhone = sql\`\${b ? sql\`AND item.phone IS NULL\` : sql\`\`}\`;
+            return sql<{ id: number }[]>\`
+              -- @safeql maxQueryVersions=1
+              SELECT id FROM venue
+              \${
+                a
+                  ? sql\`WHERE EXISTS (SELECT FROM city AS item WHERE item.id > 0 \${noPhone})\`
+                  : sql\`WHERE EXISTS (SELECT FROM venue AS item WHERE true \${noPhone})\`
+              }
+            \`;
+          }
+        `,
+        { at: "${noPhone}", error: "column item.phone does not exist (when `a` and `b`)" },
       ),
       reportType(
         "the result type when the fragments only filter and sort the rows",
