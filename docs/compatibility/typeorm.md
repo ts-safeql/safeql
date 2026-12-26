@@ -162,8 +162,8 @@ this.db.query("SELECT title FROM book");
 //                                   Checked against "billing": it is injected with "billing".
 ```
 
-SafeQL follows a query inside its own file, through constants, `manager`, `createQueryRunner()` and
-`getRepository()`. It doesn't look up what other files pass to a function, so
+SafeQL follows a query inside its own file, through constants, `manager`, `createQueryRunner()`,
+`getRepository()` and `transaction()` callbacks. It doesn't look up what other files pass to a function, so
 name such a parameter after its database, or let the folder decide. Entities defined with `EntitySchema` don't
 decide either.
 

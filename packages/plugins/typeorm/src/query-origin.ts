@@ -78,6 +78,10 @@ export class QueryOriginReader {
   private readStep(expression: ts.Expression): Step {
     const node = this.symbols.unwrap(expression);
 
+    if (node.kind === TS.SyntaxKind.ThisKeyword) {
+      return this.readThis(node);
+    }
+
     if (TS.isConditionalExpression(node)) {
       return { next: [node.whenTrue, node.whenFalse] };
     }
@@ -87,7 +91,8 @@ export class QueryOriginReader {
     }
 
     if (TS.isNewExpression(node)) {
-      return { next: this.findDataSource(node.arguments) };
+      const next = this.findDataSource(node.arguments);
+      return next.length > 0 ? { next } : this.readClassOf(node);
     }
 
     if (TS.isCallExpression(node)) {
@@ -117,7 +122,22 @@ export class QueryOriginReader {
       return { next: findObject(call.expression) };
     }
 
-    return { names: this.listNames(call) };
+    return { names: this.listNames(call), ...this.readClassOf(call) };
+  }
+
+  private readThis(node: ts.Node): Step {
+    const owner = TS.findAncestor(node, (ancestor) => {
+      return (
+        TS.isClassLike(ancestor) ||
+        (!TS.isArrowFunction(ancestor) && this.isTypeormArgument(ancestor))
+      );
+    });
+
+    if (owner === undefined) {
+      return {};
+    }
+
+    return TS.isClassLike(owner) ? this.readClass(owner) : this.readTypeormCall(owner);
   }
 
   private readDeclaration(node: ts.PropertyAccessExpression | ts.Identifier): Step {
@@ -135,7 +155,7 @@ export class QueryOriginReader {
     }
 
     if (!isDataSourceOwner(declaration) && !TS.isVariableDeclaration(declaration)) {
-      return {};
+      return this.readClassOf(node);
     }
 
     const decorator = isDataSourceOwner(declaration) ? this.findDecorator(declaration) : undefined;
@@ -144,10 +164,14 @@ export class QueryOriginReader {
       return { injection: this.readInjection(decorator) };
     }
 
+    if (TS.isParameter(declaration) && this.isTypeormArgument(declaration.parent)) {
+      return this.readTypeormCall(declaration.parent);
+    }
+
     const { initializer } = declaration;
     const assigned = this.listLaterValues(symbol, node);
     const next = initializer ? [initializer, ...assigned] : assigned;
-    return { next };
+    return next.length > 0 ? { next } : this.readClassOf(node);
   }
 
   private readBinding(element: ts.BindingElement): Step {
@@ -167,6 +191,39 @@ export class QueryOriginReader {
     const position = NAME_POSITIONS.get(expression.getText()) ?? 0;
     const name = args.at(position);
     return { name: name && this.toName(name) };
+  }
+
+  private readClassOf(node: ts.Expression): Step {
+    const declaration = this.readType(node).getSymbol()?.valueDeclaration;
+    return declaration && TS.isClassDeclaration(declaration) ? this.readClass(declaration) : {};
+  }
+
+  private readClass(node: ts.ClassLikeDeclaration): Step {
+    const constructor = node.members.find(TS.isConstructorDeclaration);
+
+    const superCall = constructor?.body?.statements
+      .filter(TS.isExpressionStatement)
+      .map(({ expression }) => expression)
+      .find(isSuperCall);
+
+    const next = this.findDataSource(superCall?.arguments);
+
+    if (next.length > 0) {
+      return { next };
+    }
+
+    const [injection, ...others] = this.listInjections(node);
+    return others.length === 0 ? { injection } : {};
+  }
+
+  private listInjections(node: ts.ClassLikeDeclaration): Injection[] {
+    const constructor = node.members.find(TS.isConstructorDeclaration);
+    const owners = [...(constructor?.parameters ?? []), ...node.members].filter(isDataSourceOwner);
+
+    return owners.flatMap((owner) => {
+      const decorator = this.findDecorator(owner);
+      return decorator === undefined ? [] : [this.readInjection(decorator)];
+    });
   }
 
   private findDecorator(owner: DataSourceOwner): ts.CallExpression | undefined {
@@ -207,6 +264,10 @@ export class QueryOriginReader {
   private toName(expression: ts.Expression): DataSourceName {
     const type = this.checker.getTypeAtLocation(expression);
     return { text: expression.getText(), value: type.isStringLiteral() ? type.value : undefined };
+  }
+
+  private readTypeormCall({ parent }: ts.Node): Step {
+    return TS.isCallExpression(parent) ? { next: findObject(parent.expression) } : {};
   }
 
   private findDataSource(args: readonly ts.Expression[] | undefined): ts.Expression[] {
@@ -257,6 +318,20 @@ export class QueryOriginReader {
     return this.symbols.resolveAliasedSymbol(this.symbols.getSymbol(node));
   }
 
+  private isTypeormArgument(node: ts.Node): boolean {
+    const isArgument =
+      TS.isObjectLiteralExpression(node) ||
+      TS.isArrowFunction(node) ||
+      TS.isFunctionExpression(node);
+
+    return (
+      isArgument &&
+      isMethodArgument(node) &&
+      TS.isCallExpression(node.parent) &&
+      this.isTypeormMember(node.parent.expression)
+    );
+  }
+
   private isTypeormMember(node: ts.Node): boolean {
     return (
       TS.isPropertyAccessExpression(node) &&
@@ -303,6 +378,10 @@ const NAME_POSITIONS = new Map([
 
 function isInjection(node: ts.Expression): node is ts.CallExpression {
   return TS.isCallExpression(node) && NAME_POSITIONS.has(node.expression.getText());
+}
+
+function isSuperCall(node: ts.Expression): node is ts.CallExpression {
+  return TS.isCallExpression(node) && node.expression.kind === TS.SyntaxKind.SuperKeyword;
 }
 
 function toEntityClass(symbol: ts.Symbol | undefined): EntityClass | undefined {

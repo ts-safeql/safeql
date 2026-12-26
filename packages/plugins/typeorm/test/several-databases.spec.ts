@@ -89,6 +89,39 @@ describe("the database a query belongs to", () => {
         ),
       ),
       accept(
+        "read the name a repository class gets its data source by",
+        dedent`
+          export class EntryRepository extends Repository<AuditEntry> {
+            constructor(@InjectDataSource("billing") dataSource: DataSource) {
+              super(AuditEntry, dataSource.createEntityManager());
+            }
+
+            findInvoices = () => this.${INVOICE_QUERY};
+          }
+
+          declare const module: { get<T>(type: { new (dataSource: DataSource): T }): T };
+          declare const repositories: { entries: EntryRepository };
+          export const findInvoices = (entries?: EntryRepository) => entries?.${INVOICE_QUERY};
+          module.get(EntryRepository).${INVOICE_QUERY};
+          repositories.entries.${INVOICE_QUERY};
+        `,
+      ),
+      accept(
+        "read the data source a repository class passes to TypeORM",
+        dedent`
+          export class EntryRepository extends Repository<AuditEntry> {
+            constructor() {
+              super(AuditEntry, billingDb.createEntityManager());
+            }
+
+            findInvoices = () => this.${INVOICE_QUERY};
+          }
+
+          const entries = new EntryRepository();
+          entries.${INVOICE_QUERY};
+        `,
+      ),
+      accept(
         "read the tokens of a test module",
         dedent`
           declare const module: { get<T>(token: string): T };
@@ -243,6 +276,29 @@ describe("the database a query belongs to", () => {
             await new Repository(AuditEntry, queryRunner.manager).${INVOICE_QUERY};
             await queryRunner.sql<{ id: number }[]>\`SELECT id FROM invoice\`;
           };
+        `,
+      ),
+      accept(
+        "follow the manager of a transaction",
+        dedent`
+          billingDb.transaction(async (manager) => manager.${INVOICE_QUERY});
+
+          billingDb.manager.transaction("SERIALIZABLE", (manager) => {
+            return manager.withRepository(db.getRepository(AuditEntry)).${INVOICE_QUERY};
+          });
+        `,
+      ),
+      accept(
+        "follow the methods of an extended repository",
+        dedent`
+          export const entries = billingDb.getRepository(AuditEntry).extend({
+            findInvoices() {
+              return this.${INVOICE_QUERY};
+            },
+            copyInvoices() {
+              return catalogDb.transaction(() => this.${INVOICE_QUERY});
+            },
+          });
         `,
       ),
       accept(
@@ -459,6 +515,26 @@ describe("the database a query belongs to", () => {
           billingDb.query(...sql\`SELECT id FROM invoice\`);
           catalogDb.query(...sql\`SELECT id FROM team\`);
           db.getRepository(Invoice).query(...sql\`SELECT id FROM invoice\`);
+        `,
+      ),
+      accept(
+        "use the only database injected into the class whose method runs the tag",
+        dedent`
+          class Runner {
+            constructor(@InjectDataSource("billing") private readonly source: DataSource) {}
+            async query(text: string, values: unknown[]) {}
+          }
+
+          class SyncRunner {
+            constructor(
+              @InjectDataSource("billing") private readonly from: DataSource,
+              @InjectDataSource("catalog") private readonly to: DataSource,
+            ) {}
+            async query(text: string, values: unknown[]) {}
+          }
+
+          export const run = (runner: Runner) => runner.query(...sql\`SELECT id FROM invoice\`);
+          export const sync = (runner: SyncRunner) => runner.query(...sql\`SELECT id FROM team\`);
         `,
       ),
       accept(
