@@ -38,6 +38,21 @@ describe("the data source file", () => {
       },
     },
     {
+      shape: "a data source an async function connects",
+      files: {
+        "src/data-source.ts": dedent`
+          import { DataSource } from "typeorm";
+
+          const createDataSource = async () => {
+            const dataSource = new DataSource({ type: "postgres", migrations: ["src/migrations/*.ts"] });
+            return await dataSource.initialize();
+          };
+
+          export const dataSource = createDataSource();
+        `,
+      },
+    },
+    {
       shape: "a data source exported twice, next to its options",
       files: {
         "src/data-source.ts": dedent`

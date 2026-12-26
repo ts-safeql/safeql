@@ -59,7 +59,11 @@ migrations: [CreateMember1700000000000, AddTeam1700000000001];
 migrations: Object.values(migrations); // import * as migrations from "./migrations"
 ```
 
-It runs in the folder of the file's `package.json`, so a relative glob is found there.
+The file and your migrations run offline, in a process of their own. Only the connection to SafeQL's
+database is open, so they can't connect to your databases or call an API, and
+`dataSource.initialize()` does nothing. A program they start, such as `psql`, isn't blocked. What they print
+stays out of ESLint's output. They run in the folder of the file's `package.json`, so a relative glob and a
+`.env` file are found there.
 
 To build the database without running the file, list your migrations instead:
 
@@ -85,7 +89,8 @@ SafeQL bundles your files with [Rolldown](https://rolldown.rs) and your `tsconfi
 aliases, decorators and ES modules work without a build. Each migration runs in its own transaction, and one with
 `transaction = false` runs outside one, so `CREATE INDEX CONCURRENTLY` works.
 
-A migration can use its `queryRunner`, and your entities through `queryRunner.manager`.
+A migration can use its `queryRunner`, and your entities through `queryRunner.manager`. One that opens a
+connection of its own, or calls `fetch`, fails with an error that names it.
 
 As TypeORM does when your app connects, SafeQL creates the `uuid-ossp`, `citext`, `hstore`, `cube`, `ltree`,
 `postgis`, `vector` or `btree_gist` extension when a migration needs it. It also creates your `schema` and

@@ -7,6 +7,7 @@ import { DataSourceReader } from "./data-source-reader";
 import { describeError } from "./errors";
 import { type MigrationClass, MigrationLoader } from "./migration-loader";
 import { findMissingExtension } from "./missing-extension";
+import { OfflineProject } from "./offline-project";
 import { listSourceFiles } from "./project-files";
 import { ProjectModules } from "./project-modules";
 
@@ -28,6 +29,7 @@ export class DatabaseBuilder {
   private readonly job: BuildJob;
   private readonly modules: ProjectModules;
   private readonly typeorm: typeof TypeORM;
+  private readonly project: OfflineProject;
   private readonly entityProblems: string[] = [];
   private options: ProjectOptions = { migrations: [], entities: [] };
 
@@ -38,6 +40,7 @@ export class DatabaseBuilder {
     this.job = job;
     this.modules = new ProjectModules(folder);
     this.typeorm = loadTypeorm(folder);
+    this.project = new OfflineProject(this.typeorm);
   }
 
   async build(): Promise<BuildSources> {
@@ -133,7 +136,8 @@ export class DatabaseBuilder {
     });
 
     try {
-      return await dataSource.initialize();
+      await this.project.connect(dataSource);
+      return dataSource;
     } catch (error) {
       if (params.entities.length === 0) {
         throw error;
