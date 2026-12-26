@@ -39,7 +39,7 @@ export class SqlMigrations implements DatabaseBuild {
 
   private async readFile(file: string): Promise<SqlFile> {
     return await runWithFatalError(
-      async () => ({ file, text: await fs.promises.readFile(file, "utf8") }),
+      async () => ({ file, text: fs.readFileSync(file, "utf8") }),
       (error) => buildMigrationFatalError({ file, error }),
     );
   }
