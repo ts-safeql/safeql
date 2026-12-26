@@ -69,7 +69,7 @@ Legend: `✅` supported, `⚠️` partial support, `❌` unsupported.
 | Direct ordering fragments            | ✅      | Direct fragments like `ORDER BY ${sql\`age DESC\`}` are supported                                                                                              |
 | Copy stream queries                  | ✅      | Copy forms like ``sql`COPY ... FROM STDIN`.writable()`` and ``sql`COPY ... TO STDOUT`.readable()`` are validated through the underlying tagged query           |
 | Conditional fragments                | ✅      | `${name ? sql\`WHERE name = ${name}\` : sql\`\`}` is checked [in every version](#choosing-between-fragments)                                                   |
-| Other fragment choices               | ❌      | Examples: a chosen fragment in a variable, `${id ?? sql\`1\`}`, and `${name && sql\`...\`}`                                                                    |
+| Other fragment choices               | ❌      | Examples: a chosen fragment in a variable, `${id ?? sql\`1\`}`, `${name && sql\`...\`}`, and `${data ? sql.json(data) : null}`                                 |
 | Array-built ordering                 | ❌      | Example: `ORDER BY ${Object.entries(ordering).flatMap(...)}`                                                                                                   |
 | Identifier transforms                | ❌      | Examples: `postgres({ transform: postgres.camel })` and `sql("aTest")`                                                                                         |
 | Multiple statements with `.simple()` | ❌      | Example: ``sql`SELECT 1; SELECT 2;`.simple()``                                                                                                                 |
