@@ -246,7 +246,7 @@ Kysely returns values as its driver does. When your project creates its database
 const rows = await sql<{ spot: { x: number; y: number } }>`SELECT spot FROM place`.execute(db);
 ```
 
-It also types an array of an enum as `string`, because `node-postgres` returns it as text, such as `"{sad,happy}"`, and `numeric[]` as `number[]`, even when it is nested or an item can be null.
+It also types an array of an enum as `string`, because `node-postgres` returns it as text, such as `"{sad,happy}"`, and `numeric[]` as `number[]`, even when it is nested or an item can be null. The other arrays `node-postgres` doesn't parse, such as `citext[]`, `name[]`, `xml[]` and arrays of ranges, are `string` too.
 
 The plugin looks for an import of `PostgresDialect` in the files of your TypeScript project. With another dialect, or when another package creates the database, `point`, `circle` and `interval` are `string`. With `PGliteDialect`, if the same process creates your enum types and queries them, set `"enum[]": "string"` yourself. To use another type, such as `IPostgresInterval` for `interval`, set it in [`overrides.types`](/api/#connections-overrides-types-optional), which always wins.
 

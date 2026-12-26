@@ -99,7 +99,7 @@ const query = client.query(sql`SELECT id FROM users`);
 
 ## Types node-postgres parses
 
-SafeQL types `point`, `circle` and `interval` as `string`. `node-postgres` parses them into objects, so set their types in [`overrides.types`](/api/#connections-overrides-types-optional) if you select them. Arrays differ too: `node-postgres` returns an array of an enum as text, such as `"{sad,happy}"`, and `numeric[]` as numbers:
+SafeQL types `point`, `circle` and `interval` as `string`. `node-postgres` parses them into objects, so set their types in [`overrides.types`](/api/#connections-overrides-types-optional) if you select them. Arrays differ too: `node-postgres` returns an array of an enum as text, such as `"{sad,happy}"`, and `numeric[]` as numbers. Other arrays it returns as text include `citext[]`, `name[]`, `xml[]` and arrays of ranges, whose keys are `_citext`, `_name`, `_xml` and, for example, `_daterange`:
 
 ```json
 {
@@ -111,6 +111,7 @@ SafeQL types `point`, `circle` and `interval` as `string`. `node-postgres` parse
         "circle": "{ x: number; y: number; radius: number }",
         "interval": "IPostgresInterval",
         "enum[]": "string",
+        "_citext": "string",
         "_numeric": "number[]"
       }
     }
