@@ -298,7 +298,7 @@ class ParseTreeAccessor {
       case "DeleteStmt":
         return ["delete", body];
       case "MergeStmt":
-        return ["update", toUpdateFromMerge(body)];
+        return ["merge", toMergeQuery(body)];
       default:
         return ["command", {}];
     }
@@ -499,7 +499,7 @@ function buildOptionalSource(source: Node): Node {
   return { JoinExpr: { jointype: "JOIN_LEFT", larg: NO_ROW_SOURCE, rarg: source } };
 }
 
-function toUpdateFromMerge(merge: MergeStmt): Query {
+function toMergeQuery(merge: MergeStmt): Query {
   const source = merge.sourceRelation;
   const placed = source !== undefined && hasUnmatchedTargetAction(merge);
 

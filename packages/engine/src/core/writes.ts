@@ -144,7 +144,7 @@ function buildWritePlan(options: BuildStatementWritesOptions): WritePlan {
   const { kind, body } = options;
   const action: string | undefined = body.onConflictClause?.action;
 
-  if (kind === "update" && body.mergeWhenClauses === undefined) {
+  if (kind === "update") {
     return buildUpdatePlan(options);
   }
 

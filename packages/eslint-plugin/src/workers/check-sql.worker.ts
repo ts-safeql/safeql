@@ -70,7 +70,7 @@ function toQueryOutcome(outcome: UnitOutcome): QueryOutcome {
     return { kind: "diagnostics", diagnostics: [TOO_DEEP_TO_CHECK] };
   }
 
-  return { kind: "ok", output };
+  return { kind: "ok", output, statement: outcome.analysis.kind };
 }
 
 function isDeeperThan(type: TsType, levels: number): boolean {

@@ -5,6 +5,7 @@ import type {
   RenderOptions,
   Rendered,
 } from "@ts-safeql/engine";
+import type { StatementKind } from "@ts-safeql/plugin-utils";
 
 type PluginEntry = Readonly<{ package: string; config: Readonly<Record<string, unknown>> }>;
 
@@ -38,7 +39,7 @@ export type FatalError = Readonly<
 >;
 
 export type QueryOutcome = Readonly<
-  | { kind: "ok"; output: Rendered["output"] }
+  | { kind: "ok"; output: Rendered["output"]; statement: StatementKind }
   | { kind: "diagnostics"; diagnostics: readonly Diagnostic[] }
 >;
 
