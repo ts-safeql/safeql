@@ -44,6 +44,57 @@ describe("TypeORM raw SQL", () => {
         'queryRunner.query("SELECT id FROM member")',
       ),
       accept(
+        "expect the rows and their count from an update",
+        "dataSource.query<[{ id: number }[], number]>(\"UPDATE member SET first_name = 'a' RETURNING id\")",
+      ),
+      accept(
+        "expect no type from an update that returns no rows",
+        `dataSource.query("UPDATE member SET last_name = 'x'")`,
+      ),
+      accept(
+        "keep the type of an update and a delete that return no rows",
+        dedent`
+          type Changed = [unknown[], number];
+          dataSource.query<[unknown[], number]>("UPDATE member SET last_name = 'x'");
+          dataSource.query<[{ id: number }[], number]>("DELETE FROM member");
+          dataSource.query<Changed>("DELETE FROM member");
+        `,
+      ),
+      accept(
+        "read the parts of an update's type however they are written",
+        dedent`
+          interface Member { name: string; id: number }
+          type Changed = [Member[], number];
+          const update = "UPDATE member SET last_name = 'x' RETURNING id, last_name AS name";
+          dataSource.query<[Member[], number]>(update);
+          dataSource.query<Changed>(update);
+          dataSource.query<[rows: Member[], count: number]>(update);
+          dataSource.query<[
+            { id: number; name: string }[],
+            number,
+          ]>(update);
+          dataSource.query<[unknown[],number]>("DELETE FROM member");
+        `,
+      ),
+      accept(
+        "expect only the rows from a merge",
+        dedent`
+          dataSource.query<unknown[]>(\`
+            MERGE INTO member m USING (SELECT 1 AS id) s ON m.id = s.id
+            WHEN MATCHED THEN UPDATE SET last_name = 'x'
+          \`);
+        `,
+      ),
+      accept(
+        "expect only the rows from a select that reads an update",
+        dedent`
+          dataSource.query<{ id: number }[]>(\`
+            WITH changed AS (UPDATE member SET last_name = NULL RETURNING id)
+            SELECT id FROM changed
+          \`);
+        `,
+      ),
+      accept(
         "read a query held in a constant",
         dedent`
           const listIds = "SELECT id FROM member";
@@ -73,6 +124,22 @@ describe("TypeORM raw SQL", () => {
         errors: [{ messageId: "invalidQuery", line: 10, column: 26, endLine: 10, endColumn: 30 }],
       },
       {
+        name: "should fix a wrong type of an update that returns no rows",
+        options: withConnection(),
+        code: toSource(`dataSource.query<{ id: number }[]>("UPDATE member SET last_name = 'x'");`),
+        output: toSource(
+          `dataSource.query<[unknown[], number]>("UPDATE member SET last_name = 'x'");`,
+        ),
+        errors: [{ messageId: "incorrectTypeAnnotations" }],
+      },
+      {
+        name: "should fix a type with more parts than an update returns",
+        options: withConnection(),
+        code: toSource('dataSource.query<[string, unknown[], number]>("DELETE FROM member");'),
+        output: toSource('dataSource.query<[unknown[], number]>("DELETE FROM member");'),
+        errors: [{ messageId: "incorrectTypeAnnotations" }],
+      },
+      {
         name: "should add the row array as the missing type parameter",
         options: withConnection(),
         code: toSource('dataSource.query("SELECT id FROM member");'),
@@ -84,6 +151,15 @@ describe("TypeORM raw SQL", () => {
         options: withConnection(),
         code: toSource('manager.query<{ id: string }[]>("SELECT id FROM member");'),
         output: toSource('manager.query<{ id: number }[]>("SELECT id FROM member");'),
+        errors: [{ messageId: "incorrectTypeAnnotations" }],
+      },
+      {
+        name: "should fix an update typed as rows only",
+        options: withConnection(),
+        code: toSource('dataSource.query<{ id: number }[]>("DELETE FROM member RETURNING id");'),
+        output: toSource(
+          'dataSource.query<[{ id: number }[], number]>("DELETE FROM member RETURNING id");',
+        ),
         errors: [{ messageId: "incorrectTypeAnnotations" }],
       },
     ],

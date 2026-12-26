@@ -3,6 +3,7 @@ import type {
   QuerySourceMapEntry,
   ResolvedQuery,
   ResolveQueryContext,
+  StatementKind,
 } from "@ts-safeql/plugin-utils";
 import type { TSESTree } from "@typescript-eslint/utils";
 
@@ -35,7 +36,7 @@ export class TypeormQueryReader {
       kind: "sql",
       text,
       sourcemaps: [buildSourceMap({ node, argument, source, text })],
-      transform: "{type}[]",
+      transform: toResult,
     };
   }
 
@@ -74,4 +75,17 @@ function buildSourceMap({ node, argument, source, text }: SourceMapParams): Quer
           text: source.slice(start, end),
         },
       };
+}
+
+function toResult(statement: StatementKind): string {
+  switch (statement) {
+    case "update":
+    case "delete":
+      return "[{type}[], number]";
+    case "select":
+    case "insert":
+    case "merge":
+    case "command":
+      return "{type}[]";
+  }
 }

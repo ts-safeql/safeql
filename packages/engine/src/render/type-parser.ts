@@ -9,9 +9,10 @@ export type Type =
   | string
   | { kind: "object"; fields: Fields }
   | { kind: "array"; element: Type }
+  | { kind: "tuple"; elements: Type[] }
   | { kind: "union"; members: Type[] };
 
-type Shape = Extract<Type, { kind: "object" | "array" }>;
+type Shape = Extract<Type, { kind: "object" | "array" | "tuple" }>;
 
 export function matchTypes(first: Type | null, second: Type | null) {
   if (
@@ -86,6 +87,15 @@ class TypeMatcher {
         first.kind === "array" &&
         second.kind === "array" &&
         this.isEqual(first.element, second.element)
+      );
+    }
+
+    if (first.kind === "tuple" || second.kind === "tuple") {
+      return (
+        first.kind === "tuple" &&
+        second.kind === "tuple" &&
+        first.elements.length === second.elements.length &&
+        first.elements.every((element, i) => this.isEqual(element, second.elements[i]))
       );
     }
 
@@ -225,7 +235,7 @@ const TOKEN = new RegExp(
   "uy",
 );
 
-const MEMBER_ENDS = new Set(["|", ")", ">", "}", ";", ",", ""]);
+const MEMBER_ENDS = new Set(["|", ")", ">", "}", "]", ";", ",", ""]);
 
 const UNION_TAKERS = new Set(["=>", "?"]);
 
@@ -317,13 +327,22 @@ class Parser {
   }
 
   private parseMember(): Type {
+    const type = this.attempt(() => {
+      const type = this.parsePostfix();
+      return this.newline || MEMBER_ENDS.has(this.token) ? type : null;
+    });
+
+    return type ?? this.readOpaqueText();
+  }
+
+  private attempt<T>(read: () => T | null): T | null {
     const { position, token, newline, name, literal } = this;
 
     try {
-      const type = this.parsePostfix();
+      const result = read();
 
-      if (this.newline || MEMBER_ENDS.has(this.token)) {
-        return type;
+      if (result !== null) {
+        return result;
       }
     } catch (error) {
       if (!isUnreadable(error)) {
@@ -332,7 +351,7 @@ class Parser {
     }
 
     Object.assign(this, { position, token, newline, name, literal });
-    return this.readOpaqueText();
+    return null;
   }
 
   private readOpaqueText(): string {
@@ -404,7 +423,7 @@ class Parser {
     }
 
     if (this.token === "[") {
-      return this.text.slice(start, this.readGroup());
+      return this.attempt(() => this.parseTuple()) ?? this.text.slice(start, this.readGroup());
     }
 
     if (this.literal) {
@@ -434,6 +453,22 @@ class Parser {
     }
 
     return this.next();
+  }
+
+  private parseTuple(): Type {
+    const elements: Type[] = [];
+    this.assertToken("[");
+
+    while (!this.readToken("]")) {
+      this.attempt(() => this.parseIdentifier() && (this.readToken(":") || null));
+      elements.push(this.parseUnion());
+
+      if (this.token !== "]") {
+        this.assertToken(",");
+      }
+    }
+
+    return { kind: "tuple", elements };
   }
 
   private parseObject(): Type {

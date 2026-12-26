@@ -80,7 +80,7 @@ export type HostReply = Readonly<
 export type HostReplies = ReadonlyMap<string, HostReply>;
 
 /** Names the statement's kind, since RETURNING columns and write checks depend on it. */
-export type StatementKind = "select" | "insert" | "update" | "delete" | "command";
+export type StatementKind = "select" | "insert" | "update" | "delete" | "merge" | "command";
 
 export interface ResolvedCall {
   readonly location: number;

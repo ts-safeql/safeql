@@ -21,6 +21,7 @@ import {
   type QueryNodeSelector,
   type ResolvedQuery,
   type SafeQLPlugin,
+  type StatementKind,
   type QuerySourceMapEntry,
   type TargetMatch,
 } from "@ts-safeql/plugin-utils";
@@ -740,6 +741,7 @@ type CheckTargetTypesOptions = {
 type CheckAnnotationOptions = {
   site: QuerySite;
   output: ComparableType | null;
+  pluginTransform: string | undefined;
   comparer: AnnotationComparer;
   getComparableString: GetComparableString;
 };
@@ -800,9 +802,11 @@ class QueryOutcomeChecker {
         ? renameFields(toPluginTarget(outcome.output))
         : outcome.output;
 
+    const pluginTransform = resolvePluginTransform(site, outcome.statement);
+
     const comparer = new AnnotationComparer({
       ...toCompareOptions(site.connection),
-      transform: site.query?.transform ?? site.target.transform,
+      transform: pluginTransform ?? site.target.transform,
     });
 
     const getComparableString = (target: ComparableType) => comparer.toComparableText(target);
@@ -815,7 +819,7 @@ class QueryOutcomeChecker {
       return [];
     }
 
-    return this.checkAnnotation({ site, output, comparer, getComparableString });
+    return this.checkAnnotation({ site, output, pluginTransform, comparer, getComparableString });
   }
 
   private checkTargetTypes({
@@ -851,6 +855,7 @@ class QueryOutcomeChecker {
   private checkAnnotation({
     site,
     output,
+    pluginTransform,
     comparer,
     getComparableString,
   }: CheckAnnotationOptions): CheckSqlFinding[] {
@@ -870,10 +875,21 @@ class QueryOutcomeChecker {
       return [{ kind: "type-reference-skipped", node: expected.node }];
     }
 
+    const hasAnnotation = Boolean(typeParameter);
+    const isRowless = output === null && pluginTransform !== undefined && expected !== null;
+
+    const matchesRow = (actual: ComparableType) => {
+      return comparer.compare({ actual, expected, hasAnnotation }).kind === "equal";
+    };
+
+    if (isRowless && ROW_WILDCARDS.some(matchesRow)) {
+      return [];
+    }
+
     const comparison = comparer.compare({
-      actual: output,
+      actual: isRowless ? UNKNOWN_ROW : output,
       expected,
-      hasAnnotation: Boolean(typeParameter),
+      hasAnnotation,
     });
 
     return [
@@ -943,6 +959,18 @@ class QueryOutcomeChecker {
       return error;
     }
   }
+}
+
+const UNKNOWN_ROW = { kind: "type", value: "unknown" } as const;
+
+const ROW_WILDCARDS = [
+  { kind: "type", value: "any" },
+  { kind: "type", value: "never" },
+] as const;
+
+function resolvePluginTransform(site: QuerySite, statement: StatementKind): string | undefined {
+  const transform = site.query?.transform;
+  return typeof transform === "function" ? transform(statement) : transform;
 }
 
 function isKeptAlive(site: QuerySite) {

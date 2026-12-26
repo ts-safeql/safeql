@@ -11,7 +11,14 @@ import type { JsonLeaf, JsonShape, SqlSource } from "../core/json";
 import type { Nullability } from "../core/rules";
 
 export type TsType = Readonly<
-  | { kind: "type"; value: string; type: string; base?: string; opaque?: true }
+  | {
+      kind: "type";
+      value: string;
+      type: string;
+      base?: string;
+      opaque?: true;
+      elements?: readonly TsType[];
+    }
   | { kind: "literal"; value: string; base: TsType }
   | { kind: "union"; value: readonly TsType[] }
   | { kind: "array"; value: TsType; syntax?: "array-type" | "type-reference" }

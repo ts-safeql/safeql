@@ -159,12 +159,18 @@ export interface TypeAnnotationCheck {
 
 export type ResolvedQueryTypeCheckResult = TypeCheckReport | TypeAnnotationCheck;
 
+/** The kind of statement a query runs, which for a `WITH` query is its main one. */
+export type StatementKind = "select" | "insert" | "update" | "delete" | "merge" | "command";
+
+/** A target `transform`, such as `"{type}[]"`, or a function that picks one from the kind of statement the query runs. */
+export type ResultTransform = string | ((statement: StatementKind) => string);
+
 export interface ResolvedQuery {
   kind: "sql";
   text: string;
   sourcemaps: QuerySourceMapEntry[];
   /** Turns the row type into the type the query returns, as a target's `transform` does. */
-  transform?: string;
+  transform?: ResultTransform;
   /** Returns one result per problem, or `undefined` when there are none. */
   typeCheck?: (
     ctx: ResolvedQueryTypeCheckContext,
