@@ -247,6 +247,38 @@ describe("postgres-js queries that choose between fragments", () => {
           }
         `,
       ),
+      accept(
+        "conditions that ask the same thing in different ways",
+        dedent`
+          function find(team: number | null | undefined) {
+            return sql<{ id: number }[] | { id: number; title: string }[]>\`
+              SELECT member.id \${team == null ? sql\`\` : sql\`, team.title\`}
+              FROM member
+              \${team === undefined || null === team ? sql\`\` : sql\`JOIN team ON team.id = \${team}\`}
+            \`;
+          }
+          function list(mode: "short" | "full") {
+            return sql<{ id: number }[] | { id: number; title: string }[]>\`
+              SELECT member.id \${mode === "full" ? sql\`, team.title\` : sql\`\`}
+              FROM member
+              \${mode !== 'full' ? sql\`\` : sql\`JOIN team ON team.id = member.team_id\`}
+            \`;
+          }
+        `,
+      ),
+      accept(
+        "an enum member compared in both ways",
+        dedent`
+          enum Mode { Short, Full }
+          function find(mode: Mode) {
+            return sql<{ id: number }[] | { id: number; title: string }[]>\`
+              SELECT member.id \${mode === Mode.Full ? sql\`, team.title\` : sql\`\`}
+              FROM member
+              \${mode !== Mode.Full ? sql\`\` : sql\`JOIN team ON team.id = member.team_id\`}
+            \`;
+          }
+        `,
+      ),
     ],
     invalid: [
       {
@@ -430,6 +462,41 @@ describe("postgres-js queries that choose between fragments", () => {
           error: dedent`
             column "idd" does not exist (when \`id == null\`)
             Hint: Perhaps you meant to reference the column "member.id".
+          `,
+        },
+      ),
+      report(
+        "a wrong column in a fragment that needs two conditions",
+        dedent`
+          function find(name?: string, exact?: boolean) {
+            return sql\`
+              SELECT id FROM member
+              WHERE true
+              \${name ? sql\`AND name LIKE \${name}\` : sql\`\`}
+              \${name && exact ? sql\`AND nam = \${name}\` : sql\`\`}
+            \`;
+          }
+        `,
+        {
+          at: "nam =",
+          error: dedent`
+            column "nam" does not exist (when \`name\` and \`exact\`)
+            Hint: Perhaps you meant to reference the column "member.name".
+          `,
+        },
+      ),
+      report(
+        "a condition with its parentheses",
+        dedent`
+          function find(order?: string) {
+            return sql\`SELECT id FROM member \${(order ?? "asc") === "asc" ? sql\`WHERE nope\` : sql\`\`}\`;
+          }
+        `,
+        {
+          at: "nope",
+          error: dedent`
+            column "nope" does not exist (when \`(order ?? "asc") === "asc"\`)
+            Hint: Perhaps you meant to reference the column "member.name".
           `,
         },
       ),
