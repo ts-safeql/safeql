@@ -63,7 +63,7 @@ export const NODE_POSTGRES_TYPES = {
   point: { parameter: "string", return: "{ x: number; y: number }" },
   circle: { parameter: "string", return: "{ x: number; y: number; radius: number }" },
   interval: {
-    parameter: "IPostgresInterval",
+    parameter: { regex: "(string|IPostgresInterval)" },
     return: `{ years?: number; months?: number; days?: number; hours?: number; minutes?: number; seconds?: number; milliseconds?: number }`,
   },
 };

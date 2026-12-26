@@ -317,6 +317,13 @@ describe("kysely integration: types the driver parses", () => {
         code: toKyselySource("sql<{ spot: string }>`SELECT spot FROM place`"),
       },
       {
+        name: "should accept a string for an interval",
+        options: withConnection(),
+        code: toKyselySource(
+          "declare const stay: string; sql<{ area: { x: number; y: number; radius: number } }>`SELECT area FROM place WHERE stay = ${stay}`",
+        ),
+      },
+      {
         name: "a string is still sent as text",
         options: withConnection(),
         code: toKyselySource(

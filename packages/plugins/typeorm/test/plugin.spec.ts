@@ -104,6 +104,10 @@ describe("TypeORM raw SQL", () => {
         'dataSource.query<{ id: number }[]>("SELECT id FROM member WHERE id = $1 AND first_name = $2", [id, name])',
       ),
       accept(
+        "accept a string for an interval, which node-postgres returns as an object",
+        'dataSource.query<{ id: number }[]>("SELECT id FROM member WHERE now() - created_at > $1", [name])',
+      ),
+      accept(
         "accept a string for a uuid, also when the query uses it twice",
         'dataSource.query<{ id: number }[]>("SELECT id FROM member WHERE token = $1 OR $1 = token AND id = $2", [name, id])',
       ),
