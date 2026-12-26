@@ -144,7 +144,8 @@ The first of these that points to one database decides:
    `@InjectRepository(Invoice, "billing")`. A constant such as `BillingConnection.READER` works too.
 2. The entity: a `Repository<Invoice>` belongs to the database whose data source lists `Invoice`.
 3. The variable the query runs on, such as `billingDb.query()`.
-4. The folder: the first connection in the list. Change the order with ESLint's `files`, as above.
+4. The class it is in, when only one database is injected into it.
+5. The folder: the first connection in the list. Change the order with ESLint's `files`, as above.
 
 `names` match whole words in any case, so `"billing"` matches `readOnlyBillingDb` and `BILLING_READER`.
 `@InjectDataSource()` without a name belongs to the connection that has `"default"` in its `names`.
