@@ -1,0 +1,1 @@
+CREATE TABLE member (id INTEGER PRIMARY KEY, first_name TEXT NOT NULL);

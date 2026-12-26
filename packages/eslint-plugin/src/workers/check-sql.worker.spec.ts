@@ -85,7 +85,8 @@ export default {
       error: {
         kind: "plugin",
         plugin: "plugin-resolution",
-        message: `[plugin-resolution] None of the loaded SafeQL plugins provide a createConnection or buildDatabase hook.`,
+        message:
+          "[plugin-resolution] This connection has no database. Set `databaseUrl` or `migrationsDir`, or the option of your plugin that creates one.",
       },
     });
   });
