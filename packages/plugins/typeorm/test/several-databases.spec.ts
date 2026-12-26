@@ -71,6 +71,16 @@ describe("the database a query belongs to", () => {
         ),
       ),
       {
+        name: "should read a name in a script without upper and lower case",
+        options: [{ connections: [catalog, toConnection("billing", { names: ["請求"] })] }],
+        code: toSource(
+          toService(
+            '@InjectDataSource("請求") private readonly db: DataSource',
+            `this.db.${INVOICE_QUERY}`,
+          ),
+        ),
+      },
+      {
         name: "should read an injection without a name as the database called default",
         options: [{ connections: [billing, defaultCatalog] }],
         code: toSource(

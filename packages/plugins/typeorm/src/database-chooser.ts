@@ -77,7 +77,7 @@ function pickAgreed<Connection>(
 }
 
 function splitWords(text: string): string[] {
-  const words = text.match(/\p{Lu}+(?!\p{Ll})|\p{Lu}?\p{Ll}+|\d+/gu) ?? [];
+  const words = text.match(/\p{Lu}+(?!\p{Ll})|\p{Lu}?\p{Ll}+|\p{Lo}+|\d+/gu) ?? [];
   return words.map((word) => word.toLowerCase());
 }
 
