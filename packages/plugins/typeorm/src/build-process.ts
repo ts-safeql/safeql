@@ -6,6 +6,9 @@ import { findPackageFolder, listSourceFiles } from "./project-files";
 export type BuildConfig = Readonly<{
   dataSource?: string;
   migrations?: readonly string[];
+  schema?: string;
+  metadataTableName?: string;
+  migrationsTableName?: string;
 }>;
 
 export type BuildJob = Readonly<{

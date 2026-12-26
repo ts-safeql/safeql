@@ -1,7 +1,13 @@
 import dedent from "dedent";
 import path from "path";
 import { describe, expect, it } from "vitest";
-import { MEMBER_BARREL, MEMBER_MIGRATIONS, toDataSource, TypeormProjects } from "./typeorm-project";
+import {
+  MEMBER_BARREL,
+  MEMBER_MIGRATIONS,
+  toDataSource,
+  toMigration,
+  TypeormProjects,
+} from "./typeorm-project";
 
 const BOTH_MIGRATIONS = ["CreateMember1700000000000", "InsertMember1700000000001"];
 
@@ -45,6 +51,31 @@ describe("the data source file", () => {
         `,
       },
     },
+    {
+      shape: "a glob set by a file of a package without side effects",
+      files: {
+        "package.json": JSON.stringify({ sideEffects: false }),
+        "src/env.ts": 'process.env.MIGRATIONS = "src/migrations/*.ts";',
+        "src/data-source.ts": toDataSource(
+          "migrations: [process.env.MIGRATIONS!]",
+          'import "./env";',
+        ),
+      },
+    },
+    {
+      shape: "a glob set by a package that is imported first",
+      files: {
+        "node_modules/load-env/index.js": 'process.env.MIGRATIONS = "src/migrations/*.ts";',
+        "src/env.ts": "export const migrations = [process.env.MIGRATIONS!];",
+        "src/data-source.ts": dedent`
+          import "load-env";
+          import { DataSource } from "typeorm";
+          import { migrations } from "./env";
+
+          export const dataSource = new DataSource({ type: "postgres", migrations });
+        `,
+      },
+    },
   ])(
     "should give the migrations of $shape",
     async ({ files, dataSource = "src/data-source.ts" }) => {
@@ -79,6 +110,61 @@ describe("the data source file", () => {
     // ASSERT
     const applied = await projects.listAppliedMigrations();
     expect(applied).toEqual(BOTH_MIGRATIONS);
+  });
+
+  it("should create its schema and name TypeORM's tables as it does", async () => {
+    // ARRANGE
+    const project = projects.create({
+      "src/migrations/1-create-team.ts": toMigration(
+        "CreateTeam1700000000000",
+        'await queryRunner.query("CREATE TABLE app.team (id INTEGER)");',
+      ),
+      "src/data-source.ts": toDataSource(dedent`
+        schema: "app",
+        metadataTableName: "orm_metadata",
+        migrationsTableName: "orm_migrations",
+        migrations: ["src/migrations/*.ts"],
+      `),
+    });
+
+    // ACT
+    await projects.build(project);
+
+    const tables = await projects.getSql()`
+      SELECT table_name AS name FROM information_schema.tables WHERE table_schema = 'app' ORDER BY 1
+    `;
+
+    // ASSERT
+    const names = tables.map(({ name }) => name);
+    expect(names).toEqual(["orm_metadata", "orm_migrations", "team"]);
+  });
+
+  it("should use the plugin's options in place of its own", async () => {
+    // ARRANGE
+    const project = projects.create({
+      ...MEMBER_MIGRATIONS,
+      "src/data-source.ts": toDataSource(dedent`
+        schema: "production",
+        metadataTableName: "production_metadata",
+        migrationsTableName: "production_migrations",
+        migrations: ["dist/migrations/*.js"],
+      `),
+    });
+
+    // ACT
+    await projects.build(project, {
+      dataSource: "src/data-source.ts",
+      schema: "app",
+      metadataTableName: "orm_metadata",
+      migrationsTableName: "orm_migrations",
+      migrations: ["src/migrations/*.ts"],
+    });
+
+    const applied = await projects.getSql()`SELECT name FROM app.orm_migrations ORDER BY timestamp`;
+
+    // ASSERT
+    const names = applied.map(({ name }) => name);
+    expect(names).toEqual(BOTH_MIGRATIONS);
   });
 
   it("should not be needed when the plugin's options list the migrations", async () => {

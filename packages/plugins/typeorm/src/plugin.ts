@@ -19,6 +19,15 @@ type TypeORMPluginConfig = {
    * @example ["src/migrations/*.ts"]
    */
   migrations?: string[];
+
+  /** The schema TypeORM uses, in place of the `schema` of the data source. */
+  schema?: string;
+
+  /** The name of TypeORM's metadata table, in place of the `metadataTableName` of the data source. */
+  metadataTableName?: string;
+
+  /** The name of the table TypeORM records migrations in, in place of the `migrationsTableName` of the data source. */
+  migrationsTableName?: string;
 };
 
 export default definePlugin({
@@ -55,10 +64,13 @@ function createDatabaseBuilder(config: TypeORMPluginConfig): DatabaseBuilder | u
 }
 
 function toBuildConfig(config: TypeORMPluginConfig, projectDir: string): BuildConfig {
-  const { dataSource, migrations } = config;
+  const { dataSource, migrations, schema, metadataTableName, migrationsTableName } = config;
 
   return {
     dataSource: dataSource && path.resolve(projectDir, dataSource),
     migrations: migrations?.map((pattern) => path.resolve(projectDir, pattern)),
+    schema,
+    metadataTableName,
+    migrationsTableName,
   };
 }
