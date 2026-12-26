@@ -218,7 +218,13 @@ export class PluginQueryBuilder {
     }
 
     const checked = this.buildDraft({ purpose: "checked", placeholders, parameters });
-    const sent = this.buildDraft({ purpose: "sent", placeholders, parameters });
+
+    const sent = this.buildDraft({
+      purpose: "sent",
+      placeholders,
+      parameters: parameters.map(toSentParameter),
+    });
+
     return { kind: "query", ...checked, sent: sent.sql === checked.sql ? undefined : sent };
   }
 
@@ -285,6 +291,11 @@ export class PluginQueryBuilder {
 }
 
 const POSTGRES_FIRST_POSITION = 1;
+
+function toSentParameter({ strategy, ...facts }: Parameter): Parameter {
+  const isText = strategy?.kind === "literal" && strategy.cast === "text";
+  return { strategy: isText ? { kind: "cast", cast: "text" } : strategy, ...facts };
+}
 
 function getGrowth(growths: readonly Growth[], index: number): number {
   return growths.filter(({ after }) => after <= index).reduce((sum, { length }) => sum + length, 0);

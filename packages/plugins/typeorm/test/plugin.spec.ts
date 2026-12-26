@@ -179,6 +179,15 @@ describe("TypeORM raw SQL", () => {
         errors: [{ messageId: "invalidQuery", line: 10 }],
       },
       {
+        name: "should report a constant string whose type PostgreSQL cannot tell",
+        options: withConnection(),
+        code: toSource(dedent`
+          const key = "name";
+          dataSource.query("SELECT jsonb_build_object($1, first_name) FROM member", [key]);
+        `),
+        errors: [{ messageId: "invalidQuery", line: 11 }],
+      },
+      {
         name: "should report $0, since parameters start at $1",
         options: withConnection(),
         code: toSource('dataSource.query("SELECT id FROM member WHERE id IN ($0, $1)", [id]);'),
