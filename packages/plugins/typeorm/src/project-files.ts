@@ -1,6 +1,6 @@
 import fs from "fs";
 import path from "path";
-import { globSync } from "tinyglobby";
+import { escapePath, globSync } from "tinyglobby";
 
 export function findFileAbove(folder: string, name: string): string | undefined {
   const file = path.join(folder, name);
@@ -19,10 +19,20 @@ export function findPackageFolder(folder: string): string {
 }
 
 export function listSourceFiles(pattern: string): string[] {
-  return globSync(toPortablePath(pattern), { absolute: true })
+  return globSync(toGlob(pattern), { absolute: true })
     .filter((file) => /(?<!\.d)\.[cm]?[jt]s$/.test(file))
     .map((file) => path.normalize(file))
     .sort();
+}
+
+function toGlob(pattern: string): string {
+  const existing = findExistingPath(pattern);
+  const rest = pattern.slice(existing.length);
+  return escapePath(toPortablePath(existing)) + toPortablePath(rest);
+}
+
+function findExistingPath(file: string): string {
+  return fs.existsSync(file) ? file : findExistingPath(path.dirname(file));
 }
 
 function toPortablePath(file: string): string {

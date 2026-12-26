@@ -3,12 +3,26 @@ import os from "os";
 import path from "path";
 import { type Plugin, rolldown } from "rolldown";
 import { pathToFileURL } from "url";
+import { findFileAbove } from "./project-files";
 
 const REQUIRED_PACKAGE = "\0require:";
 
+const FILE_VARIABLES = {
+  __dirname: "safeqlDirname",
+  __filename: "safeqlFilename",
+  "import.meta.dirname": "safeqlDirname",
+  "import.meta.filename": "safeqlFilename",
+  "import.meta.url": "safeqlUrl",
+};
+
 export class ProjectModules {
+  private readonly tsconfig: string | undefined;
   private readonly exports = new Map<string, object>();
   private exportedNames: readonly string[] = [];
+
+  constructor(folder: string) {
+    this.tsconfig = findFileAbove(folder, "tsconfig.json");
+  }
 
   async load(files: readonly string[]): Promise<void> {
     const folder = fs.mkdtempSync(path.join(os.tmpdir(), "safeql-typeorm-"));
@@ -34,8 +48,10 @@ export class ProjectModules {
       input: ENTRY,
       platform: "node",
       logLevel: "silent",
+      tsconfig: this.tsconfig,
       treeshake: false,
-      plugins: [buildEntryPlugin(files), this.buildPackagesPlugin()],
+      transform: { define: FILE_VARIABLES },
+      plugins: [buildEntryPlugin(files), this.buildPackagesPlugin(), FILE_VARIABLES_PLUGIN],
     });
 
     const { output } = await bundle.write({
@@ -43,6 +59,7 @@ export class ProjectModules {
       format: "esm",
       codeSplitting: false,
       strictExecutionOrder: true,
+      banner: "var module = {};",
     });
 
     const [{ modules }] = output;
@@ -90,3 +107,25 @@ function buildEntryPlugin(files: readonly string[]): Plugin {
 
   return { name: "safeql-entry", load: (id) => (id === ENTRY ? code : null) };
 }
+
+const FILE_VARIABLES_PLUGIN: Plugin = {
+  name: "safeql-file-variables",
+  transform: {
+    filter: { id: /^[^\0].*\.[cm]?[jt]sx?$/, code: /\b__(dir|file)name\b|\bimport\.meta\b/ },
+    handler(code, id) {
+      const file = path.normalize(id);
+
+      const variables = {
+        safeqlDirname: path.dirname(file),
+        safeqlFilename: file,
+        safeqlUrl: pathToFileURL(file).href,
+      };
+
+      const declarations = Object.entries(variables).map(([name, value]) => {
+        return `const ${name} = ${JSON.stringify(value)};`;
+      });
+
+      return declarations.join(" ") + code;
+    },
+  },
+};

@@ -204,6 +204,89 @@ describe("the migrations", () => {
     expect(applied).toEqual(["CreateTeam1700000000000"]);
   });
 
+  it("should load modules while they run", async () => {
+    // ARRANGE
+    const project = projects.create({
+      "src/migrations/1-create-team.ts": toMigration(
+        "CreateTeam1700000000000",
+        dedent`
+          const { columns } = require("../columns");
+          const { tableName } = await import("../table-name");
+          await queryRunner.query(\`CREATE TABLE \${tableName} (\${columns})\`);
+        `,
+      ),
+      "src/columns.ts": 'export const columns: string = "id INTEGER";',
+      "src/table-name.ts": 'export const tableName: string = "team";',
+    });
+
+    // ACT
+    await projects.build(project, LISTED_FOLDER);
+
+    // ASSERT
+    const columns = await projects.listColumns("team");
+    expect(columns).toEqual(["id"]);
+  });
+
+  it("should load in an ESM project, with .js imports and files next to them", async () => {
+    // ARRANGE
+    const project = projects.create({
+      "package.json": JSON.stringify({ type: "module" }),
+      "tsconfig.json": JSON.stringify({ compilerOptions: { module: "NodeNext" } }),
+      "src/read-sql.ts": dedent`
+        import { readFileSync } from "node:fs";
+
+        export const readSql = (url: URL) => readFileSync(url, "utf8");
+      `,
+      "src/migrations/create-team.sql": "CREATE TABLE team (id INTEGER)",
+      "src/migrations/1-create-team.ts": dedent`
+        import { readSql } from "../read-sql.js";
+
+        ${toMigration(
+          "CreateTeam1700000000000",
+          'await queryRunner.query(readSql(new URL("./create-team.sql", import.meta.url)));',
+        )}
+      `,
+    });
+
+    // ACT
+    await projects.build(project, LISTED_FOLDER);
+
+    // ASSERT
+    const columns = await projects.listColumns("team");
+    expect(columns).toEqual(["id"]);
+  });
+
+  it("should follow the project's path aliases and read files through __dirname", async () => {
+    // ARRANGE
+    const project = projects.create({
+      "tsconfig.json": JSON.stringify({
+        compilerOptions: { module: "CommonJS", paths: { "@app/*": ["./src/*"] } },
+      }),
+      "src/read-sql.ts": dedent`
+        import * as fs from "fs";
+
+        export const readSql = (file: string) => fs.readFileSync(file, "utf8");
+      `,
+      "src/migrations/create-team.sql": "CREATE TABLE team (id INTEGER)",
+      "src/migrations/1-create-team.ts": dedent`
+        import { join } from "path";
+        import { readSql } from "@app/read-sql";
+
+        ${toMigration(
+          "CreateTeam1700000000000",
+          'await queryRunner.query(readSql(join(__dirname, "create-team.sql")));',
+        )}
+      `,
+    });
+
+    // ACT
+    await projects.build(project, LISTED_FOLDER);
+
+    // ASSERT
+    const columns = await projects.listColumns("team");
+    expect(columns).toEqual(["id"]);
+  });
+
   it("should record a view in typeorm_metadata", async () => {
     // ARRANGE
     const project = projects.create({

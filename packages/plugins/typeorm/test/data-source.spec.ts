@@ -52,6 +52,39 @@ describe("the data source file", () => {
       },
     },
     {
+      shape: "a glob next to a __dirname the file declares",
+      files: {
+        "package.json": JSON.stringify({ type: "module" }),
+        "src/data-source.ts": toDataSource(
+          "migrations: [`${__dirname}/migrations/*.ts`]",
+          dedent`
+            import path from "node:path";
+            import { fileURLToPath } from "node:url";
+
+            const __filename = fileURLToPath(import.meta.url);
+            const __dirname = path.dirname(__filename);
+          `,
+        ),
+      },
+    },
+    {
+      shape: "a file that connects only when it is run itself",
+      files: {
+        "src/data-source.ts": dedent`
+          import { DataSource } from "typeorm";
+
+          export const dataSource = new DataSource({
+            type: "postgres",
+            migrations: ["src/migrations/*.ts"],
+          });
+
+          if (require.main === module) {
+            throw new Error("SafeQL imports this file");
+          }
+        `,
+      },
+    },
+    {
       shape: "a glob set by a file of a package without side effects",
       files: {
         "package.json": JSON.stringify({ sideEffects: false }),
@@ -76,6 +109,21 @@ describe("the data source file", () => {
         `,
       },
     },
+    {
+      shape: "a glob in a JavaScript file",
+      files: {
+        "src/data-source.js": dedent`
+          const { join } = require("path");
+          const { DataSource } = require("typeorm");
+
+          module.exports = new DataSource({
+            type: "postgres",
+            migrations: [join(__dirname, "migrations", "*.ts")],
+          });
+        `,
+      },
+      dataSource: "src/data-source.js",
+    },
   ])(
     "should give the migrations of $shape",
     async ({ files, dataSource = "src/data-source.ts" }) => {
@@ -94,6 +142,26 @@ describe("the data source file", () => {
       expect(applied).toEqual(BOTH_MIGRATIONS);
     },
   );
+
+  it("should find what its globs match in folders with the characters of a glob", async () => {
+    // ARRANGE
+    const project = path.join(projects.create({}), "Dropbox (Personal)/[app]/{team}");
+
+    projects.write(project, {
+      ...MEMBER_MIGRATIONS,
+      "package.json": "{}",
+      "src/data-source.ts": toDataSource(dedent`
+        migrations: [__dirname + "/migrations/*{.ts,.js}"],
+      `),
+    });
+
+    // ACT
+    await projects.build(project);
+
+    // ASSERT
+    const applied = await projects.listAppliedMigrations();
+    expect(applied).toEqual(BOTH_MIGRATIONS);
+  });
 
   it("should resolve its globs from its own package when another package is linted", async () => {
     // ARRANGE
