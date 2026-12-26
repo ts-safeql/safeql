@@ -33,6 +33,7 @@
     "@ts-safeql/eslint-plugin": "workspace:*",
     "@ts-safeql/test-utils": "workspace:*",
     "@types/node": "catalog:",
+    "@typescript-eslint/parser": "catalog:",
     "@typescript-eslint/utils": "catalog:",
     "dedent": "catalog:",
     "publint": "catalog:",
