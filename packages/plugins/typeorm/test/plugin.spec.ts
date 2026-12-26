@@ -131,6 +131,14 @@ describe("TypeORM raw SQL", () => {
         `,
       ),
       accept(
+        "read a placeholder after an escaped quote",
+        String.raw`dataSource.query<{ id: number }[]>("SELECT id FROM member WHERE first_name <> E'\\'' AND id = $1", [id])`,
+      ),
+      accept(
+        "read a placeholder after a nested comment",
+        'dataSource.query<{ id: number }[]>("SELECT id /* a /* nested $2 */ comment $2 */ FROM member WHERE id = $1", [id])',
+      ),
+      accept(
         "leave several statements without values, which node-postgres runs in one go",
         `queryRunner.query("UPDATE member SET last_name = NULL; UPDATE member SET first_name = 'a'")`,
       ),
@@ -219,6 +227,12 @@ describe("TypeORM raw SQL", () => {
         options: withConnection(),
         code: toSource('dataSource.query("SELECT id FROM member WHERE id = $1 + $2", [id, id]);'),
         errors: [{ messageId: "invalidQuery", line: 10, column: 55 }],
+      },
+      {
+        name: "should report an unclosed string",
+        options: withConnection(),
+        code: toSource(`dataSource.query("SELECT id FROM member WHERE first_name = 'a");`),
+        errors: [{ messageId: "invalidQuery", line: 10 }],
       },
       {
         name: "should fix a wrong type of an update that returns no rows",
