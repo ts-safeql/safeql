@@ -287,6 +287,22 @@ describe("the migrations", () => {
     expect(columns).toEqual(["id"]);
   });
 
+  it("should name the file and line of a syntax error", async () => {
+    // ARRANGE
+    const project = projects.create({
+      "src/migrations/1-broken.ts": "export class Broken1700000000000 {\n  async up( {}\n}",
+      "src/data-source.ts": toDataSource('migrations: ["src/migrations/*.ts"]'),
+    });
+
+    // ACT
+    const build = projects.build(project);
+
+    // ASSERT
+    const file = path.join(project, "src/data-source.ts");
+    await expect(build).rejects.toThrow(`SafeQL couldn't run the files "${file}" lists: `);
+    await expect(build).rejects.toThrow("src/migrations/1-broken.ts:3:");
+  });
+
   it("should record a view in typeorm_metadata", async () => {
     // ARRANGE
     const project = projects.create({

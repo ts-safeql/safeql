@@ -65,7 +65,9 @@ database is open, so they can't connect to your databases or call an API, and
 stays out of ESLint's output. They run in the folder of the file's `package.json`, so a relative glob and a
 `.env` file are found there.
 
-To build the database without running the file, list your migrations instead:
+When the file throws, for example because an environment variable is missing, SafeQL reports the reason. It
+stops a file that is still waiting for something after 30 seconds. To build the database without running the
+file, list your migrations instead:
 
 ```js
 typeorm({ migrations: ["src/migrations/*.ts"], schema: "app" });

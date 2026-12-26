@@ -1,6 +1,7 @@
 import { fork } from "child_process";
 import path from "path";
 import { fileURLToPath } from "url";
+import { buildDataSourceError } from "./errors";
 import { findPackageFolder, listSourceFiles } from "./project-files";
 
 export type BuildConfig = Readonly<{
@@ -56,19 +57,22 @@ export class DatabaseBuildProcess {
   }
 
   private waitForAnswer(job: BuildJob): Promise<BuildAnswer> {
+    const errorOutput: string[] = [];
+
     const child = fork(BUILD_FILE, {
       cwd: this.folder,
       execArgv: [],
-      stdio: ["ignore", "ignore", "ignore", "ipc"],
+      stdio: ["ignore", "ignore", "pipe", "ipc"],
     });
+
+    child.stderr?.setEncoding("utf8").on("data", (text: string) => errorOutput.push(text));
 
     return new Promise((resolve, reject) => {
       child.once("error", reject);
 
       child.once("close", (code) => {
-        reject(
-          new Error(`SafeQL couldn't run your files: the process ended with exit code ${code}`),
-        );
+        const reason = errorOutput.join("").trim() || `the process ended with exit code ${code}`;
+        reject(this.buildExitError(reason));
       });
 
       child.once("message", (answer: BuildAnswer) => {
@@ -78,6 +82,14 @@ export class DatabaseBuildProcess {
 
       child.send(job);
     });
+  }
+
+  private buildExitError(reason: string): Error {
+    const { dataSource } = this.config;
+
+    return dataSource === undefined
+      ? new Error(`SafeQL couldn't run your migration files: ${reason}`)
+      : buildDataSourceError({ file: dataSource, reason });
   }
 }
 

@@ -317,4 +317,69 @@ describe("the data source file", () => {
       `"${path.join(project, "src/data-source.ts")}" exports ${count} TypeORM data sources.`,
     );
   });
+
+  it.each([
+    { stop: "throws", source: 'throw new Error("DB_HOST is not set");' },
+    {
+      stop: "ends the process",
+      source: 'console.error("DB_HOST is not set");\nprocess.exit(1);',
+    },
+  ])("should give the reason and the way around it when it $stop", async ({ source }) => {
+    // ARRANGE
+    const project = projects.create({ ...MEMBER_MIGRATIONS, "src/data-source.ts": source });
+
+    // ACT
+    const build = projects.build(project);
+
+    // ASSERT
+    await expect(build).rejects.toThrow(
+      [
+        `SafeQL couldn't run "${path.join(project, "src/data-source.ts")}": DB_HOST is not set`,
+        "To build the database without running it, replace `dataSource` with `migrations` in your ESLint config, such as:",
+        'typeorm({ migrations: ["src/migrations/*.ts"] })',
+        "Add `schema`, `metadataTableName` and `migrationsTableName` if your data source sets them.",
+      ].join("\n"),
+    );
+  });
+
+  it("should give the reason when the promise it exports rejects", async () => {
+    // ARRANGE
+    const project = projects.create({
+      "src/data-source.ts": 'export const dataSource = Promise.reject(new Error("no secret"));',
+    });
+
+    // ACT
+    const build = projects.build(project);
+
+    // ASSERT
+    const file = path.join(project, "src/data-source.ts");
+    await expect(build).rejects.toThrow(`SafeQL couldn't run "${file}": no secret\n`);
+  });
+
+  it("should be stopped when it waits forever", { timeout: 60_000 }, async () => {
+    // ARRANGE
+    const project = projects.create({
+      "package.json": JSON.stringify({ type: "module" }),
+      "src/data-source.ts": dedent`
+        import net from "net";
+
+        const connect = () => new Promise<void>((resolve) => {
+          const socket = net.connect(5432, "localhost", resolve);
+          socket.on("error", () => setTimeout(() => connect().then(resolve), 100));
+        });
+
+        await connect();
+      `,
+    });
+
+    // ACT
+    const build = projects.build(project);
+
+    // ASSERT
+    const file = path.join(project, "src/data-source.ts");
+
+    await expect(build).rejects.toThrow(
+      `SafeQL couldn't run "${file}": it was still waiting for something after 30 seconds`,
+    );
+  });
 });
