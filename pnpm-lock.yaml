@@ -1115,6 +1115,9 @@ importers:
       dedent:
         specifier: 'catalog:'
         version: 1.7.2
+      eslint:
+        specifier: 'catalog:'
+        version: 10.16.0(jiti@2.7.0)
       pg:
         specifier: ^8.23.1
         version: 8.23.1

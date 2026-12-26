@@ -21,6 +21,15 @@ describe("running the project's files", () => {
 
   it.each([
     {
+      moment: "on import",
+      type: "commonjs",
+      connect: dedent`
+        export const members = dataSource
+          .initialize()
+          .then(() => dataSource.getRepository(Member).find());
+      `,
+    },
+    {
       moment: "with a driver of its own, over and over",
       type: "module",
       connect: dedent`

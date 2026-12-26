@@ -1,6 +1,7 @@
 import type { BuildAnswer, BuildJob } from "./build-process";
 import { DatabaseBuilder } from "./database-builder";
 
+process.on("uncaughtException", () => {});
 process.on("disconnect", () => process.exit());
 
 process.once("message", async (job: BuildJob) => {

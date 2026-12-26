@@ -36,6 +36,7 @@
     "@typescript-eslint/parser": "catalog:",
     "@typescript-eslint/utils": "catalog:",
     "dedent": "catalog:",
+    "eslint": "catalog:",
     "pg": "^8.23.1",
     "postgres": "catalog:",
     "publint": "catalog:",
