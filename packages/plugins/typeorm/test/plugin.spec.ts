@@ -437,6 +437,66 @@ describe("TypeORM raw SQL", () => {
     ],
   });
 
+  const SQL_TAG =
+    "declare function SQL(text: TemplateStringsArray, ...values: unknown[]): [string, unknown[]];";
+
+  const toTagSource = (code: string) => toSource(`${SQL_TAG}\n${code}`);
+  const WRAPPER = { wrapper: "*.query", maxDepth: 2 };
+
+  ruleTester.run("check-sql on a tag of the project inside query()", rules["check-sql"], {
+    valid: [
+      {
+        name: "should expect what query() returns for each kind of statement",
+        options: withConnection({ targets: [WRAPPER] }),
+        code: toTagSource(dedent`
+          dataSource.query<{ id: number }[]>(...SQL\`SELECT id FROM member\`);
+          dataSource.query<[{ id: number }[], number]>(...SQL\`UPDATE member SET last_name = NULL RETURNING id\`);
+          dataSource.query<[unknown[], number]>(...SQL\`DELETE FROM member\`);
+          dataSource.query(...SQL\`DELETE FROM member\`);
+        `),
+      },
+      {
+        name: "should expect the same from the query() of a class that wraps the data source",
+        options: withConnection({ targets: [WRAPPER] }),
+        code: toTagSource(dedent`
+          declare class ReadDataSource { query<T>(text: string, values?: unknown[]): Promise<T> }
+          declare const reader: ReadDataSource;
+          reader.query<{ id: number }[]>(...SQL\`SELECT id FROM member\`);
+          reader.query<[{ id: number }[], number]>(...SQL\`DELETE FROM member RETURNING id\`);
+        `),
+      },
+      {
+        name: "should expect no type from a query runner's query, which has no type parameter",
+        options: withConnection({ targets: [WRAPPER] }),
+        code: toTagSource("queryRunner.query(...SQL`SELECT id FROM member`);"),
+      },
+      {
+        name: "should put the transform of the target first",
+        options: withConnection({ targets: [{ ...WRAPPER, transform: "{type}" }] }),
+        code: toTagSource("dataSource.query<{ id: number }>(...SQL`SELECT id FROM member`);"),
+      },
+    ],
+    invalid: [
+      {
+        name: "should fix an update typed as rows only",
+        options: withConnection({ targets: [WRAPPER] }),
+        code: toTagSource(
+          "dataSource.query<{ id: number }[]>(...SQL`DELETE FROM member RETURNING id`);",
+        ),
+        output: toTagSource(
+          "dataSource.query<[{ id: number }[], number]>(...SQL`DELETE FROM member RETURNING id`);",
+        ),
+        errors: [{ messageId: "incorrectTypeAnnotations" }],
+      },
+      {
+        name: "should report an unknown column of a query runner's query",
+        options: withConnection({ targets: [WRAPPER] }),
+        code: toTagSource("queryRunner.query(...SQL`SELECT nope FROM member`);"),
+        errors: [{ messageId: "invalidQuery" }],
+      },
+    ],
+  });
+
   ruleTester.run("check-sql next to a tag target of the project", rules["check-sql"], {
     valid: [
       {
