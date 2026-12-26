@@ -242,9 +242,8 @@ function toVariableContext(
 }
 
 function isWithin(inner: TSESTree.Node, outer: TSESTree.Node): boolean {
-  const [start, end] = inner.range;
-  const [outerStart, outerEnd] = outer.range;
-  return start >= outerStart && end <= outerEnd;
+  const { parent } = inner;
+  return inner === outer || (parent ? isWithin(parent, outer) : false);
 }
 
 function getInterpolationRange(
