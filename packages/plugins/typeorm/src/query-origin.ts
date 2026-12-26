@@ -22,6 +22,7 @@ type DataSourceOwner = ts.ParameterDeclaration | ts.PropertyDeclaration;
 export class QueryOriginReader {
   private readonly checker: ts.TypeChecker;
   private readonly symbols: ast.TypeScriptSymbolResolver;
+  private readonly known = new Map<ts.Expression, QueryOrigin[]>();
 
   constructor(checker: ts.TypeChecker) {
     this.checker = checker;
@@ -29,25 +30,31 @@ export class QueryOriginReader {
   }
 
   read(query: ts.Node): QueryOrigin[] {
-    return this.findRunner(query).flatMap((runner) => this.listOrigins(runner, new Set()));
+    return this.findRunner(query).flatMap((runner) => this.listOrigins(runner));
   }
 
-  private listOrigins(node: ts.Expression, seen: Set<ts.Expression>): QueryOrigin[] {
-    seen.add(node);
+  private listOrigins(node: ts.Expression): QueryOrigin[] {
+    const found = this.known.get(node);
+
+    if (found !== undefined) {
+      return found;
+    }
+
+    this.known.set(node, []);
     const { next = [], names = [], injection } = this.readStep(node);
-    const ahead = next.filter((expression) => !seen.has(expression));
+    const ahead = next.flatMap((expression) => this.listOrigins(expression));
 
-    const origins: QueryOrigin[] =
-      ahead.length > 0
-        ? ahead.flatMap((expression) => this.listOrigins(expression, seen))
-        : [{ names: [] }];
+    const origins: QueryOrigin[] = ahead.length > 0 ? ahead : [{ names: [] }];
 
-    return origins.map((origin) => ({
+    const result = origins.map((origin) => ({
       ...origin,
       names: [...names, ...origin.names],
       injection: injection ?? origin.injection,
       entity: this.findEntity(node) ?? origin.entity,
     }));
+
+    this.known.set(node, result);
+    return result;
   }
 
   private findRunner(query: ts.Node): ts.Expression[] {
