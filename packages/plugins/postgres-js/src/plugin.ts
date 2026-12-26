@@ -568,7 +568,10 @@ function isNestedFragment(node: TSESTree.TaggedTemplateExpression): boolean {
 function getOutermostChoice(node: TSESTree.Node): TSESTree.Node {
   const { parent } = node;
 
-  if (parent?.type === "ConditionalExpression" && parent.test !== node) {
+  if (
+    parent?.type === "LogicalExpression" ||
+    (parent?.type === "ConditionalExpression" && parent.test !== node)
+  ) {
     return getOutermostChoice(parent);
   }
 

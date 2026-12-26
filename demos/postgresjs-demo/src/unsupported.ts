@@ -12,13 +12,13 @@ type PersonRow = {
 };
 
 section("Unsupported postgres.js fragments", () => {
-  const fallbackId = undefined as number | undefined;
+  const buildFilter = (mood: Mood) => sql`WHERE mood = ${mood}`;
 
-  example("sql function fallback", () => {
+  example("fragment from a function", () => {
     void sql<PersonRow[]>`
       SELECT *
       FROM person
-      WHERE id = ${fallbackId || sql`1`}
+      ${buildFilter("happy")}
     `;
   });
 });
