@@ -6,7 +6,8 @@ import path from "node:path";
 import postgres from "postgres";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import { buildWorkerRequest, useWorkerProjectDir } from "../workers/check-sql.worker.test-utils";
-import { buildMigrationsDatabaseUrl, ConnectionOpener } from "./connections";
+import { ConnectionOpener } from "./connections";
+import { buildShadowDatabaseUrl } from "./shadow-database";
 
 type PluginSource = Readonly<{ name: string; hooks: string }>;
 
@@ -359,7 +360,7 @@ describe("ConnectionOpener", () => {
   }
 
   async function readRows(databaseName: string, query: string) {
-    const sql = postgres(buildMigrationsDatabaseUrl(provisioner.serverUrl, databaseName));
+    const sql = postgres(buildShadowDatabaseUrl(provisioner.serverUrl, databaseName));
 
     try {
       return [...(await sql.unsafe(query))];

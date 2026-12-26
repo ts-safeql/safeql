@@ -3,7 +3,7 @@ import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { buildMigrationsDatabaseUrl } from "../utils/connections";
+import { buildShadowDatabaseUrl } from "../utils/shadow-database";
 import { handleRequests } from "./check-sql.worker";
 import { buildWorkerRequest, useWorkerProjectDir } from "./check-sql.worker.test-utils";
 import postgres from "postgres";
@@ -249,7 +249,7 @@ export default {
     await handleRequests([{ ...request, keepAlive: true }]);
 
     const admin = postgres(databaseUrl, { onnotice: () => {} });
-    const migrated = postgres(buildMigrationsDatabaseUrl(databaseUrl, databaseName));
+    const migrated = postgres(buildShadowDatabaseUrl(databaseUrl, databaseName));
     await migrated.unsafe("ALTER TABLE trusted_profile ALTER COLUMN bio DROP NOT NULL");
     await migrated.end();
 
