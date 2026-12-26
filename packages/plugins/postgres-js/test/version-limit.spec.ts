@@ -45,6 +45,20 @@ describe("postgres-js queries with more versions than the limit", () => {
         toPhone("<{ phone: string | null }[]>"),
       ),
       accept(
+        "an optional column that only an unchecked version returns as null",
+        toPhone("<{ phone?: string | undefined }[]>"),
+        { nullAsOptional: true, nullAsUndefined: true },
+      ),
+      accept(
+        "an optional column that is null in every version",
+        toSearch({
+          type: "<{ phone?: string | undefined }[]>",
+          columns: "phone",
+          choice: "a ? sql`AND id = 1` : sql`AND id = 2`",
+        }),
+        { nullAsOptional: true, nullAsUndefined: true },
+      ),
+      accept(
         "a nullable JSON field that only an unchecked version returns as null",
         toPhone(
           "<{ item: { phone: string | null } }[]>",

@@ -47,11 +47,13 @@ export class RowTypeMerger {
       return row;
     }
 
-    const written = new Map(annotation.value.map(([name, type]) => [name, type]));
+    const value = row.value.map((column) => {
+      const [name, type] = column;
+      const wider = annotation.value.find(([other, wide]) => {
+        return other === name && this.isWider(wide, type);
+      });
 
-    const value = row.value.map(([name, type, optional]) => {
-      const wide = written.get(name);
-      return [name, wide && this.hasType(wide, type) ? wide : type, optional] as const;
+      return wider ?? column;
     });
 
     return { kind: "object", value };
@@ -85,6 +87,10 @@ export class RowTypeMerger {
     }
 
     return wide.kind === "object" && narrow.kind === "object" && this.hasColumns(wide, narrow);
+  }
+
+  private isWider(type: ComparableType, other: ComparableType): boolean {
+    return this.hasType(type, other) && !this.hasType(other, type);
   }
 
   private hasColumns(wide: RowType, narrow: RowType): boolean {
