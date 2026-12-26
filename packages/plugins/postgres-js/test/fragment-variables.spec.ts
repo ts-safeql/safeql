@@ -135,6 +135,36 @@ describe("postgres-js fragments held in a variable", () => {
         { at: "missing_column", error: 'column "missing_column" does not exist' },
       ),
       report(
+        "a wrong query that is chosen before another query awaits it",
+        dedent`
+          async function find(all: boolean) {
+            const query = all
+              ? sql<{ id: number }[]>\`SELECT id FROM member\`
+              : sql<{ id: number }[]>\`SELECT missing_column FROM member\`;
+            return sql<{ id: number }[]>\`SELECT id FROM member WHERE id = \${(await query).length}\`;
+          }
+        `,
+        { at: "missing_column", error: 'column "missing_column" does not exist' },
+      ),
+      report(
+        "a column whose join depends on the opposite of another call",
+        dedent`
+          declare function takeFlag(): boolean;
+          const first = !takeFlag();
+          const second = !takeFlag();
+          sql<{ id: number }[]>\`
+            SELECT member.id
+            FROM member \${first ? sql\`JOIN member friend ON friend.id = member.id\` : sql\`\`}
+            WHERE true \${second ? sql\`AND friend.id > 1\` : sql\`\`}
+          \`;
+        `,
+        {
+          at: "friend.id > 1",
+          error:
+            'missing FROM-clause entry for table "friend" (when `takeFlag()` and `!takeFlag()`)',
+        },
+      ),
+      report(
         "a column whose join depends on another call of the same function",
         dedent`
           declare function takeFlag(): boolean;

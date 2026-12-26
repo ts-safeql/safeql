@@ -437,7 +437,10 @@ class PostgresTagResolver {
     const seen = new Set<TSESTree.Expression>();
 
     const isReference = (node: TSESTree.Node): boolean => {
-      const initializer = node.type === "Identifier" ? this.types.resolveInitializer(node) : null;
+      const isFragment =
+        node.type === "Identifier" && getOutermostChoice(node).parent?.type !== "AwaitExpression";
+
+      const initializer = isFragment ? this.types.resolveInitializer(node) : null;
 
       if (initializer === null || seen.has(initializer)) {
         return false;

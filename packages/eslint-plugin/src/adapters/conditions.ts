@@ -202,14 +202,11 @@ export class ConditionReader {
         ? this.listConstantAnswers(node, { question, known })
         : this.listComposedAnswers({ node, question, known });
 
+    const { subject } = this.readTest(node, question);
+
     this.openConstants.delete(initializer);
 
-    if (outcomes !== null || ast.estree.hasDescendant(node, isCall)) {
-      return outcomes;
-    }
-
-    const { subject } = this.readTest(node, question);
-    return listTestOutcomes({ ...this.readTest(identifier, question), subject }, known);
+    return outcomes ?? listTestOutcomes({ ...this.readTest(identifier, question), subject }, known);
   }
 
   private isAlwaysObject(node: TSESTree.Node): boolean {
@@ -221,7 +218,9 @@ export class ConditionReader {
     const tsNode = this.facts.contexts.types.getTsNode(value);
     const text = tsNode.getText().replace(/\s+/g, " ");
     const operand = COMPOSED_TYPES.has(value.type) ? `(${text})` : text;
-    const subject = `${tsNode.getSourceFile().fileName}:${text}`;
+    const isKeptResult = this.openConstants.size > 0 && ast.estree.hasDescendant(value, isCall);
+    const place = isKeptResult ? `${value.range[0]}:` : "";
+    const subject = `${tsNode.getSourceFile().fileName}:${place}${text}`;
     return { question, subject, text, operand, opposite: `!${operand}` };
   }
 }
