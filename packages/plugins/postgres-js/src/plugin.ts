@@ -16,6 +16,7 @@ export default definePlugin({
       connectionDefaults: {
         targets: [{ tag: "sql", transform: "{type}[]" }],
       },
+      checksChoices: true,
       onTarget: ({ node, context }) => {
         const tags = new PostgresTagResolver(context.types);
 
@@ -35,6 +36,7 @@ export default definePlugin({
         return (
           builder.buildValueSQL(node) ??
           builder.buildRowSQL(node, context.precedingSQL) ??
+          builder.buildFragmentSQL(node) ??
           builder.buildExpressionSQL(node, context.precedingSQL)
         );
       },
@@ -126,6 +128,21 @@ class PostgresExpressionSqlBuilder {
     });
 
     return { sql, values, canReplaceValues: true };
+  }
+
+  buildFragmentSQL(node: TSESTree.Expression): ExpressionSql | undefined {
+    const expression = this.resolveExpression(node, new Set());
+
+    if (
+      expression.type !== "TaggedTemplateExpression" ||
+      !this.tags.isPostgresTag(expression.tag)
+    ) {
+      return undefined;
+    }
+
+    const template = expression.quasi;
+    const sql = this.buildTemplateSQL(template);
+    return sql === false ? undefined : { sql, values: [], template };
   }
 
   buildExpressionSQL(node: TSESTree.Expression, precedingSQL: string): string | false | undefined {
@@ -316,13 +333,13 @@ class PostgresTagResolver {
   }
 
   isFragmentVariable(node: TSESTree.TaggedTemplateExpression): boolean {
-    const parent = node.parent;
+    const initializer = getOutermostChoice(node);
 
-    if (parent?.type !== "VariableDeclarator" || parent.init !== node) {
-      return false;
-    }
-
-    return this.isInterpolatedAsFragment(node);
+    return (
+      initializer.parent?.type === "VariableDeclarator" &&
+      initializer.parent.init === initializer &&
+      this.isInterpolatedAsFragment(initializer)
+    );
   }
 
   private isPostgresSqlIdentifier(identifier: TSESTree.Identifier): boolean {
@@ -416,7 +433,7 @@ class PostgresTagResolver {
     }
   }
 
-  private isInterpolatedAsFragment(fragment: TSESTree.TaggedTemplateExpression): boolean {
+  private isInterpolatedAsFragment(fragment: TSESTree.Node): boolean {
     const isReference = (node: TSESTree.Node) => {
       return node.type === "Identifier" && this.types.resolveInitializer(node) === fragment;
     };
@@ -545,7 +562,23 @@ class StaticValueReader {
 }
 
 function isNestedFragment(node: TSESTree.TaggedTemplateExpression): boolean {
-  return node.parent?.type === "TemplateLiteral";
+  return getOutermostChoice(node).parent?.type === "TemplateLiteral";
+}
+
+function getOutermostChoice(node: TSESTree.Node): TSESTree.Node {
+  const { parent } = node;
+
+  if (
+    parent?.type === "LogicalExpression" ||
+    (parent?.type === "ConditionalExpression" && parent.test !== node)
+  ) {
+    return getOutermostChoice(parent);
+  }
+
+  const isTypeAssertion =
+    parent && parent.type !== "AwaitExpression" && estree.unwrap(parent) !== parent;
+
+  return isTypeAssertion ? getOutermostChoice(parent) : node;
 }
 
 function buildTypedPlaceholder(type: string | undefined): string {

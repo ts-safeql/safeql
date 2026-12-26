@@ -239,6 +239,47 @@ section("Supported postgres.js typed and unsafe helpers", () => {
   });
 });
 
+section("Supported postgres.js conditional fragments", () => {
+  const isHappy = true as boolean;
+  const minId = 1 as number | undefined;
+
+  example("optional filters", () => {
+    void sql<PersonRow[]>`
+      SELECT *
+      FROM person
+      WHERE name IS NOT NULL
+        ${isHappy ? sql`AND mood = 'happy'` : sql``}
+        ${minId ? sql`AND id >= ${minId}` : sql``}
+    `;
+  });
+
+  example("sql function fallback", () => {
+    void sql<PersonRow[]>`
+      SELECT *
+      FROM person
+      WHERE id = ${minId || sql`1`}
+    `;
+  });
+
+  example("chosen fragment in a variable", () => {
+    const filter = isHappy ? sql`WHERE mood = 'happy'` : sql``;
+
+    void sql<PersonRow[]>`
+      SELECT *
+      FROM person
+      ${filter}
+    `;
+  });
+
+  example("optional column", async () => {
+    const people = await sql<{ id: number }[] | { id: number; name: string }[]>`
+      SELECT id ${isHappy ? sql`, name` : sql``} FROM person
+    `;
+
+    return people.map(({ id }) => id);
+  });
+});
+
 section("Supported postgres.js copy queries", () => {
   example("copy writable", () => {
     void sql`COPY person (name, mood) FROM STDIN`.writable();

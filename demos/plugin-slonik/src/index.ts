@@ -160,6 +160,11 @@ section("sql.fragment — composable pieces", () => {
   const nestedCondition = sql.fragment`typname = ${"bool"}`;
   const nestedWhereFragment = sql.fragment`WHERE ${nestedCondition}`;
   pool.query(sql.unsafe`SELECT typname FROM pg_type ${nestedWhereFragment}`);
+
+  // a choice between fragments is checked in every version
+  const isSorted = Math.random() > 0.5;
+  const order = isSorted ? sql.fragment`ORDER BY typname` : sql.fragment``;
+  pool.query(sql.unsafe`SELECT typname FROM pg_type ${order}`);
 });
 
 section("value placeholders — plain variables", () => {

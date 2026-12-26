@@ -1,10 +1,10 @@
 import dedent from "dedent";
 import { describe, expect, it } from "vitest";
-import { PluginPlaceholderScanner } from "./source-ts";
+import { SqlTextScanner } from "./sql-text";
 
 const toNumbered = (position: number) => `$${position + 1}`;
 
-describe("PluginPlaceholderScanner", () => {
+describe("SqlTextScanner", () => {
   it("should leave quoted literals and comments untouched", () => {
     // ARRANGE
     const fragment = dedent`
@@ -13,7 +13,7 @@ describe("PluginPlaceholderScanner", () => {
     `;
 
     // ACT
-    const replaced = new PluginPlaceholderScanner(fragment).replace(toNumbered);
+    const replaced = new SqlTextScanner(fragment).replacePlaceholders(toNumbered);
 
     // ASSERT
     expect(replaced).toBe(dedent`
@@ -27,7 +27,7 @@ describe("PluginPlaceholderScanner", () => {
     const fragment = "$$$N$$ || $N || $tag$$N$tag$";
 
     // ACT
-    const replaced = new PluginPlaceholderScanner(fragment).replace(toNumbered);
+    const replaced = new SqlTextScanner(fragment).replacePlaceholders(toNumbered);
 
     // ASSERT
     expect(replaced).toBe("$$$N$$ || $1 || $tag$$N$tag$");
@@ -38,7 +38,7 @@ describe("PluginPlaceholderScanner", () => {
     const fragment = "$Nfoo || $N";
 
     // ACT
-    const replaced = new PluginPlaceholderScanner(fragment).replace(toNumbered);
+    const replaced = new SqlTextScanner(fragment).replacePlaceholders(toNumbered);
 
     // ASSERT
     expect(replaced).toBe("$Nfoo || $1");
