@@ -21,7 +21,7 @@ for each row execute function hide_name();
 insert into member values (1, 'Ann');
 
 --# when MERGE updates a view through its INSTEAD OF trigger
---# then a NOT NULL column is nullable, since the trigger returns the row
+--# then name is nullable, since the trigger returns the row
 merge into member_name m
 using (values (1, 'Bo')) as s(id, name) on m.id = s.id
 when matched then update set name = s.name
