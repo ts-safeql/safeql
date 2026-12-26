@@ -300,6 +300,7 @@ function buildEngineOptions(options: GroupOptions): EngineOptions {
   return {
     arrayElements: options.arrayElements ?? "assume-non-null",
     checkUnions: options.checkUnions ?? false,
+    stringOverrides: {},
   };
 }
 
