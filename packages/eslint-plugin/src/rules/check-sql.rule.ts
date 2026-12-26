@@ -901,7 +901,13 @@ class QueryOutcomeChecker {
     const output = merger.merge(rows);
 
     if (typeCheck && output && facts && tag.type === "TaggedTemplateExpression") {
-      return this.checkTargetTypes({ site, tag, facts, output, typeCheck, getComparableString });
+      const merged = merger.mergeColumns(output);
+      const options = { site, tag, facts, typeCheck, getComparableString };
+      const findings = this.checkTargetTypes({ ...options, output });
+
+      return merged && this.checkTargetTypes({ ...options, output: merged }).length === 0
+        ? []
+        : findings;
     }
 
     if (site.target.skipTypeAnnotations === true) {
