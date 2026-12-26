@@ -38,6 +38,10 @@ export class TypeormQueryReader {
       return undefined;
     }
 
+    if (node.type === "Literal" && node.raw === "null") {
+      return { sql: "NULL", values: [] };
+    }
+
     return isCallable(context) ? false : { sql: "$N", values: [node], driverValues: [node] };
   }
 

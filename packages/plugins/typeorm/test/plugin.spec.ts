@@ -166,6 +166,13 @@ describe("TypeORM raw SQL", () => {
         `,
       ),
       accept(
+        "read null in a sql tag as NULL, the way TypeORM sends it",
+        dedent`
+          dataSource.sql\`UPDATE member SET last_name = \${null} WHERE id = \${id}\`;
+          dataSource.sql<{ id: number }[]>\`SELECT id FROM member WHERE \${null} IS NULL OR id = \${id}\`;
+        `,
+      ),
+      accept(
         "accept an empty list for an array of any type",
         dedent`
           dataSource.query("UPDATE member SET tags = $1", [[]]);
