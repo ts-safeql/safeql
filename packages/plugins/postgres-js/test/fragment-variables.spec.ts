@@ -30,6 +30,16 @@ describe("postgres-js fragments held in a variable", () => {
         `,
       ),
       accept(
+        "a filter in a variable that only another variable chooses",
+        dedent`
+          function find(id: number, all: boolean) {
+            const byId = sql\`WHERE id = \${id}\`;
+            const filter = all ? sql\`\` : byId;
+            return sql<{ id: number }[]>\`SELECT id FROM member \${filter}\`;
+          }
+        `,
+      ),
+      accept(
         "a column chosen before the query, used by two queries",
         dedent`
           function find(full: boolean) {
@@ -113,6 +123,17 @@ describe("postgres-js fragments held in a variable", () => {
       ),
     ],
     invalid: [
+      report(
+        "a wrong query whose rows another query uses",
+        dedent`
+          async function find() {
+            const query = sql<{ id: number }[]>\`SELECT missing_column FROM member\`;
+            const rows = await query;
+            return sql<{ id: number }[]>\`SELECT id FROM member WHERE id = \${rows.length}\`;
+          }
+        `,
+        { at: "missing_column", error: 'column "missing_column" does not exist' },
+      ),
       report(
         "a column whose join depends on another call of the same function",
         dedent`

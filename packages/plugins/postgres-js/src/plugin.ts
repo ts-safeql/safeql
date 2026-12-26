@@ -434,8 +434,24 @@ class PostgresTagResolver {
   }
 
   private isInterpolatedAsFragment(fragment: TSESTree.Node): boolean {
-    const isReference = (node: TSESTree.Node) => {
-      return node.type === "Identifier" && this.types.resolveInitializer(node) === fragment;
+    const seen = new Set<TSESTree.Expression>();
+
+    const isReference = (node: TSESTree.Node): boolean => {
+      const initializer = node.type === "Identifier" ? this.types.resolveInitializer(node) : null;
+
+      if (initializer === null || seen.has(initializer)) {
+        return false;
+      }
+
+      if (initializer === fragment) {
+        return true;
+      }
+
+      seen.add(initializer);
+
+      return estree.hasDescendant(initializer, (child) => {
+        return getOutermostChoice(child) === initializer && isReference(child);
+      });
     };
 
     return estree.hasDescendant(estree.getRoot(fragment), (node) => {
