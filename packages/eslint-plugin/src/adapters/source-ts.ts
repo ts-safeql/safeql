@@ -208,7 +208,7 @@ export class PluginQueryBuilder {
     const parameters: Parameter[] = [];
 
     for (const value of values) {
-      const parameter = facts.resolveParameter(facts.createRef(value));
+      const parameter = facts.resolveDriverParameter(facts.createRef(value));
 
       if ("error" in parameter) {
         return { kind: "invalid", message: parameter.error, node: value };

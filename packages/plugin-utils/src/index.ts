@@ -169,7 +169,7 @@ export interface ResolvedQuery {
   kind: "sql";
   text: string;
   sourcemaps: QuerySourceMapEntry[];
-  /** The expressions sent as `$1`, `$2`, … in `text`. */
+  /** The expressions sent as `$1`, `$2`, … in `text`, which SafeQL types the way node-postgres sends them. */
   values?: readonly TSESTree.Expression[];
   /** Turns the row type into the type the query returns, as a target's `transform` does. */
   transform?: ResultTransform;
