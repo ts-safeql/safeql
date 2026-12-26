@@ -14,6 +14,8 @@ export type ParameterTypeFacts = Readonly<{
   /** The expression as written, so two parameters with the same source hold the same value. */
   source?: string;
   values?: ParameterValues;
+  /** Marks a string, or a list of strings. A driver that sends it without a type can also use it as a `uuid`. */
+  string?: Readonly<{ isList: boolean }>;
 }>;
 
 type SourceSpan = Readonly<{ start: number; end: number; text: string }>;
@@ -47,6 +49,8 @@ export type ArrayElementPolicy = "assume-non-null" | "strict";
 export interface EngineOptions {
   readonly arrayElements: ArrayElementPolicy;
   readonly checkUnions: boolean;
+  /** Says for each overridden type whether it takes a string. */
+  readonly stringOverrides: Readonly<Record<string, boolean>>;
 }
 
 /** Asks the host to describe one statement, so the engine core does no I/O. */

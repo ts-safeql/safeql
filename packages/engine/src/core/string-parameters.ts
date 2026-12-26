@@ -1,0 +1,124 @@
+import type { SqlType } from "../render/render";
+import { toTsTypeName, type CatalogSnapshotAccessor } from "./catalog";
+import { buildDescribe } from "./describe";
+import type { Diagnostic } from "./diagnostics";
+import type {
+  EngineOptions,
+  HostReplies,
+  HostRequest,
+  Oid,
+  ParameterTypeFacts,
+  QueryUnit,
+} from "./types";
+
+interface StringParameterResolverOptions {
+  readonly catalog: CatalogSnapshotAccessor;
+  readonly unit: QueryUnit;
+  readonly options: EngineOptions;
+}
+
+type NamedType = Extract<SqlType, { kind: "scalar" | "enum" }>;
+
+export class StringParameterResolver {
+  private readonly catalog: CatalogSnapshotAccessor;
+  private readonly unit: QueryUnit;
+  private readonly options: EngineOptions;
+  private readonly strings: readonly ParameterTypeFacts[];
+
+  constructor({ catalog, unit, options }: StringParameterResolverOptions) {
+    this.catalog = catalog;
+    this.unit = unit;
+    this.options = options;
+
+    this.strings =
+      unit.sent === undefined ? [] : unit.params.filter(({ string }) => string !== undefined);
+  }
+
+  resolveStatement(replies: HostReplies): CheckedStatement {
+    const { unit, strings } = this;
+    const typed = new CheckedStatement(unit.sql, []);
+
+    if (strings.length === 0 || replies.get(typed.describe.id)?.kind !== "error") {
+      return typed;
+    }
+
+    const untyped = new CheckedStatement(unit.sql, strings);
+    const reply = replies.get(untyped.describe.id);
+
+    if (reply?.kind !== "described") {
+      return untyped;
+    }
+
+    const accepted = strings.filter((param) => {
+      return this.isAccepted(param, reply.params[param.index - 1]);
+    });
+
+    return new CheckedStatement(unit.sql, accepted);
+  }
+
+  private isAccepted({ string }: ParameterTypeFacts, oid: Oid): boolean {
+    const type = this.catalog.resolveSqlType(oid, this.options.arrayElements);
+
+    return string?.isList
+      ? type.kind === "array" && this.isReadAsString(type.element)
+      : this.isReadAsString(type);
+  }
+
+  private isReadAsString(type: SqlType): boolean {
+    switch (type.kind) {
+      case "scalar":
+        return this.findOverride(type) ?? (toTsTypeName(type.name) ?? "string") === "string";
+      case "enum":
+        return this.findOverride(type) ?? false;
+      case "literal":
+      case "union":
+      case "array":
+      case "json":
+      case "record":
+      case "null":
+      case "unknown":
+        return false;
+    }
+  }
+
+  private findOverride({ name, domain }: NamedType): boolean | undefined {
+    const overrides = new Map(Object.entries(this.options.stringOverrides));
+    return overrides.get(domain?.name ?? "") ?? overrides.get(name);
+  }
+}
+
+class CheckedStatement {
+  readonly describe: HostRequest;
+  private readonly typedSql: string;
+  private readonly untyped: ReadonlySet<number>;
+
+  constructor(typedSql: string, untyped: readonly ParameterTypeFacts[]) {
+    this.typedSql = typedSql;
+    this.untyped = new Set(untyped.map(({ index }) => index));
+
+    const sql = typedSql.replace(TEXT_CAST, (cast, placeholder: string, index: string) => {
+      return this.untyped.has(Number(index)) ? placeholder : cast;
+    });
+
+    this.describe = buildDescribe(sql);
+  }
+
+  toTypedPosition(diagnostic: Diagnostic): Diagnostic {
+    if (diagnostic.position === null) {
+      return diagnostic;
+    }
+
+    const casts = [...this.typedSql.matchAll(TEXT_CAST)];
+
+    const position = casts.reduce((current, match) => {
+      const [cast, placeholder, index] = match;
+      const isBefore = match.index + placeholder.length < current;
+      const isRemoved = this.untyped.has(Number(index));
+      return isBefore && isRemoved ? current + cast.length - placeholder.length : current;
+    }, diagnostic.position);
+
+    return { ...diagnostic, position };
+  }
+}
+
+const TEXT_CAST = /(\$(\d+))::text(?:\[\])*/g;

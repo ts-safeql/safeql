@@ -476,6 +476,28 @@ In this case, you can use the following syntax:
 }
 ```
 
+A plain `string` in a query is accepted for every type SafeQL returns as `string`, such as `uuid`, `bigint` and `numeric`. If your code has its own type for one of them, name it, and a plain `string` is an error:
+
+```json
+{
+  "connections": {
+    "overrides": {
+      "types": {
+        "uuid": "Uuid"
+      }
+    }
+  }
+}
+```
+
+```ts
+type Uuid = string & { readonly __brand: "Uuid" };
+
+const find = (id: Uuid) => sql`SELECT name FROM users WHERE public_id = ${id}`;
+```
+
+With Prisma, a `string` for a `uuid` is always an error, because Prisma sends it as text and PostgreSQL refuses it. Write `${id}::uuid`. The Slonik plugin asks for `sql.uuid(id)`.
+
 To override an array type, use its PostgreSQL name, which starts with an underscore: `_numeric` is `numeric[]`. The key `enum[]` sets the type of every array of an enum in query results. It doesn't apply to values you pass to a query, and an override for one array type, such as `_mood`, wins over it:
 
 ```json

@@ -541,7 +541,11 @@ function buildWorkerRequest(site: QuerySite, projectDir: string): WorkerRequest 
     projectDir,
     connection: toConnectionDescriptor(connection),
     keepAlive: connection.keepAlive ?? true,
-    options: { arrayElements: "assume-non-null", checkUnions: false },
+    options: {
+      arrayElements: "assume-non-null",
+      checkUnions: false,
+      stringOverrides: resolveStringOverrides(connection),
+    },
     renderOptions: {
       overrides: {
         types: connection.overrides?.types ?? {},
@@ -551,6 +555,15 @@ function buildWorkerRequest(site: QuerySite, projectDir: string): WorkerRequest 
     },
     units: [],
   };
+}
+
+function resolveStringOverrides({ overrides }: RuleOptionConnection): Record<string, boolean> {
+  return Object.fromEntries(
+    Object.entries(overrides?.types ?? {}).map(([name, override]) => {
+      const pattern = typeof override === "string" ? override : override.parameter;
+      return [name, doesMatchPattern({ pattern, text: "string" })];
+    }),
+  );
 }
 
 function toConnectionDescriptor(connection: RuleOptionConnection): ConnectionDescriptor {
