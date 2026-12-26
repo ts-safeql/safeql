@@ -49,10 +49,11 @@ describe("TypeORM raw SQL", () => {
         'queryRunner.query("SELECT id FROM member")',
       ),
       accept(
-        "check the sql tag of a data source, an entity manager and a query runner",
+        "check the sql tag of a data source, an entity manager, a repository and a query runner",
         dedent`
           dataSource.sql<{ id: number }[]>\`SELECT id FROM member WHERE id = \${id}\`;
           manager.sql<{ id: number }[]>\`SELECT id FROM member\`;
+          repository.sql<{ id: number }[]>\`SELECT id FROM member\`;
           queryRunner.sql<{ id: number }[]>\`SELECT id FROM member\`;
         `,
       ),
@@ -179,6 +180,7 @@ describe("TypeORM raw SQL", () => {
           dataSource.query<{ id: number }[]>("SELECT id FROM member WHERE id = (10-$1)", [delta]);
           dataSource.query<{ id: number }[]>("SELECT id FROM member ORDER BY $1", [delta]);
           dataSource.query<{ id: number }[]>("SELECT id FROM member WHERE first_name = $1::text", [delta]);
+          dataSource.sql<{ id: number }[]>\`SELECT id FROM member ORDER BY \${2}\`;
         `,
       ),
       accept(
@@ -276,8 +278,12 @@ describe("TypeORM raw SQL", () => {
         code: toSource(dedent`
           const key = "name";
           dataSource.query("SELECT jsonb_build_object($1, first_name) FROM member", [key]);
+          dataSource.sql\`SELECT jsonb_build_object(\${key}, first_name) FROM member\`;
         `),
-        errors: [{ messageId: "invalidQuery", line: 11 }],
+        errors: [
+          { messageId: "invalidQuery", line: 11 },
+          { messageId: "invalidQuery", line: 12 },
+        ],
       },
       {
         name: "should report $0, since parameters start at $1",
@@ -406,6 +412,20 @@ describe("TypeORM raw SQL", () => {
         code: toSource("dataSource.sql<{ id: string }[]>`SELECT id FROM member`;"),
         output: toSource("dataSource.sql<{ id: number }[]>`SELECT id FROM member`;"),
         errors: [{ messageId: "incorrectTypeAnnotations" }],
+      },
+      {
+        name: "should check the sql tag of an entity manager, a repository and a query runner",
+        options: withConnection(),
+        code: toSource(dedent`
+          manager.sql\`SELECT nope FROM member\`;
+          repository.sql\`SELECT nope FROM member\`;
+          queryRunner.sql\`SELECT nope FROM member\`;
+        `),
+        errors: [
+          { messageId: "invalidQuery", line: 10 },
+          { messageId: "invalidQuery", line: 11 },
+          { messageId: "invalidQuery", line: 12 },
+        ],
       },
       {
         name: "should fix the type of a sql tag",

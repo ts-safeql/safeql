@@ -17,7 +17,12 @@ export type ParameterFacts = Readonly<{
   source?: string;
 }>;
 
-export type Parameter = ParameterFacts & { readonly strategy: ParameterStrategy | null };
+export type Parameter = ParameterFacts &
+  Readonly<{
+    strategy: ParameterStrategy | null;
+    /** Set when the driver sends even a constant as a placeholder. */
+    isBound?: boolean;
+  }>;
 
 type TypeOverrides = NonNullable<RuleOptionConnection["overrides"]>["types"];
 
@@ -116,7 +121,7 @@ export class TsTypeFactsResolver {
     const cast = "error" in parameter ? this.findObjectCast(typed) : undefined;
 
     return cast === undefined
-      ? parameter
+      ? { ...parameter, isBound: true }
       : { strategy: { kind: "cast", cast }, ...this.resolveFacts(ref) };
   }
 

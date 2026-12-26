@@ -221,17 +221,8 @@ export class PluginQueryBuilder {
       parameters.push(parameter);
     }
 
-    const checked = this.buildDraft({
-      purpose: "checked",
-      placeholders,
-      parameters: parameters.map(toCheckedParameter),
-    });
-
-    const sent = this.buildDraft({
-      purpose: "sent",
-      placeholders,
-      parameters: parameters.map(toSentParameter),
-    });
+    const checked = this.buildDraft({ purpose: "checked", placeholders, parameters });
+    const sent = this.buildDraft({ purpose: "sent", placeholders, parameters });
 
     return { kind: "query", ...checked, sent: sent.sql === checked.sql ? undefined : sent };
   }
@@ -300,18 +291,6 @@ export class PluginQueryBuilder {
 
 const POSTGRES_FIRST_POSITION = 1;
 
-function toCheckedParameter(parameter: Parameter): Parameter {
-  return parameter.strategy?.cast === "text" ? parameter : toSentParameter(parameter);
-}
-
-function toSentParameter(parameter: Parameter): Parameter {
-  const { strategy } = parameter;
-
-  return strategy?.kind === "literal"
-    ? { ...parameter, strategy: { kind: "cast", cast: strategy.cast } }
-    : parameter;
-}
-
 function getGrowth(growths: readonly Growth[], index: number): number {
   return growths.filter(({ after }) => after <= index).reduce((sum, { length }) => sum + length, 0);
 }
@@ -371,10 +350,14 @@ class QueryDraft {
     this.sql += text;
   }
 
-  addParameter({ strategy, ...facts }: Parameter): string {
+  addParameter({ strategy, isBound = false, ...facts }: Parameter): string {
     switch (strategy?.kind) {
       case "literal": {
         const { value, cast } = strategy;
+
+        if (isBound && (this.purpose === "sent" || cast !== "text")) {
+          return this.addCast(cast, facts);
+        }
 
         if (cast === "text") {
           return quoteLiteral(value);
@@ -390,15 +373,17 @@ class QueryDraft {
         const values = { oneOf: strategy.values, isList: strategy.isList };
         return this.addPlaceholder({ ...facts, values });
       }
-      case "cast": {
-        const cast = this.purpose === "checked" ? strategy.cast : findSentCast(strategy.cast);
-        const isString = /^text(\[\])*$/.test(strategy.cast);
-        const string = isString ? { isList: strategy.cast !== "text" } : undefined;
-        return this.addPlaceholder({ ...facts, string, cast });
-      }
+      case "cast":
+        return this.addCast(strategy.cast, facts);
       case undefined:
         return this.addPlaceholder(facts);
     }
+  }
+
+  private addCast(type: string, facts: ParameterFacts): string {
+    const cast = this.purpose === "checked" ? type : findSentCast(type);
+    const string = /^text(\[\])*$/.test(type) ? { isList: type !== "text" } : undefined;
+    return this.addPlaceholder({ ...facts, string, cast });
   }
 
   private addPlaceholder({ cast, ...facts }: AddPlaceholderOptions): string {
