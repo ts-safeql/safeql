@@ -13,6 +13,21 @@ import {
 
 const LISTED_FOLDER = { migrations: ["src/migrations/*.ts"] };
 
+const SAME_TIMESTAMP_MIGRATIONS = {
+  "src/migrations/1-initial.ts": toMigration(
+    "Initial1700000000000",
+    'await queryRunner.query("CREATE TABLE member (first_name TEXT)");',
+  ),
+  "src/migrations/2-add-index.ts": toMigration(
+    "AddIndex1700000000000",
+    'await queryRunner.query("CREATE INDEX ON member (first_name)");',
+  ),
+  "src/migrations/index.ts": dedent`
+    export * from "./1-initial";
+    export * from "./2-add-index";
+  `,
+};
+
 describe("the migrations", () => {
   const projects = TypeormProjects.use();
 
@@ -31,29 +46,45 @@ describe("the migrations", () => {
     expect(applied).toEqual(["CreateMember1700000000000", "InsertMember1700000000001"]);
   });
 
-  it("should run in the order of their files when their timestamps are the same", async () => {
+  it.each([
+    {
+      should: "should run in the order of an index file when their timestamps are the same",
+      header: 'import * as migrations from "./migrations";',
+      options: "migrations",
+    },
+    {
+      should: "should run in the order of the list when their timestamps are the same",
+      header: dedent`
+        import { AddIndex1700000000000 } from "./migrations/2-add-index";
+        import { Initial1700000000000 } from "./migrations/1-initial";
+      `,
+      options: "migrations: [Initial1700000000000, AddIndex1700000000000]",
+    },
+  ])("$should", async ({ header, options }) => {
     // ARRANGE
     const project = projects.create({
-      "src/migrations/1-initial.ts": toMigration(
-        "Initial1700000000000",
-        'await queryRunner.query("CREATE TABLE member (first_name TEXT)");',
-      ),
-      "src/migrations/2-add-index.ts": toMigration(
-        "AddIndex1700000000000",
-        'await queryRunner.query("CREATE INDEX ON member (first_name)");',
-      ),
-      "src/migrations/index.ts": dedent`
-        export * from "./1-initial";
-        export * from "./2-add-index";
-      `,
-      "src/data-source.ts": toDataSource(
-        "migrations",
-        'import * as migrations from "./migrations";',
-      ),
+      ...SAME_TIMESTAMP_MIGRATIONS,
+      "src/data-source.ts": toDataSource(options, header),
     });
 
     // ACT
     await projects.build(project);
+
+    // ASSERT
+    const applied = await projects.listAppliedMigrations();
+    expect(applied.sort()).toEqual(["AddIndex1700000000000", "Initial1700000000000"]);
+  });
+
+  it("should run in the order of their files when one is a default export", async () => {
+    // ARRANGE
+    const addIndex = SAME_TIMESTAMP_MIGRATIONS["src/migrations/2-add-index.ts"];
+    const project = projects.create({
+      "src/migrations/1-initial.ts": SAME_TIMESTAMP_MIGRATIONS["src/migrations/1-initial.ts"],
+      "src/migrations/2-add-index.ts": addIndex.replace("export class", "export default class"),
+    });
+
+    // ACT
+    await projects.build(project, LISTED_FOLDER);
 
     // ASSERT
     const applied = await projects.listAppliedMigrations();

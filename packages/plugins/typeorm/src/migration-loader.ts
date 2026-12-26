@@ -19,8 +19,14 @@ export class MigrationLoader {
       throw buildMigrationsError("SafeQL found no migrations to build the database from.");
     }
 
-    const order = this.modules.listExportedNames();
-    return classes.sort((one, other) => order.indexOf(one.name) - order.indexOf(other.name));
+    const hasPattern = sources.some((source) => typeof source === "string");
+    const isNamespace = !hasPattern && isSortedByName(classes);
+    return isNamespace ? this.sortByImport(classes) : classes;
+  }
+
+  private sortByImport(classes: MigrationClass[]): MigrationClass[] {
+    const names = this.modules.listExportedNames();
+    return classes.sort((one, other) => names.indexOf(one.name) - names.indexOf(other.name));
   }
 
   private loadPattern(pattern: string): MigrationClass[] {
@@ -50,6 +56,10 @@ function isMigrationClass(value: unknown): value is MigrationClass {
   }
 
   return typeof value.prototype?.up === "function" || (isClass(value) && hasUpProperty(value));
+}
+
+function isSortedByName(classes: readonly MigrationClass[]): boolean {
+  return classes.every(({ name }, index) => index === 0 || classes[index - 1].name <= name);
 }
 
 function isClass(value: object): value is new () => object {
