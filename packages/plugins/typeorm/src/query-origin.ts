@@ -229,7 +229,7 @@ export class QueryOriginReader {
   private findEntity(node: ts.Expression): EntityClass | undefined {
     const create = this.readType(node).getProperty("create");
 
-    if (create === undefined) {
+    if (create === undefined || !this.isTypeormSymbol(create)) {
       return undefined;
     }
 
