@@ -350,6 +350,61 @@ describe("ConnectionOpener", () => {
     await Promise.all([editor.close(request), terminal.close(otherRequest)]);
   });
 
+  it.each([
+    { hook: "migrate", buildConnection: buildMigratePlugin },
+    { hook: "buildDatabase", buildConnection: buildDatabasePlugin },
+  ])(
+    "should not use what a $hook hook built with other options",
+    async ({ hook, buildConnection }) => {
+      // ARRANGE
+      const [source, otherSource] = [`${hook}-badge.txt`, `${hook}-team.txt`].map((name) => {
+        return path.join(projectDir(), name);
+      });
+
+      fs.writeFileSync(source, "CREATE TABLE badge (id INT)");
+      fs.writeFileSync(otherSource, "CREATE TABLE team (id INT)");
+      const connection = buildConnection({ name: `${hook}-badge`, source });
+      const { plugins } = buildConnection({ name: `${hook}-team`, source: otherSource });
+      const request = buildWorkerRequest(projectDir(), connection);
+      const otherRequest = buildWorkerRequest(projectDir(), { ...connection, plugins });
+      const [editor, terminal] = [new ConnectionOpener(), new ConnectionOpener()];
+      await editor.open(request);
+
+      // ACT
+      const team = await terminal.run(otherRequest, ({ host }) => describeTable(host, "team"));
+      const badge = await editor.run(request, ({ host }) => describeTable(host, "badge"));
+
+      // ASSERT
+      expect([team, badge]).toEqual(["described", "described"]);
+      await Promise.all([editor.close(request), terminal.close(otherRequest)]);
+    },
+  );
+
+  it.each([
+    { setting: "user", options: (role: string) => ({ username: role, password: "secret" }) },
+    { setting: "search_path", options: () => ({ search: "?search_path=badge" }) },
+  ])("should build again when its connectionUrl has another $setting", async ({ options }) => {
+    // ARRANGE
+    const role = generateDatabaseName();
+    await runOnServer(`CREATE ROLE ${role} LOGIN SUPERUSER PASSWORD 'secret'`);
+    const connection = buildMigrationsConnection(writeMigrations({ "1.sql": "SELECT 1" }));
+    const { href } = Object.assign(new URL(connection.connectionUrl), options(role));
+    const request = buildWorkerRequest(projectDir(), connection);
+    const nextRequest = buildWorkerRequest(projectDir(), { ...connection, connectionUrl: href });
+    const [first, second] = [new ConnectionOpener(), new ConnectionOpener()];
+    const { isReplaced } = await first.open(request);
+
+    // ACT
+    await second.open(nextRequest);
+
+    // ASSERT
+    const wasReplaced = await isReplaced?.();
+    expect(wasReplaced).toBe(true);
+    await Promise.all([first.close(request), second.close(nextRequest)]);
+    await provisioner.removeDatabase(connection.databaseName);
+    await runOnServer(`DROP ROLE ${role}`);
+  });
+
   it("should run a migrate hook for a change that was saved while the server was down", async () => {
     // ARRANGE
     const server = await provisioner.create();
@@ -410,6 +465,25 @@ describe("ConnectionOpener", () => {
     });
 
     await first.close(request);
+  });
+
+  it("should leave the database of its connectionUrl alone when both have one name", async () => {
+    // ARRANGE
+    const database = await provisioner.create();
+    const { name: databaseName, url: connectionUrl } = database;
+    const connection = buildMigrationsConnection(writeMigrations({ "1.sql": "SELECT 1" }));
+    const options = { ...connection, connectionUrl, databaseName };
+    const request = buildWorkerRequest(projectDir(), options);
+    const [{ pid }] = await database.sql`SELECT pg_backend_pid() AS pid`;
+
+    // ACT
+    const failure = await new ConnectionOpener().open(request).catch((error: unknown) => error);
+
+    // ASSERT
+    const [session] = await database.sql`SELECT pg_backend_pid() AS pid`;
+    await database.remove();
+    expect(failure).toMatchObject({ fatal: { kind: "database-initialization" } });
+    expect(session.pid).toBe(pid);
   });
 
   it("should reuse a plugin connection whose cacheKey is already open", async () => {
