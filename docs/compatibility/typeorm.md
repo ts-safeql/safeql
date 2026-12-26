@@ -162,6 +162,9 @@ this.db.query("SELECT title FROM book");
 //                                   Checked against "billing": it is injected with "billing".
 ```
 
+To check [your own tag](#your-own-tag) as well, add its target to each connection. It is checked against
+the database of the `query()` it is passed to. A tag that only one connection lists belongs to that one.
+
 ## Checking raw SQL
 
 The plugin checks `query()` and the `sql` tag when TypeScript says they come from TypeORM, whatever

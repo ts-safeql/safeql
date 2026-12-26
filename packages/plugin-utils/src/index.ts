@@ -230,7 +230,7 @@ export interface ChooseConnectionParams<TConfig> {
   /** A tagged template, or a call that `queryNodeKinds` selects. */
   node: TSESTree.TaggedTemplateExpression | TSESTree.CallExpression;
   context: TargetContext;
-  /** The connections that use the plugin, at least two, in the order of the user's config. */
+  /** The connections with the plugin that can check the query, at least two, in the user's order. */
   connections: readonly PluginConnection<TConfig>[];
 }
 
