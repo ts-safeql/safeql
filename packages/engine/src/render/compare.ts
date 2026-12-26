@@ -52,16 +52,18 @@ export interface RowTypeOptions {
 
 export class AnnotationComparer {
   private readonly display: TypeTextFormatter;
+  private readonly compact: TypeTextFormatter;
 
   constructor(private readonly options: RowTypeOptions) {
     this.display = new TypeTextFormatter(options, "display");
+    this.compact = new TypeTextFormatter(options, "compact");
   }
 
   compare({ actual, expected, hasAnnotation }: CompareParams): Comparison {
     if (!hasAnnotation) {
       return actual === null
         ? EQUAL
-        : { kind: "missing", fixText: this.transform(this.display.format(actual)) };
+        : { kind: "missing", fixText: this.formatRows(actual, this.display) };
     }
 
     if (expected === null) {
@@ -81,16 +83,18 @@ export class AnnotationComparer {
       return EQUAL;
     }
 
-    const fixText = actual === null ? "" : this.transform(this.display.format(actual));
+    const fixText = actual === null ? "" : this.formatRows(actual, this.display);
 
     if (actual && inferred === null && matchTypes(annotation, parse(fixText))) {
       return EQUAL;
     }
 
     if (actual && transformed) {
-      const compact = this.transform(this.toComparableText(actual));
+      const compact = this.formatRows(actual, this.compact);
+      const grouped = this.transform(`(${this.display.format(actual)})`);
+      const texts = actual.kind === "union" ? [compact, grouped] : [compact];
 
-      if (compact !== fixText && matchTypes(annotation, parse(compact))) {
+      if (texts.some((text) => text !== fixText && matchTypes(annotation, parse(text)))) {
         return EQUAL;
       }
     }
@@ -110,7 +114,13 @@ export class AnnotationComparer {
   }
 
   toComparableText(target: ComparableType): string {
-    return new TypeTextFormatter(this.options, "compact").format(target);
+    return this.compact.format(target);
+  }
+
+  private formatRows(target: ComparableType, formatter: TypeTextFormatter): string {
+    const members = target.kind === "union" ? target.value : [target];
+    const texts = members.map((member) => this.transform(formatter.format(member)));
+    return [...new Set(texts)].join(" | ");
   }
 
   private transform(text: string): string {

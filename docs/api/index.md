@@ -402,6 +402,30 @@ Controls how SafeQL enforces type annotations on your queries. Can be one of the
 }
 ```
 
+### `connections.maxQueryVersions` (Optional)
+
+A query that [chooses between fragments](/compatibility/postgres.js#choosing-between-fragments) has a version for each combination of its conditions, and SafeQL checks them all. This is how many versions of one query it checks, `64` by default.
+
+A query with more versions is still checked for errors in each of its fragments, but its result type isn't. `0` skips queries that choose between fragments.
+
+```json
+{
+  "connections": {
+    // ...
+    "maxQueryVersions": 256 // [!code focus]
+  }
+}
+```
+
+To change it for one query, write it in a comment inside the query:
+
+```ts
+sql`
+  -- @safeql maxQueryVersions=256
+  SELECT id FROM users ${name ? sql`WHERE name = ${name}` : sql``}
+`;
+```
+
 ### `connections.inferLiterals` (Optional)
 
 Controls how SafeQL infer literals in your queries. By default, SafeQL will infer all of the string literals.

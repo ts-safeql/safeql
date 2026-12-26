@@ -78,6 +78,8 @@ export interface ExpressionSql {
   plainValues?: readonly TSESTree.Expression[];
   /** Set it when the library can send something else than a value's type says, such as SQL or a replacement for `undefined`. SafeQL then uses only that a value can be `null`. */
   canReplaceValues?: boolean;
+  /** Set it when the expression is a nested template, such as a fragment. SafeQL then reads the template instead of `sql` and `values`. It calls `onExpression` for each expression in it, where `precedingSQL` starts at this template. */
+  template?: TSESTree.TemplateLiteral;
 }
 
 export interface TargetContext {
