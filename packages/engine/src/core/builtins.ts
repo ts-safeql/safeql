@@ -18,7 +18,7 @@ import {
 } from "./scope";
 import { ast, type Selection } from "./ast";
 import { expressionNullability } from "./expr";
-import { type Overload, OverloadResolver } from "./overloads";
+import { type Overload, type OverloadResolver, toOverloadResolver } from "./overloads";
 import { scopeBuilder } from "./relations";
 import {
   FIRST_USER_OID,
@@ -98,7 +98,7 @@ export class CatalogBuiltinResolver {
 
   constructor(options: CatalogBuiltinResolverOptions) {
     this.catalog = options.catalog;
-    this.overloads = new OverloadResolver(options.catalog);
+    this.overloads = toOverloadResolver(options.catalog);
     this.params = options.params;
   }
 
