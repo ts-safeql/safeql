@@ -9,8 +9,7 @@ SELECT
   array_shuffle(ARRAY[NULL::int]) AS shuffled,
   array_sample(ARRAY[NULL::int], 1) AS sampled,
   array_larger(ARRAY[NULL::int], ARRAY[1]) AS larger
---> { removed: (number | null)[]; trimmed: (number | null)[]; shuffled: (number | null)[]; sampled: (number | null)[]; larger: (number | null)[] | null }
---~ larger is never null: the function is strict and its arrays are not null
+--> { removed: (number | null)[]; trimmed: (number | null)[]; shuffled: (number | null)[]; sampled: (number | null)[]; larger: (number | null)[] }
 
 --# when a built-in array function is given arrays without NULL elements
 --# then the elements of the array it returns cannot be NULL
@@ -21,9 +20,7 @@ SELECT
   array_sample(ARRAY[1], 1) AS sampled,
   array_larger(ARRAY[2], ARRAY[1]) AS larger,
   array_smaller(ARRAY[2], ARRAY[1]) AS smaller
---> { removed: number[]; trimmed: number[]; shuffled: number[]; sampled: number[]; larger: number[] | null; smaller: number[] | null }
---~ larger is never null: the function is strict and its arrays are not null
---~ smaller is never null: the function is strict and its arrays are not null
+--> { removed: number[]; trimmed: number[]; shuffled: number[]; sampled: number[]; larger: number[]; smaller: number[] }
 
 --# when array_replace() or array_fill() is given a NULL value
 --# then the elements of the array it returns are nullable

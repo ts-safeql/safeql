@@ -6,7 +6,7 @@
 pnpm build                          # build every package, dependencies first (turbo)
 pnpm dev                            # stub every package for local development
 pnpm test                           # run every test suite (turbo)
-pnpm --filter <pkg> test -- --run   # run one package's tests
+pnpm --filter <pkg> test --run      # run one package's tests
 pnpm db:up                          # start the test databases (db:down stops them, db:reset empties them)
 ```
 

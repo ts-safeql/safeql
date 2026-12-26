@@ -76,8 +76,6 @@ export interface FunctionBody {
   readonly strict: boolean;
   readonly argNames: readonly string[];
   readonly argDefaults: string | null;
-  readonly resultColumns: readonly (string | null)[] | null;
-  readonly resultTypes: readonly Oid[];
   readonly searchPath: readonly string[] | null;
   readonly definer: string | null;
 }
@@ -93,6 +91,8 @@ export interface FunctionRow {
   readonly returnsSet: boolean;
   readonly volatile: boolean;
   readonly extension: string | null;
+  readonly resultColumns: readonly (string | null)[] | null;
+  readonly resultTypes: readonly Oid[];
   readonly body: FunctionBody | null;
 }
 
@@ -143,12 +143,6 @@ interface StoredColumnState {
   readonly column: CatalogRelationColumn;
   readonly inherited?: boolean;
   readonly write?: ColumnWrite;
-}
-
-interface ResolveDescribedTypeOptions {
-  readonly describedOid: Oid;
-  readonly stored: StoredColumn | null;
-  readonly policy: ArrayElementPolicy;
 }
 
 interface ResolveBaseSqlTypeOptions {
@@ -275,13 +269,8 @@ export class CatalogSnapshotAccessor {
     }
   }
 
-  resolveDescribedType({ describedOid, stored, policy }: ResolveDescribedTypeOptions): SqlType {
-    const declared = stored === null ? null : this.snapshot.types.get(stored.column.typeOid);
-
-    const declaredIsDomainOfDescribed =
-      declared?.kind === "domain" && this.resolveBaseTypeOid(declared.oid) === describedOid;
-
-    return this.resolveSqlType(declaredIsDomainOfDescribed ? declared.oid : describedOid, policy);
+  resolveDescribedOid(describedOid: Oid, declaredOid: Oid): Oid {
+    return this.resolveBaseTypeOid(declaredOid) === describedOid ? declaredOid : describedOid;
   }
 
   findStoredColumn(origin: ColumnOrigin | null): StoredColumn | null {

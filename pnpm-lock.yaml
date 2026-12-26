@@ -1091,6 +1091,9 @@ importers:
       '@typescript-eslint/utils':
         specifier: 'catalog:'
         version: 8.74.0(eslint@10.16.0(jiti@2.7.0))(typescript@6.0.3)
+      dedent:
+        specifier: 'catalog:'
+        version: 1.7.2
       eslint:
         specifier: 'catalog:'
         version: 10.16.0(jiti@2.7.0)

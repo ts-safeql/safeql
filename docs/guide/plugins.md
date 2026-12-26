@@ -189,7 +189,7 @@ Called for each interpolated expression inside a matched template.
 **Return values:**
 
 - `string` — inline SQL fragment (`$N` as placeholder, e.g., `"$N::jsonb"`)
-- `{ sql, values }` — the same, with the expression sent for each `$N`, so SafeQL knows which values can be null. List a value in `plainValues` too when SafeQL should type it like a plain `${value}` in the query
+- `{ sql, values }` — the same, with the expression sent for each `$N`, so SafeQL knows which values can be null. List a value in `plainValues` too when SafeQL should type it like a plain `${value}` in the query. Set `canReplaceValues: true` when the library can send something else than a value's type says, such as SQL or a replacement for `undefined`
 - `false` — skip the entire query (too dynamic to analyze)
 - `undefined` — use SafeQL default behavior
 
@@ -198,13 +198,18 @@ interface ExpressionSql {
   sql: string;
   values: readonly TSESTree.Expression[];
   plainValues?: readonly TSESTree.Expression[];
+  canReplaceValues?: boolean;
 }
 
 interface ExpressionContext {
   precedingSQL: string;
   types: PluginTypeFacts;
   typeText: string;
-  unstable_typescript: { checker: ts.TypeChecker; tsNode: ts.Node } | null;
+  unstable_typescript: {
+    checker: ts.TypeChecker;
+    tsNode: ts.Node;
+    findExpression?(tsNode: ts.Expression): TSESTree.Expression | null;
+  } | null;
 }
 
 interface PluginTypeFacts {

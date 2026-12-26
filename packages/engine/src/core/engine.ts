@@ -24,7 +24,7 @@ import { resolveJsonNullCast } from "./json-paths";
 import { NullParameterChecker } from "./null-parameters";
 import { ParameterValueChecker } from "./parameter-values";
 import { scopeBuilder } from "./relations";
-import { scopes } from "./scope";
+import { isType, scopes } from "./scope";
 import { CatalogBuiltinResolver } from "./builtins";
 import type {
   DescribedColumn,
@@ -234,9 +234,11 @@ function resolveColumns(analysis: Analysis, described: readonly DescribedColumn[
       column.tableOid === 0 ? null : { table: column.tableOid, column: column.columnNumber };
 
     const stored = catalog.findStoredColumn(origin);
-    const type = checked.resolve(column, stored);
     const source = sources[index] ?? null;
     const node = expressions[index] ?? (source?.kind === "expression" ? source.node : undefined);
+    const sourceType = builtins.resolveSourceType(source ?? { kind: "expression", scope, node });
+    const sourceOid = isType(sourceType) ? sourceType.oid : 0;
+    const type = checked.resolve({ described: column, stored, sourceOid });
 
     const depth = type.kind === "array" ? derived.resolveArrayDepth({ scope, source, node }) : 0;
     const json = shapes.resolveColumn({ scope, node: expressions[index], source, type, depth });

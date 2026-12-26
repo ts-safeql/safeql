@@ -18,7 +18,8 @@ export type Proof = Readonly<
         | "and-guard"
         | "or-guard"
         | "outer-join"
-        | "strict-call";
+        | "strict-call"
+        | "write";
       builtins: readonly BuiltinCall[];
     }
 >;
@@ -93,6 +94,7 @@ const NARROWING_RULES = {
   "or-guard": "is-null-guard-narrows-or",
   "outer-join": "outer-join-keeps-every-row",
   "strict-call": "strict-function-skips-null-arguments",
+  write: "non-null-write-narrows",
 };
 
 export function buildNarrowed(by: NarrowedBy, builtins: readonly BuiltinCall[]): Nullability {
@@ -251,6 +253,7 @@ export const expressionClasses: ReadonlyMap<string, NullClass> = new Map([
     "pattern-match-nonnull-with-nonnull-args",
     "between-nonnull-with-nonnull-args",
     "any-all-array-nonnull-with-nonnull-args",
+    "any-all-subquery-nonnull-with-nonnull-args",
     "case-nonnull-with-nonnull-results",
     "collate-nonnull-with-nonnull-input",
     "json-serialize-nonnull-with-nonnull-input",
@@ -258,13 +261,14 @@ export const expressionClasses: ReadonlyMap<string, NullClass> = new Map([
   ...buildClassEntries("any-arg", [
     "coalesce-nonnull-with-any-nonnull-arg",
     "greatest-least-nonnull-with-any-nonnull-arg",
+    "xmlconcat-nonnull-with-any-nonnull-arg",
   ]),
 ]);
 
 export const operatorRules: readonly OperatorRule[] = [
   buildOperatorRule({
     id: "comparison-nonnull-with-nonnull-args",
-    names: "= <> < > <= >=",
+    names: "= <> < > <= >= ~=",
     result: "all-args",
   }),
   buildOperatorRule({
@@ -280,7 +284,7 @@ export const operatorRules: readonly OperatorRule[] = [
   }),
   buildOperatorRule({
     id: "pattern-operator-nonnull-with-nonnull-args",
-    names: "~~ !~~ ~~* !~~* ~ !~ ~* !~*",
+    names: "~~ !~~ ~~* !~~* ~ !~ ~* !~* ^@",
     result: "all-args",
   }),
   buildOperatorRule({
@@ -290,7 +294,7 @@ export const operatorRules: readonly OperatorRule[] = [
   }),
   buildOperatorRule({
     id: "overlap-containment-nonnull-with-nonnull-args",
-    names: "&& @> <@",
+    names: "&& @> <@ <<= >>= &< &> -|-",
     result: "all-args",
   }),
   buildOperatorRule({
@@ -316,6 +320,24 @@ export const operatorRules: readonly OperatorRule[] = [
     types: "int2 int4 int8 bit",
   }),
   buildOperatorRule({ id: "hash-operator-can-be-null", names: "#", result: "maybe-null" }),
+  buildOperatorRule({
+    id: "text-search-nonnull-with-nonnull-args",
+    names: "@@ !!",
+    result: "all-args",
+    types: "tsvector tsquery text",
+  }),
+  buildOperatorRule({ id: "jsonpath-match-can-be-null", names: "@@ @?", result: "maybe-null" }),
+  buildOperatorRule({
+    id: "path-distance-can-be-null",
+    names: "<->",
+    result: "maybe-null",
+    types: "path",
+  }),
+  buildOperatorRule({
+    id: "distance-nonnull-with-nonnull-args",
+    names: "<->",
+    result: "all-args",
+  }),
 ];
 
 export const functionRules: readonly FunctionRule[] = [
@@ -515,7 +537,7 @@ export const functionRules: readonly FunctionRule[] = [
   ...buildRuleSeries({
     result: "all-args",
     strict: true,
-    names: `regexp_split_to_array trim_array array_shuffle array_sample jsonb_pretty convert_to sha224 sha256 sha384 sha512 to_tsvector broadcast get_bit bit_count point`,
+    names: `regexp_split_to_array trim_array array_shuffle array_sample array_larger array_smaller jsonb_pretty convert_to sha224 sha256 sha384 sha512 to_tsvector broadcast get_bit bit_count point`,
   }),
   ...buildRuleSeries({
     result: "never-null",

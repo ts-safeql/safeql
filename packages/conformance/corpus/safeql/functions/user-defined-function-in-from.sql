@@ -61,13 +61,11 @@ SELECT * FROM items_named('launch')
 SELECT r.n, r.word FROM loose_rows() AS r (n integer, word text)
 --> { n: number; word: 'one' }
 
---# then the composite fields are nullable
+--# then the composite fields take the body's columns
 SELECT p.amount, p.currency FROM price_of(1) AS p
---> { amount: string | null; currency: string | null }
---~ amount is never null: price_of() returns 10 and 'EUR'
---~ currency is never null: price_of() returns 10 and 'EUR'
+--> { amount: string; currency: 'EUR' }
 
---# then the scalar result is nullable
+--# then a scalar whose body can find no row is nullable
 SELECT f FROM first_label(1) AS f
 --> { f: string | null }
 
@@ -82,9 +80,7 @@ LEFT JOIN windows w ON w.item_id = e.id
 --# when a user function returning a composite is called in FROM
 --# then SELECT * gives one column per field
 SELECT * FROM price_of(1)
---> { amount: string | null; currency: string | null }
---~ amount is never null: price_of() returns 10 and 'EUR'
---~ currency is never null: price_of() returns 10 and 'EUR'
+--> { amount: string; currency: 'EUR' }
 
 --# then ARRAY() of its rows is an array of the composite
 SELECT ARRAY(SELECT p FROM price_of(e.id) AS p) AS prices FROM item e

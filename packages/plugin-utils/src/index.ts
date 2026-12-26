@@ -59,6 +59,8 @@ export interface PluginProjectFacts {
 export interface UnstableTypeScriptAccess {
   readonly checker: ts.TypeChecker;
   readonly tsNode: ts.Node;
+  /** Returns the ESTree node of a TypeScript expression, or `null` when it has none. Missing when SafeQL is older than the plugin. */
+  findExpression?(tsNode: ts.Expression): TSESTree.Expression | null;
 }
 
 export interface ExpressionContext {
@@ -74,6 +76,8 @@ export interface ExpressionSql {
   values: readonly TSESTree.Expression[];
   /** The `values` that SafeQL gives a type, as it does for a plain `${value}` in the query. The others have only the type `sql` casts them to. */
   plainValues?: readonly TSESTree.Expression[];
+  /** Set it when the library can send something else than a value's type says, such as SQL or a replacement for `undefined`. SafeQL then uses only that a value can be `null`. */
+  canReplaceValues?: boolean;
 }
 
 export interface TargetContext {

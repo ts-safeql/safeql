@@ -125,3 +125,15 @@ SELECT e.name,
 FROM member e
 --> { name: string; levels: number | null }
 --~ levels is never null: the WITH query starts with the member's own row, so max() has a row
+
+--# when the recursive arm passes its own row to a subquery in a strict call
+--# then the title that the call tests is non-null
+WITH RECURSIVE ranks (level, title) AS (
+  SELECT 1, 'Lead'
+  UNION
+  SELECT r.level + 1, m.title
+  FROM ranks r, member m
+  WHERE r.level < 3 AND substring(m.title, (SELECT r.level)) = 'Lead'
+)
+SELECT level, title FROM ranks
+--> { level: number; title: string }
