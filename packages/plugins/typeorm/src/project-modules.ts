@@ -4,6 +4,7 @@ import os from "os";
 import path from "path";
 import { type Plugin, rolldown } from "rolldown";
 import { pathToFileURL } from "url";
+import { FileReads } from "./file-reads";
 import { findFileAbove } from "./project-files";
 
 const REQUIRED_PACKAGE = "\0require:";
@@ -19,6 +20,7 @@ const FILE_VARIABLES = {
 
 export class ProjectModules {
   private readonly tsconfig: string | undefined;
+  private readonly reads = new FileReads();
   private readonly usedFiles = new Set<string>();
   private readonly exports = new Map<string, object>();
   private exportedNames: readonly string[] = [];
@@ -32,6 +34,7 @@ export class ProjectModules {
     process.once("exit", () => fs.rmSync(folder, { recursive: true, force: true }));
 
     const bundle = path.join(folder, "bundle.mjs");
+    this.reads.ignore(bundle);
     await this.writeBundle(files, bundle);
 
     const { default: modules } = await import(pathToFileURL(bundle).href);
@@ -43,7 +46,15 @@ export class ProjectModules {
   }
 
   listUsedFiles(): string[] {
-    return [...this.usedFiles];
+    return [...this.usedFiles, ...this.reads.listFiles()];
+  }
+
+  addPackage(name: string, folder: string) {
+    const manifest = findFileAbove(folder, path.join("node_modules", name, "package.json"));
+
+    if (manifest !== undefined) {
+      this.usedFiles.add(manifest);
+    }
   }
 
   listExportedNames(): readonly string[] {
@@ -79,6 +90,7 @@ export class ProjectModules {
   }
 
   private buildPackagesPlugin(): Plugin {
+    const addPackage = this.addPackage.bind(this);
     const { usedFiles } = this;
 
     return {
@@ -98,6 +110,7 @@ export class ProjectModules {
           return resolved;
         }
 
+        addPackage(readPackageName(resolved.id), path.dirname(importer));
         const required = isEsModule(importer) ? undefined : findRequiredFile(id, importer);
         const file = required ?? resolved.id;
         return isEsModule(file) ? `${IMPORTED_PACKAGE}${file}?` : `${REQUIRED_PACKAGE}${file}`;
@@ -155,6 +168,16 @@ const FILE_VARIABLES_PLUGIN: Plugin = {
     },
   },
 };
+
+function readPackageName(file: string): string {
+  const [scope, name] =
+    file
+      .split(/[\\/]node_modules[\\/]/)
+      .pop()
+      ?.split(/[\\/]/) ?? [];
+
+  return scope.startsWith("@") ? `${scope}/${name}` : scope;
+}
 
 function findRequiredFile(id: string, importer: string): string | undefined {
   try {

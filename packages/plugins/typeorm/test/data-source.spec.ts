@@ -382,4 +382,45 @@ describe("the data source file", () => {
       `SafeQL couldn't run "${file}": it was still waiting for something after 30 seconds`,
     );
   });
+
+  it("should count the files it reads and the packages it uses as its own", async () => {
+    // ARRANGE
+    const project = projects.create({
+      ...MEMBER_MIGRATIONS,
+      ".env": "DB_SCHEMA=app",
+      ".env.local": "DB_SCHEMA=local",
+      "config/database.json": '{ "folder": "src/migrations" }',
+      "node_modules/read-env/index.js": 'require("fs").readFileSync(".env.local");',
+      "node_modules/read-env/package.json": '{ "version": "1.0.0" }',
+      "src/data-source.ts": toDataSource(
+        "migrations: [config.folder + '/*.ts']",
+        dedent`
+          import fs from "fs";
+          import { readFile } from "fs/promises";
+          import "read-env";
+
+          process.loadEnvFile();
+          fs.readFile("config/local.json", () => {});
+          const config = JSON.parse(await readFile("config/database.json", "utf8"));
+        `,
+      ),
+    });
+
+    // ACT
+    const sources = await projects.build(project);
+
+    // ASSERT
+    expect(projects.listFiles(project, sources)).toEqual([
+      "../../node_modules/typeorm/package.json",
+      ".env",
+      ".env.local",
+      "config/database.json",
+      "config/local.json",
+      "node_modules/read-env/package.json",
+      "src/data-source.ts",
+      "src/migrations/1-create-member.ts",
+      "src/migrations/2-insert-member.ts",
+      "tsconfig.json",
+    ]);
+  });
 });

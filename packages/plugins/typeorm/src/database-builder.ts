@@ -39,6 +39,7 @@ export class DatabaseBuilder {
 
     this.job = job;
     this.modules = new ProjectModules(folder);
+    this.modules.addPackage("typeorm", folder);
     this.typeorm = loadTypeorm(folder);
     this.project = new OfflineProject(this.typeorm);
   }

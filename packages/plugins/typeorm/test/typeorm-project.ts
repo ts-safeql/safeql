@@ -8,6 +8,8 @@ import plugin from "../src/index";
 
 type PluginConfig = Parameters<typeof plugin.factory>[0];
 
+const DEFAULT_CONFIG: PluginConfig = { dataSource: "src/data-source.ts" };
+
 const DROP_SCHEMAS = dedent`
   DROP SCHEMA IF EXISTS app CASCADE;
   DROP SCHEMA public CASCADE;
@@ -61,15 +63,26 @@ export class TypeormProjects {
     }
   }
 
+  read(folder: string, name: string): string {
+    return fs.readFileSync(path.join(folder, name), "utf8");
+  }
+
   link(target: string, link: string) {
     fs.mkdirSync(path.dirname(link), { recursive: true });
     fs.symlinkSync(target, link, "junction");
   }
 
-  async build(projectDir: string, config?: PluginConfig) {
-    const { buildDatabase } = plugin.factory(config ?? { dataSource: "src/data-source.ts" });
+  async build(projectDir: string, config = DEFAULT_CONFIG) {
+    const { buildDatabase } = plugin.factory(config);
     const databaseUrl = this.database?.url ?? "";
     return await buildDatabase?.handler({ databaseUrl, sql: this.getSql(), projectDir });
+  }
+
+  /** Returns the files a build depends on, relative to the project, after a trip through JSON as SafeQL stores it. */
+  listFiles(projectDir: string, sources: unknown): string[] {
+    const { buildDatabase } = plugin.factory(DEFAULT_CONFIG);
+    const files = buildDatabase?.listFiles(JSON.parse(JSON.stringify(sources))) ?? [];
+    return [...new Set(files)].map((file) => path.relative(projectDir, file)).sort();
   }
 
   async clearDatabase() {

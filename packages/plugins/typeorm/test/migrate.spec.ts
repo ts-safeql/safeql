@@ -249,11 +249,12 @@ describe("the migrations", () => {
     });
 
     // ACT
-    await projects.build(project, LISTED_FOLDER);
+    const sources = await projects.build(project, LISTED_FOLDER);
 
     // ASSERT
     const columns = await projects.listColumns("team");
     expect(columns).toEqual(["id"]);
+    expect(projects.listFiles(project, sources)).toContain("src/migrations/create-team.sql");
   });
 
   it("should follow the project's path aliases and read files through __dirname", async () => {
