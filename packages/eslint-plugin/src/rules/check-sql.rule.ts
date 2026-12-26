@@ -2,6 +2,7 @@ import {
   AnnotationComparer,
   type ComparableType,
   type CompareOptions,
+  RowTypeMerger,
   type TsType,
 } from "@ts-safeql/engine";
 import type {
@@ -753,12 +754,7 @@ class QueryOutcomeChecker {
     });
 
     const getComparableString = (target: ComparableType) => comparer.toComparableText(target);
-    const [output] = rows;
-    const texts = new Set(rows.map((row) => row && getComparableString(row)));
-
-    if (texts.size > 1) {
-      return [];
-    }
+    const output = new RowTypeMerger(getComparableString).merge(rows);
 
     if (typeCheck && output && facts && tag.type === "TaggedTemplateExpression") {
       return this.checkTargetTypes({ site, tag, facts, output, typeCheck, getComparableString });
