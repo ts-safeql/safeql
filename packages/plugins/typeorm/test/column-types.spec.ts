@@ -154,6 +154,12 @@ function isFitting(type: string, value: unknown): boolean {
     case "boolean":
       return typeof value === type;
     default:
-      return type.startsWith("{") && typeof value === "object" && !Array.isArray(value);
+      return type.startsWith("{") && !Array.isArray(value) && areFieldsFitting(type, value);
   }
+}
+
+function areFieldsFitting(type: string, value: unknown): boolean {
+  return Object.entries(value ?? {}).every(([name, field]) => {
+    return new RegExp(`\\b${name}\\??: ${typeof field}\\b`).test(type);
+  });
 }
