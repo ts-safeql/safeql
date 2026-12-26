@@ -76,6 +76,8 @@ export interface ExpressionSql {
   values: readonly TSESTree.Expression[];
   /** The `values` that SafeQL gives a type, as it does for a plain `${value}` in the query. The others have only the type `sql` casts them to. */
   plainValues?: readonly TSESTree.Expression[];
+  /** The `values` that node-postgres sends itself, which SafeQL types like the `values` of a `ResolvedQuery`. */
+  driverValues?: readonly TSESTree.Expression[];
   /** Set it when the library can send something else than a value's type says, such as SQL or a replacement for `undefined`. SafeQL then uses only that a value can be `null`. */
   canReplaceValues?: boolean;
 }
@@ -323,6 +325,8 @@ export interface TargetMatch {
   skipTypeAnnotations?: boolean;
   /** Returns the row type with its fields named as the library returns them. Replaces the target's `fieldTransform`. */
   renameFields?: (row: PluginResolvedTarget) => PluginResolvedTarget;
+  /** Turns the row type into the type the tag returns. Replaces the target's `transform`. */
+  transform?: ResultTransform;
   /** When set, SafeQL delegates type comparison to the plugin. */
   typeCheck?: (ctx: TypeCheckContext) => TypeCheckReport | undefined;
 }

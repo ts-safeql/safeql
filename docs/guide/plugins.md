@@ -147,11 +147,17 @@ Called for each `TaggedTemplateExpression`. Determines whether the tag is a SQL 
 ```ts
 interface TargetMatch {
   skipTypeAnnotations?: boolean;
+  /** Turns the row type into the type the tag returns. Replaces the target's `transform`. */
+  transform?: ResultTransform;
   /** Returns the row type with its fields named as the library returns them. Replaces the target's `fieldTransform`. */
   renameFields?: (row: PluginResolvedTarget) => PluginResolvedTarget;
   typeCheck?: (ctx: TypeCheckContext) => TypeCheckReport | undefined;
 }
 ```
+
+A `transform` is a string such as `"{type}[]"`, or a function that picks one from the kind of statement: `"select"`, `"insert"`, `"update"`, `"delete"`, `"merge"` or `"command"`.
+
+A tag gets the options of the target that names it. A tag no target names gets the `transform` and `fieldTransform` of the first tag target, unless the match has a `transform`.
 
 **Example:** Skip `sql.fragment`, allow `sql.unsafe` without type checking:
 
@@ -187,7 +193,7 @@ Called for each interpolated expression inside a matched template.
 **Return values:**
 
 - `string` — inline SQL fragment (`$N` as placeholder, e.g., `"$N::jsonb"`)
-- `{ sql, values }` — the same, with the expression sent for each `$N`, so SafeQL knows which values can be null. List a value in `plainValues` too when SafeQL should type it like a plain `${value}` in the query. Set `canReplaceValues: true` when the library can send something else than a value's type says, such as SQL or a replacement for `undefined`
+- `{ sql, values }` — the same, with the expression sent for each `$N`, so SafeQL knows which values can be null. List a value in `plainValues` too when SafeQL should type it like a plain `${value}` in the query. List it in `driverValues` instead when `node-postgres` sends it itself, as for the `values` of [`resolveQuery`](#resolvequery). Set `canReplaceValues: true` when the library can send something else than a value's type says, such as SQL or a replacement for `undefined`
 - `false` — skip the entire query (too dynamic to analyze)
 - `undefined` — use SafeQL default behavior
 
@@ -196,6 +202,7 @@ interface ExpressionSql {
   sql: string;
   values: readonly TSESTree.Expression[];
   plainValues?: readonly TSESTree.Expression[];
+  driverValues?: readonly TSESTree.Expression[];
   canReplaceValues?: boolean;
 }
 

@@ -229,7 +229,7 @@ class QuerySiteCollector {
         return [];
       }
 
-      const checked = naming.length > 0 ? naming : [buildUnnamedTarget(connection)];
+      const checked = naming.length > 0 ? naming : [buildUnnamedTarget(connection, targetMatch)];
 
       return checked.flatMap((target) => {
         return this.checkConnection({ tag, resolved, target, pluginCtx });
@@ -515,8 +515,12 @@ function listTagTargets(connection: RuleOptionConnection): TagTarget[] {
   return (connection.targets ?? []).filter((target) => "tag" in target);
 }
 
-function buildUnnamedTarget(connection: RuleOptionConnection): ConnectionTarget {
-  const [inherited] = [...listTagTargets(connection), ...(connection.targets ?? [])];
+function buildUnnamedTarget(
+  connection: RuleOptionConnection,
+  { transform }: TargetMatch,
+): ConnectionTarget {
+  const targets = [...listTagTargets(connection), ...(connection.targets ?? [])];
+  const [inherited] = transform === undefined ? targets : [];
 
   return {
     ...ANY_TAG,
@@ -968,7 +972,8 @@ const ROW_WILDCARDS = [
 ] as const;
 
 function resolvePluginTransform(site: QuerySite, statement: StatementKind): string | undefined {
-  const transform = site.query?.transform;
+  const { transform: tagTransform } = site.pluginCtx?.targetMatch || {};
+  const transform = tagTransform ?? site.query?.transform;
   return typeof transform === "function" ? transform(statement) : transform;
 }
 
