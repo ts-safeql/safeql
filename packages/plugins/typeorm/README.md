@@ -1,6 +1,6 @@
 # @ts-safeql/plugin-typeorm
 
-A SafeQL plugin for [TypeORM](https://typeorm.io). It checks the raw SQL you run with `query()` and the `sql` tag against your database.
+A SafeQL plugin for [TypeORM](https://typeorm.io). It checks the raw SQL you run with `query()` and the `sql` tag against your database, and can build the database from your TypeORM migrations.
 
 ## Install
 
