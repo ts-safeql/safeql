@@ -2,6 +2,7 @@ import type { TextQuery } from "@ts-safeql/plugin-utils";
 import type { TSESLint, TSESTree } from "@typescript-eslint/utils";
 import { VersionDraft, type Original } from "./query-draft";
 import type { SourceQuery } from "./source-ts";
+import { SqlTextScanner } from "./sql-text";
 import type { TsTypeFactsResolver } from "./typefacts-ts";
 
 interface TextQueryContext {
@@ -21,7 +22,7 @@ export class TextQueryBuilder {
     const { node } = this.query;
     const text = facts.contexts.types.getStaticValue(node);
 
-    if (typeof text !== "string") {
+    if (typeof text !== "string" || new SqlTextScanner(text).hasSeveralStatements()) {
       return { kind: "skip" };
     }
 

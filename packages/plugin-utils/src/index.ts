@@ -189,10 +189,12 @@ export interface ResolvedQuery {
 /** A query whose SQL is the value of an expression, such as the first argument of `query("SELECT 1")`. */
 export interface TextQuery {
   kind: "text";
-  /** Holds the SQL. SafeQL skips the query when the value is not known before the code runs. */
+  /** Holds the SQL. SafeQL skips the query when the value is not known before the code runs, or has several statements. */
   node: TSESTree.Expression;
   /** Turns the row type into the type the query returns, as a target's `transform` does. */
   transform?: string;
+  /** Set it when the type argument of the call is not the type of the result. */
+  skipTypeAnnotations?: boolean;
 }
 
 /** The freshly created, empty shadow database to apply the project's migrations to. */

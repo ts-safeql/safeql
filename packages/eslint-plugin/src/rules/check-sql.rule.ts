@@ -263,10 +263,12 @@ class QuerySiteCollector {
       const query = resolved.plugins.resolveQuery(node, facts);
 
       if (query !== undefined) {
+        const skipTypeAnnotations = query.kind === "text" && query.skipTypeAnnotations;
+
         return this.collectSite({
           tag: node,
           resolved,
-          target: ANY_TAG,
+          target: { ...ANY_TAG, skipTypeAnnotations },
           baseNode: node.callee,
           typeParameter: node.typeArguments,
           query,

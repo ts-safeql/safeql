@@ -30,6 +30,23 @@ export class SqlTextScanner {
     return output;
   }
 
+  hasSeveralStatements(): boolean {
+    return /;[\s;]*[^\s;]/.test(this.hideOpaqueText());
+  }
+
+  private hideOpaqueText(): string {
+    const { text } = this;
+    let output = "";
+
+    while (output.length < text.length) {
+      const cursor = output.length;
+      const end = this.findOpaqueEnd(cursor);
+      output += end === null ? text[cursor] : " ".repeat(end - cursor);
+    }
+
+    return output;
+  }
+
   listLineComments(): readonly { readonly text: string; readonly start: number }[] {
     const comments = [];
     let cursor = 0;

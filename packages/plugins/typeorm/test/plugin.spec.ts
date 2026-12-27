@@ -31,6 +31,21 @@ describe("query()", () => {
         `),
       },
       {
+        name: "should accept the query() of an entity, whose type argument is the entity",
+        options: withConnection(),
+        code: toSource(dedent`
+          class Member extends BaseEntity { id!: number }
+          Member.query("SELECT id FROM member");
+        `),
+      },
+      {
+        name: "should leave several statements in one query",
+        options: withConnection(),
+        code: toSource(
+          'queryRunner.query("CREATE TABLE team (id INT); CREATE INDEX ON team (id);");',
+        ),
+      },
+      {
         name: "should leave a query() that is not TypeORM's",
         options: withConnection(),
         code: toSource(dedent`
@@ -83,7 +98,7 @@ describe("query()", () => {
 
 function toSource(code: string) {
   return dedent`
-    import type { DataSource, EntityManager, QueryRunner, Repository } from "typeorm";
+    import { BaseEntity, type DataSource, type EntityManager, type QueryRunner, type Repository } from "typeorm";
 
     declare const dataSource: DataSource;
     declare const manager: EntityManager;

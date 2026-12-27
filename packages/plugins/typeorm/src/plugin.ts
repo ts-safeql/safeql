@@ -29,5 +29,6 @@ function resolveQuery({ node, types }: ResolveQueryContext): TextQuery | "skip" 
     return "skip";
   }
 
-  return { kind: "text", node: text, transform: "{type}[]" };
+  const isEntity = types.getTypeText(node.callee.object).startsWith("typeof ");
+  return { kind: "text", node: text, transform: "{type}[]", skipTypeAnnotations: isEntity };
 }
