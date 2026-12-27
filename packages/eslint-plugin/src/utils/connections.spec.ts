@@ -68,7 +68,7 @@ describe("ConnectionOpener", () => {
     expect(tables).toEqual([{ name: "shared" }]);
   });
 
-  it("should build a migrations database once for all threads that start together", async () => {
+  it("should build a migrations database once for all connections that open together", async () => {
     // ARRANGE
     const migrationsDir = writeMigrations({});
     const log = path.join(projectDir(), "builds.log");

@@ -9,4 +9,4 @@ eslint --concurrency 3
 # before: duplicate key value violates unique constraint "pg_database_datname_index"
 ```
 
-Threads and processes that need the same database wait for one build. When a plugin runs your migrations, as the Kysely plugin does, each new ESLint process still builds the database, once for all of its threads.
+When a plugin runs your migrations, as the Kysely plugin does, each new ESLint process still builds the database, once for all of its threads. Give ESLint processes that run at the same time their own `databaseName` in that case.

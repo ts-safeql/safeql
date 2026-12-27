@@ -242,7 +242,7 @@ export default defineConfig(
 
 ::: info Why do we need a shadow database?
 The shadow database is used to run the migrations on it, and then compare the raw queries against it.
-SafeQL builds it once and keeps it on the server, so every ESLint process and thread uses the same one until a file in your migrations folder changes. When a [plugin](/guide/plugins) runs your migrations, as the [Kysely plugin](/compatibility/kysely) does, each new ESLint process builds it again.
+SafeQL builds it once and keeps it on the server, so every ESLint process and thread uses the same one until a file in your migrations folder changes. When a [plugin](/guide/plugins) runs your migrations, as the [Kysely plugin](/compatibility/kysely) does, each new ESLint process builds it again, so give processes that run at the same time their own [`databaseName`](/api/#connections-databasename-optional).
 
 To build it again yourself, for example after you change something on the server that your migrations use, drop the shadow database.
 :::
