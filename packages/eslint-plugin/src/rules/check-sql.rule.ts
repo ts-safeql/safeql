@@ -22,6 +22,7 @@ import {
   type ResolvedQuery,
   type SafeQLPlugin,
   type TargetMatch,
+  type TextQuery,
 } from "@ts-safeql/plugin-utils";
 import { deepMergeDefaults, doesMatchPattern, InvalidConfigError } from "@ts-safeql/shared";
 import type { TSESLint, TSESTree } from "@typescript-eslint/utils";
@@ -29,6 +30,7 @@ import type { JSONSchema4 } from "@typescript-eslint/utils/json-schema";
 import { AnnotationResolver, UnresolvedTypeReference } from "../adapters/annotation-ts";
 import { TemplateQueryBuilder, type SourceQuery } from "../adapters/source-ts";
 import type { QueryVersion } from "../adapters/query-draft";
+import { TextQueryBuilder } from "../adapters/text-query";
 import { TsTypeFactsResolver } from "../adapters/typefacts-ts";
 import { isInEditorEnv } from "../utils/is-in-editor";
 import { memoize } from "../utils/memoize";
@@ -143,7 +145,7 @@ interface SiteDraft {
   target: ConnectionTarget;
   typeParameter?: TSESTree.TSTypeParameterInstantiation;
   baseNode: TSESTree.Node;
-  query?: ResolvedQuery;
+  query?: ResolvedQuery | TextQuery;
   pluginCtx?: PluginContext;
 }
 
@@ -152,7 +154,7 @@ interface QuerySite {
   target: ConnectionTarget;
   typeParameter?: TSESTree.TSTypeParameterInstantiation;
   baseNode: TSESTree.Node;
-  query?: ResolvedQuery;
+  query?: ResolvedQuery | TextQuery;
   pluginCtx?: PluginContext;
   connection: RuleOptionConnection;
   annotations: AnnotationResolver;
@@ -169,7 +171,7 @@ interface SourceQueryOptions {
 interface SourceQuerySite {
   tag: TSESTree.Node;
   baseNode: TSESTree.Node;
-  query?: ResolvedQuery;
+  query?: ResolvedQuery | TextQuery;
   pluginCtx?: PluginContext;
 }
 
@@ -452,6 +454,15 @@ class QuerySiteCollector {
   private resolveSourceQuery(draft: SourceQuerySite, options: SourceQueryOptions): SourceQuery {
     const { tag, baseNode, query } = draft;
 
+    if (query?.kind === "text") {
+      return options.facts === null
+        ? { kind: "skip" }
+        : new TextQueryBuilder(tag, query, {
+            facts: options.facts,
+            sourceCode: this.context.sourceCode,
+          }).build();
+    }
+
     if (query !== undefined) {
       const { text: sql, sourcemaps } = query;
       const version = { conditions: [], sql, params: [], sourcemaps, sent: undefined };
@@ -632,7 +643,7 @@ class ConnectionPluginsAccessor {
   resolveQuery(
     node: TSESTree.CallExpression,
     facts: TsTypeFactsResolver,
-  ): ResolvedQuery | undefined {
+  ): ResolvedQuery | TextQuery | undefined {
     const resolveContext = facts.contexts.buildResolveQueryContext(node);
 
     for (const plugin of this.plugins) {
@@ -791,7 +802,7 @@ class QueryOutcomeChecker {
 
     const comparer = new AnnotationComparer({
       ...toCompareOptions(site.connection),
-      transform: site.target.transform,
+      transform: getPluginTransform(site) ?? site.target.transform,
     });
 
     const getComparableString = (target: ComparableType) => comparer.toComparableText(target);
@@ -909,7 +920,9 @@ class QueryOutcomeChecker {
     const { connection, annotations } = site;
     const comparer = new AnnotationComparer(toCompareOptions(connection));
 
-    const results = site.query?.typeCheck?.({
+    const query = site.query?.kind === "sql" ? site.query : undefined;
+
+    const results = query?.typeCheck?.({
       terminal: tag,
       output: output === null ? null : toPluginTarget(output),
       types: facts.contexts.types,
@@ -954,6 +967,10 @@ class QueryOutcomeChecker {
       return error;
     }
   }
+}
+
+function getPluginTransform({ query }: QuerySite): string | undefined {
+  return query?.kind === "text" ? query.transform : undefined;
 }
 
 function isKeptAlive(site: QuerySite) {

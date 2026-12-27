@@ -24,6 +24,7 @@ describe("the published package", () => {
       engines: { node: SUPPORTED_NODE_RANGE },
       requiredKeys: {
         ".": [
+          "NODE_POSTGRES_TYPES",
           "PluginContextBuilder",
           "PluginManager",
           "PluginProjectFactsReader",

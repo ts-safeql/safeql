@@ -1,0 +1,95 @@
+import { rules } from "@ts-safeql/eslint-plugin";
+import { createPluginRuleTester, usePluginTestDatabase } from "@ts-safeql/test-utils/rule-tester";
+import dedent from "dedent";
+import path from "path";
+import { describe } from "vitest";
+
+const ruleTester = createPluginRuleTester(path.resolve(__dirname, "./ts-fixture"));
+
+const typeormPlugin = { package: path.resolve(__dirname, "../src/index.ts"), config: {} };
+
+const schema = dedent`
+  CREATE TABLE member (
+    id INTEGER PRIMARY KEY GENERATED ALWAYS AS IDENTITY,
+    name TEXT,
+    location POINT NOT NULL
+  );
+`;
+
+describe("query()", () => {
+  const withConnection = usePluginTestDatabase({ plugins: [typeormPlugin], schema });
+
+  ruleTester.run("check-sql", rules["check-sql"], {
+    valid: [
+      {
+        name: "should accept the rows of a data source, a manager and a repository",
+        options: withConnection(),
+        code: toSource(dedent`
+          dataSource.query<{ id: number }[]>("SELECT id FROM member");
+          manager.query<{ name: string | null }[]>("SELECT name FROM member");
+          repository.query<{ location: { x: number; y: number } }[]>("SELECT location FROM member");
+        `),
+      },
+      {
+        name: "should leave a query() that is not TypeORM's",
+        options: withConnection(),
+        code: toSource(dedent`
+          declare const client: { query(text: string): void };
+          client.query("SELECT nope FROM member");
+        `),
+      },
+      {
+        name: "should leave a query whose text is built at runtime",
+        options: withConnection(),
+        code: toSource(dedent`
+          declare function buildQuery(): string;
+          dataSource.query(buildQuery());
+        `),
+      },
+    ],
+    invalid: [
+      {
+        name: "should report an unknown column where it is written",
+        options: withConnection(),
+        code: toSource('queryRunner.query("SELECT nope FROM member");'),
+        errors: [{ messageId: "invalidQuery", line: 8, column: 27, endLine: 8, endColumn: 31 }],
+      },
+      {
+        name: "should report a query held in a constant where it is used",
+        options: withConnection(),
+        code: toSource(dedent`
+          const listNopes = "SELECT nope FROM member";
+          dataSource.query(listNopes);
+        `),
+        errors: [{ messageId: "invalidQuery", line: 9, column: 18, endLine: 9, endColumn: 27 }],
+      },
+      {
+        name: "should add the missing type",
+        options: withConnection(),
+        code: toSource('dataSource.query("SELECT id FROM member");'),
+        output: toSource('dataSource.query<{ id: number }[]>("SELECT id FROM member");'),
+        errors: [{ messageId: "missingTypeAnnotations" }],
+      },
+      {
+        name: "should fix a wrong type",
+        options: withConnection(),
+        code: toSource('manager.query<{ id: string }[]>("SELECT id FROM member");'),
+        output: toSource('manager.query<{ id: number }[]>("SELECT id FROM member");'),
+        errors: [{ messageId: "incorrectTypeAnnotations" }],
+      },
+    ],
+  });
+});
+
+function toSource(code: string) {
+  return dedent`
+    import type { DataSource, EntityManager, QueryRunner, Repository } from "typeorm";
+
+    declare const dataSource: DataSource;
+    declare const manager: EntityManager;
+    declare const queryRunner: QueryRunner;
+    declare const repository: Repository<{ id: number }>;
+
+    ${code}
+  `;
+}
