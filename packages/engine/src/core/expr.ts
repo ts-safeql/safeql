@@ -247,7 +247,7 @@ class ExpressionNullabilityResolver {
       inputs:
         rule.result === "never-null"
           ? []
-          : (call.args ?? []).map((arg) => this.resolveNullability(scope, arg)),
+          : (call.args ?? []).map((arg) => this.resolveArgument(scope, arg)),
       builtins: scope.builtins.listCallBuiltins(scope, call),
     });
   }
@@ -536,6 +536,14 @@ class ExpressionNullabilityResolver {
     const guarded = { ...narrowed, windowInput: scope.windowInput ?? scope };
     const countedGroup = args.map((arg) => aggregates.findCountedGroup(scope, arg)).find(Boolean);
     return countedGroup === undefined ? guarded : { ...guarded, countedGroup };
+  }
+
+  private resolveArgument(scope: ExpressionScope, arg: Node): Nullability {
+    const row = scopes.findStarredRow(scope, ast.unwrap(arg, "ColumnRef"));
+
+    return row === null
+      ? this.resolveNullability(scope, arg)
+      : scopes.resolveRowNullability({ scope, owner: scope, entry: row.entry });
   }
 
   private listOperandNullabilities(scope: ExpressionScope, node: Node): readonly Nullability[] {
