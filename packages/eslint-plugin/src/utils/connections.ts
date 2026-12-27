@@ -1,7 +1,7 @@
 import { connectDatabaseHost, PostgresDatabaseHost } from "@ts-safeql/engine";
 import type { FatalError, WorkerRequest } from "../workers/check-sql.messages";
 import type { MigrateContext } from "@ts-safeql/plugin-utils";
-import { PluginManager } from "@ts-safeql/plugin-utils";
+import { PluginManager, quoteLiteral } from "@ts-safeql/plugin-utils";
 import {
   buildDatabaseInitializationFatalError,
   buildMigrationFatalError,
@@ -30,6 +30,11 @@ type MigrationsTarget = Readonly<{
 }>;
 
 type PluginMigrate = ReturnType<PluginManager["resolveMigrate"]>;
+
+type BuildOptions = Readonly<{
+  pluginMigrate: PluginMigrate;
+  builtBy: readonly unknown[] | undefined;
+}>;
 
 type PluginDatabase = NonNullable<ReturnType<PluginManager["resolveShadowDatabase"]>>;
 
@@ -186,7 +191,8 @@ export class ConnectionOpener {
       });
 
       const target = { connectionUrl, database, databaseUrl, migrationsPath, projectDir };
-      await this.buildDatabase(target, pluginMigrate);
+      const builtBy = pluginMigrate && [connection.plugins, THIS_PROCESS];
+      await this.buildDatabase(target, { pluginMigrate, builtBy });
 
       const sql = connectToMigrations(databaseUrl);
       const hostOptions = { key: databaseUrl, sql, checkCatalogChanges: false };
@@ -246,54 +252,82 @@ export class ConnectionOpener {
 
   private async buildDatabase(
     target: MigrationsTarget,
-    pluginMigrate: PluginMigrate,
+    { pluginMigrate, builtBy }: BuildOptions,
   ): Promise<void> {
-    await this.createDatabase(target.connectionUrl, target.database);
-    const sql = connectToMigrations(target.databaseUrl);
-
-    try {
-      const { databaseUrl, migrationsPath: migrationsDir, projectDir } = target;
-      await this.applyMigrations({ sql, databaseUrl, migrationsDir, projectDir }, pluginMigrate);
-    } finally {
-      await sql.end();
-    }
-  }
-
-  private async createDatabase(connectionUrl: string, database: string): Promise<void> {
+    const { connectionUrl, database, databaseUrl, migrationsPath, projectDir } = target;
     const admin = postgres(connectionUrl, { max: 1, onnotice: () => {} });
 
     try {
-      const [{ withForce }] = await admin`
-        SELECT current_setting('server_version_num')::int >= 130000 AS "withForce"
-      `.catch(() => [{ withForce: false }]);
+      await runWithFatalError(async () => {
+        await admin.unsafe("SET statement_timeout = 0; SET lock_timeout = 0");
+        await admin`SELECT pg_advisory_lock(hashtextextended(${`safeql:${database}`}, 0))`;
+      }, buildDatabaseInitializationFatalError);
 
-      const force = withForce === true ? " WITH (FORCE)" : "";
-      await admin.unsafe(`DROP DATABASE IF EXISTS ${database}${force}`).catch(() => undefined);
+      const files = await this.readMigrations(migrationsPath);
+      const version = hash([files, builtBy]);
 
-      await runWithFatalError(
-        () => admin.unsafe(`CREATE DATABASE ${database}`),
-        buildDatabaseInitializationFatalError,
-      );
+      if ((await this.readVersion(admin, database)) === version) {
+        return;
+      }
+
+      await this.createDatabase(admin, database);
+      const sql = connectToMigrations(databaseUrl);
+      const context = { sql, databaseUrl, migrationsDir: migrationsPath, projectDir };
+      await this.applyMigrations(context, pluginMigrate).finally(() => sql.end());
+      await admin.unsafe(`COMMENT ON DATABASE ${database} IS ${quoteLiteral(version)}`);
     } finally {
       await admin.end();
     }
   }
 
-  private listSqlFiles(directory: string): string[] {
+  private async readVersion(admin: Sql, database: string): Promise<string | null> {
+    const [found] = await admin`
+      SELECT shobj_description(oid, 'pg_database') AS version
+      FROM pg_database WHERE datname = ${database}
+    `;
+
+    return found?.version ?? null;
+  }
+
+  private async createDatabase(admin: Sql, database: string): Promise<void> {
+    const [{ withForce }] = await admin`
+      SELECT current_setting('server_version_num')::int >= 130000 AS "withForce"
+    `.catch(() => [{ withForce: false }]);
+
+    const force = withForce === true ? " WITH (FORCE)" : "";
+    await admin.unsafe(`DROP DATABASE IF EXISTS ${database}${force}`).catch(() => undefined);
+
+    await runWithFatalError(
+      () => admin.unsafe(`CREATE DATABASE ${database}`),
+      buildDatabaseInitializationFatalError,
+    );
+  }
+
+  private async readMigrations(migrationsPath: string): Promise<[file: string, text: string][]> {
+    if (!fs.existsSync(migrationsPath)) {
+      return [];
+    }
+
+    return await runWithFatalError(
+      async () => {
+        return this.listFiles(migrationsPath).map((file) => {
+          return [path.relative(migrationsPath, file), fs.readFileSync(file, "utf8")];
+        });
+      },
+      (error) => buildMigrationsPathFatalError({ migrationsPath, error }),
+    );
+  }
+
+  private listFiles(directory: string): string[] {
     return fs.readdirSync(directory).flatMap((name) => {
       const file = path.join(directory, name);
-
-      if (fs.statSync(file).isDirectory()) {
-        return this.listSqlFiles(file);
-      }
-
-      return file.endsWith(".sql") ? [file] : [];
+      return fs.statSync(file).isDirectory() ? this.listFiles(file) : [file];
     });
   }
 
   private async runSqlMigrations(sql: Sql, migrationsPath: string): Promise<void> {
     const files = await runWithFatalError(
-      async () => this.listSqlFiles(migrationsPath),
+      async () => this.listFiles(migrationsPath).filter((file) => file.endsWith(".sql")),
       (error) => buildMigrationsPathFatalError({ migrationsPath, error }),
     );
 
@@ -438,6 +472,12 @@ function buildConnectionKey(database: string, { connection }: WorkerRequest): st
 function buildPluginDatabaseKey(request: WorkerRequest, connection: MigrationsConnection): string {
   const migrationsPath = path.resolve(request.projectDir, connection.migrationsDir);
   return buildConnectionKey(JSON.stringify([migrationsPath, connection.plugins]), request);
+}
+
+const THIS_PROCESS = `${process.pid} ${performance.timeOrigin}`;
+
+function hash(value: unknown): string {
+  return crypto.createHash("sha256").update(JSON.stringify(value)).digest("hex");
 }
 
 function connectToMigrations(databaseUrl: string): Sql {
