@@ -18,6 +18,7 @@ CREATE TABLE member (
   }', theme)),
   labels jsonb NOT NULL DEFAULT '{}' CHECK (jsonb_matches_schema('{
     "type": "object",
+    "properties": { "size": { "type": "integer" } },
     "patternProperties": { "^x-": { "type": "string" } },
     "additionalProperties": false
   }', labels))
