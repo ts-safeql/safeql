@@ -5,12 +5,12 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { type TestDatabaseHandle, TestDatabaseProvisioner } from "@ts-safeql/test-utils";
 import plugin from "../src/index";
 
-const toMigration = (name: string, statement: string) => dedent`
+const toMigration = (name: string, ...statements: string[]) => dedent`
   import type { MigrationInterface, QueryRunner } from "typeorm";
 
   export class ${name} implements MigrationInterface {
     async up(queryRunner: QueryRunner) {
-      await queryRunner.query(\`${statement}\`);
+      for (const statement of ${JSON.stringify(statements)}) await queryRunner.query(statement);
     }
     async down() {}
   }
@@ -114,20 +114,59 @@ describe("the migrate hook", () => {
 
   it("should run what TypeORM generates for uuid, citext, hstore and view entities", async () => {
     // ARRANGE
-    const statements = dedent`
-      CREATE TABLE "team" ("id" uuid DEFAULT uuid_generate_v4(), "name" citext, "tags" hstore);
-      CREATE VIEW "team_name" AS SELECT name FROM team;
-      INSERT INTO "typeorm_metadata"("database", "schema", "table", "type", "name", "value")
-      VALUES (DEFAULT, 'public', DEFAULT, 'VIEW', 'team_name', 'SELECT name FROM team')
-    `;
+    const migration = toMigration(
+      "CreateTeam1700000000000",
+      'CREATE TABLE "team" ("id" uuid DEFAULT uuid_generate_v4(), "name" citext, "tags" hstore)',
+      'CREATE VIEW "team_name" AS SELECT name FROM team',
+      `INSERT INTO "typeorm_metadata"("database", "schema", "table", "type", "name", "value") VALUES (DEFAULT, 'public', DEFAULT, 'VIEW', 'team_name', 'SELECT name FROM team')`,
+    );
 
-    writeFile("create-team.ts", toMigration("CreateTeam1700000000000", statements));
+    writeFile("create-team.ts", migration);
 
     // ACT
     await runMigrations();
 
     // ASSERT
     expect(await listColumns("team_name")).toEqual(["name"]);
+  });
+
+  it("should add the extensions of a migration that runs without a transaction", async () => {
+    // ARRANGE
+    const migration = toMigration(
+      "CreateTeam1700000000000",
+      'CREATE EXTENSION "uuid-ossp"',
+      "CREATE TABLE team (id uuid DEFAULT uuid_generate_v4())",
+      "ALTER TABLE team ADD tags hstore",
+      "CREATE INDEX CONCURRENTLY team_tags ON team (tags)",
+    );
+
+    writeFile("a.ts", migration.replace("async up", "transaction = false as const;\nasync up"));
+
+    // ACT
+    await runMigrations();
+
+    // ASSERT
+    expect(await listColumns("team_tags")).toEqual(["tags"]);
+  });
+
+  it("should run a migration that uses the enum value it adds", async () => {
+    // ARRANGE
+    writeFile("a.ts", toMigration("AddRole1700000000000", "CREATE TYPE role AS ENUM ('member')"));
+
+    writeFile(
+      "b.ts",
+      toMigration(
+        "AddOwner1700000000001",
+        "ALTER TYPE role ADD VALUE 'owner'",
+        "CREATE TABLE member (role role DEFAULT 'owner')",
+      ),
+    );
+
+    // ACT
+    await runMigrations();
+
+    // ASSERT
+    expect(await listColumns("member")).toEqual(["role"]);
   });
 
   it("should name the migration that fails", async () => {

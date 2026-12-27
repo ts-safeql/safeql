@@ -4,7 +4,7 @@ import { createRequire } from "module";
 import path from "path";
 import type { DataSource, Logger, MigrationInterface } from "typeorm";
 
-type MigrationClass = new () => MigrationInterface;
+type MigrationClass = { new (): MigrationInterface; prototype: MigrationInterface };
 
 type TsxApi = {
   require: {
@@ -16,15 +16,17 @@ type TsxApi = {
 const MIGRATION_FILE = /(?<!\.d)\.[mc]?[jt]s$/;
 const INSTALLED_PACKAGE = /[\\/]node_modules[\\/]/;
 
+const FAILS_IN_TRANSACTION = /cannot run inside a transaction block|unsafe use of new value/;
+
 const TYPEORM_EXTENSIONS: Record<string, RegExp> = {
-  "uuid-ossp": /\buuid_\w+\(/,
+  "uuid-ossp": /\buuid_\w+\(|\bgenerationStrategy\b/,
   citext: /\bcitext\b/,
   hstore: /\bhstore\b/,
   cube: /\bcube\b/,
   ltree: /\bltree\b/,
   postgis: /\b(geometry|geography)\b/,
   vector: /\b(vector|halfvec)\b/,
-  btree_gist: /no default operator class for access method "gist"/,
+  btree_gist: /\bexclude\b/i,
 };
 
 const CREATE_METADATA_TABLE = `
@@ -63,6 +65,11 @@ export async function runMigrations(context: MigrateContext): Promise<void | fal
 
   try {
     await dataSource.query(CREATE_METADATA_TABLE);
+
+    for (const extension of listExtensions(migrations)) {
+      await dataSource.query(`CREATE EXTENSION "${extension}"`).catch(() => {});
+    }
+
     await runPending(dataSource, "each");
   } finally {
     await dataSource.destroy();
@@ -75,12 +82,8 @@ async function runPending(dataSource: DataSource, transaction: "each" | "none"):
   } catch (cause) {
     const reason = cause instanceof Error ? cause.message : String(cause);
 
-    if (transaction === "each" && reason.includes("cannot run inside a transaction block")) {
+    if (transaction === "each" && FAILS_IN_TRANSACTION.test(reason)) {
       return runPending(dataSource, "none");
-    }
-
-    if (await createMissingExtension(dataSource, reason)) {
-      return runPending(dataSource, transaction);
     }
 
     const { MigrationExecutor } = await import("typeorm");
@@ -89,17 +92,13 @@ async function runPending(dataSource: DataSource, transaction: "each" | "none"):
   }
 }
 
-async function createMissingExtension(dataSource: DataSource, reason: string): Promise<boolean> {
-  const names = Object.keys(TYPEORM_EXTENSIONS);
-  const name = names.find((each) => TYPEORM_EXTENSIONS[each].test(reason));
+function listExtensions(migrations: MigrationClass[]): string[] {
+  const code = migrations.map(({ prototype }) => String(prototype.up)).join("\n");
 
-  return (
-    name !== undefined &&
-    (await dataSource.query(`CREATE EXTENSION "${name}"`).then(
-      () => true,
-      () => false,
-    ))
-  );
+  return Object.keys(TYPEORM_EXTENSIONS).filter((name) => {
+    const createdHere = new RegExp(`create extension "?${name}\\b`, "i");
+    return TYPEORM_EXTENSIONS[name].test(code) && !createdHere.test(code);
+  });
 }
 
 function loadMigrations(folder: string): MigrationClass[] {
