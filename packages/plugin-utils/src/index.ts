@@ -186,6 +186,17 @@ export interface ResolvedQuery {
   ) => readonly ResolvedQueryTypeCheckResult[] | undefined;
 }
 
+/** A query whose SQL is the value of an expression, such as the first argument of `query("SELECT 1")`. */
+export interface TextQuery {
+  kind: "text";
+  /** Holds the SQL. SafeQL skips the query when the value is not known before the code runs, or has several statements. */
+  node: TSESTree.Expression;
+  /** Turns the row type into the type the query returns, as a target's `transform` does. */
+  transform?: string;
+  /** Set it when the type argument of the call is not the type of the result. */
+  skipTypeAnnotations?: boolean;
+}
+
 /** The freshly created, empty shadow database to apply the project's migrations to. */
 export interface MigrateContext {
   /** Reading it throws when the database has no URL, such as PGlite. `sql` works with every database. */
@@ -233,7 +244,7 @@ export interface SafeQLPlugin {
 
   /** Non-tag query entrypoints (e.g. builder chains), resolved by `resolveQuery`. Rule-only: runs in the checker process. */
   queryNodeKinds?: QueryNodeSelector[];
-  resolveQuery?(params: ResolveQueryContext): ResolvedQuery | "skip";
+  resolveQuery?(params: ResolveQueryContext): ResolvedQuery | TextQuery | "skip";
 
   /** Set it when an expression can choose between SQL fragments, as in ``a ? sql`x` : sql`y` ``. SafeQL then calls `onExpression` for each side and checks every version of the query. */
   checksChoices?: boolean;
@@ -400,6 +411,8 @@ export {
   PluginProjectFactsReader,
   PluginTypeFactsReader,
 } from "./typefacts-ts";
+
+export { NODE_POSTGRES_TYPES } from "./node-postgres";
 
 export { quoteIdentifier, quoteIdentifierPath, quoteLiteral } from "./sql-text";
 
