@@ -68,6 +68,55 @@ describe("ConnectionOpener", () => {
     expect(tables).toEqual([{ name: "shared" }]);
   });
 
+  it("should build a migrations database once for all threads that start together", async () => {
+    // ARRANGE
+    const migrationsDir = writeMigrations({});
+    const log = path.join(projectDir(), "builds.log");
+
+    const plugin = writePlugin({
+      name: "logging",
+      hooks: `migrate: async ({ sql }) => {
+        process.getBuiltinModule("node:fs").appendFileSync(${JSON.stringify(log)}, "built;");
+        await sql.unsafe("SELECT pg_sleep(0.2)");
+      }`,
+    });
+
+    const connection = { ...buildMigrationsConnection(migrationsDir), plugins: [plugin] };
+    const request = buildWorkerRequest(projectDir(), connection);
+    const openers = [new ConnectionOpener(), new ConnectionOpener(), new ConnectionOpener()];
+
+    // ACT
+    await Promise.all(openers.map((opener) => opener.open(request)));
+
+    // ASSERT
+    await Promise.all(openers.map((opener) => opener.close(request)));
+    expect(fs.readFileSync(log, "utf8")).toBe("built;");
+  });
+
+  it("should use the migrations database of an earlier run until a migration changes", async () => {
+    // ARRANGE
+    const migrationsDir = writeMigrations({ "1.sql": "CREATE TABLE member (id INT)" });
+    const connection = buildMigrationsConnection(migrationsDir);
+    const request = buildWorkerRequest(projectDir(), connection);
+
+    const run = async () => {
+      const opener = new ConnectionOpener();
+      await opener.open(request);
+      await opener.close(request);
+      return await readDatabaseIds(connection.databaseName);
+    };
+
+    // ACT
+    const built = await run();
+    const reused = await run();
+    fs.writeFileSync(path.join(projectDir(), migrationsDir, "2.sql"), "CREATE TABLE team ()");
+    const rebuilt = await run();
+
+    // ASSERT
+    expect(reused).toEqual(built);
+    expect(rebuilt).not.toEqual(built);
+  });
+
   it("should keep one migrations database for requests that differ in watch mode", async () => {
     // ARRANGE
     const connection = buildMigrationsConnection(writeMigrations({ "1.sql": "SELECT 1" }));
@@ -519,6 +568,10 @@ describe("ConnectionOpener", () => {
       "postgres",
       `SELECT pid FROM pg_stat_activity WHERE datname = '${databaseName}'`,
     );
+  }
+
+  function readDatabaseIds(databaseName: string) {
+    return readRows("postgres", `SELECT oid FROM pg_database WHERE datname = '${databaseName}'`);
   }
 
   async function readRows(databaseName: string, query: string) {

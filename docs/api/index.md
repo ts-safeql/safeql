@@ -156,7 +156,7 @@ postgres://postgres:postgres@localhost:5432/postgres
 When using [migrations](#connections-migrationsdir), we don't have a database URL. In order to
 connect to Postgres, we need to connect to an existing database. The default value is:
 
-A connection URL is required to create a shadow database (and drop it after) to query the database
+A connection URL is required to create a shadow database to query the database
 metadata so it can infer the types of the queries, and report any errors.
 
 To use migrations without a PostgreSQL server, add the [PGlite plugin](/plugins/pglite). SafeQL then ignores this option.
@@ -164,7 +164,7 @@ To use migrations without a PostgreSQL server, add the [PGlite plugin](/plugins/
 ::: tip SHADOW DATABASE
 
 Shadow database is a database that is being used to query the migrations folder metadata. It is created
-and dropped automatically by SafeQL.
+automatically by SafeQL, and [replaced when your migrations change](/guide/configuration#example-3-migrations).
 
 :::
 
@@ -179,7 +179,7 @@ and dropped automatically by SafeQL.
 
 ### `connections.databaseName` (Optional)
 
-The name of the shadow database that will be created and dropped automatically by SafeQL.
+The name of the shadow database that SafeQL creates, and replaces when your migrations change.
 If no value is provided, the default value is `safeql_${underscore_dir_name}_{dir_path_hash}`.
 Read more in [`connectionUrl`](#connections-connectionurl-optional) option. For example:
 
