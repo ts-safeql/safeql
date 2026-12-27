@@ -20,6 +20,10 @@ INSERT INTO member VALUES (1, '{"name": "Ann"}'), (2, '{"name": "Bob", "age": 3}
 SELECT profile || jsonb_build_object('age', 1) AS merged, profile - 'name' AS trimmed FROM member
 --> { merged: Json; trimmed: Json }
 
+--# then it wins for a key read with -> too, but not with ->>
+SELECT profile -> 'name' AS name, profile ->> 'name' AS name_text, profile -> 'age' AS age FROM member
+--> { name: Json; name_text: string; age: Json | null }
+
 --# then JSON built in the query keeps its own type
 SELECT jsonb_build_object('id', id) || jsonb_build_object('age', 1) AS doc FROM member
 --> { doc: { id: number; age: number } }

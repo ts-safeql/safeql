@@ -27,6 +27,7 @@ export function listColumnResolutions(
       resolve: () => UNPROVEN,
       resolveSourceElements: () => UNPROVEN,
       resolveSourceDepth: () => null,
+      listKeyReadInputs: () => null,
     },
     parser: null,
   };
