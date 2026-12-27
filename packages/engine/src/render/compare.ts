@@ -26,6 +26,7 @@ export type ComparableType = Readonly<
   | { kind: "literal"; value: string; base: ComparableType }
   | { kind: "union"; value: readonly ComparableType[] }
   | { kind: "array"; value: ComparableType; syntax?: "array-type" | "type-reference" }
+  | { kind: "tuple"; value: readonly ComparableType[] }
   | {
       kind: "object";
       value: readonly (readonly [key: string, type: ComparableType, optional?: boolean])[];
@@ -202,6 +203,11 @@ class TypeTextFormatter {
         return element === null ? null : { kind: "array", element };
       }
 
+      case "tuple": {
+        const elements = target.value.map((element) => this.parseType(element));
+        return elements.every((element) => element !== null) ? { kind: "tuple", elements } : null;
+      }
+
       case "union": {
         const members = target.value.map((member) => this.parseType(member));
         return members.every((member) => member !== null) ? buildUnion(members) : null;
@@ -249,6 +255,8 @@ class TypeTextFormatter {
 
         return `${element}[]`;
       }
+      case "tuple":
+        return `[${target.value.map((element) => this.format(element)).join(", ")}]`;
       case "object": {
         const cached = this.texts.get(target);
 

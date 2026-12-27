@@ -5,6 +5,7 @@ import path from "path";
 import { describe } from "vitest";
 
 const ruleTester = createPluginRuleTester(path.resolve(__dirname, "./ts-fixture"));
+const looseRuleTester = createPluginRuleTester(path.resolve(__dirname, "./loose-ts-fixture"));
 
 const typeormPlugin = { package: path.resolve(__dirname, "../src/index.ts"), config: {} };
 
@@ -134,10 +135,36 @@ describe("query()", () => {
         name: "should report rows expected from an update that returns none",
         options: withConnection(),
         code: toSource(`manager.query<{ id: number }[]>("UPDATE member SET name = 'x'");`),
-        output: toSource(`manager.query<[any[], number]>("UPDATE member SET name = 'x'");`),
+        output: toSource(`manager.query<[unknown[], number]>("UPDATE member SET name = 'x'");`),
+        errors: [{ messageId: "incorrectTypeAnnotations" }],
+      },
+      {
+        name: "should report rows expected from an insert that returns none",
+        options: withConnection(),
+        code: toSource(`
+          manager.query<{ id: number }[]>("INSERT INTO member (location) VALUES ('(1,2)')");
+        `),
+        output: toSource(`
+          manager.query<unknown[]>("INSERT INTO member (location) VALUES ('(1,2)')");
+        `),
         errors: [{ messageId: "incorrectTypeAnnotations" }],
       },
     ],
+  });
+
+  looseRuleTester.run("check-sql without strict mode", rules["check-sql"], {
+    valid: [
+      {
+        name: "should accept a nullable column of deleted rows",
+        options: withConnection(),
+        code: toSource(dedent`
+          manager.query<[{ name: string | null; id: number }[], number]>(
+            "DELETE FROM member RETURNING id, name",
+          );
+        `),
+      },
+    ],
+    invalid: [],
   });
 });
 

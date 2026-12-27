@@ -3,8 +3,8 @@ import {
   type ComparableType,
   type CompareOptions,
   type EngineOptions,
+  formatAnnotation,
   RowTypeMerger,
-  type TsType,
 } from "@ts-safeql/engine";
 import type {
   ConnectionDescriptor,
@@ -892,7 +892,7 @@ class QueryOutcomeChecker {
       return [{ kind: "type-reference-skipped", node: expected.node }];
     }
 
-    const row = output ?? (typeParameter && site.query?.kind === "text" ? ANY_ROW : null);
+    const row = output ?? (typeParameter && site.query?.kind === "text" ? UNKNOWN_ROW : null);
     const canBeWider = !site.hasEveryVersion && expected !== null && row !== null;
 
     const comparison = comparer.compare({
@@ -900,6 +900,10 @@ class QueryOutcomeChecker {
       expected,
       hasAnnotation: Boolean(typeParameter),
     });
+
+    if (comparison.kind === "different" && comparison.fixText === this.getTypeText(typeParameter)) {
+      return [];
+    }
 
     return [
       {
@@ -911,6 +915,11 @@ class QueryOutcomeChecker {
         enforceType: connection.enforceType,
       },
     ];
+  }
+
+  private getTypeText(typeParameter: QuerySite["typeParameter"]): string | undefined {
+    const [annotation] = typeParameter?.params ?? [];
+    return annotation && this.sourceCode.getText(annotation);
   }
 
   private checkCallTypes({
@@ -957,7 +966,7 @@ class QueryOutcomeChecker {
   private resolveExpectedRowType(
     site: QuerySite,
     annotations: readonly TSESTree.TypeNode[],
-  ): TsType | null | UnresolvedTypeReference {
+  ): ComparableType | null | UnresolvedTypeReference {
     const [annotation] = annotations;
 
     try {
@@ -972,7 +981,7 @@ class QueryOutcomeChecker {
   }
 }
 
-const ANY_ROW: ComparableType = { kind: "type", value: "any" };
+const UNKNOWN_ROW: ComparableType = { kind: "type", value: "unknown" };
 
 function getPluginTransform({ query }: QuerySite, [outcome]: readonly QueryOutcome[]) {
   if (query?.kind !== "text" || outcome.kind !== "ok") {
@@ -1005,6 +1014,8 @@ function toPluginTarget(target: ComparableType): PluginResolvedTarget {
       return { kind: "union", value: target.value.map(toPluginTarget) };
     case "array":
       return { kind: "array", value: toPluginTarget(target.value) };
+    case "tuple":
+      return { kind: "type", value: formatAnnotation(target) };
     case "object":
       return {
         kind: "object",

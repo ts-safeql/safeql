@@ -54,6 +54,20 @@ describe("check-sql", () => {
         }),
         code: "knex.raw<{ rows: { middle_name: string | null }[] }>(sql`select middle_name from member`)",
       },
+      {
+        name: "transform: tuple with named parts and columns in another order",
+        options: withConnection(connections.base, {
+          targets: [{ tag: "sql", transform: "[{type}[], number]" }],
+        }),
+        code: "sql<[rows: { middle_name: string | null; id: number }[], count: number]>`select id, middle_name from member`",
+      },
+      {
+        name: "transform: tuple with a named type",
+        options: withConnection(connections.base, {
+          targets: [{ tag: "sql", transform: "[{type}[], Meta]" }],
+        }),
+        code: "interface Meta { took: number }; sql<[{ id: number }[], Meta]>`select id from member`",
+      },
     ],
     invalid: [
       {

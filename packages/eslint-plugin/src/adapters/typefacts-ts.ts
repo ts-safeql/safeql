@@ -1,7 +1,6 @@
 import {
-  formatAnnotation,
   quoteStringLiteral,
-  type TsType,
+  type ComparableType,
   type TypeScriptNullable,
 } from "@ts-safeql/engine";
 import { PluginContextBuilder, typescript as TS } from "@ts-safeql/plugin-utils";
@@ -38,7 +37,7 @@ type TypeArgument = readonly [parameter: ts.Type, value: ts.Type];
 interface AnnotationContext {
   anchor: ts.TypeNode;
   reserved: ReadonlySet<string>;
-  types: Map<ts.Type, TsType | null>;
+  types: Map<ts.Type, ComparableType | null>;
   typeArguments: ReadonlyMap<ts.Type, ts.Type>;
   depth: number;
 }
@@ -135,7 +134,7 @@ export class TsTypeFactsResolver {
     return { nullable: isKnown ? "yes" : "unknown", source };
   }
 
-  resolveAnnotation(ref: SourceNodeRef, reserved: ReadonlySet<string>): TsType | null {
+  resolveAnnotation(ref: SourceNodeRef, reserved: ReadonlySet<string>): ComparableType | null {
     const node = this.resolveTsNode(ref);
 
     if (!TS.isTypeNode(node)) {
@@ -407,7 +406,7 @@ export class TsTypeFactsResolver {
     return members.some((member) => member.flags & this.flags.Undefined);
   }
 
-  private readAnnotation(type: ts.Type, context: AnnotationContext): TsType {
+  private readAnnotation(type: ts.Type, context: AnnotationContext): ComparableType {
     const { flags, checker } = this;
     const primitive = this.flagAnnotations.get(type.flags);
 
@@ -522,7 +521,7 @@ export class TsTypeFactsResolver {
     });
   }
 
-  private readComposite(type: ts.Type, context: AnnotationContext): TsType {
+  private readComposite(type: ts.Type, context: AnnotationContext): ComparableType {
     const { checker } = this;
     const read = (member: ts.Type) => this.readAnnotation(member, context);
 
@@ -536,8 +535,7 @@ export class TsTypeFactsResolver {
     }
 
     if (this.isPlainTuple(type)) {
-      const elements = checker.getTypeArguments(type).map((part) => formatAnnotation(read(part)));
-      return buildNamedType(`[${elements.join(", ")}]`);
+      return { kind: "tuple", value: checker.getTypeArguments(type).map(read) };
     }
 
     if (this.isLibraryType(type)) {
