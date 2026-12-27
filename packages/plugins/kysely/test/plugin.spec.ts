@@ -291,6 +291,7 @@ describe("kysely integration: types the driver parses", () => {
     CREATE TYPE mood AS ENUM ('sad', 'happy');
     CREATE TABLE place (spot POINT NOT NULL, area CIRCLE NOT NULL, stay INTERVAL);
     CREATE TABLE review (moods mood[] NOT NULL, scores NUMERIC[] NOT NULL, tags CITEXT[] NOT NULL);
+    CREATE TABLE setting (value JSONB, raw JSON);
   `;
 
   const withConnection = usePluginTestDatabase({ plugins: [kyselyPlugin], schema });
@@ -322,6 +323,13 @@ describe("kysely integration: types the driver parses", () => {
         options: withConnection(),
         code: toKyselySource(
           "declare const days: string; sql<{ days: string }>`SELECT upper(${days}) AS days FROM place`",
+        ),
+      },
+      {
+        name: "should accept a string for a json and a jsonb column",
+        options: withConnection(),
+        code: toKyselySource(
+          "declare const value: object; const text = JSON.stringify(value); sql`INSERT INTO setting (value, raw) VALUES (${text}, ${text})`",
         ),
       },
       {

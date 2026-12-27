@@ -197,6 +197,8 @@ export interface TextQuery {
   kind: "text";
   /** Holds the SQL. SafeQL skips the query when the value is not known before the code runs, or has several statements. */
   node: TSESTree.Expression;
+  /** The expressions sent as `$1`, `$2`, …, or an empty list when none are sent. Leave it out when they are not known. */
+  values?: readonly TSESTree.Expression[];
   /** Turns the row type into the type the query returns, as a target's `transform` does. */
   transform?: ResultTransform;
   /** Set it when the type argument of the call is not the type of the result. */

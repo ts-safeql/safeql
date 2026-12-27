@@ -14,6 +14,8 @@ export const NODE_POSTGRES_TYPES = {
   ),
   "enum[]": "string",
   _numeric: { parameter: "string[]", return: "number[]" },
+  json: { parameter: "string" },
+  jsonb: { parameter: "string" },
   point: { parameter: "string", return: "{ x: number; y: number }" },
   circle: { parameter: "string", return: "{ x: number; y: number; radius: number }" },
   interval: {

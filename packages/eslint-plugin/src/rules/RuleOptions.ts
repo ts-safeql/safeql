@@ -55,7 +55,7 @@ export type TagTarget = z.infer<typeof zTagTarget>;
 export type ConnectionTarget = WrapperTarget | TagTarget;
 const zOverrideTypeResolver = z.union([
   z.string(),
-  z.object({ parameter: zStringOrRegex, return: z.string() }),
+  z.object({ parameter: zStringOrRegex, return: z.string().optional() }),
 ]);
 
 export type TypeOverride = z.infer<typeof zOverrideTypeResolver>;
