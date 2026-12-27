@@ -64,7 +64,8 @@ export class StringParameterResolver {
     const override = this.findOverride(oid);
 
     if (override !== undefined) {
-      return override.includes(string?.isList ? "string[]" : "string");
+      const isArrayAsText = type.kind === "array" && override.includes("string");
+      return isArrayAsText || override.includes(string?.isList ? "string[]" : "string");
     }
 
     if (string?.isList) {

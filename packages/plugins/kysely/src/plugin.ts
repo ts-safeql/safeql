@@ -77,7 +77,19 @@ function buildConnectionDefaults(project: PluginProjectFacts) {
   return usesPg ? { overrides: { types: PG_TYPES } } : {};
 }
 
+const ARRAYS_PG_DOES_NOT_PARSE = `
+  bit varbit name citext xml hstore ltree tsvector tsquery jsonpath macaddr8
+  box circle line lseg path polygon
+  int4range int8range daterange tsrange tstzrange
+  int4multirange int8multirange nummultirange datemultirange tsmultirange tstzmultirange
+`;
+
 const PG_TYPES = {
+  ...Object.fromEntries(
+    ARRAYS_PG_DOES_NOT_PARSE.trim()
+      .split(/\s+/)
+      .map((name) => [`_${name}`, "string"]),
+  ),
   "enum[]": "string",
   _numeric: { parameter: "string", return: "number[]" },
   point: { parameter: "string", return: "{ x: number; y: number }" },
