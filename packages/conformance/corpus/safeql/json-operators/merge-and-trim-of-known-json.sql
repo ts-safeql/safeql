@@ -57,6 +57,12 @@ SELECT jsonb_build_object('id', id) || jsonb_build_array(name) AS list FROM memb
 SELECT to_jsonb(i) - 'title' AS one, to_jsonb(i) - ARRAY['id', 'title'] AS list, to_jsonb(i) - '{id,title}'::text[] AS literal, to_jsonb(i) #- '{title}' AS path FROM item i
 --> { one: { id: number; member_id: number }; list: { member_id: number }; literal: { member_id: number }; path: { id: number; member_id: number } }
 
+--# then a row written as i.* is typed like i
+SELECT to_jsonb(m.*) - 'id' AS member, to_jsonb(i.*) - 'title' AS item
+FROM member m
+LEFT JOIN item i ON i.member_id = m.id
+--> { member: { name: string; email: string | null }; item: { id: number; member_id: number } | null }
+
 --# then a name that is not a key changes nothing
 SELECT jsonb_build_object('id', id) - '{id}' AS doc FROM item
 --> { doc: { id: number } }

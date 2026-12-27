@@ -71,7 +71,9 @@ export type JsonShape = Readonly<
   | { kind: "any"; from?: SqlSource }
 >;
 
-export type JsonField = Extract<JsonShape, { kind: "object" }>["fields"][number];
+type ObjectShape = Extract<JsonShape, { kind: "object" }>;
+
+export type JsonField = ObjectShape["fields"][number];
 
 type SetOperationSource = Extract<ColumnSource, { kind: "setop" }>;
 
@@ -436,11 +438,9 @@ export class JsonShapeBuilder {
   }
 
   private findRow(scope: ExpressionScope, columnRef: ColumnRef | undefined): Located | null {
-    const starred = scopes.findStarredItems(scope, columnRef);
-
-    if (starred !== null) {
-      const [only] = starred;
-      return starred.length === 1 ? [scope, only] : null;
+    if (ast.isStar(columnRef?.fields?.at(-1))) {
+      const row = scopes.findStarredRow(scope, columnRef);
+      return row && [scope, row];
     }
 
     const [name, ...rest] = ast.listNames(columnRef?.fields);
@@ -538,15 +538,19 @@ export class JsonShapeBuilder {
       return null;
     }
 
-    const { lexpr, rexpr } = expression;
-    const left = this.fromNode(scope, lexpr);
+    const left = this.fromNode(scope, expression.lexpr);
+    const right = operator === "||" ? this.fromNode(scope, expression.rexpr) : null;
+    const isStored = [left, right].some((shape) => shape && this.isJsonStored(scope, shape));
+    const type = scope.builtins.resolveSourceType(source);
 
-    if (operator === "||") {
-      return mergeDocuments(left, this.fromNode(scope, rexpr));
-    }
+    const shape =
+      right === null
+        ? removeKeys(left, this.listRemovedKeys(scope, expression))
+        : mergeDocuments(left, right);
 
-    const keys = this.listRemovedKeys(scope, expression);
-    return left.kind === "object" && keys !== null ? removeKeys(left, keys) : null;
+    return shape && isStored && isType(type)
+      ? setSource(shape, { type: type.oid, column: null })
+      : shape;
   }
 
   private listRemovedKeys(scope: ExpressionScope, expression: A_Expr): readonly string[] | null {
@@ -1043,15 +1047,26 @@ function mergeDocuments(left: JsonShape, right: JsonShape): JsonShape | null {
     return null;
   }
 
-  const fields = mergeRepeatedKeys([...left.fields, ...right.fields]);
-  return { kind: "object", fields, open: left.open };
+  const fields = [...left.fields, ...listHiddenFields(left, right.fields), ...right.fields];
+  return { kind: "object", fields: mergeRepeatedKeys(fields), open: left.open };
 }
 
-function removeKeys(
-  { fields, open }: Extract<JsonShape, { kind: "object" }>,
-  keys: readonly string[],
-): JsonShape {
-  return { kind: "object", fields: fields.filter(({ key }) => !keys.includes(key)), open };
+function listHiddenFields(
+  { fields, open }: ObjectShape,
+  added: readonly JsonField[],
+): readonly JsonField[] {
+  const known = new Set(fields.map((field) => field.key));
+  const hidden = added.filter((field) => open && field.optional && !known.has(field.key));
+  return hidden.map((field) => ({ ...field, shape: ANY }));
+}
+
+function removeKeys(shape: JsonShape, keys: readonly string[] | null): JsonShape | null {
+  if (shape.kind !== "object" || keys === null) {
+    return null;
+  }
+
+  const fields = shape.fields.filter(({ key }) => !keys.includes(key));
+  return { kind: "object", fields, open: shape.open };
 }
 
 function findOutward<T>(

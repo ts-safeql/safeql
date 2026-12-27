@@ -153,7 +153,7 @@ function countCorpus(groups: readonly Group[]): CorpusCounts {
 }
 
 const EXPECTED = {
-  safeql: 2611,
+  safeql: 2618,
   matrix: 83,
 } as const;
 

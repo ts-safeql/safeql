@@ -15,16 +15,29 @@ CREATE TABLE member (
     "type": "object",
     "properties": { "email": { "type": "string" }, "size": { "type": "integer" } },
     "additionalProperties": false
-  }', theme))
+  }', theme)),
+  labels jsonb NOT NULL DEFAULT '{}' CHECK (jsonb_matches_schema('{
+    "type": "object",
+    "patternProperties": { "^x-": { "type": "string" } },
+    "additionalProperties": false
+  }', labels))
 );
 
 INSERT INTO member VALUES
-  (1, NULL, '{"name": "Ann", "id": "hidden"}', '{}'),
+  (1, NULL, '{"name": "Ann", "id": "hidden", "email": 5}', '{}'),
   (2, 'bob@example.com', '{"name": "Bob", "age": 3}', '{"email": "b", "size": 2}');
 
 --# when a column with a schema that allows other keys is merged
 --# then keys outside the schema can overwrite the left side, so it is any
 SELECT jsonb_build_object('id', id) || profile AS doc FROM member
+--> { doc: any }
+
+--# then removing or adding other keys keeps it any
+SELECT jsonb_build_object('id', id) || (profile - 'name') AS removed, jsonb_build_object('id', id) || (profile || jsonb_build_object('age', 1)) AS added FROM member
+--> { removed: any; added: any }
+
+--# then a schema with patternProperties allows other keys too
+SELECT jsonb_build_object('x-id', id) || labels AS doc FROM member
 --> { doc: any }
 
 --# then the column can still take keys from the right side
@@ -39,6 +52,10 @@ SELECT jsonb_build_object('email', id) || theme AS doc FROM member
 --# then a null under a key it can leave out stays in the type
 SELECT jsonb_build_object('email', email) || theme AS doc FROM member
 --> { doc: { email: string | null; size?: number } }
+
+--# then a key it can leave out can keep a value outside the left schema
+SELECT profile || theme AS doc FROM member
+--> { doc: { name: string; age?: number; email?: any; size?: any } }
 
 --# when a key is removed from a column with a schema
 --# then the other keys keep their types
