@@ -93,6 +93,23 @@ describe("ConnectionOpener", () => {
     expect(fs.readFileSync(log, "utf8")).toBe("built;");
   });
 
+  it("should wait for a build that takes longer than the statement timeout", async () => {
+    // ARRANGE
+    const pause = "SELECT pg_sleep(0.7)";
+    const migrationsDir = writeMigrations({ "1.sql": pause, "2.sql": pause });
+    const connection = buildMigrationsConnection(migrationsDir);
+    const connectionUrl = `${connection.connectionUrl}?statement_timeout=1000`;
+    const request = buildWorkerRequest(projectDir(), { ...connection, connectionUrl });
+    const openers = [new ConnectionOpener(), new ConnectionOpener()];
+
+    // ACT
+    const opened = await Promise.allSettled(openers.map((opener) => opener.open(request)));
+
+    // ASSERT
+    await Promise.all(openers.map((opener) => opener.close(request)));
+    expect(opened.map(({ status }) => status)).toEqual(["fulfilled", "fulfilled"]);
+  });
+
   it("should use the migrations database of an earlier run until a migration changes", async () => {
     // ARRANGE
     const migrationsDir = writeMigrations({ "1.sql": "CREATE TABLE member (id INT)" });
