@@ -528,16 +528,26 @@ function findInvalidColumnKey(connection: RuleOptionConnection) {
 
 function collectReservedTypes(connection: RuleOptionConnection): Set<string> {
   return memoize({
-    key: `reserved-types:${JSON.stringify(connection.overrides)}`,
+    key: `reserved-types:${JSON.stringify([connection.overrides, connection.targets])}`,
     value: () => {
       const typeNames = Object.values(connection.overrides?.types ?? {}).map((value) => {
         return typeof value === "string" ? value : value.return;
       });
 
       const columnTypes = Object.values(connection.overrides?.columns ?? {});
-      return new Set<string>([...typeNames, ...columnTypes]);
+      const resultTypes = (connection.targets ?? []).flatMap(listTransformTypes);
+      return new Set<string>([...typeNames, ...columnTypes, ...resultTypes]);
     },
   });
+}
+
+const TYPE_NAME = /[A-Za-z_$][\w$.]*(?![\w$.]*\s*[<:?(])/g;
+
+function listTransformTypes({ transform }: ConnectionTarget): string[] {
+  return [transform]
+    .flat()
+    .filter((step) => typeof step === "string")
+    .flatMap((step) => step.match(TYPE_NAME) ?? []);
 }
 
 function isTagMemberValid(expr: TSESTree.TaggedTemplateExpression): boolean {
@@ -901,10 +911,6 @@ class QueryOutcomeChecker {
       hasAnnotation: Boolean(typeParameter),
     });
 
-    if (comparison.kind === "different" && comparison.fixText === this.getTypeText(typeParameter)) {
-      return [];
-    }
-
     return [
       {
         kind: "comparison",
@@ -915,11 +921,6 @@ class QueryOutcomeChecker {
         enforceType: connection.enforceType,
       },
     ];
-  }
-
-  private getTypeText(typeParameter: QuerySite["typeParameter"]): string | undefined {
-    const [annotation] = typeParameter?.params ?? [];
-    return annotation && this.sourceCode.getText(annotation);
   }
 
   private checkCallTypes({

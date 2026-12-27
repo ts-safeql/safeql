@@ -66,7 +66,12 @@ describe("check-sql", () => {
         options: withConnection(connections.base, {
           targets: [{ tag: "sql", transform: "[{type}[], Meta]" }],
         }),
-        code: "interface Meta { took: number }; sql<[{ id: number }[], Meta]>`select id from member`",
+        code: `
+          interface Meta { took: number }
+          type Result = [{ id: number }[], Meta];
+          sql<Result>\`select id from member\`;
+          sql<[rows: { id: number }[], meta: Meta]>\`select id from member\`;
+        `,
       },
     ],
     invalid: [
