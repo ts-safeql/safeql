@@ -241,8 +241,8 @@ export interface SafeQLPlugin {
    */
   createShadowDatabase?(context: ShadowDatabaseContext): Promise<Sql>;
 
-  /** Applies project migrations to the shadow database, replacing the built-in `.sql` runner. Throw to surface failures. */
-  migrate?(context: MigrateContext): Promise<void>;
+  /** Applies project migrations to the shadow database, replacing the built-in `.sql` runner. Return `false` to have that runner apply them instead. Throw to surface failures. */
+  migrate?(context: MigrateContext): Promise<void | false>;
 
   /** Returns a `TargetMatch` to check the tag, `false` to skip, or `undefined` to defer. */
   onTarget?(params: {

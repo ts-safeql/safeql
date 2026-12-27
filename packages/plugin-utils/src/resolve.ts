@@ -16,7 +16,7 @@ export type ResolvedConnection = {
 
 export type ResolvedMigrate = {
   pluginName: string;
-  handler: (context: MigrateContext) => Promise<void>;
+  handler: (context: MigrateContext) => Promise<void | false>;
 };
 
 export type ResolvedShadowDatabase = {

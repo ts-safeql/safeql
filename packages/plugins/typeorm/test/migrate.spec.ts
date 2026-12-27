@@ -5,11 +5,10 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { type TestDatabaseHandle, TestDatabaseProvisioner } from "@ts-safeql/test-utils";
 import plugin from "../src/index";
 
-const toMigration = (name: string, statement: string, members = "") => dedent`
+const toMigration = (name: string, statement: string) => dedent`
   import type { MigrationInterface, QueryRunner } from "typeorm";
 
   export class ${name} implements MigrationInterface {
-    ${members}
     async up(queryRunner: QueryRunner) {
       await queryRunner.query(\`${statement}\`);
     }
@@ -29,8 +28,9 @@ describe("the migrate hook", () => {
   });
 
   afterEach(async () => {
-    for (const file of fs.readdirSync(folder)) fs.rmSync(path.join(folder, file));
-    await database.sql.unsafe("DROP SCHEMA public CASCADE; CREATE SCHEMA public;");
+    for (const file of fs.readdirSync(folder))
+      fs.rmSync(path.join(folder, file), { recursive: true });
+    await emptyDatabase();
   });
 
   afterAll(async () => {
@@ -38,10 +38,10 @@ describe("the migrate hook", () => {
     await database.remove();
   });
 
-  it("should run migrations by their timestamps, also one without a transaction", async () => {
+  it("should run migrations by their timestamps, also one that can't run in a transaction", async () => {
     // ARRANGE
-    const index = "CREATE INDEX CONCURRENTLY member_id ON member (id)";
-    writeFile("a.ts", toMigration("AddIndex1700000000001", index, "transaction = false as const;"));
+    const statement = "CREATE INDEX CONCURRENTLY member_id ON member (id)";
+    writeFile("a.ts", toMigration("AddIndex1700000000001", statement));
     writeFile("b.ts", CREATE_MEMBER);
     writeFile("helpers.ts", "export function quote() {}");
 
@@ -52,11 +52,44 @@ describe("the migrate hook", () => {
     expect(await listColumns("member_id")).toEqual(["id"]);
   });
 
+  it("should run the JavaScript migrations TypeORM generates, also in a subfolder", async () => {
+    // ARRANGE
+    const migration = dedent`
+      module.exports = class CreateMember1700000000000 {
+        async up(queryRunner) { await queryRunner.query("CREATE TABLE member (id INT)"); }
+        async down() {}
+      }
+    `;
+
+    fs.mkdirSync(path.join(folder, "2024"));
+    writeFile("2024/create-member.cjs", migration);
+
+    // ACT
+    await runMigrations();
+
+    // ASSERT
+    expect(await listColumns("member")).toEqual(["id"]);
+  });
+
+  it("should leave a folder without migration classes to SafeQL's own runner", async () => {
+    // ARRANGE
+    writeFile("1.sql", "CREATE TABLE member (id INT)");
+
+    // ACT
+    const result = await runMigrations();
+
+    // ASSERT
+    expect(result).toBe(false);
+  });
+
   it("should run only the migrations that the folder's index file exports", async () => {
     // ARRANGE
     writeFile("create-member.ts", CREATE_MEMBER);
     writeFile("unused.ts", CREATE_MEMBER);
-    writeFile("index.ts", 'export * from "./create-member";');
+    writeFile(
+      "index.ts",
+      'import * as all from "./create-member"; export default Object.values(all);',
+    );
 
     // ACT
     await runMigrations();
@@ -69,7 +102,7 @@ describe("the migrate hook", () => {
     // ARRANGE
     writeFile("create-member.ts", CREATE_MEMBER);
     await runMigrations();
-    await database.sql`DROP TABLE member, migrations`;
+    await emptyDatabase();
     writeFile("create-member.ts", CREATE_MEMBER.replace("id INT", "code TEXT"));
 
     // ACT
@@ -79,10 +112,10 @@ describe("the migrate hook", () => {
     expect(await listColumns("member")).toEqual(["code"]);
   });
 
-  it("should run what TypeORM generates for uuid, citext and view entities", async () => {
+  it("should run what TypeORM generates for uuid, citext, hstore and view entities", async () => {
     // ARRANGE
     const statements = dedent`
-      CREATE TABLE "team" ("id" uuid NOT NULL DEFAULT uuid_generate_v4(), "name" citext NOT NULL);
+      CREATE TABLE "team" ("id" uuid DEFAULT uuid_generate_v4(), "name" citext, "tags" hstore);
       CREATE VIEW "team_name" AS SELECT name FROM team;
       INSERT INTO "typeorm_metadata"("database", "schema", "table", "type", "name", "value")
       VALUES (DEFAULT, 'public', DEFAULT, 'VIEW', 'team_name', 'SELECT name FROM team')
@@ -112,6 +145,10 @@ describe("the migrate hook", () => {
     );
   });
 
+  async function emptyDatabase() {
+    await database.sql.unsafe("DROP SCHEMA public CASCADE; CREATE SCHEMA public;");
+  }
+
   function writeFile(name: string, source: string) {
     fs.writeFileSync(path.join(folder, name), source);
   }
@@ -119,7 +156,7 @@ describe("the migrate hook", () => {
   async function runMigrations() {
     const { url: databaseUrl, sql } = database;
     const context = { databaseUrl, sql, migrationsDir: folder, projectDir: __dirname };
-    await plugin.factory({}).migrate?.(context);
+    return await plugin.factory({}).migrate?.(context);
   }
 
   async function listColumns(relation: string) {
