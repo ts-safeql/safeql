@@ -33,6 +33,10 @@ export default defineConfig(
 
 You don't need any `targets`. The plugin finds the queries by their types, whatever your variables are called.
 
+::: tip DEMO
+Check out [@ts-safeql-demos/plugin-typeorm](https://github.com/ts-safeql/safeql/tree/main/demos/plugin-typeorm) for a working example.
+:::
+
 ## Which queries are checked
 
 `query()` and the `sql` tag of a `DataSource`, `EntityManager`, `Repository` and `QueryRunner`, and `query()` of an entity that extends `BaseEntity`:
@@ -77,7 +81,7 @@ SafeQL runs every migration class in the folder and its subfolders. If the folde
 
 The database is built once per ESLint run. If you have hundreds of migrations and that is too slow, use the `databaseUrl` of a database you already migrated.
 
-In a monorepo, SafeQL creates one database per `package.json`. Set [`databaseName`](/api/#connections-databasename-optional) and an absolute `migrationsDir` to share one between packages.
+In a monorepo, SafeQL creates one database per `package.json`. If one ESLint process lints all your packages, set [`databaseName`](/api/#connections-databasename-optional) and an absolute `migrationsDir` to share one between them. Don't share it between processes that run at the same time, as with Turborepo: each one builds the database again.
 
 A migration's own queries run against an older schema than the one SafeQL checks against, so turn the rule off for those files:
 
@@ -116,4 +120,4 @@ export default defineConfig(
 - Several statements in one `query()`.
 - A `query()` that gets its SQL from a tag of your own, such as ``query(...SQL`SELECT 1`)``.
 - The type of the rows of `QueryRunner.query()` and of an entity's `query()`. Their SQL and values are checked.
-- A method of your own that calls `query()`. Add a [target](/api/#connections-targets-wrapper) for it.
+- A method of your own that passes a string on to `query()`. If it is a tag, or takes a tagged query, add a [target](/api/#connections-targets-tag) for it.

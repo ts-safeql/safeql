@@ -1,8 +1,9 @@
 // @ts-check
 
 import { defineConfig } from "eslint/config";
-import tseslint from "typescript-eslint";
 import safeql from "@ts-safeql/eslint-plugin/config";
+import typeorm from "@ts-safeql/plugin-typeorm";
+import tseslint from "typescript-eslint";
 
 export default defineConfig({
   files: ["src/**/*.ts"],
@@ -14,8 +15,9 @@ export default defineConfig({
   },
   extends: [
     safeql.configs.connections({
-      databaseUrl: "postgres://postgres:postgres@localhost:55432/safeql_typeorm",
-      targets: [{ tag: "sql", transform: "{type}[]" }],
+      connectionUrl: "postgres://postgres:postgres@localhost:55432/postgres",
+      migrationsDir: "migrations",
+      plugins: [typeorm()],
     }),
   ],
 });
