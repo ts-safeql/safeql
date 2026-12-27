@@ -382,6 +382,27 @@ section("wrapped", () => {
     ],
   });
 
+  const legacyTarget = { tag: "legacySql", transform: "{type}[]", skipTypeAnnotations: true };
+
+  ruleTester.run("skipTypeAnnotations of one tag", rules["check-sql"], {
+    valid: [
+      {
+        name: "should skip the types of the tag it is set for",
+        options: withConnection({ targets: [{ tag: "sql", transform: "{type}[]" }, legacyTarget] }),
+        code: 'import postgres from "postgres"; const legacySql = postgres(); legacySql<{ id: string }[]>`SELECT id FROM users`',
+      },
+    ],
+    invalid: [
+      {
+        name: "should check the types of the other tags",
+        options: withConnection({ targets: [legacyTarget] }),
+        code: toPostgresSource("sql<{ id: string }[]>`SELECT id FROM users`"),
+        output: toPostgresSource("sql<{ id: number }[]>`SELECT id FROM users`"),
+        errors: [{ messageId: "incorrectTypeAnnotations" }],
+      },
+    ],
+  });
+
   ruleTester.run("query modifiers", rules["check-sql"], {
     valid: [
       {

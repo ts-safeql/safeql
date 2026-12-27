@@ -224,10 +224,32 @@ class QuerySiteCollector {
         });
       }
 
-      return targets.flatMap((target) => {
+      const checked = targetMatch ? this.resolvePluginTagTargets(tag, targets) : targets;
+
+      return checked.flatMap((target) => {
         return this.checkConnection({ tag, resolved, target, pluginCtx });
       });
     });
+  }
+
+  private resolvePluginTagTargets(
+    tag: TSESTree.TaggedTemplateExpression,
+    targets: readonly ConnectionTarget[],
+  ): readonly ConnectionTarget[] {
+    const named = targets.filter((target) => "tag" in target && this.isTagOf(tag, target));
+
+    if (named.length > 0) {
+      return named;
+    }
+
+    return targets.map((target) => {
+      return "tag" in target ? { ...target, skipTypeAnnotations: undefined } : target;
+    });
+  }
+
+  private isTagOf(tag: TSESTree.TaggedTemplateExpression, target: TagTarget): boolean {
+    const text = this.context.sourceCode.getText(tag.tag).replace(/^this\./, "");
+    return doesMatchPattern({ pattern: target.tag, text });
   }
 
   collectCall(node: TSESTree.CallExpression): CheckSqlFinding[] {
@@ -356,9 +378,7 @@ class QuerySiteCollector {
   private checkConnectionByTagExpression(params: ConnectionCheck<TagTarget>): CheckSqlFinding[] {
     const { tag, target } = params;
 
-    const tagAsText = this.context.sourceCode.getText(tag.tag).replace(/^this\./, "");
-
-    if (!doesMatchPattern({ pattern: target.tag, text: tagAsText })) {
+    if (!this.isTagOf(tag, target)) {
       return [];
     }
 
