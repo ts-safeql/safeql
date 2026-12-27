@@ -1,7 +1,6 @@
 {
   "name": "@ts-safeql/plugin-typeorm",
   "version": "6.1.0",
-  "private": true,
   "license": "MIT",
   "repository": {
     "type": "git",
