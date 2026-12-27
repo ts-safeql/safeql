@@ -392,6 +392,11 @@ section("wrapped", () => {
         code: 'import postgres from "postgres"; const legacySql = postgres(); legacySql<{ id: string }[]>`SELECT id FROM users`',
       },
       {
+        name: "should skip the types of the tag the plugin has a target for",
+        options: withConnection({ targets: [{ tag: "sql", skipTypeAnnotations: true }] }),
+        code: toPostgresSource("sql<{ id: string }[]>`SELECT id FROM users`"),
+      },
+      {
         name: "should accept the right types of the other tags",
         options: withConnection({ targets: [legacyTarget] }),
         code: toPostgresSource(

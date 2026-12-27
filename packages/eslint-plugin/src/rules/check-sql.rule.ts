@@ -226,10 +226,10 @@ class QuerySiteCollector {
     tag: TSESTree.TaggedTemplateExpression,
     targets: readonly ConnectionTarget[],
   ): readonly ConnectionTarget[] {
-    const named = targets.filter((target) => "tag" in target && this.isTagOf(tag, target));
+    const named = targets.find((target) => "tag" in target && this.isTagOf(tag, target));
 
-    if (named.length > 0) {
-      return named;
+    if (named !== undefined) {
+      return [named];
     }
 
     const others = targets.filter((target) => !isSkippedTag(target));
