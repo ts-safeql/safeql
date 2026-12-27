@@ -120,6 +120,8 @@ let fatalError: { message: string } | undefined;
 
 const pluginManager = new PluginManager();
 
+const ANY_TAG: ConnectionTarget = { tag: { regex: ".*" } };
+
 interface PluginContext {
   plugins: readonly SafeQLPlugin[];
   targetMatch: TargetMatch | false | undefined;
@@ -130,6 +132,7 @@ type TypeFactsLookup = TsTypeFactsResolver | "linter-without-types" | "parser-wi
 interface ResolvedConnection {
   readonly plugins: ConnectionPluginsAccessor;
   readonly connection: RuleOptionConnection;
+  readonly pluginTargets: readonly ConnectionTarget[];
   readonly facts: TypeFactsLookup;
   readonly annotations: AnnotationResolver;
 }
@@ -212,22 +215,31 @@ class QuerySiteCollector {
       const targetMatch = resolved.plugins.matchTarget(tag, resolved.facts);
       const pluginCtx: PluginContext = { plugins: resolved.plugins.plugins, targetMatch };
       const targets = resolved.connection.targets ?? [];
+      const checked = targetMatch ? this.resolvePluginTagTargets(tag, resolved) : targets;
 
-      if (targets.length === 0 && targetMatch) {
-        return this.collectSite({
-          tag,
-          resolved,
-          target: { tag: { regex: ".*" }, skipTypeAnnotations: targetMatch.skipTypeAnnotations },
-          pluginCtx,
-          baseNode: tag.tag,
-          typeParameter: tag.typeArguments,
-        });
-      }
-
-      return targets.flatMap((target) => {
+      return checked.flatMap((target) => {
         return this.checkConnection({ tag, resolved, target, pluginCtx });
       });
     });
+  }
+
+  private resolvePluginTagTargets(
+    tag: TSESTree.TaggedTemplateExpression,
+    { connection: { targets = [] }, pluginTargets }: ResolvedConnection,
+  ): readonly ConnectionTarget[] {
+    const named = targets.find((target) => "tag" in target && this.isTagOf(tag, target));
+
+    if (named !== undefined) {
+      return [named];
+    }
+
+    const others = targets.filter((target) => !isSkippedTag(target));
+    return others.length > 0 ? others : pluginTargets;
+  }
+
+  private isTagOf(tag: TSESTree.TaggedTemplateExpression, target: TagTarget): boolean {
+    const text = this.context.sourceCode.getText(tag.tag).replace(/^this\./, "");
+    return doesMatchPattern({ pattern: target.tag, text });
   }
 
   collectCall(node: TSESTree.CallExpression): CheckSqlFinding[] {
@@ -252,7 +264,7 @@ class QuerySiteCollector {
         return this.collectSite({
           tag: node,
           resolved,
-          target: { tag: { regex: ".*" } },
+          target: ANY_TAG,
           baseNode: node.callee,
           typeParameter: node.typeArguments,
           query,
@@ -293,6 +305,8 @@ class QuerySiteCollector {
     const program = this.context.sourceCode.parserServices?.program ?? null;
     const project = new PluginProjectFactsReader(program);
     const connection = plugins.applyDefaults(rawConnection, project);
+    const defaults = plugins.applyDefaults({ ...rawConnection, targets: undefined }, project);
+    const pluginTargets = defaults.targets ?? [ANY_TAG];
     const facts = this.resolveTypeFacts(connection);
 
     const annotations = new AnnotationResolver({
@@ -301,7 +315,7 @@ class QuerySiteCollector {
       reserved: collectReservedTypes(connection),
     });
 
-    return { plugins, connection, facts, annotations };
+    return { plugins, connection, pluginTargets, facts, annotations };
   }
 
   private resolveTypeFacts(connection: RuleOptionConnection): TypeFactsLookup {
@@ -356,9 +370,7 @@ class QuerySiteCollector {
   private checkConnectionByTagExpression(params: ConnectionCheck<TagTarget>): CheckSqlFinding[] {
     const { tag, target } = params;
 
-    const tagAsText = this.context.sourceCode.getText(tag.tag).replace(/^this\./, "");
-
-    if (!doesMatchPattern({ pattern: target.tag, text: tagAsText })) {
+    if (!this.isTagOf(tag, target)) {
       return [];
     }
 
@@ -681,6 +693,10 @@ class ConnectionPluginsAccessor {
       return (plugin.queryNodeKinds ?? []).filter((selector) => selector.kind === "CallExpression");
     });
   }
+}
+
+function isSkippedTag(target: ConnectionTarget): boolean {
+  return "tag" in target && target.skipTypeAnnotations === true;
 }
 
 function hasCallSelector(plugin: SafeQLPlugin, node: TSESTree.CallExpression): boolean {
