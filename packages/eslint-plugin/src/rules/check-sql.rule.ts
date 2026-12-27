@@ -136,7 +136,6 @@ interface ResolvedConnection {
   readonly connection: RuleOptionConnection;
   readonly pluginTargets: readonly ConnectionTarget[];
   readonly facts: TypeFactsLookup;
-  readonly annotations: AnnotationResolver;
 }
 
 interface SiteDraft {
@@ -313,13 +312,7 @@ class QuerySiteCollector {
     const pluginTargets = defaults.targets ?? [ANY_TAG];
     const facts = this.resolveTypeFacts(connection);
 
-    const annotations = new AnnotationResolver({
-      facts: facts instanceof TsTypeFactsResolver ? facts : null,
-      sourceCode: this.context.sourceCode,
-      reserved: collectReservedTypes(connection),
-    });
-
-    return { plugins, connection, pluginTargets, facts, annotations };
+    return { plugins, connection, pluginTargets, facts };
   }
 
   private resolveTypeFacts(connection: RuleOptionConnection): TypeFactsLookup {
@@ -410,8 +403,8 @@ class QuerySiteCollector {
   }
 
   private collectSite({ resolved, ...draft }: SiteDraft): CheckSqlFinding[] {
-    const { tag } = draft;
-    const { connection, facts, annotations } = resolved;
+    const { tag, target } = draft;
+    const { connection, facts } = resolved;
 
     if (fatalError !== undefined) {
       const hint = isInEditorEnv()
@@ -444,7 +437,11 @@ class QuerySiteCollector {
       this.sites.push({
         ...draft,
         connection,
-        annotations,
+        annotations: new AnnotationResolver({
+          facts: typedFacts,
+          sourceCode: this.context.sourceCode,
+          reserved: new Set([...collectReservedTypes(connection), ...listTransformTypes(target)]),
+        }),
         facts: typedFacts,
         ...query,
       });
@@ -528,15 +525,14 @@ function findInvalidColumnKey(connection: RuleOptionConnection) {
 
 function collectReservedTypes(connection: RuleOptionConnection): Set<string> {
   return memoize({
-    key: `reserved-types:${JSON.stringify([connection.overrides, connection.targets])}`,
+    key: `reserved-types:${JSON.stringify(connection.overrides)}`,
     value: () => {
       const typeNames = Object.values(connection.overrides?.types ?? {}).map((value) => {
         return typeof value === "string" ? value : value.return;
       });
 
       const columnTypes = Object.values(connection.overrides?.columns ?? {});
-      const resultTypes = (connection.targets ?? []).flatMap(listTransformTypes);
-      return new Set<string>([...typeNames, ...columnTypes, ...resultTypes]);
+      return new Set<string>([...typeNames, ...columnTypes]);
     },
   });
 }
@@ -911,6 +907,10 @@ class QueryOutcomeChecker {
       hasAnnotation: Boolean(typeParameter),
     });
 
+    if (comparison.kind === "different" && comparison.fixText === this.getTypeText(typeParameter)) {
+      return [];
+    }
+
     return [
       {
         kind: "comparison",
@@ -921,6 +921,11 @@ class QueryOutcomeChecker {
         enforceType: connection.enforceType,
       },
     ];
+  }
+
+  private getTypeText(typeParameter: QuerySite["typeParameter"]): string | undefined {
+    const [annotation] = typeParameter?.params ?? [];
+    return annotation && this.sourceCode.getText(annotation);
   }
 
   private checkCallTypes({

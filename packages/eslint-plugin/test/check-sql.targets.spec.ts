@@ -62,15 +62,26 @@ describe("check-sql", () => {
         code: "sql<[rows: { middle_name: string | null; id: number }[], count: number]>`select id, middle_name from member`",
       },
       {
-        name: "transform: tuple with a named type",
+        name: "transform: tuple with a named type, which another tag reads as its row",
         options: withConnection(connections.base, {
-          targets: [{ tag: "sql", transform: "[{type}[], Meta]" }],
+          targets: [{ tag: "sql", transform: "[{type}[], Meta]" }, { tag: "one" }],
         }),
         code: `
-          interface Meta { took: number }
+          interface Meta { id: number }
           type Result = [{ id: number }[], Meta];
           sql<Result>\`select id from member\`;
           sql<[rows: { id: number }[], meta: Meta]>\`select id from member\`;
+          one<Meta>\`select id from member\`;
+        `,
+      },
+      {
+        name: "transform: generic type, written as the fix would write it",
+        options: withConnection(connections.base, {
+          targets: [{ tag: "sql", transform: "[Page<{type}>, Map<string, number>]" }],
+        }),
+        code: `
+          interface Page<T> { rows: T[] }
+          sql<[Page<{ id: number }>, Map<string, number>]>\`select id from member\`;
         `,
       },
     ],
