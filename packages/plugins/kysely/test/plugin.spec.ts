@@ -287,9 +287,10 @@ describe("kysely integration: sql tag", () => {
 
 describe("kysely integration: types the driver parses", () => {
   const schema = dedent`
+    CREATE EXTENSION IF NOT EXISTS citext;
     CREATE TYPE mood AS ENUM ('sad', 'happy');
     CREATE TABLE place (spot POINT NOT NULL, area CIRCLE NOT NULL, stay INTERVAL);
-    CREATE TABLE review (moods mood[] NOT NULL, scores NUMERIC[] NOT NULL);
+    CREATE TABLE review (moods mood[] NOT NULL, scores NUMERIC[] NOT NULL, tags CITEXT[] NOT NULL);
   `;
 
   const withConnection = usePluginTestDatabase({ plugins: [kyselyPlugin], schema });
@@ -329,6 +330,34 @@ describe("kysely integration: types the driver parses", () => {
         code: toKyselySource("sql<{ moods: string }>`SELECT moods FROM review`"),
       },
       {
+        name: "should type an array pg does not parse as the string it returns",
+        options: withConnection(),
+        code: toKyselySource(
+          "sql<{ names: string; stays: string }>`SELECT ARRAY['a'::name] AS names, ARRAY[daterange('2026-01-01', NULL)] AS stays`",
+        ),
+      },
+      {
+        name: "should keep an array pg does not parse as a list inside JSON",
+        options: withConnection(),
+        code: toKyselySource(
+          "sql<{ row: { tags: string[] } }>`SELECT json_build_object('tags', tags) AS row FROM review`",
+        ),
+      },
+      {
+        name: "should accept a list of strings for a list of numerics, which pg reads as numbers",
+        options: withConnection(),
+        code: toKyselySource(
+          "declare const scores: string[]; sql<{ scores: number[] }>`SELECT scores FROM review WHERE 1.5 = ANY(${scores})`",
+        ),
+      },
+      {
+        name: "should accept a list of lists of strings",
+        options: withConnection(),
+        code: toKyselySource(
+          "declare const rows: string[][]; sql<{ name: string }>`SELECT name FROM unnest(${rows}::text[]) AS name`",
+        ),
+      },
+      {
         name: "should keep an array of an enum inside JSON as the labels it holds",
         options: withConnection(),
         code: toKyselySource(
@@ -346,6 +375,14 @@ describe("kysely integration: types the driver parses", () => {
       },
     ],
     invalid: [
+      {
+        name: "should report a single string where a query needs an array pg does not parse",
+        options: withConnection(),
+        code: toKyselySource(
+          "declare const tag: string; sql<{ tags: string }>`SELECT tags FROM review WHERE 'a'::citext = ANY(${tag})`",
+        ),
+        errors: [{ messageId: "invalidQuery" }],
+      },
       {
         name: "a point is not a string",
         options: withConnection(),

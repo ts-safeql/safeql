@@ -187,13 +187,12 @@ export class TsTypeFactsResolver {
     return this.checker.isTupleType(type);
   }
 
-  private findOverrideCast(typeText: string): string | undefined {
+  private findOverrideCast(typeText: string, { isList }: { isList: boolean }): string | undefined {
     const [cast] =
-      this.castOverrides.find(([, value]) => {
-        return doesMatchPattern({
-          pattern: typeof value === "string" ? value : value.parameter,
-          text: typeText,
-        });
+      this.castOverrides.find(([name, value]) => {
+        const pattern = typeof value === "string" ? value : value.parameter;
+        const isArrayType = name.startsWith("_");
+        return !(isList && isArrayType) && doesMatchPattern({ pattern, text: typeText });
       }) ?? [];
 
     return cast;
@@ -290,12 +289,13 @@ export class TsTypeFactsResolver {
 
     const typeText = this.checker.typeToString(type);
     const singular = typeText.replace(/\[\]$/, "");
+    const isList = typeText !== singular;
 
     const buildCastStrategy = (name: string) => {
-      return { kind: "cast", cast: typeText === singular ? name : `${name}[]` } as const;
+      return { kind: "cast", cast: isList ? `${name}[]` : name } as const;
     };
 
-    const known = PRIMITIVE_CASTS.get(singular) ?? this.findOverrideCast(singular);
+    const known = PRIMITIVE_CASTS.get(singular) ?? this.findOverrideCast(singular, { isList });
 
     if (known !== undefined) {
       return buildCastStrategy(known);
