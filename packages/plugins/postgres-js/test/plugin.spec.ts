@@ -397,6 +397,11 @@ section("wrapped", () => {
         code: toPostgresSource("sql<{ id: string }[]>`SELECT id FROM users`"),
       },
       {
+        name: "should skip the types of a tag of the project's own",
+        options: withConnection({ targets: [{ tag: "sql", skipTypeAnnotations: true }] }),
+        code: "declare function sql<T>(parts: TemplateStringsArray): T; sql<{ id: string }[]>`SELECT id FROM users`",
+      },
+      {
         name: "should accept the right types of the other tags",
         options: withConnection({ targets: [legacyTarget] }),
         code: toPostgresSource(

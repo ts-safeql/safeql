@@ -132,6 +132,7 @@ type TypeFactsLookup = TsTypeFactsResolver | "linter-without-types" | "parser-wi
 interface ResolvedConnection {
   readonly plugins: ConnectionPluginsAccessor;
   readonly connection: RuleOptionConnection;
+  readonly pluginTargets: readonly ConnectionTarget[];
   readonly facts: TypeFactsLookup;
   readonly annotations: AnnotationResolver;
 }
@@ -214,7 +215,7 @@ class QuerySiteCollector {
       const targetMatch = resolved.plugins.matchTarget(tag, resolved.facts);
       const pluginCtx: PluginContext = { plugins: resolved.plugins.plugins, targetMatch };
       const targets = resolved.connection.targets ?? [];
-      const checked = targetMatch ? this.resolvePluginTagTargets(tag, targets) : targets;
+      const checked = targetMatch ? this.resolvePluginTagTargets(tag, resolved) : targets;
 
       return checked.flatMap((target) => {
         return this.checkConnection({ tag, resolved, target, pluginCtx });
@@ -224,7 +225,7 @@ class QuerySiteCollector {
 
   private resolvePluginTagTargets(
     tag: TSESTree.TaggedTemplateExpression,
-    targets: readonly ConnectionTarget[],
+    { connection: { targets = [] }, pluginTargets }: ResolvedConnection,
   ): readonly ConnectionTarget[] {
     const named = targets.find((target) => "tag" in target && this.isTagOf(tag, target));
 
@@ -233,7 +234,7 @@ class QuerySiteCollector {
     }
 
     const others = targets.filter((target) => !isSkippedTag(target));
-    return others.length > 0 ? others : [ANY_TAG];
+    return others.length > 0 ? others : pluginTargets;
   }
 
   private isTagOf(tag: TSESTree.TaggedTemplateExpression, target: TagTarget): boolean {
@@ -304,6 +305,8 @@ class QuerySiteCollector {
     const program = this.context.sourceCode.parserServices?.program ?? null;
     const project = new PluginProjectFactsReader(program);
     const connection = plugins.applyDefaults(rawConnection, project);
+    const defaults = plugins.applyDefaults({ ...rawConnection, targets: undefined }, project);
+    const pluginTargets = defaults.targets ?? [ANY_TAG];
     const facts = this.resolveTypeFacts(connection);
 
     const annotations = new AnnotationResolver({
@@ -312,7 +315,7 @@ class QuerySiteCollector {
       reserved: collectReservedTypes(connection),
     });
 
-    return { plugins, connection, facts, annotations };
+    return { plugins, connection, pluginTargets, facts, annotations };
   }
 
   private resolveTypeFacts(connection: RuleOptionConnection): TypeFactsLookup {
@@ -681,14 +684,7 @@ class ConnectionPluginsAccessor {
       const defaults =
         typeof connectionDefaults === "function" ? connectionDefaults(project) : connectionDefaults;
 
-      const { targets = [] } = merged;
-
-      if (targets.length === 0 || !targets.every(isSkippedTag)) {
-        return deepMergeDefaults(merged, defaults);
-      }
-
-      const extended = deepMergeDefaults({ ...merged, targets: undefined }, defaults);
-      return { ...extended, targets: [...targets, ...(extended.targets ?? [])] };
+      return deepMergeDefaults(merged, defaults);
     }, connection);
   }
 
