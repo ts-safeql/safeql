@@ -118,6 +118,12 @@ It returns a [postgres](https://github.com/porsager/postgres) `Sql` instance wit
 
 A plugin that runs its own migrations, such as `@ts-safeql/plugin-kysely`, runs them on this database through `sql`. The database has no URL, so reading `databaseUrl` in a `migrate` hook throws. If multiple plugins provide this hook, the last one wins.
 
+### `migrate`
+
+- **Type:** `(context: { sql; databaseUrl; migrationsDir; projectDir }) => Promise<void | false>`
+
+Applies the migrations in [`migrationsDir`](/api/#connections-migrationsdir) to SafeQL's empty database, in place of the built-in `.sql` runner. Return `false` to have the built-in runner apply them, for example when the folder holds none of the library's own migrations.
+
 ### `connectionDefaults`
 
 - **Type:** `Record<string, unknown> | ((project: PluginProjectFacts) => Record<string, unknown>)`

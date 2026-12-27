@@ -450,6 +450,23 @@ describe("ConnectionOpener", () => {
     expect(replies.get("0")).toMatchObject({ kind: "described" });
   });
 
+  it("should run the .sql files when a plugin finds no migrations of its own", async () => {
+    // ARRANGE
+    const { plugin } = await createPluginDatabase();
+    const migrating = writePlugin({ name: "undecided", hooks: "migrate: async () => false" });
+    const migrationsDir = writeMigrations({ "1.sql": "CREATE TABLE member (id int)" });
+    const request = buildPluginDatabaseRequest(migrationsDir, [plugin, migrating]);
+    const opener = new ConnectionOpener();
+
+    // ACT
+    const { host } = await opener.open(request);
+    const replies = await host.resolveRequests([{ id: "0", sql: "SELECT id FROM member" }]);
+    await opener.close(request);
+
+    // ASSERT
+    expect(replies.get("0")).toMatchObject({ kind: "described" });
+  });
+
   it("should build a database for each configuration of a plugin that runs migrations", async () => {
     // ARRANGE
     const { plugin } = await createPluginDatabase();

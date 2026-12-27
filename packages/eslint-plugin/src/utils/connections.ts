@@ -339,15 +339,20 @@ export class ConnectionOpener {
     }
   }
 
-  private applyMigrations(context: MigrateContext, pluginMigrate: PluginMigrate): Promise<void> {
-    if (pluginMigrate === undefined) {
-      return this.runSqlMigrations(context.sql, context.migrationsDir);
-    }
+  private async applyMigrations(
+    context: MigrateContext,
+    pluginMigrate: PluginMigrate,
+  ): Promise<void> {
+    const result =
+      pluginMigrate !== undefined &&
+      (await runWithFatalError(
+        () => pluginMigrate.handler(context),
+        (error) => buildPluginFatalError({ plugin: pluginMigrate.pluginName, error }),
+      ));
 
-    return runWithFatalError(
-      () => pluginMigrate.handler(context),
-      (error) => buildPluginFatalError({ plugin: pluginMigrate.pluginName, error }),
-    );
+    if (result === false) {
+      await this.runSqlMigrations(context.sql, context.migrationsDir);
+    }
   }
 }
 
