@@ -361,6 +361,10 @@ export interface TypeCheckReport {
 
 export interface TargetMatch {
   skipTypeAnnotations?: boolean;
+  /** Turns the row type into the type the tag returns. Replaces the target's `transform`. */
+  transform?: ResultTransform;
+  /** Set it when the driver can send any value, such as an object as JSON. SafeQL then leaves a value whose PostgreSQL type it doesn't know unchecked, instead of reporting it. */
+  skipsUnknownValues?: boolean;
   /** Returns the row type with its fields named as the library returns them. Replaces the target's `fieldTransform`. */
   renameFields?: (row: PluginResolvedTarget) => PluginResolvedTarget;
   /** When set, SafeQL delegates type comparison to the plugin. */

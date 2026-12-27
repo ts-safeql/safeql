@@ -29,7 +29,8 @@ export class TextQueryBuilder {
 
   build(): SourceQuery {
     const { node, values } = this.query;
-    const text = this.context.facts.contexts.types.getStaticValue(node);
+    const { facts } = this.context;
+    const text = facts.contexts.types.getStaticValue(node);
 
     if (typeof text !== "string") {
       return { kind: "skip" };
@@ -49,7 +50,7 @@ export class TextQueryBuilder {
       return { kind: "invalid", message, node };
     }
 
-    const parameters = (values ?? []).map((value) => this.resolveParameter(value));
+    const parameters = (values ?? []).map((value) => facts.resolveDriverParameter(value));
     const isWrittenHere = this.context.sourceCode.getText(node).slice(1, -1) === text;
     return this.buildQuery({ text, parts, parameters, isWrittenHere });
   }
@@ -96,17 +97,6 @@ export class TextQueryBuilder {
 
     const versions = [parameters.length === 0 ? version : { ...version, sent }];
     return { kind: "query", versions, hasEveryVersion: true };
-  }
-
-  private resolveParameter(value: TSESTree.Expression): Parameter {
-    const { facts } = this.context;
-    const ref = facts.createRef(value);
-    const parameter = facts.resolveParameter(ref, { isPresent: true });
-    const isUnknown = /^(any|unknown)(\[\])*$/.test(facts.contexts.types.getTypeText(value));
-
-    return isUnknown || "error" in parameter
-      ? { strategy: null, ...facts.resolveFacts(ref) }
-      : parameter;
   }
 
   private getOriginal([start, end]: TSESTree.Range): Original {

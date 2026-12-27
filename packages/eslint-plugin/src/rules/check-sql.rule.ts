@@ -20,6 +20,7 @@ import {
   type PluginResolvedTarget,
   type QueryNodeSelector,
   type ResolvedQuery,
+  type ResultTransform,
   type SafeQLPlugin,
   type TargetMatch,
   type TextQuery,
@@ -475,7 +476,8 @@ class QuerySiteCollector {
     const plugins = draft.pluginCtx?.plugins ?? [];
     const sourceCode = this.context.sourceCode;
     const sendsTypes = this.isPrismaMethod(baseNode);
-    const context = { ...options, sourceCode, plugins, sendsTypes };
+    const { skipsUnknownValues = false } = draft.pluginCtx?.targetMatch || {};
+    const context = { ...options, sourceCode, plugins, sendsTypes, skipsUnknownValues };
     return new TemplateQueryBuilder(tag.quasi, context).build();
   }
 
@@ -904,7 +906,7 @@ class QueryOutcomeChecker {
       return [{ kind: "type-reference-skipped", node: expected.node }];
     }
 
-    const row = output ?? (typeParameter && site.query?.kind === "text" ? UNKNOWN_ROW : null);
+    const row = output ?? (typeParameter && findPluginTransform(site) ? UNKNOWN_ROW : null);
     const canBeWider = !site.hasEveryVersion && expected !== null && row !== null;
 
     const comparison = comparer.compare({
@@ -995,13 +997,19 @@ class QueryOutcomeChecker {
 
 const UNKNOWN_ROW: ComparableType = { kind: "type", value: "unknown" };
 
-function getPluginTransform({ query }: QuerySite, [outcome]: readonly QueryOutcome[]) {
-  if (query?.kind !== "text" || outcome.kind !== "ok") {
-    return undefined;
+function findPluginTransform({ query, pluginCtx }: QuerySite): ResultTransform | undefined {
+  const { transform } = query?.kind === "text" ? query : pluginCtx?.targetMatch || {};
+  return transform;
+}
+
+function getPluginTransform(site: QuerySite, [outcome]: readonly QueryOutcome[]) {
+  const transform = findPluginTransform(site);
+
+  if (typeof transform !== "function") {
+    return transform;
   }
 
-  const { transform } = query;
-  return typeof transform === "function" ? transform(outcome.statement) : transform;
+  return outcome.kind === "ok" ? transform(outcome.statement) : undefined;
 }
 
 function isKeptAlive(site: QuerySite) {

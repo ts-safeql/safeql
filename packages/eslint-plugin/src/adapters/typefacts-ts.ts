@@ -121,6 +121,16 @@ export class TsTypeFactsResolver {
     }
   }
 
+  /** Leaves the type out when SafeQL can't tell which one the driver sends, as for an object it sends as JSON. */
+  resolveDriverParameter(value: TSESTree.Expression): Parameter {
+    const ref = this.createRef(value);
+    const parameter = this.resolveParameter(ref, { isPresent: true });
+    const isUnknown = /^(any|unknown)(\[\])*$/.test(this.contexts.types.getTypeText(value));
+    return isUnknown || "error" in parameter
+      ? { strategy: null, ...this.resolveFacts(ref) }
+      : parameter;
+  }
+
   resolveFacts(ref: SourceNodeRef): ParameterFacts {
     const node = this.resolveTsNode(ref);
     const nullable = this.resolveNullability(this.checker.getTypeAtLocation(node));

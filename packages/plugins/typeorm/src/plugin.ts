@@ -1,12 +1,16 @@
 import {
   ast,
   definePlugin,
+  type ExpressionContext,
   NODE_POSTGRES_TYPES,
+  type PluginTypeFacts,
   type ResolveQueryContext,
   type StatementKind,
   type TextQuery,
 } from "@ts-safeql/plugin-utils";
 import type { TSESTree } from "@typescript-eslint/utils";
+
+type ExpressionParams = { node: TSESTree.Expression; context: ExpressionContext };
 
 export default definePlugin({
   name: "typeorm",
@@ -16,6 +20,12 @@ export default definePlugin({
       connectionDefaults: { overrides: { types: NODE_POSTGRES_TYPES } },
       queryNodeKinds: [{ kind: "CallExpression", callee: { property: { nameIn: ["query"] } } }],
       resolveQuery,
+      onTarget: ({ node, context }) => {
+        return isTypeormMethod(node.tag, "sql", context.types)
+          ? { transform: toResult, skipsUnknownValues: true }
+          : undefined;
+      },
+      onExpression,
     };
   },
 });
@@ -23,12 +33,7 @@ export default definePlugin({
 function resolveQuery({ node, types }: ResolveQueryContext): TextQuery | "skip" {
   const [text, values] = node.arguments;
 
-  if (
-    !text ||
-    text.type === "SpreadElement" ||
-    node.callee.type !== "MemberExpression" ||
-    !types.isImportedFrom({ node: node.callee.property, moduleName: "typeorm" })
-  ) {
+  if (!text || text.type === "SpreadElement" || !isTypeormMethod(node.callee, "query", types)) {
     return "skip";
   }
 
@@ -41,6 +46,42 @@ function resolveQuery({ node, types }: ResolveQueryContext): TextQuery | "skip" 
     transform: toResult,
     skipTypeAnnotations: isEntity,
   };
+}
+
+function onExpression({ node, context }: ExpressionParams): string | false | undefined {
+  const tag = node.parent?.parent;
+
+  if (tag?.type !== "TaggedTemplateExpression" || !isTypeormMethod(tag.tag, "sql", context.types)) {
+    return undefined;
+  }
+
+  if (node.type === "Literal" && node.raw === "null") {
+    return "NULL";
+  }
+
+  return isFunction(context) ? false : undefined;
+}
+
+function isTypeormMethod(
+  node: TSESTree.Node,
+  name: string,
+  types: PluginTypeFacts,
+): node is TSESTree.MemberExpression {
+  return (
+    node.type === "MemberExpression" &&
+    node.property.type === "Identifier" &&
+    node.property.name === name &&
+    types.isImportedFrom({ node: node.property, moduleName: "typeorm" })
+  );
+}
+
+function isFunction({ unstable_typescript }: ExpressionContext): boolean {
+  if (unstable_typescript === null) {
+    return false;
+  }
+
+  const { checker, tsNode } = unstable_typescript;
+  return checker.getTypeAtLocation(tsNode).getCallSignatures().length > 0;
 }
 
 function readValues(

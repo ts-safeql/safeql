@@ -28,6 +28,7 @@ interface SourceContext {
   readonly sourceCode: Readonly<TSESLint.SourceCode>;
   readonly plugins: readonly SafeQLPlugin[];
   readonly sendsTypes: boolean;
+  readonly skipsUnknownValues: boolean;
   readonly maxVersions: number;
 }
 
@@ -541,7 +542,12 @@ export class TemplateQueryBuilder {
   }
 
   private resolvePlainValue({ node, isPresent }: InterpolatedExpression) {
-    const { facts } = this.context;
+    const { facts, skipsUnknownValues } = this.context;
+
+    if (facts && skipsUnknownValues) {
+      return facts.resolveDriverParameter(node);
+    }
+
     return (
       facts?.resolveParameter(facts.createRef(node), { isPresent }) ?? createUntypedParameter()
     );
