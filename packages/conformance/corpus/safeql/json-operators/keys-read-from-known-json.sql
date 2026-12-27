@@ -81,6 +81,12 @@ FROM member m
 LEFT JOIN item_doc d ON d.id = m.id + 1
 --> { owner: { name: string; email: string | null } | null; name: string | null }
 
+--# then a key of a nested object that can be null can be null
+SELECT jsonb_build_object('item', to_jsonb(i)) -> 'item' ->> 'title' AS title
+FROM member m
+LEFT JOIN item i ON i.id = m.id + 2
+--> { title: string | null }
+
 --# when a key can be missing
 --# then -> and ->> can be null
 SELECT v.doc -> 'name' AS name, v.doc ->> 'name' AS name_text
@@ -89,6 +95,14 @@ FROM (
   FROM member m
 ) v
 --> { name: string | null; name_text: string | null }
+
+--# then a key that only one branch of CASE has can be null
+SELECT v.doc ->> 'name' AS name
+FROM (
+  SELECT CASE WHEN m.id = 1 THEN jsonb_build_object('name', m.name) ELSE jsonb_build_object('id', m.id) END AS doc
+  FROM member m
+) v
+--> { name: string | null }
 
 --# when an item of a JSON array is read
 --# then it can be null, because the array can be shorter
