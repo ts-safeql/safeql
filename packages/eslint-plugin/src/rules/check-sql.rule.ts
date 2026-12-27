@@ -804,7 +804,7 @@ class QueryOutcomeChecker {
 
     const comparer = new AnnotationComparer({
       ...toCompareOptions(site.connection),
-      transform: getPluginTransform(site) ?? site.target.transform,
+      transform: getPluginTransform(site, outcomes) ?? site.target.transform,
     });
 
     const getComparableString = (target: ComparableType) => comparer.toComparableText(target);
@@ -892,10 +892,11 @@ class QueryOutcomeChecker {
       return [{ kind: "type-reference-skipped", node: expected.node }];
     }
 
-    const canBeWider = !site.hasEveryVersion && expected !== null && output !== null;
+    const row = output ?? (typeParameter && site.query?.kind === "text" ? ANY_ROW : null);
+    const canBeWider = !site.hasEveryVersion && expected !== null && row !== null;
 
     const comparison = comparer.compare({
-      actual: canBeWider ? merger.widenColumns(output, expected) : output,
+      actual: canBeWider ? merger.widenColumns(row, expected) : row,
       expected,
       hasAnnotation: Boolean(typeParameter),
     });
@@ -971,8 +972,15 @@ class QueryOutcomeChecker {
   }
 }
 
-function getPluginTransform({ query }: QuerySite): string | undefined {
-  return query?.kind === "text" ? query.transform : undefined;
+const ANY_ROW: ComparableType = { kind: "type", value: "any" };
+
+function getPluginTransform({ query }: QuerySite, [outcome]: readonly QueryOutcome[]) {
+  if (query?.kind !== "text" || outcome.kind !== "ok") {
+    return undefined;
+  }
+
+  const { transform } = query;
+  return typeof transform === "function" ? transform(outcome.statement) : transform;
 }
 
 function isKeptAlive(site: QuerySite) {

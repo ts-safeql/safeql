@@ -157,6 +157,10 @@ const GROUPED_KINDS = new Set<ComparableType["kind"]>(["type", "union"]);
 const EQUAL: Comparison = { kind: "equal" };
 const AS_WRITTEN = { nullAsOptional: false, nullAsUndefined: false } as const;
 
+export function formatAnnotation(target: ComparableType): string {
+  return new TypeTextFormatter({ ...AS_WRITTEN, inferLiterals: true }, "annotation").format(target);
+}
+
 class TypeTextFormatter {
   private readonly objects = new WeakMap<ComparableType, Type>();
   private readonly texts = new WeakMap<ComparableType, string>();

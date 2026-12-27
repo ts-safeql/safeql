@@ -37,7 +37,6 @@ import type {
   Oid,
   QueryAnalysis,
   QueryUnit,
-  StatementKind,
 } from "./types";
 import type { Column } from "../render/render";
 
@@ -105,7 +104,7 @@ export function createEngine(parser: Parser): Engine {
     resolveAnalysis({ parsedUnit, snapshot, replies, options }) {
       const { unit, parsed } = parsedUnit;
       const { sent } = unit;
-      const [kind] = parsed.ok ? ast.getFirstStatement(parsed.tree) : (["command"] as const);
+      const kind = parsed.ok ? readKind(parsed.tree) : "command";
       const catalog = toCatalogAccessor(snapshot);
       const strings = new StringParameterResolver({ catalog, unit, options });
       const statement = strings.resolveStatement(replies);
@@ -276,6 +275,11 @@ function resolveColumns(analysis: Analysis, described: readonly DescribedColumn[
 
 const SHOWN_SETTING = buildNonnull("shown-setting-never-null");
 
-function buildFailed(kind: StatementKind, diagnostic: Diagnostic): QueryAnalysis {
+function readKind(tree: ParseResult): QueryAnalysis["kind"] {
+  const [kind, body] = ast.getFirstStatement(tree);
+  return body.mergeWhenClauses === undefined ? kind : "merge";
+}
+
+function buildFailed(kind: QueryAnalysis["kind"], diagnostic: Diagnostic): QueryAnalysis {
   return { kind, columns: null, params: [], diagnostics: [diagnostic], calls: [] };
 }

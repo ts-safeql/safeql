@@ -1,4 +1,9 @@
-import { quoteStringLiteral, type TsType, type TypeScriptNullable } from "@ts-safeql/engine";
+import {
+  formatAnnotation,
+  quoteStringLiteral,
+  type TsType,
+  type TypeScriptNullable,
+} from "@ts-safeql/engine";
 import { PluginContextBuilder, typescript as TS } from "@ts-safeql/plugin-utils";
 import { defaultTypeMapping, doesMatchPattern, normalizeIndent } from "@ts-safeql/shared";
 import type { ParserServicesWithTypeInformation, TSESTree } from "@typescript-eslint/utils";
@@ -183,8 +188,16 @@ export class TsTypeFactsResolver {
     return this.checker.isArrayType(type);
   }
 
-  private isTuple(type: ts.Type): type is ts.TypeReference {
+  private isTuple(type: ts.Type): type is ts.TupleTypeReference {
     return this.checker.isTupleType(type);
+  }
+
+  private isPlainTuple(type: ts.Type): type is ts.TupleTypeReference {
+    return (
+      this.isTuple(type) &&
+      !type.target.readonly &&
+      type.target.elementFlags.every((flag) => flag === TS.ElementFlags.Required)
+    );
   }
 
   private findOverrideCast(typeText: string, { isList }: { isList: boolean }): string | undefined {
@@ -520,6 +533,11 @@ export class TsTypeFactsResolver {
     if (this.isArray(type)) {
       const [element] = checker.getTypeArguments(type);
       return { kind: "array", value: read(element) };
+    }
+
+    if (this.isPlainTuple(type)) {
+      const elements = checker.getTypeArguments(type).map((part) => formatAnnotation(read(part)));
+      return buildNamedType(`[${elements.join(", ")}]`);
     }
 
     if (this.isLibraryType(type)) {

@@ -46,6 +46,35 @@ describe("query()", () => {
         ),
       },
       {
+        name: "should accept the rows and their count from an update and a delete",
+        options: withConnection(),
+        code: toSource(dedent`
+          interface Member { name: string; id: number }
+          type Changed = [Member[], number];
+          const update = "UPDATE member SET name = 'x' RETURNING id, name";
+          dataSource.query<Changed>(update);
+          dataSource.query<[rows: Member[], count: number]>(update);
+          dataSource.query<[unknown[], number]>("DELETE FROM member");
+          dataSource.query("DELETE FROM member");
+        `),
+      },
+      {
+        name: "should accept only the rows from an insert, a merge and a select of updated rows",
+        options: withConnection(),
+        code: toSource(dedent`
+          dataSource.query<{ id: number }[]>(\`
+            INSERT INTO member (location) VALUES ('(1,2)') RETURNING id
+          \`);
+          dataSource.query<unknown[]>(\`
+            MERGE INTO member m USING (SELECT 1 AS id) s ON m.id = s.id
+            WHEN MATCHED THEN UPDATE SET name = 'x'
+          \`);
+          dataSource.query<{ id: number }[]>(\`
+            WITH changed AS (UPDATE member SET name = NULL RETURNING id) SELECT id FROM changed
+          \`);
+        `),
+      },
+      {
         name: "should leave a query() that is not TypeORM's",
         options: withConnection(),
         code: toSource(dedent`
@@ -90,6 +119,22 @@ describe("query()", () => {
         options: withConnection(),
         code: toSource('manager.query<{ id: string }[]>("SELECT id FROM member");'),
         output: toSource('manager.query<{ id: number }[]>("SELECT id FROM member");'),
+        errors: [{ messageId: "incorrectTypeAnnotations" }],
+      },
+      {
+        name: "should fix a delete typed as rows only",
+        options: withConnection(),
+        code: toSource('manager.query<{ id: number }[]>("DELETE FROM member RETURNING id");'),
+        output: toSource(
+          'manager.query<[{ id: number }[], number]>("DELETE FROM member RETURNING id");',
+        ),
+        errors: [{ messageId: "incorrectTypeAnnotations" }],
+      },
+      {
+        name: "should report rows expected from an update that returns none",
+        options: withConnection(),
+        code: toSource(`manager.query<{ id: number }[]>("UPDATE member SET name = 'x'");`),
+        output: toSource(`manager.query<[any[], number]>("UPDATE member SET name = 'x'");`),
         errors: [{ messageId: "incorrectTypeAnnotations" }],
       },
     ],

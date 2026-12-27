@@ -48,6 +48,8 @@ export class AnnotationResolver {
       }
       case "TSIndexedAccessType":
         return facts?.resolveAnnotation(facts.createRef(node), reserved) ?? buildOpaqueType(text);
+      case "TSTupleType":
+        return facts?.resolveAnnotation(facts.createRef(node), reserved) ?? buildNamedType(text);
       case "TSTypeReference":
         return this.readReference(node) ?? buildOpaqueType(text);
       case "TSArrayType":
