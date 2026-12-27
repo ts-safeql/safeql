@@ -1,4 +1,5 @@
 ---
+"@ts-safeql/eslint-plugin": patch
 "@ts-safeql/plugin-kysely": patch
 ---
 
@@ -7,3 +8,5 @@ In Kysely projects that use `PostgresDialect`, a string is now accepted for a `j
 ```ts
 sql`UPDATE users SET settings = ${JSON.stringify(settings)}`;
 ```
+
+If you use `pg` directly, set `overrides: { types: { jsonb: { parameter: "string" } } }`. An override can now leave out `return`, and results keep the type SafeQL infers.

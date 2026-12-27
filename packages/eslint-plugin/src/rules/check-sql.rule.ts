@@ -527,10 +527,7 @@ function collectReservedTypes(connection: RuleOptionConnection): Set<string> {
   return memoize({
     key: `reserved-types:${JSON.stringify(connection.overrides)}`,
     value: () => {
-      const typeNames = Object.values(connection.overrides?.types ?? {}).map((value) => {
-        return typeof value === "string" ? value : value.return;
-      });
-
+      const typeNames = Object.values(resolveReturnTypes(connection));
       const columnTypes = Object.values(connection.overrides?.columns ?? {});
       return new Set<string>([...typeNames, ...columnTypes]);
     },
@@ -585,13 +582,22 @@ function buildWorkerRequest(site: QuerySite, projectDir: string): WorkerRequest 
     },
     renderOptions: {
       overrides: {
-        types: connection.overrides?.types ?? {},
+        types: resolveReturnTypes(connection),
         columns: connection.overrides?.columns ?? {},
       },
       fieldTransform: target.fieldTransform ?? null,
     },
     units: [],
   };
+}
+
+function resolveReturnTypes({ overrides }: RuleOptionConnection): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(overrides?.types ?? {}).flatMap(([name, override]) => {
+      const type = typeof override === "string" ? override : override.return;
+      return type === undefined ? [] : [[name, type]];
+    }),
+  );
 }
 
 function resolveStringOverrides({

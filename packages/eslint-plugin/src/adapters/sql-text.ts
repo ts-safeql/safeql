@@ -5,7 +5,7 @@ export interface SqlTextPart {
   readonly parameter: number;
 }
 
-const ESCAPE_PREFIX = /(?:^|[^\w$])e$/i;
+const ESCAPE_PREFIX = /(?:^|[^\w$\u0080-\uffff])e$/i;
 
 export class SqlTextScanner {
   constructor(private readonly text: string) {}
@@ -43,7 +43,7 @@ export class SqlTextScanner {
     let index = 0;
 
     return this.hideOpaqueText()
-      .split(/((?<![\w$])\$\d+)/)
+      .split(/((?<![\w$\u0080-\uffff])\$\d+)/)
       .map((hidden, position) => {
         const sql = this.text.slice(index, index + hidden.length);
         const part = { index, sql, parameter: position % 2 === 1 ? Number(sql.slice(1)) : 0 };

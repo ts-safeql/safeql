@@ -502,6 +502,8 @@ In this case, you can use the following syntax:
 }
 ```
 
+Leave out `return` to keep the type SafeQL infers for results.
+
 A plain `string` in a query is accepted for every type SafeQL returns as `string`, such as `uuid`, `bigint` and `numeric`. If your code has its own type for one of them, name it, and a plain `string` is an error. Use the PostgreSQL name of the type, such as `int8` for `bigint`. Naming a domain does the same for its base type, because PostgreSQL doesn't tell the two apart in a comparison:
 
 ```json

@@ -88,6 +88,7 @@ describe("query()", () => {
           );
           dataSource.query("UPDATE member SET settings = $1", [JSON.stringify(changes.settings)]);
           dataSource.query<{ id: number }[]>("SELECT id FROM member WHERE id = ANY($1)", [[1, 2]]);
+          dataSource.query<{ a: number; b: number }[]>("SELECT $1::int AS a, $1 AS b", ["1"]);
         `),
       },
       {
@@ -165,6 +166,30 @@ describe("query()", () => {
           dataSource.query("DELETE FROM member WHERE id = $1", [joinedAt]);
         `),
         errors: [{ messageId: "invalidQuery", line: 9, column: 47 }],
+      },
+      {
+        name: "should report an optional value whose type its column does not take",
+        options: withConnection(),
+        code: toSource(dedent`
+          declare const name: string | undefined;
+          dataSource.query("DELETE FROM member WHERE id = $1", [name]);
+        `),
+        errors: [{ messageId: "invalidQuery", line: 9, column: 47 }],
+      },
+      {
+        name: "should report a value whose type PostgreSQL cannot tell",
+        options: withConnection(),
+        code: toSource(dedent`
+          declare const at: Date;
+          dataSource.query<{ day: Date }[]>("SELECT date_trunc('day', $1) AS day", [at]);
+        `),
+        errors: [{ messageId: "invalidQuery", line: 9, column: 43 }],
+      },
+      {
+        name: "should report a value the query does not use",
+        options: withConnection(),
+        code: toSource('dataSource.query("UPDATE member SET name = $2", ["a", "b"]);'),
+        errors: [{ messageId: "invalidQuery" }],
       },
       {
         name: "should report null for a column that is never null",
