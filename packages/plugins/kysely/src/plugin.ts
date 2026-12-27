@@ -88,10 +88,10 @@ const PG_TYPES = {
   ...Object.fromEntries(
     ARRAYS_PG_DOES_NOT_PARSE.trim()
       .split(/\s+/)
-      .map((name) => [`_${name}`, "string"]),
+      .map((name) => [`_${name}`, { parameter: "string[]", return: "string" }]),
   ),
   "enum[]": "string",
-  _numeric: { parameter: "string", return: "number[]" },
+  _numeric: { parameter: "string[]", return: "number[]" },
   point: { parameter: "string", return: "{ x: number; y: number }" },
   circle: { parameter: "string", return: "{ x: number; y: number; radius: number }" },
   interval: {

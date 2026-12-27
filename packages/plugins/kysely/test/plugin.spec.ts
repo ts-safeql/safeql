@@ -369,6 +369,14 @@ describe("kysely integration: types the driver parses", () => {
     ],
     invalid: [
       {
+        name: "should report a single string where a query needs an array pg does not parse",
+        options: withConnection(),
+        code: toKyselySource(
+          "declare const tag: string; sql<{ tags: string }>`SELECT tags FROM review WHERE 'a'::citext = ANY(${tag})`",
+        ),
+        errors: [{ messageId: "invalidQuery" }],
+      },
+      {
         name: "a point is not a string",
         options: withConnection(),
         code: toKyselySource("sql<{ spot: string }>`SELECT spot FROM place`"),

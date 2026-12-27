@@ -111,7 +111,7 @@ SafeQL types `point`, `circle` and `interval` as `string`. `node-postgres` parse
         "circle": "{ x: number; y: number; radius: number }",
         "interval": "IPostgresInterval",
         "enum[]": "string",
-        "_citext": "string",
+        "_citext": { "parameter": "string[]", "return": "string" },
         "_numeric": "number[]"
       }
     }
