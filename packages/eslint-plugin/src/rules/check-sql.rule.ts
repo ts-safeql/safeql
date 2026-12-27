@@ -120,6 +120,8 @@ let fatalError: { message: string } | undefined;
 
 const pluginManager = new PluginManager();
 
+const ANY_TAG: ConnectionTarget = { tag: { regex: ".*" } };
+
 interface PluginContext {
   plugins: readonly SafeQLPlugin[];
   targetMatch: TargetMatch | false | undefined;
@@ -212,18 +214,6 @@ class QuerySiteCollector {
       const targetMatch = resolved.plugins.matchTarget(tag, resolved.facts);
       const pluginCtx: PluginContext = { plugins: resolved.plugins.plugins, targetMatch };
       const targets = resolved.connection.targets ?? [];
-
-      if (targets.length === 0 && targetMatch) {
-        return this.collectSite({
-          tag,
-          resolved,
-          target: { tag: { regex: ".*" }, skipTypeAnnotations: targetMatch.skipTypeAnnotations },
-          pluginCtx,
-          baseNode: tag.tag,
-          typeParameter: tag.typeArguments,
-        });
-      }
-
       const checked = targetMatch ? this.resolvePluginTagTargets(tag, targets) : targets;
 
       return checked.flatMap((target) => {
@@ -242,9 +232,8 @@ class QuerySiteCollector {
       return named;
     }
 
-    return targets.map((target) => {
-      return "tag" in target ? { ...target, skipTypeAnnotations: undefined } : target;
-    });
+    const others = targets.filter((target) => !isSkippedTag(target));
+    return others.length > 0 ? others : [ANY_TAG];
   }
 
   private isTagOf(tag: TSESTree.TaggedTemplateExpression, target: TagTarget): boolean {
@@ -274,7 +263,7 @@ class QuerySiteCollector {
         return this.collectSite({
           tag: node,
           resolved,
-          target: { tag: { regex: ".*" } },
+          target: ANY_TAG,
           baseNode: node.callee,
           typeParameter: node.typeArguments,
           query,
@@ -692,7 +681,14 @@ class ConnectionPluginsAccessor {
       const defaults =
         typeof connectionDefaults === "function" ? connectionDefaults(project) : connectionDefaults;
 
-      return deepMergeDefaults(merged, defaults);
+      const { targets = [] } = merged;
+
+      if (targets.length === 0 || !targets.every(isSkippedTag)) {
+        return deepMergeDefaults(merged, defaults);
+      }
+
+      const extended = deepMergeDefaults({ ...merged, targets: undefined }, defaults);
+      return { ...extended, targets: [...targets, ...(extended.targets ?? [])] };
     }, connection);
   }
 
@@ -701,6 +697,10 @@ class ConnectionPluginsAccessor {
       return (plugin.queryNodeKinds ?? []).filter((selector) => selector.kind === "CallExpression");
     });
   }
+}
+
+function isSkippedTag(target: ConnectionTarget): boolean {
+  return "tag" in target && target.skipTypeAnnotations === true;
 }
 
 function hasCallSelector(plugin: SafeQLPlugin, node: TSESTree.CallExpression): boolean {

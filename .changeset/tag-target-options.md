@@ -2,7 +2,7 @@
 "@ts-safeql/eslint-plugin": patch
 ---
 
-With postgres.js or Slonik, `skipTypeAnnotations` now turns off type checks for the tag you set it on, and only for that tag. Before, it could turn them off for every tag, or for none.
+With the postgres.js plugin, `skipTypeAnnotations` now turns off type checks for the tag you set it on, and only for that tag. Before, it could turn them off for every tag, or for none.
 
 ```ts
 // targets: [{ tag: "legacySql", skipTypeAnnotations: true }]
