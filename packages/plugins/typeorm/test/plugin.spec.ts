@@ -281,6 +281,7 @@ describe("the sql tag", () => {
           dataSource.sql<{ name: string | null }[]>\`SELECT name FROM member WHERE id = \${id}\`;
           manager.sql<[{ id: number }[], number]>\`DELETE FROM member RETURNING id\`;
           repository.sql\`UPDATE member SET settings = \${{ theme: "dark" }}, name = \${null}\`;
+          queryRunner.sql\`DELETE FROM member WHERE name IS \${null}\`;
         `),
       },
       {
@@ -288,7 +289,9 @@ describe("the sql tag", () => {
         options: withConnection(),
         code: toSource(dedent`
           declare const ids: number[];
+          declare const table: string | (() => string);
           dataSource.sql\`SELECT id FROM member WHERE id IN (\${() => ids})\`;
+          dataSource.sql\`SELECT id FROM \${table}\`;
         `),
       },
     ],
@@ -299,6 +302,15 @@ describe("the sql tag", () => {
         code: toSource(dedent`
           declare const name: string;
           dataSource.sql\`DELETE FROM member WHERE id = \${name}\`;
+        `),
+        errors: [{ messageId: "invalidQuery", line: 9 }],
+      },
+      {
+        name: "should report a date whose type PostgreSQL can't tell, since TypeORM doesn't send it",
+        options: withConnection(),
+        code: toSource(dedent`
+          declare const at: Date;
+          dataSource.sql<{ day: Date | null }[]>\`SELECT date_trunc('day', \${at}) AS day\`;
         `),
         errors: [{ messageId: "invalidQuery", line: 9 }],
       },

@@ -26,18 +26,25 @@ interface AddPlaceholderOptions extends ParameterFacts {
   readonly cast?: string;
 }
 
+type SentPurpose = "sent" | "sent-without-types";
+
 export class VersionDraft {
   private readonly checked = new QueryDraft("checked");
-  private readonly sent = new QueryDraft("sent");
+  private readonly sent: QueryDraft;
 
-  constructor(readonly conditions: Conditions) {}
+  constructor(
+    readonly conditions: Conditions,
+    private readonly purpose: SentPurpose = "sent",
+  ) {
+    this.sent = new QueryDraft(purpose);
+  }
 
   get sql(): string {
     return this.checked.sql;
   }
 
   createFork(conditions: Conditions): VersionDraft {
-    const fork = new VersionDraft(conditions);
+    const fork = new VersionDraft(conditions, this.purpose);
     fork.checked.addDraft(this.checked);
     fork.sent.addDraft(this.sent);
     return fork;
@@ -71,7 +78,7 @@ class QueryDraft {
   private readonly placeholders = new Map<Parameter, string>();
   private readonly sourcemaps: QuerySourceMapEntry[] = [];
 
-  constructor(private readonly purpose: "checked" | "sent") {}
+  constructor(private readonly purpose: "checked" | SentPurpose) {}
 
   addDraft({ sql, params, sourcemaps }: QueryDraft) {
     this.sql += sql;
@@ -102,6 +109,10 @@ class QueryDraft {
   }
 
   private addParameter({ strategy, ...facts }: Parameter): string {
+    if (this.purpose === "sent-without-types") {
+      return this.addPlaceholder(facts);
+    }
+
     switch (strategy?.kind) {
       case "literal": {
         const { value, cast } = strategy;

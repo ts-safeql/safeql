@@ -6,7 +6,7 @@
 A plugin can say what a `sql` tag returns, so its users don't have to set a target. Return a `transform` from `onTarget`:
 
 ```ts
-onTarget: () => ({ transform: "{type}[]" });
+onTarget: ({ node }) => (isMyTag(node.tag) ? { transform: "{type}[]" } : undefined);
 ```
 
-With `skipsUnknownValues`, a value whose PostgreSQL type SafeQL doesn't know, such as an object sent as JSON, is no longer an error.
+With `sendsUntypedValues`, SafeQL checks the query as `pg` sends it, with values that have no type.

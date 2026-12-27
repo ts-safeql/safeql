@@ -22,7 +22,7 @@ export default definePlugin({
       resolveQuery,
       onTarget: ({ node, context }) => {
         return isTypeormMethod(node.tag, "sql", context.types)
-          ? { transform: toResult, skipsUnknownValues: true }
+          ? { transform: toResult, sendsUntypedValues: true }
           : undefined;
       },
       onExpression,
@@ -55,7 +55,7 @@ function onExpression({ node, context }: ExpressionParams): string | false | und
     return undefined;
   }
 
-  if (node.type === "Literal" && node.raw === "null") {
+  if (context.types.getTypeText(node) === "null") {
     return "NULL";
   }
 
@@ -81,7 +81,9 @@ function isFunction({ unstable_typescript }: ExpressionContext): boolean {
   }
 
   const { checker, tsNode } = unstable_typescript;
-  return checker.getTypeAtLocation(tsNode).getCallSignatures().length > 0;
+  const type = checker.getTypeAtLocation(tsNode);
+  const types = type.isUnion() ? type.types : [type];
+  return types.some((each) => each.getCallSignatures().length > 0);
 }
 
 function readValues(
