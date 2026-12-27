@@ -112,14 +112,21 @@ describe("the migrate hook", () => {
     expect(await listColumns("member")).toEqual(["code"]);
   });
 
-  it("should run what TypeORM generates for uuid, citext, hstore and view entities", async () => {
+  it("should add the extensions and the table that generated migrations rely on", async () => {
     // ARRANGE
-    const migration = toMigration(
-      "CreateTeam1700000000000",
-      'CREATE TABLE "team" ("id" uuid DEFAULT uuid_generate_v4(), "name" citext, "tags" hstore)',
-      'CREATE VIEW "team_name" AS SELECT name FROM team',
-      `INSERT INTO "typeorm_metadata"("database", "schema", "table", "type", "name", "value") VALUES (DEFAULT, 'public', DEFAULT, 'VIEW', 'team_name', 'SELECT name FROM team')`,
-    );
+    const migration = dedent`
+      import { Table } from "typeorm";
+
+      export class CreateTeam1700000000000 {
+        id = { name: "id", type: "uuid", isGenerated: true, generationStrategy: "uuid" } as const;
+
+        async up(queryRunner) {
+          await queryRunner.createTable(new Table({ name: "team", columns: [this.id] }));
+          await queryRunner.query("ALTER TABLE team ADD name CITEXT, ADD tags hstore");
+          await queryRunner.query("INSERT INTO typeorm_metadata(type, name) VALUES ('VIEW', 'x')");
+        }
+      }
+    `;
 
     writeFile("create-team.ts", migration);
 
@@ -127,10 +134,10 @@ describe("the migrate hook", () => {
     await runMigrations();
 
     // ASSERT
-    expect(await listColumns("team_name")).toEqual(["name"]);
+    expect(await listColumns("team")).toEqual(["id", "name", "tags"]);
   });
 
-  it("should add the extensions of a migration that runs without a transaction", async () => {
+  it("should add an extension without repeating what a migration without a transaction saved", async () => {
     // ARRANGE
     const migration = toMigration(
       "CreateTeam1700000000000",

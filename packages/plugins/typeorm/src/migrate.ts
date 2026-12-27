@@ -2,9 +2,9 @@ import type { MigrateContext } from "@ts-safeql/plugin-utils";
 import fs from "fs";
 import { createRequire } from "module";
 import path from "path";
-import type { DataSource, Logger, MigrationInterface } from "typeorm";
+import type { DataSource, Logger, MigrationInterface, QueryRunner } from "typeorm";
 
-type MigrationClass = { new (): MigrationInterface; prototype: MigrationInterface };
+type MigrationClass = new () => MigrationInterface;
 
 type TsxApi = {
   require: {
@@ -19,14 +19,14 @@ const INSTALLED_PACKAGE = /[\\/]node_modules[\\/]/;
 const FAILS_IN_TRANSACTION = /cannot run inside a transaction block|unsafe use of new value/;
 
 const TYPEORM_EXTENSIONS: Record<string, RegExp> = {
-  "uuid-ossp": /\buuid_\w+\(|\bgenerationStrategy\b/,
+  "uuid-ossp": /\buuid_\w+\(/,
   citext: /\bcitext\b/,
   hstore: /\bhstore\b/,
   cube: /\bcube\b/,
   ltree: /\bltree\b/,
   postgis: /\b(geometry|geography)\b/,
   vector: /\b(vector|halfvec)\b/,
-  btree_gist: /\bexclude\b/i,
+  btree_gist: /no default operator class for access method "gist"/,
 };
 
 const CREATE_METADATA_TABLE = `
@@ -61,15 +61,12 @@ export async function runMigrations(context: MigrateContext): Promise<void | fal
     logger: SILENT_LOGGER,
   });
 
+  const createQueryRunner = dataSource.createQueryRunner.bind(dataSource);
+  dataSource.createQueryRunner = (mode) => addMissingExtensions(createQueryRunner(mode));
   await dataSource.initialize();
 
   try {
     await dataSource.query(CREATE_METADATA_TABLE);
-
-    for (const extension of listExtensions(migrations)) {
-      await dataSource.query(`CREATE EXTENSION "${extension}"`).catch(() => {});
-    }
-
     await runPending(dataSource, "each");
   } finally {
     await dataSource.destroy();
@@ -92,13 +89,36 @@ async function runPending(dataSource: DataSource, transaction: "each" | "none"):
   }
 }
 
-function listExtensions(migrations: MigrationClass[]): string[] {
-  const code = migrations.map(({ prototype }) => String(prototype.up)).join("\n");
+function addMissingExtensions(queryRunner: QueryRunner): QueryRunner {
+  const query = queryRunner.query.bind(queryRunner);
+  const missing = new Map(Object.entries(TYPEORM_EXTENSIONS));
 
-  return Object.keys(TYPEORM_EXTENSIONS).filter((name) => {
-    const createdHere = new RegExp(`create extension "?${name}\\b`, "i");
-    return TYPEORM_EXTENSIONS[name].test(code) && !createdHere.test(code);
-  });
+  queryRunner.query = async (...args: Parameters<QueryRunner["query"]>) => {
+    const isInTransaction = await query("SAVEPOINT safeql").then(
+      () => true,
+      () => false,
+    );
+
+    try {
+      return await query(...args);
+    } catch (error) {
+      const [extension] = [...missing].find(([, pattern]) => pattern.test(String(error))) ?? [];
+
+      if (extension === undefined) {
+        throw error;
+      }
+
+      if (isInTransaction) {
+        await query("ROLLBACK TO SAVEPOINT safeql");
+      }
+
+      missing.delete(extension);
+      await query(`CREATE EXTENSION IF NOT EXISTS "${extension}"`);
+      return await queryRunner.query(...args);
+    }
+  };
+
+  return queryRunner;
 }
 
 function loadMigrations(folder: string): MigrationClass[] {
