@@ -57,7 +57,7 @@ export class ConnectionOpener {
     const { key, connect } = this.resolveOpening(request);
 
     if (connection.kind === "migrations" && connection.watchMode) {
-      const directory = path.join(projectDir, connection.migrationsDir);
+      const directory = path.resolve(projectDir, connection.migrationsDir);
       this.watcher.watch({ key, directory, onChange: () => void this.outdated.add(key) });
     }
 
@@ -178,7 +178,7 @@ export class ConnectionOpener {
       buildShadowDatabaseName({ projectDir, migrationsDir, platform: process.platform });
 
     const databaseUrl = buildMigrationsDatabaseUrl(connectionUrl, database);
-    const migrationsPath = path.join(projectDir, migrationsDir);
+    const migrationsPath = path.resolve(projectDir, migrationsDir);
 
     const connect = async () => {
       const pluginMigrate = runWithPluginError("unknown", () => {
@@ -226,7 +226,7 @@ export class ConnectionOpener {
     try {
       const context: MigrateContext = {
         sql,
-        migrationsDir: path.join(projectDir, connection.migrationsDir),
+        migrationsDir: path.resolve(projectDir, connection.migrationsDir),
         projectDir,
         get databaseUrl(): string {
           throw new Error(
@@ -436,7 +436,7 @@ function buildConnectionKey(database: string, { connection }: WorkerRequest): st
 }
 
 function buildPluginDatabaseKey(request: WorkerRequest, connection: MigrationsConnection): string {
-  const migrationsPath = path.join(request.projectDir, connection.migrationsDir);
+  const migrationsPath = path.resolve(request.projectDir, connection.migrationsDir);
   return buildConnectionKey(JSON.stringify([migrationsPath, connection.plugins]), request);
 }
 
