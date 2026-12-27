@@ -8,6 +8,7 @@ import {
 import { constantLiterals, expressionNullability } from "./expr";
 import { type ColumnSource, type ExpressionScope, isType, SourceCache, scopes } from "./scope";
 import type {
+  A_Expr,
   ColumnRef,
   FuncCall,
   JsonAggConstructor,
@@ -24,7 +25,7 @@ import type {
 import { ast } from "./ast";
 import { callRules } from "./calls";
 import { scopeBuilder, type Slot, type NamespaceItem } from "./relations";
-import { findConstructorName } from "./json-paths";
+import { findConstructorName, listPathKeys } from "./json-paths";
 import type { CheckedShapeResolver } from "./json-schema";
 import type { ArrayElementPolicy, Oid } from "./types";
 import type { ColumnOrigin, SqlType } from "../render/render";
@@ -61,6 +62,7 @@ export type JsonShape = Readonly<
         nullability: Nullability;
         optional?: boolean;
       }>[];
+      open?: boolean;
       from?: SqlSource;
     }
   | { kind: "array"; element: JsonShape; elements: Nullability; from?: SqlSource }
@@ -189,6 +191,11 @@ export class JsonShapeBuilder {
         scope.builtins.recordCall({ scope, call: body, kind: aggregate ? kind : "json" });
         return shape;
       }
+      case "A_Expr":
+        return (
+          this.fromOperation(scope, body) ??
+          this.fromSourceType(scope, { kind: "expression", scope, node })
+        );
       case "SubLink":
         return this.fromSublink(scope, body);
       case "CoalesceExpr":
@@ -519,6 +526,38 @@ export class JsonShapeBuilder {
     return /^jsonb?_build_object$/.test(name) ? this.buildKeyedObject(scope, args) : null;
   }
 
+  private fromOperation(scope: ExpressionScope, expression: A_Expr): JsonShape | null {
+    const operator = ast.getOperatorName(expression) ?? "";
+    const source = { kind: "expression", scope, node: { A_Expr: expression } } as const;
+
+    if (
+      !CHANGES.has(operator) ||
+      !this.isJsonValued(scope, source) ||
+      !scope.builtins.isBuiltinOperation(scope, expression)
+    ) {
+      return null;
+    }
+
+    const { lexpr, rexpr } = expression;
+    const left = this.fromNode(scope, lexpr);
+
+    if (operator === "||") {
+      return mergeDocuments(left, this.fromNode(scope, rexpr));
+    }
+
+    const keys = this.listRemovedKeys(scope, expression);
+    return left.kind === "object" && keys !== null ? removeKeys(left, keys) : null;
+  }
+
+  private listRemovedKeys(scope: ExpressionScope, expression: A_Expr): readonly string[] | null {
+    const { rexpr } = expression;
+    const isPath = ast.getOperatorName(expression) === "#-";
+    const type = scope.builtins.resolveType(scope, rexpr);
+    const isList = isPath || (isType(type) && isArrayType(type));
+    const keys = listPathKeys({ snapshot: scope.snapshot, node: rexpr, isList });
+    return isPath && keys?.length !== 1 ? null : keys;
+  }
+
   private buildKeyedObject(scope: ExpressionScope, args: readonly Node[]): JsonShape {
     if (args.length % 2 === 1) {
       return ANY;
@@ -602,14 +641,7 @@ export class JsonShapeBuilder {
   private buildArray({ scope, elements, shapes }: BuildArrayOptions): JsonShape {
     const nullabilities = elements.map((value) => this.resolveNullability(scope, value));
 
-    return listOf(
-      buildUnion(shapes),
-      expressionNullability.mergeNullability({
-        nullClass: "all-args",
-        rule: "json-array-nonnull-with-nonnull-elements",
-        inputs: nullabilities,
-      }),
-    );
+    return listOf(buildUnion(shapes), mergeNullabilities(nullabilities));
   }
 
   private fromAggregate({ scope, call, args }: FromAggregateOptions): JsonShape {
@@ -736,6 +768,7 @@ const EXTENSION_LEAVES: ReadonlyMap<string, JsonShape> = new Map(
     hstore: { kind: "record", value: STRING_LEAF },
     geometry: {
       kind: "object",
+      open: true,
       fields: [
         {
           key: "type",
@@ -753,6 +786,7 @@ export const BUILT = buildNonnull("json-built-value-never-null");
 const NUMBER_TYPES = new Set(["int2", "int4", "int8", "float4", "float8", "numeric"]);
 export const JSON_TYPES = new Set(["json", "jsonb"]);
 const NULLABLE_KINDS = new Set<JsonShape["kind"]>(["any", "null"]);
+const CHANGES = new Set(["||", "-", "#-"]);
 const TO_JSON = new Set(["to_json", "to_jsonb", "row_to_json", "array_to_json"]);
 
 function findCastName(node: Node | undefined): string | undefined {
@@ -979,9 +1013,45 @@ function mergeRepeatedKeys(fields: readonly JsonField[]): readonly JsonField[] {
 }
 
 function mergeFields(earlier: JsonField, later: JsonField): JsonField {
-  return later.optional
-    ? { ...later, shape: buildUnion([earlier.shape, later.shape]), optional: earlier.optional }
-    : later;
+  if (!later.optional) {
+    return later;
+  }
+
+  return {
+    ...later,
+    shape: buildUnion([earlier.shape, later.shape]),
+    nullability: mergeNullabilities([earlier.nullability, later.nullability]),
+    optional: earlier.optional,
+  };
+}
+
+function mergeNullabilities(inputs: readonly Nullability[]): Nullability {
+  return expressionNullability.mergeNullability({
+    nullClass: "all-args",
+    rule: "json-array-nonnull-with-nonnull-elements",
+    inputs,
+  });
+}
+
+function mergeDocuments(left: JsonShape, right: JsonShape): JsonShape | null {
+  if (left.kind === "array" && right.kind === "array") {
+    const element = buildUnion([left.element, right.element]);
+    return listOf(element, mergeNullabilities([left.elements, right.elements]));
+  }
+
+  if (left.kind !== "object" || right.kind !== "object" || right.open) {
+    return null;
+  }
+
+  const fields = mergeRepeatedKeys([...left.fields, ...right.fields]);
+  return { kind: "object", fields, open: left.open };
+}
+
+function removeKeys(
+  { fields, open }: Extract<JsonShape, { kind: "object" }>,
+  keys: readonly string[],
+): JsonShape {
+  return { kind: "object", fields: fields.filter(({ key }) => !keys.includes(key)), open };
 }
 
 function findOutward<T>(

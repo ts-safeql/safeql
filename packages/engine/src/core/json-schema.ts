@@ -174,7 +174,8 @@ class JsonSchemaReader {
       optional: !required.includes(key),
     }));
 
-    return { kind: "object", fields };
+    const open = schema.additionalProperties !== false || "patternProperties" in schema;
+    return { kind: "object", fields, open };
   }
 }
 
