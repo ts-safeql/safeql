@@ -2,6 +2,7 @@ import {
   AnnotationComparer,
   type ComparableType,
   type CompareOptions,
+  type EngineOptions,
   RowTypeMerger,
   type TsType,
 } from "@ts-safeql/engine";
@@ -546,7 +547,11 @@ function buildWorkerRequest(site: QuerySite, projectDir: string): WorkerRequest 
     projectDir,
     connection: toConnectionDescriptor(connection),
     keepAlive: connection.keepAlive ?? true,
-    options: { arrayElements: "assume-non-null", checkUnions: false },
+    options: {
+      arrayElements: "assume-non-null",
+      checkUnions: false,
+      stringOverrides: resolveStringOverrides(connection),
+    },
     renderOptions: {
       overrides: {
         types: connection.overrides?.types ?? {},
@@ -557,6 +562,19 @@ function buildWorkerRequest(site: QuerySite, projectDir: string): WorkerRequest 
     units: [],
   };
 }
+
+function resolveStringOverrides({
+  overrides,
+}: RuleOptionConnection): EngineOptions["stringOverrides"] {
+  return Object.fromEntries(
+    Object.entries(overrides?.types ?? {}).map(([name, override]) => {
+      const pattern = typeof override === "string" ? override : override.parameter;
+      return [name, STRING_TYPES.filter((text) => doesMatchPattern({ pattern, text }))];
+    }),
+  );
+}
+
+const STRING_TYPES = ["string", "string[]"] as const;
 
 function toConnectionDescriptor(connection: RuleOptionConnection): ConnectionDescriptor {
   if ("databaseUrl" in connection) {
