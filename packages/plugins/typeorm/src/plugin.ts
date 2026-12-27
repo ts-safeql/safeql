@@ -9,6 +9,7 @@ import {
   type TextQuery,
 } from "@ts-safeql/plugin-utils";
 import type { TSESTree } from "@typescript-eslint/utils";
+import { runMigrations } from "./migrate";
 
 type ExpressionParams = { node: TSESTree.Expression; context: ExpressionContext };
 
@@ -26,6 +27,7 @@ export default definePlugin({
           : undefined;
       },
       onExpression,
+      migrate: runMigrations,
     };
   },
 });

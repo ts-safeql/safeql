@@ -5,6 +5,6 @@ export default defineBuildConfig([
     entries: ["src/index"],
     declaration: true,
     sourcemap: true,
-    externals: ["@ts-safeql/plugin-utils", "@typescript-eslint/utils", "typeorm"],
+    externals: ["@ts-safeql/plugin-utils", "@typescript-eslint/utils", "tsx", "typeorm"],
   },
 ]);
