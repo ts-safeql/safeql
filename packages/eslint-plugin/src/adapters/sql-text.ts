@@ -5,6 +5,8 @@ export interface SqlTextPart {
   readonly parameter: number;
 }
 
+const ESCAPE_PREFIX = /(?:^|[^\w$])e$/i;
+
 export class SqlTextScanner {
   constructor(private readonly text: string) {}
 
@@ -137,11 +139,13 @@ export class SqlTextScanner {
 
   private findQuotedEnd(start: number, quote: string): number {
     const { text } = this;
+    const hasEscapes =
+      quote === "'" && ESCAPE_PREFIX.test(text.slice(Math.max(start - 2, 0), start));
     let cursor = start + 1;
 
     while (cursor < text.length) {
       if (text[cursor] !== quote) {
-        cursor += 1;
+        cursor += hasEscapes && text[cursor] === "\\" ? 2 : 1;
         continue;
       }
 

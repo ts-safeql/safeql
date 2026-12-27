@@ -109,6 +109,14 @@ describe("query()", () => {
         `),
       },
       {
+        name: "should count the values after a string with an escaped quote",
+        options: withConnection(),
+        code: toSource(dedent`
+          declare const id: number;
+          dataSource.query(\`UPDATE member SET name = E'it\\'s $2' WHERE id = $1\`, [id]);
+        `),
+      },
+      {
         name: "should leave values built at runtime",
         options: withConnection(),
         code: toSource(dedent`
