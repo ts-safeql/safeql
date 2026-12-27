@@ -351,6 +351,13 @@ describe("kysely integration: types the driver parses", () => {
         ),
       },
       {
+        name: "should accept a list of lists of strings",
+        options: withConnection(),
+        code: toKyselySource(
+          "declare const rows: string[][]; sql<{ name: string }>`SELECT name FROM unnest(${rows}::text[]) AS name`",
+        ),
+      },
+      {
         name: "should keep an array of an enum inside JSON as the labels it holds",
         options: withConnection(),
         code: toKyselySource(
