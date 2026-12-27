@@ -236,6 +236,8 @@ function toShape(type: Type): Shape | null {
 
       return { ...element, arrays: element.arrays + 1 };
     }
+    case "tuple":
+      return null;
     case "union": {
       const [object, ...others] = type.members.filter((member) => typeof member !== "string");
       const members = type.members.filter((member) => typeof member === "string");
@@ -288,6 +290,8 @@ function formatType(type: Type): string {
     }
     case "array":
       return `${formatOperand(type.element)}[]`;
+    case "tuple":
+      return `[${type.elements.map(formatType).join(", ")}]`;
     case "union":
       return type.members.map(formatOperand).join(" | ");
   }

@@ -1,0 +1,22 @@
+{
+  "name": "@ts-safeql-demos/plugin-pglite",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc",
+    "lint": "eslint src"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.6.2",
+    "@types/node": "catalog:",
+    "eslint": "catalog:",
+    "typescript": "catalog:",
+    "typescript-eslint": "catalog:"
+  },
+  "dependencies": {
+    "@ts-safeql/eslint-plugin": "workspace:*",
+    "@ts-safeql/plugin-pglite": "workspace:*",
+    "postgres": "catalog:"
+  }
+}

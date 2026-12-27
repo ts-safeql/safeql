@@ -61,7 +61,7 @@ describe("AnnotationResolver", () => {
 
     expect(type).toMatchObject(
       fields === null
-        ? { kind: "type", value: annotation, type: annotation, opaque: true }
+        ? { kind: "type", value: annotation, opaque: true }
         : { kind: "object", value: fields },
     );
   }

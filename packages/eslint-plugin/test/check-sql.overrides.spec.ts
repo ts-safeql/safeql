@@ -76,6 +76,17 @@ describe("check-sql", () => {
         `,
       },
       {
+        name: "with a type that sets only the parameter, so the result keeps its own type",
+        options: withConnection(connections.withTag, {
+          overrides: { types: { role: { parameter: "string" } } },
+        }),
+        code: `
+          type Role = "owner" | "admin" | "editor" | "contributor" | "viewer" | "guest";
+          declare const role: string;
+          sql<{ role: Role }>\`select role from member where role = \${role}\`
+        `,
+      },
+      {
         name: 'with custom type { role: "Role" }',
         options: withConnection(connections.withTag, {
           overrides: { types: { role: "Role" } },

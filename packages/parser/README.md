@@ -31,7 +31,7 @@ container. Moving to a new release follows the steps in `AGENTS.md`.
 ## Tests
 
 ```sh
-pnpm --filter @ts-safeql/parser test -- --run
+pnpm --filter @ts-safeql/parser test --run
 ```
 
 `test/postgres.spec.ts` asks a PostgreSQL 19 server to parse the conformance corpus and PostgreSQL 19's

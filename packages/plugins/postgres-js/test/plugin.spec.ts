@@ -382,6 +382,44 @@ section("wrapped", () => {
     ],
   });
 
+  const legacyTarget = { tag: "legacySql", skipTypeAnnotations: true };
+
+  ruleTester.run("skipTypeAnnotations of one tag", rules["check-sql"], {
+    valid: [
+      {
+        name: "should skip the types of the tag it is set for",
+        options: withConnection({ targets: [{ tag: "sql", transform: "{type}[]" }, legacyTarget] }),
+        code: 'import postgres from "postgres"; const legacySql = postgres(); legacySql<{ id: string }[]>`SELECT id FROM users`',
+      },
+      {
+        name: "should skip the types of the tag the plugin has a target for",
+        options: withConnection({ targets: [{ tag: "sql", skipTypeAnnotations: true }] }),
+        code: toPostgresSource("sql<{ id: string }[]>`SELECT id FROM users`"),
+      },
+      {
+        name: "should skip the types of a tag of the project's own",
+        options: withConnection({ targets: [{ tag: "sql", skipTypeAnnotations: true }] }),
+        code: "declare function sql<T>(parts: TemplateStringsArray): T; sql<{ id: string }[]>`SELECT id FROM users`",
+      },
+      {
+        name: "should accept the right types of the other tags",
+        options: withConnection({ targets: [legacyTarget] }),
+        code: toPostgresSource(
+          "sql.begin(async (tx) => { await tx<{ id: number }[]>`SELECT id FROM users`; await sql<{ id: number }[]>`SELECT id FROM users`; })",
+        ),
+      },
+    ],
+    invalid: [
+      {
+        name: "should check the types of the other tags",
+        options: withConnection({ targets: [legacyTarget] }),
+        code: toPostgresSource("sql<{ id: string }[]>`SELECT id FROM users`"),
+        output: toPostgresSource("sql<{ id: number }[]>`SELECT id FROM users`"),
+        errors: [{ messageId: "incorrectTypeAnnotations" }],
+      },
+    ],
+  });
+
   ruleTester.run("query modifiers", rules["check-sql"], {
     valid: [
       {

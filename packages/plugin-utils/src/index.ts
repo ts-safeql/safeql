@@ -67,7 +67,20 @@ export interface ExpressionContext {
   precedingSQL: string;
   types: PluginTypeFacts;
   typeText: string;
+  /** Whether SafeQL reads `template` and `parts`. Missing when SafeQL is older than the plugin. */
+  readsTemplates?: boolean;
   unstable_typescript: UnstableTypeScriptAccess | null;
+}
+
+/** SQL text and expressions, in the order they are sent. */
+export type SqlParts = readonly (string | TSESTree.Expression | OptionalSqlParts)[];
+
+/** Parts that depend on whether `condition` is truthy, such as a filter that is left out. SafeQL uses `whenUnknown` when no other choice in the query tells. */
+export interface OptionalSqlParts {
+  condition: TSESTree.Expression;
+  whenTrue: SqlParts;
+  whenFalse: SqlParts;
+  whenUnknown: SqlParts;
 }
 
 /** SQL for one interpolated expression. `values` has the expression sent for each `$N`, in order, so the check covers the ones that can be null. */
@@ -78,6 +91,10 @@ export interface ExpressionSql {
   plainValues?: readonly TSESTree.Expression[];
   /** Set it when the library can send something else than a value's type says, such as SQL or a replacement for `undefined`. SafeQL then uses only that a value can be `null`. */
   canReplaceValues?: boolean;
+  /** Set it when the expression is a nested template, such as a fragment. SafeQL then reads the template instead of `sql` and `values`, which older versions of SafeQL still use. It calls `onExpression` for each expression in it, where `precedingSQL` starts at this template. */
+  template?: TSESTree.TemplateLiteral;
+  /** Set it when the expression joins other expressions with SQL, such as `sql.join([a, b], glue)`. SafeQL then reads each expression as if it was written in the query, instead of `sql` and `values`. */
+  parts?: SqlParts;
 }
 
 export interface TargetContext {
@@ -159,6 +176,12 @@ export interface TypeAnnotationCheck {
 
 export type ResolvedQueryTypeCheckResult = TypeCheckReport | TypeAnnotationCheck;
 
+/** The kind of statement a query runs, which for a `WITH` query is its main one. */
+export type StatementKind = "select" | "insert" | "update" | "delete" | "merge" | "command";
+
+/** A target `transform`, such as `"{type}[]"`, or a function that picks one from the kind of statement the query runs. */
+export type ResultTransform = string | ((statement: StatementKind) => string);
+
 export interface ResolvedQuery {
   kind: "sql";
   text: string;
@@ -169,11 +192,29 @@ export interface ResolvedQuery {
   ) => readonly ResolvedQueryTypeCheckResult[] | undefined;
 }
 
+/** A query whose SQL is the value of an expression, such as the first argument of `query("SELECT 1")`. */
+export interface TextQuery {
+  kind: "text";
+  /** Holds the SQL. SafeQL skips the query when the value is not known before the code runs, or has several statements. */
+  node: TSESTree.Expression;
+  /** The expressions sent as `$1`, `$2`, …, or an empty list when none are sent. Leave it out when they are not known. */
+  values?: readonly TSESTree.Expression[];
+  /** Turns the row type into the type the query returns, as a target's `transform` does. */
+  transform?: ResultTransform;
+  /** Set it when the type argument of the call is not the type of the result. */
+  skipTypeAnnotations?: boolean;
+}
+
 /** The freshly created, empty shadow database to apply the project's migrations to. */
 export interface MigrateContext {
+  /** Reading it throws when the database has no URL, such as PGlite. `sql` works with every database. */
   databaseUrl: string;
   sql: Sql;
   migrationsDir: string;
+  projectDir: string;
+}
+
+export interface ShadowDatabaseContext {
   projectDir: string;
 }
 
@@ -194,8 +235,14 @@ export interface SafeQLPlugin {
     handler(): Promise<Sql>;
   };
 
-  /** Applies project migrations to the shadow database, replacing the built-in `.sql` runner. Throw to surface failures. */
-  migrate?(context: MigrateContext): Promise<void>;
+  /**
+   * Opens an empty database that SafeQL applies the migrations of `migrationsDir` to, in place of
+   * a shadow database on a PostgreSQL server. SafeQL ends the connection when it is done with it.
+   */
+  createShadowDatabase?(context: ShadowDatabaseContext): Promise<Sql>;
+
+  /** Applies project migrations to the shadow database, replacing the built-in `.sql` runner. Return `false` to have that runner apply them instead. Throw to surface failures. */
+  migrate?(context: MigrateContext): Promise<void | false>;
 
   /** Returns a `TargetMatch` to check the tag, `false` to skip, or `undefined` to defer. */
   onTarget?(params: {
@@ -205,7 +252,10 @@ export interface SafeQLPlugin {
 
   /** Non-tag query entrypoints (e.g. builder chains), resolved by `resolveQuery`. Rule-only: runs in the checker process. */
   queryNodeKinds?: QueryNodeSelector[];
-  resolveQuery?(params: ResolveQueryContext): ResolvedQuery | "skip";
+  resolveQuery?(params: ResolveQueryContext): ResolvedQuery | TextQuery | "skip";
+
+  /** Set it when an expression can choose between SQL fragments, as in ``a ? sql`x` : sql`y` ``. SafeQL then calls `onExpression` for each side and checks every version of the query. */
+  checksChoices?: boolean;
 
   /** Per interpolated expression: SQL with `$N` placeholders, `false` to skip, or `undefined` for the default `$N::type`. */
   onExpression?(params: {
@@ -311,6 +361,10 @@ export interface TypeCheckReport {
 
 export interface TargetMatch {
   skipTypeAnnotations?: boolean;
+  /** Turns the row type into the type the tag returns. Replaces the target's `transform`. */
+  transform?: ResultTransform;
+  /** Set it when the driver sends each value without its type, as `pg` does. PostgreSQL then has to tell the type from the query, and a value SafeQL knows no PostgreSQL type for, such as an object sent as JSON, is no error. */
+  sendsUntypedValues?: boolean;
   /** Returns the row type with its fields named as the library returns them. Replaces the target's `fieldTransform`. */
   renameFields?: (row: PluginResolvedTarget) => PluginResolvedTarget;
   /** When set, SafeQL delegates type comparison to the plugin. */
@@ -369,6 +423,8 @@ export {
   PluginProjectFactsReader,
   PluginTypeFactsReader,
 } from "./typefacts-ts";
+
+export { NODE_POSTGRES_TYPES } from "./node-postgres";
 
 export { quoteIdentifier, quoteIdentifierPath, quoteLiteral } from "./sql-text";
 

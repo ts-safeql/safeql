@@ -13,5 +13,6 @@ sql<{ moods: string }>`SELECT moods FROM review`;
 
 - An array of an enum is a `string` with Slonik and with Kysely's `PostgresDialect`.
 - `numeric[]` is `number[]` with Kysely's `PostgresDialect`.
+- `citext[]`, `name[]`, `xml[]`, `daterange[]` and other arrays `node-postgres` returns as text are `string` with Kysely's `PostgresDialect`. You can still pass a `string[]` where a query expects such an array.
 - If you use `pg` directly, set the new `"enum[]": "string"` key in `overrides.types`.
 - If you registered your own parser for an array of an enum, its queries are reported until you set that array's type in `overrides.types`, such as `"_mood": "Mood[]"`.

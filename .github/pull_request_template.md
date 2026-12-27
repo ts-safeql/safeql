@@ -2,9 +2,9 @@ Closes #
 
 <!-- In a few plain sentences: what is wrong, and what this PR changes. -->
 
-### Failing test
+### Before / after
 
-<!-- The new test's output without your change. Write "None" if behavior doesn't change, such as for docs. -->
+<!-- What SafeQL did before, and what it does now, for the same query or config. Paste what you really saw. Write "None" if behavior doesn't change, such as for docs. -->
 
 ### AI disclosure
 

@@ -47,9 +47,29 @@ interface BoundType {
 }
 
 export class OverloadResolver {
+  private readonly found = new Map<string, readonly Overload[]>();
+
   constructor(private readonly catalog: CatalogSnapshotAccessor) {}
 
-  listOperators({ names, name, types }: OperatorCall): readonly Overload[] {
+  listOperators(call: OperatorCall): readonly Overload[] {
+    const { names, name, types } = call;
+    const key = toCallKey(["operator", ...ast.listNames(names), name], types);
+    return this.findOrResolve(key, () => this.resolveOperators(call));
+  }
+
+  listFunctions(call: FuncCall, types: readonly ArgType[]): readonly Overload[] {
+    const { funcname, func_variadic: takesArray = false } = call;
+    const key = toCallKey(["function", takesArray, ...ast.listNames(funcname)], types);
+    return this.findOrResolve(key, () => this.resolveFunctions(call, types));
+  }
+
+  private findOrResolve(key: string, resolve: () => readonly Overload[]): readonly Overload[] {
+    const overloads = this.found.get(key) ?? resolve();
+    this.found.set(key, overloads);
+    return overloads;
+  }
+
+  private resolveOperators({ names, name, types }: OperatorCall): readonly Overload[] {
     const known = types.find(isType);
     const binary = types.length === 2;
 
@@ -64,7 +84,7 @@ export class OverloadResolver {
     return this.listCandidates({ overloads, types, exactTypes });
   }
 
-  listFunctions(call: FuncCall, types: readonly ArgType[]): readonly Overload[] {
+  private resolveFunctions(call: FuncCall, types: readonly ArgType[]): readonly Overload[] {
     const overloads = this.listFunctionOverloads(call, types.length);
     return this.listCandidates({ overloads, types, exactTypes: types });
   }
@@ -352,6 +372,14 @@ export class OverloadResolver {
   }
 }
 
+const RESOLVERS = new WeakMap<CatalogSnapshotAccessor, OverloadResolver>();
+
+export function toOverloadResolver(catalog: CatalogSnapshotAccessor): OverloadResolver {
+  const known = RESOLVERS.get(catalog) ?? new OverloadResolver(catalog);
+  RESOLVERS.set(catalog, known);
+  return known;
+}
+
 const FAMILIES = ["same", "compatible"] as const;
 
 const PSEUDO_TYPES: Readonly<Record<string, PseudoType | undefined>> = {
@@ -408,4 +436,8 @@ function filterHighest(
   const counts = overloads.map(count);
   const highest = Math.max(...counts);
   return overloads.filter((_, index) => counts[index] === highest);
+}
+
+function toCallKey(name: readonly unknown[], types: readonly ArgType[]): string {
+  return JSON.stringify([name, types.map((type) => (isType(type) ? type.oid : type))]);
 }

@@ -35,7 +35,7 @@ export function buildWorkerRequest(
     projectDir,
     connection,
     keepAlive: false,
-    options: { arrayElements: "assume-non-null", checkUnions: false },
+    options: { arrayElements: "assume-non-null", checkUnions: false, stringOverrides: {} },
     renderOptions: { overrides: { types: {}, columns: {} }, fieldTransform: null },
     units: [{ id: "0", sql: "SELECT 1 AS one", params: [], sourcemaps: [] }],
   };

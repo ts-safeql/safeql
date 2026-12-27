@@ -85,4 +85,29 @@ describe("check-sql", () => {
     ],
     invalid: [],
   });
+
+  const RESULT_TYPES = normalizeIndent`
+    interface Meta { count: number }
+    type Result = [{ id: number }[], Meta];
+    declare function sql<T>(strings: TemplateStringsArray): T;
+  `;
+
+  ruleTester.run("plugin transform", checkSqlRule, {
+    valid: [
+      {
+        name: "should accept a type alias that uses the type a plugin's transform names",
+        options: [{ connections: [connections.withPluginTransform] }],
+        code: `${RESULT_TYPES}\nsql<Result>\`SELECT id FROM member\`;`,
+      },
+    ],
+    invalid: [
+      {
+        name: "should write the type a plugin's transform names",
+        options: [{ connections: [connections.withPluginTransform] }],
+        code: `${RESULT_TYPES}\nsql\`SELECT id FROM member\`;`,
+        output: `${RESULT_TYPES}\nsql<[{ id: number }[], Meta]>\`SELECT id FROM member\`;`,
+        errors: [{ messageId: "missingTypeAnnotations" }],
+      },
+    ],
+  });
 });

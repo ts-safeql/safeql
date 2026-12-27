@@ -1,6 +1,7 @@
 import {
   definePlugin,
   type ExpressionContext,
+  NODE_POSTGRES_TYPES,
   type PluginProjectFacts,
   type PluginTypeFacts,
   type ResolvedQuery,
@@ -74,19 +75,8 @@ function createCamelCaseNames(option: KyselyPluginConfig["camelCase"]): CamelCas
 
 function buildConnectionDefaults(project: PluginProjectFacts) {
   const usesPg = project.listImportedNames("kysely").includes("PostgresDialect");
-  return usesPg ? { overrides: { types: PG_TYPES } } : {};
+  return usesPg ? { overrides: { types: NODE_POSTGRES_TYPES } } : {};
 }
-
-const PG_TYPES = {
-  "enum[]": "string",
-  _numeric: { parameter: "string", return: "number[]" },
-  point: { parameter: "string", return: "{ x: number; y: number }" },
-  circle: { parameter: "string", return: "{ x: number; y: number; radius: number }" },
-  interval: {
-    parameter: "IPostgresInterval",
-    return: `{ years?: number; months?: number; days?: number; hours?: number; minutes?: number; seconds?: number; milliseconds?: number }`,
-  },
-};
 
 const terminalBuilderMethods = [
   "execute",

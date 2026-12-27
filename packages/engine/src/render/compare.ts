@@ -7,6 +7,7 @@ import {
   toDoubleQuoted,
   type Type,
 } from "./type-parser";
+import { RowTypeMerger } from "./row-types";
 
 export interface CompareOptions {
   readonly nullAsOptional: boolean;
@@ -25,6 +26,7 @@ export type ComparableType = Readonly<
   | { kind: "literal"; value: string; base: ComparableType }
   | { kind: "union"; value: readonly ComparableType[] }
   | { kind: "array"; value: ComparableType; syntax?: "array-type" | "type-reference" }
+  | { kind: "tuple"; value: readonly ComparableType[] }
   | {
       kind: "object";
       value: readonly (readonly [key: string, type: ComparableType, optional?: boolean])[];
@@ -52,16 +54,18 @@ export interface RowTypeOptions {
 
 export class AnnotationComparer {
   private readonly display: TypeTextFormatter;
+  private readonly compact: TypeTextFormatter;
 
   constructor(private readonly options: RowTypeOptions) {
     this.display = new TypeTextFormatter(options, "display");
+    this.compact = new TypeTextFormatter(options, "compact");
   }
 
   compare({ actual, expected, hasAnnotation }: CompareParams): Comparison {
     if (!hasAnnotation) {
       return actual === null
         ? EQUAL
-        : { kind: "missing", fixText: this.transform(this.display.format(actual)) };
+        : { kind: "missing", fixText: this.formatRows(actual, this.display) };
     }
 
     if (expected === null) {
@@ -81,14 +85,17 @@ export class AnnotationComparer {
       return EQUAL;
     }
 
-    const fixText = actual === null ? "" : this.transform(this.display.format(actual));
+    const fixText = actual === null ? "" : this.formatRows(actual, this.display);
 
-    if (actual && inferred === null && matchTypes(annotation, parse(fixText))) {
+    const otherTexts = this.listOtherTexts(actual);
+    const texts = inferred === null && actual ? [fixText, ...otherTexts] : otherTexts;
+
+    if (texts.some((text) => matchTypes(annotation, parse(text)))) {
       return EQUAL;
     }
 
     if (actual && transformed) {
-      const compact = this.transform(this.toComparableText(actual));
+      const compact = this.formatRows(actual, this.compact);
 
       if (compact !== fixText && matchTypes(annotation, parse(compact))) {
         return EQUAL;
@@ -97,7 +104,7 @@ export class AnnotationComparer {
 
     const expectedText = written.format(expected);
 
-    if (actual !== null && expectedText === fixText) {
+    if (actual !== null && [fixText, ...otherTexts].includes(expectedText)) {
       return EQUAL;
     }
 
@@ -110,7 +117,25 @@ export class AnnotationComparer {
   }
 
   toComparableText(target: ComparableType): string {
-    return new TypeTextFormatter(this.options, "compact").format(target);
+    return this.compact.format(target);
+  }
+
+  private listOtherTexts(actual: ComparableType | null): readonly string[] {
+    const merger = new RowTypeMerger((type) => this.toComparableText(type));
+    const row = merger.mergeColumns(actual);
+
+    return actual === null || row === null
+      ? []
+      : [
+          this.transform(`(${this.display.format(actual)})`),
+          this.transform(this.display.format(row)),
+        ];
+  }
+
+  private formatRows(target: ComparableType, formatter: TypeTextFormatter): string {
+    const members = target.kind === "union" ? target.value : [target];
+    const texts = members.map((member) => this.transform(formatter.format(member)));
+    return [...new Set(texts)].join(" | ");
   }
 
   private transform(text: string): string {
@@ -132,6 +157,10 @@ export class AnnotationComparer {
 const GROUPED_KINDS = new Set<ComparableType["kind"]>(["type", "union"]);
 const EQUAL: Comparison = { kind: "equal" };
 const AS_WRITTEN = { nullAsOptional: false, nullAsUndefined: false } as const;
+
+export function formatAnnotation(target: ComparableType): string {
+  return new TypeTextFormatter({ ...AS_WRITTEN, inferLiterals: true }, "annotation").format(target);
+}
 
 class TypeTextFormatter {
   private readonly objects = new WeakMap<ComparableType, Type>();
@@ -172,6 +201,11 @@ class TypeTextFormatter {
       case "array": {
         const element = this.parseType(target.value);
         return element === null ? null : { kind: "array", element };
+      }
+
+      case "tuple": {
+        const elements = target.value.map((element) => this.parseType(element));
+        return elements.every((element) => element !== null) ? { kind: "tuple", elements } : null;
       }
 
       case "union": {
@@ -221,6 +255,8 @@ class TypeTextFormatter {
 
         return `${element}[]`;
       }
+      case "tuple":
+        return `[${target.value.map((element) => this.format(element)).join(", ")}]`;
       case "object": {
         const cached = this.texts.get(target);
 
