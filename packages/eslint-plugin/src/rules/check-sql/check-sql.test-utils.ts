@@ -64,6 +64,9 @@ function createConnections(databaseUrl: string) {
         },
       ],
     }),
+    withPluginTransform: buildConnection({
+      plugins: [{ package: path.resolve(tsFixtureDir, "tag-transform-plugin.ts"), config: {} }],
+    }),
     withPluginTargetPriority: buildConnection({
       plugins: [
         {

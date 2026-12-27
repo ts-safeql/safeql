@@ -268,6 +268,63 @@ describe("query()", () => {
   });
 });
 
+describe("the sql tag", () => {
+  const withConnection = usePluginTestDatabase({ plugins: [typeormPlugin], schema });
+
+  ruleTester.run("check-sql", rules["check-sql"], {
+    valid: [
+      {
+        name: "should accept the rows of a data source, a manager and a repository",
+        options: withConnection(),
+        code: toSource(dedent`
+          declare const id: number;
+          dataSource.sql<{ name: string | null }[]>\`SELECT name FROM member WHERE id = \${id}\`;
+          manager.sql<[{ id: number }[], number]>\`DELETE FROM member RETURNING id\`;
+          repository.sql\`UPDATE member SET settings = \${{ theme: "dark" }}, name = \${null}\`;
+          queryRunner.sql\`DELETE FROM member WHERE name IS \${null}\`;
+        `),
+      },
+      {
+        name: "should leave a query with a function, which can return SQL",
+        options: withConnection(),
+        code: toSource(dedent`
+          declare const ids: number[];
+          declare const table: string | (() => string);
+          dataSource.sql\`SELECT id FROM member WHERE id IN (\${() => ids})\`;
+          dataSource.sql\`SELECT id FROM \${table}\`;
+        `),
+      },
+    ],
+    invalid: [
+      {
+        name: "should report a value whose type its column does not take",
+        options: withConnection(),
+        code: toSource(dedent`
+          declare const name: string;
+          dataSource.sql\`DELETE FROM member WHERE id = \${name}\`;
+        `),
+        errors: [{ messageId: "invalidQuery", line: 9 }],
+      },
+      {
+        name: "should report a date whose type PostgreSQL can't tell, since TypeORM doesn't send it",
+        options: withConnection(),
+        code: toSource(dedent`
+          declare const at: Date;
+          dataSource.sql<{ day: Date | null }[]>\`SELECT date_trunc('day', \${at}) AS day\`;
+        `),
+        errors: [{ messageId: "invalidQuery", line: 9 }],
+      },
+      {
+        name: "should add the missing type",
+        options: withConnection(),
+        code: toSource("dataSource.sql`SELECT id FROM member`;"),
+        output: toSource("dataSource.sql<{ id: number }[]>`SELECT id FROM member`;"),
+        errors: [{ messageId: "missingTypeAnnotations" }],
+      },
+    ],
+  });
+});
+
 function toSource(code: string) {
   return dedent`
     import { BaseEntity, type DataSource, type EntityManager, type QueryRunner, type Repository } from "typeorm";

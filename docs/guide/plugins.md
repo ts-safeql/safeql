@@ -157,6 +157,10 @@ Called for each `TaggedTemplateExpression`. Determines whether the tag is a SQL 
 ```ts
 interface TargetMatch {
   skipTypeAnnotations?: boolean;
+  /** Turns the row type into the type the tag returns, such as "{type}[]". Replaces the target's `transform`. */
+  transform?: ResultTransform;
+  /** Set it when the driver sends each value without its type, as `pg` does. */
+  sendsUntypedValues?: boolean;
   /** Returns the row type with its fields named as the library returns them. Replaces the target's `fieldTransform`. */
   renameFields?: (row: PluginResolvedTarget) => PluginResolvedTarget;
   typeCheck?: (ctx: TypeCheckContext) => TypeCheckReport | undefined;

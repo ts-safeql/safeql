@@ -28,6 +28,7 @@ interface SourceContext {
   readonly sourceCode: Readonly<TSESLint.SourceCode>;
   readonly plugins: readonly SafeQLPlugin[];
   readonly sendsTypes: boolean;
+  readonly sendsUntypedValues: boolean;
   readonly maxVersions: number;
 }
 
@@ -172,10 +173,9 @@ export class TemplateQueryBuilder {
       plainValues: [],
     };
 
-    return this.addTemplate(new VersionDraft(conditions), {
-      template: this.quasi,
-      context,
-    });
+    const purpose = this.context.sendsUntypedValues ? "sent-without-types" : "sent";
+    const draft = new VersionDraft(conditions, purpose);
+    return this.addTemplate(draft, { template: this.quasi, context });
   }
 
   private buildVersionPerPath(): readonly VersionDraft[] {
@@ -541,7 +541,12 @@ export class TemplateQueryBuilder {
   }
 
   private resolvePlainValue({ node, isPresent }: InterpolatedExpression) {
-    const { facts } = this.context;
+    const { facts, sendsUntypedValues } = this.context;
+
+    if (facts && sendsUntypedValues) {
+      return facts.resolveDriverParameter(node);
+    }
+
     return (
       facts?.resolveParameter(facts.createRef(node), { isPresent }) ?? createUntypedParameter()
     );
