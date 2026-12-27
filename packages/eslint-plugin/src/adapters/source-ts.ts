@@ -16,7 +16,12 @@ import {
 } from "./conditions";
 import { readMaxQueryVersions, SettingCommentReader } from "./setting-comments";
 import type { Parameter, TsTypeFactsResolver } from "./typefacts-ts";
-import { UNTYPED_PARAMETER, VersionDraft, type Original, type QueryVersion } from "./query-draft";
+import {
+  createUntypedParameter,
+  VersionDraft,
+  type Original,
+  type QueryVersion,
+} from "./query-draft";
 
 interface SourceContext {
   readonly facts: TsTypeFactsResolver | null;
@@ -537,7 +542,9 @@ export class TemplateQueryBuilder {
 
   private resolvePlainValue({ node, isPresent }: InterpolatedExpression) {
     const { facts } = this.context;
-    return facts?.resolveParameter(facts.createRef(node), { isPresent }) ?? UNTYPED_PARAMETER;
+    return (
+      facts?.resolveParameter(facts.createRef(node), { isPresent }) ?? createUntypedParameter()
+    );
   }
 
   private resolveParameter(
@@ -547,7 +554,7 @@ export class TemplateQueryBuilder {
     const { facts } = this.context;
 
     if (facts === null) {
-      return UNTYPED_PARAMETER;
+      return createUntypedParameter();
     }
 
     const ref = facts.createRef(value);

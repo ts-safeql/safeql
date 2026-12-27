@@ -1,3 +1,10 @@
+export interface SqlTextPart {
+  readonly index: number;
+  readonly sql: string;
+  /** The number of a `$1`, `$2`, …, or 0 for the text between them. */
+  readonly parameter: number;
+}
+
 export class SqlTextScanner {
   constructor(private readonly text: string) {}
 
@@ -28,6 +35,19 @@ export class SqlTextScanner {
     }
 
     return output;
+  }
+
+  splitAtParameters(): readonly SqlTextPart[] {
+    let index = 0;
+
+    return this.hideOpaqueText()
+      .split(/((?<![\w$])\$\d+)/)
+      .map((hidden, position) => {
+        const sql = this.text.slice(index, index + hidden.length);
+        const part = { index, sql, parameter: position % 2 === 1 ? Number(sql.slice(1)) : 0 };
+        index += hidden.length;
+        return part;
+      });
   }
 
   hasSeveralStatements(): boolean {

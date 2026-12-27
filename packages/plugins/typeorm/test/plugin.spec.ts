@@ -13,7 +13,9 @@ const schema = dedent`
   CREATE TABLE member (
     id INTEGER PRIMARY KEY GENERATED ALWAYS AS IDENTITY,
     name TEXT,
-    location POINT NOT NULL
+    location POINT NOT NULL,
+    settings JSONB,
+    joined_at TIMESTAMPTZ
   );
 `;
 
@@ -76,6 +78,45 @@ describe("query()", () => {
         `),
       },
       {
+        name: "should accept values of the types their columns take",
+        options: withConnection(),
+        code: toSource(dedent`
+          declare const changes: { name?: string; settings: { theme: string }; joinedAt: Date | null };
+          dataSource.query(
+            "UPDATE member SET name = $1, settings = $2, joined_at = $3 WHERE id = $4",
+            [changes.name, changes.settings, changes.joinedAt, 1],
+          );
+          dataSource.query("UPDATE member SET settings = $1", [JSON.stringify(changes.settings)]);
+          dataSource.query<{ id: number }[]>("SELECT id FROM member WHERE id = ANY($1)", [[1, 2]]);
+        `),
+      },
+      {
+        name: "should accept a value of an unknown type",
+        options: withConnection(),
+        code: toSource(dedent`
+          declare const row: any;
+          dataSource.query("UPDATE member SET joined_at = $1 WHERE id = $2", [row.joinedAt, row.id]);
+        `),
+      },
+      {
+        name: "should read a value that the query uses twice as one",
+        options: withConnection(),
+        code: toSource(dedent`
+          declare const unit: string;
+          dataSource.query<{ joined: Date | null }[]>(\`
+            SELECT date_trunc($1, joined_at) AS joined FROM member GROUP BY date_trunc($1, joined_at)
+          \`, [unit]);
+        `),
+      },
+      {
+        name: "should leave values built at runtime",
+        options: withConnection(),
+        code: toSource(dedent`
+          declare const values: unknown[];
+          dataSource.query<{ id: number }[]>("SELECT id FROM member WHERE id = $1", values);
+        `),
+      },
+      {
         name: "should leave a query() that is not TypeORM's",
         options: withConnection(),
         code: toSource(dedent`
@@ -107,6 +148,32 @@ describe("query()", () => {
           dataSource.query(listNopes);
         `),
         errors: [{ messageId: "invalidQuery", line: 9, column: 18, endLine: 9, endColumn: 27 }],
+      },
+      {
+        name: "should report a value whose type its column does not take",
+        options: withConnection(),
+        code: toSource(dedent`
+          declare const joinedAt: Date;
+          dataSource.query("DELETE FROM member WHERE id = $1", [joinedAt]);
+        `),
+        errors: [{ messageId: "invalidQuery", line: 9, column: 47 }],
+      },
+      {
+        name: "should report null for a column that is never null",
+        options: withConnection(),
+        code: toSource('dataSource.query("INSERT INTO member (location) VALUES ($1)", [null]);'),
+        errors: [{ messageId: "invalidQuery", line: 8, column: 57 }],
+      },
+      {
+        name: "should report a missing value",
+        options: withConnection(),
+        code: toSource('dataSource.query("DELETE FROM member WHERE id = $1 AND name = $2", [1]);'),
+        errors: [
+          {
+            messageId: "invalidQuery",
+            data: { error: "Number of values (1) does not match the query's parameters (2)" },
+          },
+        ],
       },
       {
         name: "should add the missing type",

@@ -68,6 +68,7 @@ export class VersionDraft {
 class QueryDraft {
   sql = "";
   private readonly params: ParameterTypeFacts[] = [];
+  private readonly placeholders = new Map<Parameter, string>();
   private readonly sourcemaps: QuerySourceMapEntry[] = [];
 
   constructor(private readonly purpose: "checked" | "sent") {}
@@ -89,7 +90,10 @@ class QueryDraft {
 
   addFragment({ original, sql, parameters }: AddFragmentOptions) {
     const text = new SqlTextScanner(sql).replacePlaceholders((position) => {
-      return this.addParameter(parameters.at(position) ?? UNTYPED_PARAMETER);
+      const parameter = parameters.at(position) ?? createUntypedParameter();
+      const placeholder = this.placeholders.get(parameter) ?? this.addParameter(parameter);
+      this.placeholders.set(parameter, placeholder);
+      return placeholder;
     });
 
     const generated = { start: this.sql.length, end: this.sql.length + text.length, text };
@@ -138,4 +142,6 @@ function findSentCast(cast: string): string | undefined {
 
 const SENT_WITHOUT_TYPE = /^(int|text)(\[\])*$/;
 
-export const UNTYPED_PARAMETER = { strategy: null, nullable: "unknown" } as const;
+export function createUntypedParameter(): Parameter {
+  return { strategy: null, nullable: "unknown" };
+}
