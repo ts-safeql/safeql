@@ -99,7 +99,7 @@ plugins: [myPlugin({ /* plugin-specific options */ })],
 
 ### `connections.migrationsDir`
 
-The path to the directory where your [database migrations](https://www.prisma.io/dataguide/types/relational/what-are-database-migrations) are located (only `.sql` migration files supported currently). For example:
+The path to the directory where your [database migrations](https://www.prisma.io/dataguide/types/relational/what-are-database-migrations) are located, either absolute or relative to the `package.json` nearest the linted file (only `.sql` migration files supported currently). For example:
 
 ```json
 {
@@ -156,13 +156,15 @@ postgres://postgres:postgres@localhost:5432/postgres
 When using [migrations](#connections-migrationsdir), we don't have a database URL. In order to
 connect to Postgres, we need to connect to an existing database. The default value is:
 
-A connection URL is required to create a shadow database (and drop it after) to query the database
+A connection URL is required to create a shadow database to query the database
 metadata so it can infer the types of the queries, and report any errors.
+
+To use migrations without a PostgreSQL server, add the [PGlite plugin](/plugins/pglite). SafeQL then ignores this option.
 
 ::: tip SHADOW DATABASE
 
 Shadow database is a database that is being used to query the migrations folder metadata. It is created
-and dropped automatically by SafeQL.
+automatically by SafeQL, and [replaced when your migrations change](/guide/configuration#example-3-migrations).
 
 :::
 
@@ -177,7 +179,7 @@ and dropped automatically by SafeQL.
 
 ### `connections.databaseName` (Optional)
 
-The name of the shadow database that will be created and dropped automatically by SafeQL.
+The name of the shadow database that SafeQL creates, and replaces when your migrations change.
 If no value is provided, the default value is `safeql_${underscore_dir_name}_{dir_path_hash}`.
 Read more in [`connectionUrl`](#connections-connectionurl-optional) option. For example:
 
@@ -499,6 +501,30 @@ In this case, you can use the following syntax:
   }
 }
 ```
+
+Leave out `return` to keep the type SafeQL infers for results.
+
+A plain `string` in a query is accepted for every type SafeQL returns as `string`, such as `uuid`, `bigint` and `numeric`. If your code has its own type for one of them, name it, and a plain `string` is an error. Use the PostgreSQL name of the type, such as `int8` for `bigint`. Naming a domain does the same for its base type, because PostgreSQL doesn't tell the two apart in a comparison:
+
+```json
+{
+  "connections": {
+    "overrides": {
+      "types": {
+        "uuid": "Uuid"
+      }
+    }
+  }
+}
+```
+
+```ts
+type Uuid = string & { readonly __brand: "Uuid" };
+
+const find = (id: Uuid) => sql`SELECT name FROM users WHERE public_id = ${id}`;
+```
+
+With Prisma, a `string` for a `uuid` is always an error, because Prisma sends it as text and PostgreSQL refuses it. Write `${id}::uuid`. The Slonik plugin asks for `sql.uuid(id)`.
 
 To override an array type, use its PostgreSQL name, which starts with an underscore: `_numeric` is `numeric[]`. The key `enum[]` sets the type of every array of an enum in query results. It doesn't apply to values you pass to a query, and an override for one array type, such as `_mood`, wins over it:
 

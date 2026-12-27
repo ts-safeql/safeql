@@ -1,3 +1,12 @@
+export interface SqlTextPart {
+  readonly index: number;
+  readonly sql: string;
+  /** The number of a `$1`, `$2`, …, or 0 for the text between them. */
+  readonly parameter: number;
+}
+
+const ESCAPE_PREFIX = /(?:^|[^\w$\u0080-\uffff])e$/i;
+
 export class SqlTextScanner {
   constructor(private readonly text: string) {}
 
@@ -25,6 +34,36 @@ export class SqlTextScanner {
 
       output += text[cursor];
       cursor += 1;
+    }
+
+    return output;
+  }
+
+  splitAtParameters(): readonly SqlTextPart[] {
+    let index = 0;
+
+    return this.hideOpaqueText()
+      .split(/((?<![\w$\u0080-\uffff])\$\d+)/)
+      .map((hidden, position) => {
+        const sql = this.text.slice(index, index + hidden.length);
+        const part = { index, sql, parameter: position % 2 === 1 ? Number(sql.slice(1)) : 0 };
+        index += hidden.length;
+        return part;
+      });
+  }
+
+  hasSeveralStatements(): boolean {
+    return /;[\s;]*[^\s;]/.test(this.hideOpaqueText());
+  }
+
+  private hideOpaqueText(): string {
+    const { text } = this;
+    let output = "";
+
+    while (output.length < text.length) {
+      const cursor = output.length;
+      const end = this.findOpaqueEnd(cursor);
+      output += end === null ? text[cursor] : " ".repeat(end - cursor);
     }
 
     return output;
@@ -100,11 +139,13 @@ export class SqlTextScanner {
 
   private findQuotedEnd(start: number, quote: string): number {
     const { text } = this;
+    const hasEscapes =
+      quote === "'" && ESCAPE_PREFIX.test(text.slice(Math.max(start - 2, 0), start));
     let cursor = start + 1;
 
     while (cursor < text.length) {
       if (text[cursor] !== quote) {
-        cursor += 1;
+        cursor += hasEscapes && text[cursor] === "\\" ? 2 : 1;
         continue;
       }
 

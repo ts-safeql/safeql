@@ -22,21 +22,29 @@ interface AddFragmentOptions {
 
 interface AddPlaceholderOptions extends ParameterFacts {
   readonly values?: ParameterTypeFacts["values"];
+  readonly string?: ParameterTypeFacts["string"];
   readonly cast?: string;
 }
 
+type SentPurpose = "sent" | "sent-without-types";
+
 export class VersionDraft {
   private readonly checked = new QueryDraft("checked");
-  private readonly sent = new QueryDraft("sent");
+  private readonly sent: QueryDraft;
 
-  constructor(readonly conditions: Conditions) {}
+  constructor(
+    readonly conditions: Conditions,
+    private readonly purpose: SentPurpose = "sent",
+  ) {
+    this.sent = new QueryDraft(purpose);
+  }
 
   get sql(): string {
     return this.checked.sql;
   }
 
   createFork(conditions: Conditions): VersionDraft {
-    const fork = new VersionDraft(conditions);
+    const fork = new VersionDraft(conditions, this.purpose);
     fork.checked.addDraft(this.checked);
     fork.sent.addDraft(this.sent);
     return fork;
@@ -67,9 +75,10 @@ export class VersionDraft {
 class QueryDraft {
   sql = "";
   private readonly params: ParameterTypeFacts[] = [];
+  private readonly placeholders = new Map<Parameter, string>();
   private readonly sourcemaps: QuerySourceMapEntry[] = [];
 
-  constructor(private readonly purpose: "checked" | "sent") {}
+  constructor(private readonly purpose: "checked" | SentPurpose) {}
 
   addDraft({ sql, params, sourcemaps }: QueryDraft) {
     this.sql += sql;
@@ -88,7 +97,10 @@ class QueryDraft {
 
   addFragment({ original, sql, parameters }: AddFragmentOptions) {
     const text = new SqlTextScanner(sql).replacePlaceholders((position) => {
-      return this.addParameter(parameters.at(position) ?? UNTYPED_PARAMETER);
+      const parameter = parameters.at(position) ?? createUntypedParameter();
+      const placeholder = this.placeholders.get(parameter) ?? this.addParameter(parameter);
+      this.placeholders.set(parameter, placeholder);
+      return placeholder;
     });
 
     const generated = { start: this.sql.length, end: this.sql.length + text.length, text };
@@ -97,6 +109,10 @@ class QueryDraft {
   }
 
   private addParameter({ strategy, ...facts }: Parameter): string {
+    if (this.purpose === "sent-without-types") {
+      return this.addPlaceholder(facts);
+    }
+
     switch (strategy?.kind) {
       case "literal": {
         const { value, cast } = strategy;
@@ -115,7 +131,9 @@ class QueryDraft {
       }
       case "cast": {
         const cast = this.purpose === "checked" ? strategy.cast : findSentCast(strategy.cast);
-        return this.addPlaceholder({ ...facts, cast });
+        const isString = /^text(\[\])*$/.test(strategy.cast);
+        const string = isString ? { isList: strategy.cast !== "text" } : undefined;
+        return this.addPlaceholder({ ...facts, string, cast });
       }
       case undefined:
         return this.addPlaceholder(facts);
@@ -135,4 +153,6 @@ function findSentCast(cast: string): string | undefined {
 
 const SENT_WITHOUT_TYPE = /^(int|text)(\[\])*$/;
 
-export const UNTYPED_PARAMETER = { strategy: null, nullable: "unknown" } as const;
+export function createUntypedParameter(): Parameter {
+  return { strategy: null, nullable: "unknown" };
+}

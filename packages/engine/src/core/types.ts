@@ -14,6 +14,8 @@ export type ParameterTypeFacts = Readonly<{
   /** The expression as written, so two parameters with the same source hold the same value. */
   source?: string;
   values?: ParameterValues;
+  /** Marks a string, or a list of strings. A driver that sends it without a type can also use it as a `uuid`. */
+  string?: Readonly<{ isList: boolean }>;
 }>;
 
 type SourceSpan = Readonly<{ start: number; end: number; text: string }>;
@@ -43,10 +45,15 @@ export interface QueryUnit {
 /** Chooses whether array elements count as non-null, since Postgres does not record it. */
 export type ArrayElementPolicy = "assume-non-null" | "strict";
 
+/** The TypeScript type of a parameter that Postgres can read as a type other than text. */
+export type StringType = "string" | "string[]";
+
 /** Holds the only user settings inference reads; rendering settings live in RenderOptions. */
 export interface EngineOptions {
   readonly arrayElements: ArrayElementPolicy;
   readonly checkUnions: boolean;
+  /** Lists for each overridden type the string types its override takes. */
+  readonly stringOverrides: Readonly<Record<string, readonly StringType[]>>;
 }
 
 /** Asks the host to describe one statement, so the engine core does no I/O. */
@@ -84,7 +91,7 @@ export interface ResolvedCall {
 
 /** Holds what the engine inferred for one statement before rendering, so callers can render it. */
 export interface QueryAnalysis {
-  readonly kind: StatementKind;
+  readonly kind: StatementKind | "merge";
   readonly calls: readonly ResolvedCall[];
   readonly columns: readonly Column[] | null;
   readonly params: readonly Readonly<{ index: number; oid: Oid }>[];

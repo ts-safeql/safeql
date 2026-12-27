@@ -338,7 +338,6 @@ describe("AnnotationComparer", () => {
   const record = buildType("Record<string, number>");
   const opaqueRecord = { ...record, opaque: true } as const;
   const conditional = { kind: "type", value: "1 extends 1 ? 2 : 3", opaque: true } as const;
-  const opaquePoint = { kind: "type", value: "[number, number]", opaque: true } as const;
 
   const cases: {
     name: string;
@@ -598,7 +597,7 @@ describe("AnnotationComparer", () => {
     {
       name: "read a nullable tuple override in any field order",
       actual: buildRow(["at", buildUnion(buildType("[number, number]"), NULL)], ["id", NUMBER]),
-      expected: buildRow(["id", NUMBER], ["at", buildUnion(opaquePoint, NULL)]),
+      expected: buildRow(["id", NUMBER], ["at", buildUnion(buildType("[number, number]"), NULL)]),
       result: "equal",
     },
     {

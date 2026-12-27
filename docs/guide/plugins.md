@@ -108,6 +108,22 @@ Provides a custom database connection.
 
 When `databaseUrl` or `migrationsDir` is specified, `createConnection` is ignored. If multiple plugins provide this hook, the last one wins.
 
+### `createShadowDatabase`
+
+- **Type:** `(context: { projectDir: string }) => Promise<Sql>`
+
+Provides an empty database for [`migrationsDir`](/api/#connections-migrationsdir), so SafeQL doesn't create a shadow database on a PostgreSQL server. SafeQL applies the migrations to it, checks the queries against it, and ends the connection when it is done.
+
+It returns a [postgres](https://github.com/porsager/postgres) `Sql` instance with one connection (`max: 1`). Never return a connection to a database that holds data.
+
+A plugin that runs its own migrations, such as `@ts-safeql/plugin-kysely`, runs them on this database through `sql`. The database has no URL, so reading `databaseUrl` in a `migrate` hook throws. If multiple plugins provide this hook, the last one wins.
+
+### `migrate`
+
+- **Type:** `(context: { sql; databaseUrl; migrationsDir; projectDir }) => Promise<void | false>`
+
+Applies the migrations in [`migrationsDir`](/api/#connections-migrationsdir) to SafeQL's empty database, in place of the built-in `.sql` runner. Return `false` to have the built-in runner apply them, for example when the folder holds none of the library's own migrations.
+
 ### `connectionDefaults`
 
 - **Type:** `Record<string, unknown> | ((project: PluginProjectFacts) => Record<string, unknown>)`
@@ -147,6 +163,10 @@ Called for each `TaggedTemplateExpression`. Determines whether the tag is a SQL 
 ```ts
 interface TargetMatch {
   skipTypeAnnotations?: boolean;
+  /** Turns the row type into the type the tag returns, such as "{type}[]". Replaces the target's `transform`. */
+  transform?: ResultTransform;
+  /** Set it when the driver sends each value without its type, as `pg` does. */
+  sendsUntypedValues?: boolean;
   /** Returns the row type with its fields named as the library returns them. Replaces the target's `fieldTransform`. */
   renameFields?: (row: PluginResolvedTarget) => PluginResolvedTarget;
   typeCheck?: (ctx: TypeCheckContext) => TypeCheckReport | undefined;

@@ -26,6 +26,7 @@ export function runCheckSqlMigrations<TTypes extends Record<string, unknown>>(sq
     );
 
     CREATE DOMAIN note_body AS TEXT NOT NULL;
+    CREATE DOMAIN member_uuid AS UUID;
 
     CREATE TABLE note (
         id INTEGER PRIMARY KEY GENERATED ALWAYS AS IDENTITY,

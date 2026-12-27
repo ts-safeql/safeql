@@ -32,8 +32,8 @@ npm install -D @ts-safeql/plugin-kysely
 ```
 
 The plugin uses your project's `kysely`, version 0.28 or later. Running TypeScript migrations
-(`migrationsDir`) additionally needs `pg` and `tsx` installed in your project — they're declared as optional peer
-dependencies and only loaded when migrations run.
+(`migrationsDir`) additionally needs `tsx` installed in your project — it's declared as an optional peer
+dependency and only loaded when migrations run.
 
 ## Using the Kysely Plugin
 
@@ -246,7 +246,7 @@ Kysely returns values as its driver does. When your project creates its database
 const rows = await sql<{ spot: { x: number; y: number } }>`SELECT spot FROM place`.execute(db);
 ```
 
-It also types an array of an enum as `string`, because `node-postgres` returns it as text, such as `"{sad,happy}"`, and `numeric[]` as `number[]`, even when it is nested or an item can be null.
+It also types an array of an enum as `string`, because `node-postgres` returns it as text, such as `"{sad,happy}"`, and `numeric[]` as `number[]`, even when it is nested or an item can be null. Other built-in arrays it returns as text, such as `citext[]`, `name[]`, `xml[]` and `daterange[]`, are `string` too. An array of a domain or of a composite type is also returned as text, but SafeQL types it as a list, so set its type in `overrides.types`.
 
 The plugin looks for an import of `PostgresDialect` in the files of your TypeScript project. With another dialect, or when another package creates the database, `point`, `circle` and `interval` are `string`. With `PGliteDialect`, if the same process creates your enum types and queries them, set `"enum[]": "string"` yourself. To use another type, such as `IPostgresInterval` for `interval`, set it in [`overrides.types`](/api/#connections-overrides-types-optional), which always wins.
 

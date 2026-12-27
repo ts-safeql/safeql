@@ -1,4 +1,8 @@
-import { quoteStringLiteral, type TsType, type TypeScriptNullable } from "@ts-safeql/engine";
+import {
+  quoteStringLiteral,
+  type ComparableType,
+  type TypeScriptNullable,
+} from "@ts-safeql/engine";
 import { PluginContextBuilder, typescript as TS } from "@ts-safeql/plugin-utils";
 import { defaultTypeMapping, doesMatchPattern, normalizeIndent } from "@ts-safeql/shared";
 import type { ParserServicesWithTypeInformation, TSESTree } from "@typescript-eslint/utils";
@@ -33,7 +37,7 @@ type TypeArgument = readonly [parameter: ts.Type, value: ts.Type];
 interface AnnotationContext {
   anchor: ts.TypeNode;
   reserved: ReadonlySet<string>;
-  types: Map<ts.Type, TsType | null>;
+  types: Map<ts.Type, ComparableType | null>;
   typeArguments: ReadonlyMap<ts.Type, ts.Type>;
   depth: number;
 }
@@ -117,6 +121,16 @@ export class TsTypeFactsResolver {
     }
   }
 
+  /** Leaves the type out when SafeQL can't tell which one the driver sends, as for an object it sends as JSON. */
+  resolveDriverParameter(value: TSESTree.Expression): Parameter {
+    const ref = this.createRef(value);
+    const parameter = this.resolveParameter(ref, { isPresent: true });
+    const isUnknown = /^(any|unknown)(\[\])*$/.test(this.contexts.types.getTypeText(value));
+    return isUnknown || "error" in parameter
+      ? { strategy: null, ...this.resolveFacts(ref) }
+      : parameter;
+  }
+
   resolveFacts(ref: SourceNodeRef): ParameterFacts {
     const node = this.resolveTsNode(ref);
     const nullable = this.resolveNullability(this.checker.getTypeAtLocation(node));
@@ -130,7 +144,7 @@ export class TsTypeFactsResolver {
     return { nullable: isKnown ? "yes" : "unknown", source };
   }
 
-  resolveAnnotation(ref: SourceNodeRef, reserved: ReadonlySet<string>): TsType | null {
+  resolveAnnotation(ref: SourceNodeRef, reserved: ReadonlySet<string>): ComparableType | null {
     const node = this.resolveTsNode(ref);
 
     if (!TS.isTypeNode(node)) {
@@ -183,17 +197,24 @@ export class TsTypeFactsResolver {
     return this.checker.isArrayType(type);
   }
 
-  private isTuple(type: ts.Type): type is ts.TypeReference {
+  private isTuple(type: ts.Type): type is ts.TupleTypeReference {
     return this.checker.isTupleType(type);
   }
 
-  private findOverrideCast(typeText: string): string | undefined {
+  private isPlainTuple(type: ts.Type): type is ts.TupleTypeReference {
+    return (
+      this.isTuple(type) &&
+      !type.target.readonly &&
+      type.target.elementFlags.every((flag) => flag === TS.ElementFlags.Required)
+    );
+  }
+
+  private findOverrideCast(typeText: string, { isList }: { isList: boolean }): string | undefined {
     const [cast] =
-      this.castOverrides.find(([, value]) => {
-        return doesMatchPattern({
-          pattern: typeof value === "string" ? value : value.parameter,
-          text: typeText,
-        });
+      this.castOverrides.find(([name, value]) => {
+        const pattern = typeof value === "string" ? value : value.parameter;
+        const isArrayType = name.startsWith("_");
+        return !(isList && isArrayType) && doesMatchPattern({ pattern, text: typeText });
       }) ?? [];
 
     return cast;
@@ -290,12 +311,13 @@ export class TsTypeFactsResolver {
 
     const typeText = this.checker.typeToString(type);
     const singular = typeText.replace(/\[\]$/, "");
+    const isList = typeText !== singular;
 
     const buildCastStrategy = (name: string) => {
-      return { kind: "cast", cast: typeText === singular ? name : `${name}[]` } as const;
+      return { kind: "cast", cast: isList ? `${name}[]` : name } as const;
     };
 
-    const known = PRIMITIVE_CASTS.get(singular) ?? this.findOverrideCast(singular);
+    const known = PRIMITIVE_CASTS.get(singular) ?? this.findOverrideCast(singular, { isList });
 
     if (known !== undefined) {
       return buildCastStrategy(known);
@@ -394,7 +416,7 @@ export class TsTypeFactsResolver {
     return members.some((member) => member.flags & this.flags.Undefined);
   }
 
-  private readAnnotation(type: ts.Type, context: AnnotationContext): TsType {
+  private readAnnotation(type: ts.Type, context: AnnotationContext): ComparableType {
     const { flags, checker } = this;
     const primitive = this.flagAnnotations.get(type.flags);
 
@@ -509,7 +531,7 @@ export class TsTypeFactsResolver {
     });
   }
 
-  private readComposite(type: ts.Type, context: AnnotationContext): TsType {
+  private readComposite(type: ts.Type, context: AnnotationContext): ComparableType {
     const { checker } = this;
     const read = (member: ts.Type) => this.readAnnotation(member, context);
 
@@ -520,6 +542,10 @@ export class TsTypeFactsResolver {
     if (this.isArray(type)) {
       const [element] = checker.getTypeArguments(type);
       return { kind: "array", value: read(element) };
+    }
+
+    if (this.isPlainTuple(type)) {
+      return { kind: "tuple", value: checker.getTypeArguments(type).map(read) };
     }
 
     if (this.isLibraryType(type)) {
