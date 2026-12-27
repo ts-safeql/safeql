@@ -379,6 +379,7 @@ type Produced = readonly (readonly [
 interface IsKeyedRowsOptions {
   readonly scope: ExpressionScope;
   readonly call: FuncCall;
+  readonly row: FunctionRow | null;
   readonly name: string | null;
 }
 
@@ -1364,12 +1365,13 @@ class ExpressionScopeBuilder {
 
     const callee = ast.getBuiltinName(call.funcname);
 
-    if (this.isKeyedRows({ scope, call, name: callee })) {
-      const [keyType, valueType] = row?.resultTypes ?? [];
+    if (this.isKeyedRows({ scope, call, row, name: callee })) {
+      const [keyType, ...valueTypes] = row?.resultTypes ?? [];
+      const [key, ...values] = row?.resultColumns ?? ["key", "value"];
 
       return [
-        ["key", { ...NEVER_NULL, typeOid: keyType }],
-        ["value", this.toUnproven(scope, valueType)],
+        [key, { ...NEVER_NULL, typeOid: keyType }],
+        ...values.map((each, index) => [each, this.toUnproven(scope, valueTypes[index])] as const),
       ];
     }
 
@@ -1806,12 +1808,13 @@ class ExpressionScopeBuilder {
     return fields ?? null;
   }
 
-  private isKeyedRows({ scope, call, name }: IsKeyedRowsOptions) {
+  private isKeyedRows({ scope, call, row, name }: IsKeyedRowsOptions) {
     if (name === "each") {
       return scope.builtins.findOnlyExtension(ast.listNames(call.funcname)) === "hstore";
     }
 
-    return KEYED.has(name ?? "") && scope.builtins.isBuiltinCall(scope, call);
+    const unnestsTsvector = name === "unnest" && (row?.resultTypes.length ?? 0) > 1;
+    return (KEYED.has(name ?? "") || unnestsTsvector) && scope.builtins.isBuiltinCall(scope, call);
   }
 
   private buildTableFunctionItem({ walk, body, place }: BuildTableFunctionItemOptions) {
