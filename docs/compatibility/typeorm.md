@@ -75,6 +75,8 @@ safeql.configs.connections({
 
 SafeQL runs every migration class in the folder and its subfolders. If the folder has an `index` file that exports migrations, it runs only those.
 
+The database is built once per ESLint run. If you have hundreds of migrations and that is too slow, use the `databaseUrl` of a database you already migrated.
+
 In a monorepo, SafeQL creates one database per `package.json`. Set [`databaseName`](/api/#connections-databasename-optional) and an absolute `migrationsDir` to share one between packages.
 
 A migration's own queries run against an older schema than the one SafeQL checks against, so turn the rule off for those files:
