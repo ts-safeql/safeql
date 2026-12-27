@@ -593,6 +593,6 @@ sql<{ profile: { name: string; age?: number } }>`SELECT profile FROM member`;
 - `other || profile` has a type only when the schema of `profile` has `"additionalProperties": false`. Without it, a key outside the schema can replace a key of `other`, so the type is `any`.
 - A constraint over two columns is not read. Neither are draft 4 schemas, nor constraints added with `NOT VALID`.
 - A definition that refers to itself is `any` where it repeats, and in a very large definition the definitions it refers to are `any`.
-- A key that is read with `->`, `->>`, `#>` or `#>>` gets its type from the schema too.
+- A key read with `->` or `#>` gets its type from the schema too. With `->>` or `#>>` it is a `string`, which is `| null` when the key can be missing or null.
 - Nested keys follow `fieldTransform`, like the keys of `jsonb_build_object`.
 - `overrides.columns` and `overrides.types` win over the schema.
