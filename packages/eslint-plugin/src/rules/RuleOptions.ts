@@ -55,7 +55,7 @@ export type TagTarget = z.infer<typeof zTagTarget>;
 export type ConnectionTarget = WrapperTarget | TagTarget;
 const zOverrideTypeResolver = z.union([
   z.string(),
-  z.object({ parameter: zStringOrRegex, return: z.string() }),
+  z.object({ parameter: zStringOrRegex, return: z.string().optional() }),
 ]);
 
 export type TypeOverride = z.infer<typeof zOverrideTypeResolver>;
@@ -111,6 +111,13 @@ const zBaseSchema = z.object({
    * - "suggest": Provide suggestions instead of auto-fix (requires manual acceptance in IDE)
    */
   enforceType: z.enum(["fix", "suggest"]).optional(),
+
+  /**
+   * How many versions of one query to check when it chooses between SQL fragments.
+   * Above it, SafeQL changes one fragment at a time, and doesn't check the result type when one of them changes it.
+   * `0` skips queries that choose between fragments. The default is 64.
+   */
+  maxQueryVersions: z.number().int().min(0).optional(),
 
   /**
    * Optional array of plugins. Each plugin can provide hooks (e.g., `createConnection`).
@@ -179,5 +186,7 @@ export type RuleOptions = z.infer<typeof RuleOptions>;
 
 export type InferLiteralsOption = NonNullable<z.infer<typeof zBaseSchema>["inferLiterals"]>;
 export const defaultInferLiteralOptions: InferLiteralsOption = ["string"];
+
+export const defaultMaxQueryVersions = 64;
 
 export type EnforceTypeOption = NonNullable<z.infer<typeof zBaseSchema>["enforceType"]>;

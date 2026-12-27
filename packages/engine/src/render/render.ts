@@ -275,7 +275,10 @@ class TypeRenderer {
     const type = this.catalog.resolveSqlType(oid, this.arrayElements);
 
     switch (type.kind) {
-      case "array":
+      case "array": {
+        const override = this.findBuiltTypeOverride(type);
+        return override?.value === "string" ? null : override;
+      }
       case "json":
         return this.findBuiltTypeOverride(type);
       default:

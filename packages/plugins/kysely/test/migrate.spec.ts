@@ -2,32 +2,32 @@ import dedent from "dedent";
 import fs from "fs";
 import os from "os";
 import path from "path";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { type TestDatabaseHandle, TestDatabaseProvisioner } from "@ts-safeql/test-utils";
-import type { Sql } from "postgres";
+import postgres, { type Sql } from "postgres";
 import plugin from "../src/index";
 
 const CREATE_LOG = `export async function up(db) { await db.schema.createTable("log").addColumn("name", "text").execute(); }\n`;
 const INSERT_LOG = `export async function up(db) { await db.insertInto("log").values({ name: "second" }).execute(); }\n`;
 
 describe("the migrate hook", () => {
-  const applicationName = "safeql_kysely_migrate_test";
   const folders: string[] = [];
   let testDatabase!: TestDatabaseHandle;
   let sql!: Sql;
-  let databaseUrl!: string;
 
   beforeAll(async () => {
     testDatabase = await new TestDatabaseProvisioner().create();
-    sql = testDatabase.sql;
-    const url = new URL(testDatabase.url);
-    url.searchParams.set("application_name", applicationName);
-    databaseUrl = url.toString();
+  });
+
+  beforeEach(() => {
+    sql = postgres(testDatabase.url, { max: 1, fetch_types: false, onnotice: () => {} });
   });
 
   afterEach(async () => {
+    vi.unstubAllEnvs();
     for (const folder of folders.splice(0)) fs.rmSync(folder, { recursive: true, force: true });
-    await sql.unsafe("drop schema public cascade; create schema public;");
+    await sql.end();
+    await emptyDatabase();
   });
 
   afterAll(async () => {
@@ -116,6 +116,45 @@ describe("the migrate hook", () => {
     expect(columns).toEqual([{ column_name: "first_name" }]);
   });
 
+  it("should run the current version of a migration that was edited since the last run", async () => {
+    // ARRANGE
+    const migrationsDir = createFolder({ "0001_first.ts": createTable("before") });
+    await runMigrations(migrationsDir);
+    await emptyDatabase();
+    fs.writeFileSync(path.join(migrationsDir, "0001_first.ts"), createTable("after"));
+
+    // ACT
+    await runMigrations(migrationsDir);
+    const tables = await sql`select to_regclass('before') as before, to_regclass('after') as after`;
+
+    // ASSERT
+    expect(tables).toEqual([{ before: null, after: "after" }]);
+  });
+
+  it.each([
+    { how: "at the top", migration: `export { up } from "../helper";` },
+    {
+      how: "with require() in `up`",
+      migration: `export async function up(db) { await require("../helper").up(db); }`,
+    },
+  ])("should run the current version of a file that a migration loads $how", async (example) => {
+    // ARRANGE
+    const folder = createFolder({ "helper.ts": createTable("before") });
+    const migrationsDir = path.join(folder, "migrations");
+    fs.mkdirSync(migrationsDir);
+    fs.writeFileSync(path.join(migrationsDir, "0001_first.ts"), example.migration);
+    await runMigrations(migrationsDir);
+    await emptyDatabase();
+    fs.writeFileSync(path.join(folder, "helper.ts"), createTable("after"));
+
+    // ACT
+    await runMigrations(migrationsDir);
+    const tables = await sql`select to_regclass('before') as before, to_regclass('after') as after`;
+
+    // ASSERT
+    expect(tables).toEqual([{ before: null, after: "after" }]);
+  });
+
   it("should fail on a missing folder, like the built-in .sql runner", async () => {
     // ARRANGE
     const migrationsDir = path.join(createFolder({}), "does-not-exist");
@@ -152,23 +191,99 @@ describe("the migrate hook", () => {
     await expect(migration).rejects.toThrow("must export an `up` function");
   });
 
-  it("should close its connections after migrating", async () => {
+  it("should store the values that node-postgres stores", async () => {
     // ARRANGE
-    const migrationsDir = createFolder({ "0001_first.ts": CREATE_LOG });
+    const migrationsDir = createFolder({
+      "0001_first.ts": dedent`
+        import { sql } from "kysely";
+
+        export async function up(db) {
+          await sql\`create table setting (text_json jsonb, object_json jsonb, tags text[], saved_at timestamptz, note text)\`.execute(db);
+          await db.insertInto("setting").values({
+            text_json: JSON.stringify({ a: 1 }),
+            object_json: { b: 2 },
+            tags: ["plain", 'quoted " and , comma', null],
+            saved_at: new Date("2026-01-02T03:04:05Z"),
+            note: null,
+          }).execute();
+        }
+      `,
+    });
 
     // ACT
     await runMigrations(migrationsDir);
-    const tables = await sql`select to_regclass('log') as log`;
+
+    const settings = await sql`
+      select text_json, object_json, to_json(tags) as tags, saved_at, note from setting
+    `;
 
     // ASSERT
-    expect(tables).toEqual([{ log: "log" }]);
-    await expect.poll(countMigrationConnections).toBe(0);
+    expect(settings).toEqual([
+      {
+        text_json: { a: 1 },
+        object_json: { b: 2 },
+        tags: ["plain", 'quoted " and , comma', null],
+        saved_at: new Date("2026-01-02T03:04:05Z"),
+        note: null,
+      },
+    ]);
   });
 
-  it("should close its connections when a migration fails", async () => {
+  it("should store a date without a time zone in local time, like node-postgres", async () => {
+    // ARRANGE
+    vi.stubEnv("TZ", "America/New_York");
+
+    const migrationsDir = createFolder({
+      "0001_first.ts": dedent`
+        import { sql } from "kysely";
+
+        export async function up(db) {
+          await sql\`create table visit (visited_at timestamp)\`.execute(db);
+          await db.insertInto("visit").values({ visited_at: new Date("2026-01-02T03:04:05Z") }).execute();
+        }
+      `,
+    });
+
+    // ACT
+    await runMigrations(migrationsDir);
+    const visits = await sql`select visited_at::text from visit`;
+
+    // ASSERT
+    expect(visits).toEqual([{ visited_at: "2026-01-01 22:04:05" }]);
+  });
+
+  it("should let a migration read an array and write a value with `toPostgres`", async () => {
     // ARRANGE
     const migrationsDir = createFolder({
-      "0001_fail.ts": `export async function up() { throw new Error("boom"); }\n`,
+      "0001_first.ts": dedent`
+        import { sql } from "kysely";
+
+        export async function up(db) {
+          await sql\`create table counter (total int)\`.execute(db);
+          const { rows } = await sql\`select array[1, 2] as ids\`.execute(db);
+          const total = rows[0].ids.reduce((sum, id) => sum + id, 0);
+          await db.insertInto("counter").values({ total: { toPostgres: () => total } }).execute();
+        }
+      `,
+    });
+
+    // ACT
+    await runMigrations(migrationsDir);
+    const counters = await sql`select total from counter`;
+
+    // ASSERT
+    expect(counters).toEqual([{ total: 3 }]);
+  });
+
+  it("should leave its connection usable when a migration fails", async () => {
+    // ARRANGE
+    const migrationsDir = createFolder({
+      "0001_fail.ts": dedent`
+        export async function up(db) {
+          await db.schema.createTable("log").addColumn("name", "text").execute();
+          throw new Error("boom");
+        }
+      `,
     });
 
     // ACT
@@ -176,8 +291,16 @@ describe("the migrate hook", () => {
 
     // ASSERT
     await expect(migration).rejects.toThrow('Kysely migration failed (in "0001_fail"): boom');
-    await expect.poll(countMigrationConnections).toBe(0);
+    expect(await sql`select to_regclass('log') as log`).toEqual([{ log: null }]);
   });
+
+  async function emptyDatabase() {
+    await testDatabase.sql.unsafe("drop schema public cascade; create schema public;");
+  }
+
+  function createTable(name: string): string {
+    return `export async function up(db) { await db.schema.createTable("${name}").execute(); }\n`;
+  }
 
   function createFolder(files: Record<string, string>): string {
     const folder = fs.mkdtempSync(path.join(os.tmpdir(), "safeql-kysely-migrate-"));
@@ -192,6 +315,7 @@ describe("the migrate hook", () => {
 
   function runMigrations(migrationsDir: string, config?: { camelCase: boolean }) {
     const hooks = plugin.factory(config ?? {});
+    const databaseUrl = testDatabase.url;
     return hooks.migrate?.({ databaseUrl, sql, migrationsDir, projectDir: process.cwd() });
   }
 
@@ -206,13 +330,5 @@ describe("the migrate hook", () => {
 
     const rows = await sql<{ name: string }[]>`select name from kysely_migration order by name`;
     return rows.map((row) => row.name);
-  }
-
-  async function countMigrationConnections() {
-    const [{ count }] = await sql<{ count: number }[]>`
-      select count(*)::int as count from pg_stat_activity where application_name = ${applicationName}
-    `;
-
-    return count;
   }
 });

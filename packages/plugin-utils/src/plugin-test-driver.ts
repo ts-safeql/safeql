@@ -120,11 +120,15 @@ export class PluginTestDriver {
       throw new Error("No terminal builder CallExpression found in source");
     }
 
-    const result = this.plugin.resolveQuery(
-      new PluginContextBuilder(services).buildResolveQueryContext(terminal),
-    );
+    const contexts = new PluginContextBuilder(services);
+    const result = this.plugin.resolveQuery(contexts.buildResolveQueryContext(terminal));
 
-    return result === "skip" ? { skipped: true } : { sql: result.text };
+    if (result === "skip") {
+      return { skipped: true };
+    }
+
+    const text = result.kind === "text" ? contexts.types.getStaticValue(result.node) : result.text;
+    return typeof text === "string" ? { sql: text } : { skipped: true };
   }
 
   private isTerminalCallExpression(node: TSESTree.CallExpression): boolean {

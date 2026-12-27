@@ -18,12 +18,14 @@ import {
   expressionNullability,
 } from "./expr";
 import { DerivedNullabilityResolver } from "./derived";
+import { buildDescribe } from "./describe";
 import { JsonShapeBuilder } from "./json";
 import { CheckedShapeResolver } from "./json-schema";
 import { resolveJsonNullCast } from "./json-paths";
 import { NullParameterChecker } from "./null-parameters";
 import { ParameterValueChecker } from "./parameter-values";
 import { scopeBuilder } from "./relations";
+import { StringParameterResolver } from "./string-parameters";
 import { isType, scopes } from "./scope";
 import { CatalogBuiltinResolver } from "./builtins";
 import type {
@@ -35,7 +37,6 @@ import type {
   Oid,
   QueryAnalysis,
   QueryUnit,
-  StatementKind,
 } from "./types";
 import type { Column } from "../render/render";
 
@@ -56,15 +57,10 @@ export interface ResolveAnalysisParams {
   readonly options: EngineOptions;
 }
 
-export interface ListValueChecksParams {
-  readonly parsedUnit: ParsedUnit;
-  readonly snapshot: CatalogSnapshot;
-  readonly replies: HostReplies;
-}
-
 export interface Engine {
   parseUnit(unit: QueryUnit): ParsedUnit;
-  listValueChecks(params: ListValueChecksParams): readonly HostRequest[];
+  /** Lists what the analysis still depends on, given the replies so far. */
+  listFollowUps(params: ResolveAnalysisParams): readonly HostRequest[];
   resolveAnalysis(params: ResolveAnalysisParams): QueryAnalysis;
 }
 
@@ -90,15 +86,17 @@ export function createEngine(parser: Parser): Engine {
       return { unit, parsed, describes: statements.map(({ sql }) => buildDescribe(sql)) };
     },
 
-    listValueChecks({ parsedUnit, snapshot, replies }) {
+    listFollowUps({ parsedUnit, snapshot, replies, options }) {
       const { unit, parsed } = parsedUnit;
-      const reply = replies.get(buildDescribe(unit.sql).id);
+      const catalog = toCatalogAccessor(snapshot);
+      const strings = new StringParameterResolver({ catalog, unit, options });
+      const { describe } = strings.resolveStatement(replies);
+      const reply = replies.get(describe.id);
 
       if (!parsed.ok || reply?.kind !== "described") {
-        return [];
+        return [describe];
       }
 
-      const catalog = toCatalogAccessor(snapshot);
       const { tree } = parsed;
       return new ParameterValueChecker({ catalog, unit, tree, types: reply.params }).listRequests();
     },
@@ -106,11 +104,14 @@ export function createEngine(parser: Parser): Engine {
     resolveAnalysis({ parsedUnit, snapshot, replies, options }) {
       const { unit, parsed } = parsedUnit;
       const { sent } = unit;
-      const [kind] = parsed.ok ? ast.getFirstStatement(parsed.tree) : (["command"] as const);
-      const checked = readAnswer(parsed, replies.get(buildDescribe(unit.sql).id));
+      const kind = parsed.ok ? readKind(parsed.tree) : "command";
+      const catalog = toCatalogAccessor(snapshot);
+      const strings = new StringParameterResolver({ catalog, unit, options });
+      const statement = strings.resolveStatement(replies);
+      const checked = readAnswer(parsed, replies.get(statement.describe.id));
 
       if (!checked.ok) {
-        return buildFailed(kind, checked.diagnostic);
+        return buildFailed(kind, statement.toTypedPosition(checked.diagnostic));
       }
 
       const run =
@@ -122,7 +123,6 @@ export function createEngine(parser: Parser): Engine {
         return buildFailed(kind, toCheckedPosition(unit, run.diagnostic));
       }
 
-      const catalog = toCatalogAccessor(snapshot);
       const builtins = new CatalogBuiltinResolver({ catalog, params: run.params });
       const { params: facts, sql: runSql } = sent ?? unit;
       const { tree } = run;
@@ -205,10 +205,6 @@ function toCheckedPosition({ sourcemaps, sent }: QueryUnit, diagnostic: Diagnost
   return { ...diagnostic, position: (isInside ? checked.start : checked.end) + distance };
 }
 
-function buildDescribe(sql: string): HostRequest {
-  return { id: `main:${sql}`, sql };
-}
-
 function resolveColumns(analysis: Analysis, described: readonly DescribedColumn[]): Column[] {
   const { params, tree, snapshot, catalog, options, builtins, parser } = analysis;
   const first = ast.getFirstStatementNode(tree);
@@ -279,6 +275,11 @@ function resolveColumns(analysis: Analysis, described: readonly DescribedColumn[
 
 const SHOWN_SETTING = buildNonnull("shown-setting-never-null");
 
-function buildFailed(kind: StatementKind, diagnostic: Diagnostic): QueryAnalysis {
+function readKind(tree: ParseResult): QueryAnalysis["kind"] {
+  const [kind, body] = ast.getFirstStatement(tree);
+  return body.mergeWhenClauses === undefined ? kind : "merge";
+}
+
+function buildFailed(kind: QueryAnalysis["kind"], diagnostic: Diagnostic): QueryAnalysis {
   return { kind, columns: null, params: [], diagnostics: [diagnostic], calls: [] };
 }

@@ -1,6 +1,7 @@
 import { connectDatabaseHost, PostgresDatabaseHost } from "@ts-safeql/engine";
 import type { FatalError, WorkerRequest } from "../workers/check-sql.messages";
-import { PluginManager } from "@ts-safeql/plugin-utils";
+import type { MigrateContext } from "@ts-safeql/plugin-utils";
+import { PluginManager, quoteLiteral } from "@ts-safeql/plugin-utils";
 import {
   buildDatabaseInitializationFatalError,
   buildMigrationFatalError,
@@ -28,10 +29,19 @@ type MigrationsTarget = Readonly<{
   projectDir: string;
 }>;
 
-type ApplyMigrationsParams = {
-  sql: Sql;
-  target: MigrationsTarget;
-  pluginMigrate: ReturnType<PluginManager["resolveMigrate"]>;
+type PluginMigrate = ReturnType<PluginManager["resolveMigrate"]>;
+
+type BuildOptions = Readonly<{
+  pluginMigrate: PluginMigrate;
+  builtBy: readonly unknown[] | undefined;
+}>;
+
+type PluginDatabase = NonNullable<ReturnType<PluginManager["resolveShadowDatabase"]>>;
+
+type PluginDatabaseParams = {
+  request: WorkerRequest;
+  connection: MigrationsConnection;
+  pluginDatabase: PluginDatabase;
 };
 
 /** How to open a database, and the key that tells whether it is already open. */
@@ -52,7 +62,7 @@ export class ConnectionOpener {
     const { key, connect } = this.resolveOpening(request);
 
     if (connection.kind === "migrations" && connection.watchMode) {
-      const directory = path.join(projectDir, connection.migrationsDir);
+      const directory = path.resolve(projectDir, connection.migrationsDir);
       this.watcher.watch({ key, directory, onChange: () => void this.outdated.add(key) });
     }
 
@@ -102,20 +112,35 @@ export class ConnectionOpener {
       }
       case "plugins":
         return this.resolvePluginOpening(request, connection);
-      case "migrations":
-        return this.resolveMigrationsOpening(request, connection);
+      case "migrations": {
+        const pluginDatabase = runWithPluginError("unknown", () => {
+          return this.plugins.resolveShadowDatabase([...connection.plugins], request.projectDir);
+        });
+
+        return pluginDatabase === undefined
+          ? this.resolveMigrationsOpening(request, connection)
+          : this.resolvePluginDatabaseOpening({ request, connection, pluginDatabase });
+      }
     }
   }
 
   private findConnectionKey(request: WorkerRequest): string | undefined {
     const { connection, projectDir } = request;
 
-    if (connection.kind !== "plugins") {
+    if (connection.kind === "databaseUrl") {
       return this.resolveOpening(request).key;
     }
 
-    const cached = this.plugins.getCachedConnection([...connection.plugins], projectDir);
-    return cached && buildConnectionKey(cached.cacheKey, request);
+    if (connection.kind === "plugins") {
+      const cached = this.plugins.getCachedConnection([...connection.plugins], projectDir);
+      return cached && buildConnectionKey(cached.cacheKey, request);
+    }
+
+    const pluginDatabaseKey = buildPluginDatabaseKey(request, connection);
+
+    return this.connections.has(pluginDatabaseKey)
+      ? pluginDatabaseKey
+      : this.resolveMigrationsOpening(request, connection).key;
   }
 
   private resolvePluginOpening(request: WorkerRequest, connection: PluginsConnection): Opening {
@@ -158,7 +183,7 @@ export class ConnectionOpener {
       buildShadowDatabaseName({ projectDir, migrationsDir, platform: process.platform });
 
     const databaseUrl = buildMigrationsDatabaseUrl(connectionUrl, database);
-    const migrationsPath = path.join(projectDir, migrationsDir);
+    const migrationsPath = path.resolve(projectDir, migrationsDir);
 
     const connect = async () => {
       const pluginMigrate = runWithPluginError("unknown", () => {
@@ -166,7 +191,8 @@ export class ConnectionOpener {
       });
 
       const target = { connectionUrl, database, databaseUrl, migrationsPath, projectDir };
-      await this.buildDatabase(target, pluginMigrate);
+      const builtBy = pluginMigrate && [connection.plugins, THIS_PROCESS];
+      await this.buildDatabase(target, { pluginMigrate, builtBy });
 
       const sql = connectToMigrations(databaseUrl);
       const hostOptions = { key: databaseUrl, sql, checkCatalogChanges: false };
@@ -176,55 +202,132 @@ export class ConnectionOpener {
     return { key: buildConnectionKey(databaseUrl, request), connect };
   }
 
-  private async buildDatabase(
-    target: MigrationsTarget,
-    pluginMigrate: ApplyMigrationsParams["pluginMigrate"],
-  ): Promise<void> {
-    await this.createDatabase(target.connectionUrl, target.database);
-    const sql = connectToMigrations(target.databaseUrl);
+  private resolvePluginDatabaseOpening(params: PluginDatabaseParams): Opening {
+    const key = buildPluginDatabaseKey(params.request, params.connection);
+
+    const connect = async () => {
+      const sql = await this.openPluginDatabase(params);
+      return { host: new PostgresDatabaseHost({ key, sql, checkCatalogChanges: false }) };
+    };
+
+    return { key, connect };
+  }
+
+  private async openPluginDatabase(params: PluginDatabaseParams): Promise<Sql> {
+    const { request, connection, pluginDatabase } = params;
+    const { projectDir } = request;
+    const { pluginName } = pluginDatabase;
+
+    const pluginMigrate = runWithPluginError("unknown", () => {
+      return this.plugins.resolveMigrate([...connection.plugins], projectDir);
+    });
+
+    const sql = await runWithFatalError(
+      () => pluginDatabase.handler({ projectDir }),
+      (error) => buildPluginFatalError({ plugin: pluginName, error }),
+    );
+
+    sql.options.prepare = false;
 
     try {
-      await this.applyMigrations({ sql, target, pluginMigrate });
-    } finally {
-      await sql.end();
+      const context: MigrateContext = {
+        sql,
+        migrationsDir: path.resolve(projectDir, connection.migrationsDir),
+        projectDir,
+        get databaseUrl(): string {
+          throw new Error(
+            `The database of ${pluginName} has no URL. Run the migrations with \`sql\`.`,
+          );
+        },
+      };
+
+      await this.applyMigrations(context, pluginMigrate);
+      await sql.unsafe("DISCARD ALL");
+      return sql;
+    } catch (error) {
+      await sql.end().catch(() => undefined);
+      throw error;
     }
   }
 
-  private async createDatabase(connectionUrl: string, database: string): Promise<void> {
+  private async buildDatabase(
+    target: MigrationsTarget,
+    { pluginMigrate, builtBy }: BuildOptions,
+  ): Promise<void> {
+    const { connectionUrl, database, databaseUrl, migrationsPath, projectDir } = target;
     const admin = postgres(connectionUrl, { max: 1, onnotice: () => {} });
 
     try {
-      const [{ withForce }] = await admin`
-        SELECT current_setting('server_version_num')::int >= 130000 AS "withForce"
-      `.catch(() => [{ withForce: false }]);
+      await runWithFatalError(async () => {
+        await admin.unsafe("SET statement_timeout = 0; SET lock_timeout = 0");
+        await admin`SELECT pg_advisory_lock(hashtextextended(${`safeql:${database}`}, 0))`;
+      }, buildDatabaseInitializationFatalError);
 
-      const force = withForce === true ? " WITH (FORCE)" : "";
-      await admin.unsafe(`DROP DATABASE IF EXISTS ${database}${force}`).catch(() => undefined);
+      const files = await this.readMigrations(migrationsPath);
+      const version = hash([files, builtBy]);
 
-      await runWithFatalError(
-        () => admin.unsafe(`CREATE DATABASE ${database}`),
-        buildDatabaseInitializationFatalError,
-      );
+      if ((await this.readVersion(admin, database)) === version) {
+        return;
+      }
+
+      await this.createDatabase(admin, database);
+      const sql = connectToMigrations(databaseUrl);
+      const context = { sql, databaseUrl, migrationsDir: migrationsPath, projectDir };
+      await this.applyMigrations(context, pluginMigrate).finally(() => sql.end());
+      await admin.unsafe(`COMMENT ON DATABASE ${database} IS ${quoteLiteral(version)}`);
     } finally {
       await admin.end();
     }
   }
 
-  private listSqlFiles(directory: string): string[] {
+  private async readVersion(admin: Sql, database: string): Promise<string | null> {
+    const [found] = await admin`
+      SELECT shobj_description(oid, 'pg_database') AS version
+      FROM pg_database WHERE datname = ${database}
+    `;
+
+    return found?.version ?? null;
+  }
+
+  private async createDatabase(admin: Sql, database: string): Promise<void> {
+    const [{ withForce }] = await admin`
+      SELECT current_setting('server_version_num')::int >= 130000 AS "withForce"
+    `.catch(() => [{ withForce: false }]);
+
+    const force = withForce === true ? " WITH (FORCE)" : "";
+    await admin.unsafe(`DROP DATABASE IF EXISTS ${database}${force}`).catch(() => undefined);
+
+    await runWithFatalError(
+      () => admin.unsafe(`CREATE DATABASE ${database}`),
+      buildDatabaseInitializationFatalError,
+    );
+  }
+
+  private async readMigrations(migrationsPath: string): Promise<[file: string, text: string][]> {
+    if (!fs.existsSync(migrationsPath)) {
+      return [];
+    }
+
+    return await runWithFatalError(
+      async () => {
+        return this.listFiles(migrationsPath).map((file) => {
+          return [path.relative(migrationsPath, file), fs.readFileSync(file, "utf8")];
+        });
+      },
+      (error) => buildMigrationsPathFatalError({ migrationsPath, error }),
+    );
+  }
+
+  private listFiles(directory: string): string[] {
     return fs.readdirSync(directory).flatMap((name) => {
       const file = path.join(directory, name);
-
-      if (fs.statSync(file).isDirectory()) {
-        return this.listSqlFiles(file);
-      }
-
-      return file.endsWith(".sql") ? [file] : [];
+      return fs.statSync(file).isDirectory() ? this.listFiles(file) : [file];
     });
   }
 
   private async runSqlMigrations(sql: Sql, migrationsPath: string): Promise<void> {
     const files = await runWithFatalError(
-      async () => this.listSqlFiles(migrationsPath),
+      async () => this.listFiles(migrationsPath).filter((file) => file.endsWith(".sql")),
       (error) => buildMigrationsPathFatalError({ migrationsPath, error }),
     );
 
@@ -236,17 +339,20 @@ export class ConnectionOpener {
     }
   }
 
-  private applyMigrations({ sql, target, pluginMigrate }: ApplyMigrationsParams): Promise<void> {
-    const { databaseUrl, migrationsPath, projectDir } = target;
+  private async applyMigrations(
+    context: MigrateContext,
+    pluginMigrate: PluginMigrate,
+  ): Promise<void> {
+    const result =
+      pluginMigrate !== undefined &&
+      (await runWithFatalError(
+        () => pluginMigrate.handler(context),
+        (error) => buildPluginFatalError({ plugin: pluginMigrate.pluginName, error }),
+      ));
 
-    if (pluginMigrate === undefined) {
-      return this.runSqlMigrations(sql, migrationsPath);
+    if (result === false) {
+      await this.runSqlMigrations(context.sql, context.migrationsDir);
     }
-
-    return runWithFatalError(
-      () => pluginMigrate.handler({ sql, databaseUrl, migrationsDir: migrationsPath, projectDir }),
-      (error) => buildPluginFatalError({ plugin: pluginMigrate.pluginName, error }),
-    );
   }
 }
 
@@ -366,6 +472,17 @@ export class FatalWorkerError extends Error {
 
 function buildConnectionKey(database: string, { connection }: WorkerRequest): string {
   return JSON.stringify([connection.kind, database]);
+}
+
+function buildPluginDatabaseKey(request: WorkerRequest, connection: MigrationsConnection): string {
+  const migrationsPath = path.resolve(request.projectDir, connection.migrationsDir);
+  return buildConnectionKey(JSON.stringify([migrationsPath, connection.plugins]), request);
+}
+
+const THIS_PROCESS = `${process.pid} ${performance.timeOrigin}`;
+
+function hash(value: unknown): string {
+  return crypto.createHash("sha256").update(JSON.stringify(value)).digest("hex");
 }
 
 function connectToMigrations(databaseUrl: string): Sql {

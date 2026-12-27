@@ -8,7 +8,7 @@ A clear issue helps more than a PR. Writing code is fast now, and reviewing it i
 
 If your change affects behavior, write the test first, and watch it fail for the reason in the issue. Then write the smallest change that makes it pass.
 
-- **Show the failure.** Paste the failing output into the PR. A PR whose new tests pass without the change is closed.
+- **Show before and after.** In the PR, show what SafeQL did before your change and what it does now, for the same query. A PR whose new tests pass without the change is closed.
 - **Test what a user can hit.** One case that shows the bug is better than ten that repeat it. Coverage isn't a goal.
 - **Leave out code no test needs.** If you can remove some of the new code and every test still passes, remove it or add the case that needs it.
 
