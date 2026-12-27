@@ -26,6 +26,7 @@ export type ComparableType = Readonly<
   | { kind: "literal"; value: string; base: ComparableType }
   | { kind: "union"; value: readonly ComparableType[] }
   | { kind: "array"; value: ComparableType; syntax?: "array-type" | "type-reference" }
+  | { kind: "tuple"; value: readonly ComparableType[] }
   | {
       kind: "object";
       value: readonly (readonly [key: string, type: ComparableType, optional?: boolean])[];
@@ -157,6 +158,10 @@ const GROUPED_KINDS = new Set<ComparableType["kind"]>(["type", "union"]);
 const EQUAL: Comparison = { kind: "equal" };
 const AS_WRITTEN = { nullAsOptional: false, nullAsUndefined: false } as const;
 
+export function formatAnnotation(target: ComparableType): string {
+  return new TypeTextFormatter({ ...AS_WRITTEN, inferLiterals: true }, "annotation").format(target);
+}
+
 class TypeTextFormatter {
   private readonly objects = new WeakMap<ComparableType, Type>();
   private readonly texts = new WeakMap<ComparableType, string>();
@@ -196,6 +201,11 @@ class TypeTextFormatter {
       case "array": {
         const element = this.parseType(target.value);
         return element === null ? null : { kind: "array", element };
+      }
+
+      case "tuple": {
+        const elements = target.value.map((element) => this.parseType(element));
+        return elements.every((element) => element !== null) ? { kind: "tuple", elements } : null;
       }
 
       case "union": {
@@ -245,6 +255,8 @@ class TypeTextFormatter {
 
         return `${element}[]`;
       }
+      case "tuple":
+        return `[${target.value.map((element) => this.format(element)).join(", ")}]`;
       case "object": {
         const cached = this.texts.get(target);
 

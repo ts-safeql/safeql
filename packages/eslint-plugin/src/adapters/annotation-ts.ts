@@ -1,4 +1,4 @@
-import { quoteStringLiteral, type TsType } from "@ts-safeql/engine";
+import { quoteStringLiteral, type ComparableType } from "@ts-safeql/engine";
 import type { TSESLint, TSESTree } from "@typescript-eslint/utils";
 import { isDeepStrictEqual } from "node:util";
 import type { TsTypeFactsResolver } from "./typefacts-ts";
@@ -9,12 +9,14 @@ interface AnnotationResolverOptions {
   reserved: ReadonlySet<string>;
 }
 
-type Entry = Extract<TsType, { kind: "object" }>["value"][number];
+const UNEVEN_ELEMENTS = new Set<string>(["TSNamedTupleMember", "TSOptionalType", "TSRestType"]);
+
+type Entry = Extract<ComparableType, { kind: "object" }>["value"][number];
 
 export class AnnotationResolver {
   constructor(private readonly options: AnnotationResolverOptions) {}
 
-  resolve(node: TSESTree.TypeNode): TsType {
+  resolve(node: TSESTree.TypeNode): ComparableType {
     const { sourceCode, reserved, facts } = this.options;
     const text = sourceCode.getText(node);
 
@@ -48,6 +50,8 @@ export class AnnotationResolver {
       }
       case "TSIndexedAccessType":
         return facts?.resolveAnnotation(facts.createRef(node), reserved) ?? buildOpaqueType(text);
+      case "TSTupleType":
+        return this.readTuple(node) ?? buildOpaqueType(text);
       case "TSTypeReference":
         return this.readReference(node) ?? buildOpaqueType(text);
       case "TSArrayType":
@@ -57,7 +61,7 @@ export class AnnotationResolver {
     }
   }
 
-  private joinObjects(nodes: TSESTree.TypeNode[]): TsType | null {
+  private joinObjects(nodes: TSESTree.TypeNode[]): ComparableType | null {
     const literals = nodes.filter((node) => node.type === "TSTypeLiteral");
 
     return literals.length === nodes.length
@@ -65,7 +69,7 @@ export class AnnotationResolver {
       : null;
   }
 
-  private readObject(members: TSESTree.TypeElement[]): TsType | null {
+  private readObject(members: TSESTree.TypeElement[]): ComparableType | null {
     const fields = new Map<string, Entry>();
 
     for (const member of members) {
@@ -96,7 +100,19 @@ export class AnnotationResolver {
     return { kind: "object", value: [...fields.values()] };
   }
 
-  private readReference(node: TSESTree.TSTypeReference): TsType | null {
+  private readTuple({ elementTypes }: TSESTree.TSTupleType): ComparableType | null {
+    const elements = elementTypes.map((element) => {
+      return element.type === "TSNamedTupleMember" && !element.optional
+        ? element.elementType
+        : element;
+    });
+
+    return elements.some(({ type }) => UNEVEN_ELEMENTS.has(type))
+      ? null
+      : { kind: "tuple", value: elements.map((element) => this.resolve(element)) };
+  }
+
+  private readReference(node: TSESTree.TSTypeReference): ComparableType | null {
     const { sourceCode, facts, reserved } = this.options;
     const name = sourceCode.getText(node.typeName);
     const args = node.typeArguments?.params;
@@ -125,10 +141,10 @@ export class UnresolvedTypeReference extends Error {
   }
 }
 
-export function buildNamedType(value: string): TsType {
-  return { kind: "type", value, type: value };
+export function buildNamedType(value: string): ComparableType {
+  return { kind: "type", value };
 }
 
-export function buildOpaqueType(value: string): TsType {
-  return { kind: "type", value, type: value, opaque: true };
+export function buildOpaqueType(value: string): ComparableType {
+  return { kind: "type", value, opaque: true };
 }

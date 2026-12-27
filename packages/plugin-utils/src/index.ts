@@ -176,6 +176,12 @@ export interface TypeAnnotationCheck {
 
 export type ResolvedQueryTypeCheckResult = TypeCheckReport | TypeAnnotationCheck;
 
+/** The kind of statement a query runs, which for a `WITH` query is its main one. */
+export type StatementKind = "select" | "insert" | "update" | "delete" | "merge" | "command";
+
+/** A target `transform`, such as `"{type}[]"`, or a function that picks one from the kind of statement the query runs. */
+export type ResultTransform = string | ((statement: StatementKind) => string);
+
 export interface ResolvedQuery {
   kind: "sql";
   text: string;
@@ -192,7 +198,7 @@ export interface TextQuery {
   /** Holds the SQL. SafeQL skips the query when the value is not known before the code runs, or has several statements. */
   node: TSESTree.Expression;
   /** Turns the row type into the type the query returns, as a target's `transform` does. */
-  transform?: string;
+  transform?: ResultTransform;
   /** Set it when the type argument of the call is not the type of the result. */
   skipTypeAnnotations?: boolean;
 }

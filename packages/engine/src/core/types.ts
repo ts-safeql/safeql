@@ -91,7 +91,7 @@ export interface ResolvedCall {
 
 /** Holds what the engine inferred for one statement before rendering, so callers can render it. */
 export interface QueryAnalysis {
-  readonly kind: StatementKind;
+  readonly kind: StatementKind | "merge";
   readonly calls: readonly ResolvedCall[];
   readonly columns: readonly Column[] | null;
   readonly params: readonly Readonly<{ index: number; oid: Oid }>[];

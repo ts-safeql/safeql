@@ -3,8 +3,8 @@ import {
   type ComparableType,
   type CompareOptions,
   type EngineOptions,
+  formatAnnotation,
   RowTypeMerger,
-  type TsType,
 } from "@ts-safeql/engine";
 import type {
   ConnectionDescriptor,
@@ -136,7 +136,6 @@ interface ResolvedConnection {
   readonly connection: RuleOptionConnection;
   readonly pluginTargets: readonly ConnectionTarget[];
   readonly facts: TypeFactsLookup;
-  readonly annotations: AnnotationResolver;
 }
 
 interface SiteDraft {
@@ -313,13 +312,7 @@ class QuerySiteCollector {
     const pluginTargets = defaults.targets ?? [ANY_TAG];
     const facts = this.resolveTypeFacts(connection);
 
-    const annotations = new AnnotationResolver({
-      facts: facts instanceof TsTypeFactsResolver ? facts : null,
-      sourceCode: this.context.sourceCode,
-      reserved: collectReservedTypes(connection),
-    });
-
-    return { plugins, connection, pluginTargets, facts, annotations };
+    return { plugins, connection, pluginTargets, facts };
   }
 
   private resolveTypeFacts(connection: RuleOptionConnection): TypeFactsLookup {
@@ -410,8 +403,8 @@ class QuerySiteCollector {
   }
 
   private collectSite({ resolved, ...draft }: SiteDraft): CheckSqlFinding[] {
-    const { tag } = draft;
-    const { connection, facts, annotations } = resolved;
+    const { tag, target } = draft;
+    const { connection, facts } = resolved;
 
     if (fatalError !== undefined) {
       const hint = isInEditorEnv()
@@ -444,7 +437,11 @@ class QuerySiteCollector {
       this.sites.push({
         ...draft,
         connection,
-        annotations,
+        annotations: new AnnotationResolver({
+          facts: typedFacts,
+          sourceCode: this.context.sourceCode,
+          reserved: new Set([...collectReservedTypes(connection), ...listTransformTypes(target)]),
+        }),
         facts: typedFacts,
         ...query,
       });
@@ -538,6 +535,15 @@ function collectReservedTypes(connection: RuleOptionConnection): Set<string> {
       return new Set<string>([...typeNames, ...columnTypes]);
     },
   });
+}
+
+const TYPE_NAME = /[A-Za-z_$][\w$.]*(?![\w$.]*\s*[<:?(])/g;
+
+function listTransformTypes({ transform }: ConnectionTarget): string[] {
+  return [transform]
+    .flat()
+    .filter((step) => typeof step === "string")
+    .flatMap((step) => step.match(TYPE_NAME) ?? []);
 }
 
 function isTagMemberValid(expr: TSESTree.TaggedTemplateExpression): boolean {
@@ -804,7 +810,7 @@ class QueryOutcomeChecker {
 
     const comparer = new AnnotationComparer({
       ...toCompareOptions(site.connection),
-      transform: getPluginTransform(site) ?? site.target.transform,
+      transform: getPluginTransform(site, outcomes) ?? site.target.transform,
     });
 
     const getComparableString = (target: ComparableType) => comparer.toComparableText(target);
@@ -892,13 +898,18 @@ class QueryOutcomeChecker {
       return [{ kind: "type-reference-skipped", node: expected.node }];
     }
 
-    const canBeWider = !site.hasEveryVersion && expected !== null && output !== null;
+    const row = output ?? (typeParameter && site.query?.kind === "text" ? UNKNOWN_ROW : null);
+    const canBeWider = !site.hasEveryVersion && expected !== null && row !== null;
 
     const comparison = comparer.compare({
-      actual: canBeWider ? merger.widenColumns(output, expected) : output,
+      actual: canBeWider ? merger.widenColumns(row, expected) : row,
       expected,
       hasAnnotation: Boolean(typeParameter),
     });
+
+    if (comparison.kind === "different" && comparison.fixText === this.getTypeText(typeParameter)) {
+      return [];
+    }
 
     return [
       {
@@ -910,6 +921,11 @@ class QueryOutcomeChecker {
         enforceType: connection.enforceType,
       },
     ];
+  }
+
+  private getTypeText(typeParameter: QuerySite["typeParameter"]): string | undefined {
+    const [annotation] = typeParameter?.params ?? [];
+    return annotation && this.sourceCode.getText(annotation);
   }
 
   private checkCallTypes({
@@ -956,7 +972,7 @@ class QueryOutcomeChecker {
   private resolveExpectedRowType(
     site: QuerySite,
     annotations: readonly TSESTree.TypeNode[],
-  ): TsType | null | UnresolvedTypeReference {
+  ): ComparableType | null | UnresolvedTypeReference {
     const [annotation] = annotations;
 
     try {
@@ -971,8 +987,15 @@ class QueryOutcomeChecker {
   }
 }
 
-function getPluginTransform({ query }: QuerySite): string | undefined {
-  return query?.kind === "text" ? query.transform : undefined;
+const UNKNOWN_ROW: ComparableType = { kind: "type", value: "unknown" };
+
+function getPluginTransform({ query }: QuerySite, [outcome]: readonly QueryOutcome[]) {
+  if (query?.kind !== "text" || outcome.kind !== "ok") {
+    return undefined;
+  }
+
+  const { transform } = query;
+  return typeof transform === "function" ? transform(outcome.statement) : transform;
 }
 
 function isKeptAlive(site: QuerySite) {
@@ -997,6 +1020,8 @@ function toPluginTarget(target: ComparableType): PluginResolvedTarget {
       return { kind: "union", value: target.value.map(toPluginTarget) };
     case "array":
       return { kind: "array", value: toPluginTarget(target.value) };
+    case "tuple":
+      return { kind: "type", value: formatAnnotation(target) };
     case "object":
       return {
         kind: "object",

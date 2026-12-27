@@ -2,6 +2,7 @@ import {
   definePlugin,
   NODE_POSTGRES_TYPES,
   type ResolveQueryContext,
+  type StatementKind,
   type TextQuery,
 } from "@ts-safeql/plugin-utils";
 
@@ -30,5 +31,9 @@ function resolveQuery({ node, types }: ResolveQueryContext): TextQuery | "skip" 
   }
 
   const isEntity = types.getTypeText(node.callee.object).startsWith("typeof ");
-  return { kind: "text", node: text, transform: "{type}[]", skipTypeAnnotations: isEntity };
+  return { kind: "text", node: text, transform: toResult, skipTypeAnnotations: isEntity };
+}
+
+function toResult(statement: StatementKind): string {
+  return statement === "update" || statement === "delete" ? "[{type}[], number]" : "{type}[]";
 }
