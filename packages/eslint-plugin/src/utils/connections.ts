@@ -258,10 +258,10 @@ export class ConnectionOpener {
     const admin = postgres(connectionUrl, { max: 1, onnotice: () => {} });
 
     try {
-      await runWithFatalError(
-        () => admin`SELECT pg_advisory_lock(hashtextextended(${`safeql:${database}`}, 0))`,
-        buildDatabaseInitializationFatalError,
-      );
+      await runWithFatalError(async () => {
+        await admin.unsafe("SET statement_timeout = 0; SET lock_timeout = 0");
+        await admin`SELECT pg_advisory_lock(hashtextextended(${`safeql:${database}`}, 0))`;
+      }, buildDatabaseInitializationFatalError);
 
       const files = await this.readMigrations(migrationsPath);
       const version = hash([files, builtBy]);
