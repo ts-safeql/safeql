@@ -17,9 +17,8 @@ export const EVERY_COLUMN = Symbol("a row with every column");
 export const PLACEHOLDER = 1;
 const CONDITION_METHODS = ["where", "andWhere", "orWhere"];
 const ENTITY_FILE = /(?<!\.d)\.[cm]?[jt]s$/;
-const BUILT_FILE = /\.[cm]?js$/;
 
-type ExpressionMap = { mainAlias?: Alias; valuesSet?: unknown };
+type ExpressionMap = { aliases: Alias[]; mainAlias?: Alias; valuesSet?: unknown };
 
 type MetadataArgsStorage = ReturnType<typeof typeorm.getMetadataArgsStorage>;
 
@@ -35,18 +34,15 @@ export class QueryBuilderRuntime {
   private readonly project: ProjectFiles;
   private readonly dataSource: DataSource;
   private readonly entityFiles: string[];
-  private readonly listed: Set<unknown>;
+  private readonly listed: EntityClass[];
   private readonly loadedAt = Date.now();
   private readonly sent: string[] = [];
 
   constructor(private readonly dataSourceFile: string) {
-    this.project = new ProjectFiles(path.dirname(dataSourceFile));
+    this.project = new ProjectFiles(path.dirname(dataSourceFile), dataSourceFile);
     this.dataSource = this.loadDataSource();
     this.entityFiles = this.listEntityFiles();
-    this.listed = new Set([
-      ...Object.values(this.dataSource.options.entities ?? {}).filter(isEntityClass),
-      ...this.entityFiles.flatMap((file) => this.loadEntityFile(file)),
-    ]);
+    this.listed = this.listListed();
     attempt(() => this.buildMetadata(this.listEntities()));
     this.dataSource.queryResultCache = undefined;
   }
@@ -74,11 +70,7 @@ export class QueryBuilderRuntime {
     const entities = this.listEntities();
     const entity = entities.find((each) => each === exported);
 
-    if (entity === undefined || !this.isListed(entity)) {
-      return undefined;
-    }
-
-    if (this.dataSource.hasMetadata(entity)) {
+    if (entity === undefined || this.dataSource.hasMetadata(entity)) {
       return entity;
     }
 
@@ -109,6 +101,10 @@ export class QueryBuilderRuntime {
       let receiver: unknown = entity ? this.dataSource.getRepository(entity) : this.dataSource;
 
       for (const { name, args } of calls) {
+        if (!this.hasOnlyListed(receiver)) {
+          return;
+        }
+
         if (name === "execute") {
           fillRows(receiver);
         } else if (CONDITION_METHODS.includes(name)) {
@@ -152,15 +148,36 @@ export class QueryBuilderRuntime {
     return globSync(patterns, { cwd, absolute: true }).filter((file) => ENTITY_FILE.test(file));
   }
 
-  /** The name stands for the class of a built file, since a query can import its source instead. */
-  private loadEntityFile(file: string): unknown[] {
-    const entities = Object.values(this.loadFile(file)).filter(isEntityClass);
-    return BUILT_FILE.test(file) ? entities.flatMap((each) => [each, each.name]) : entities;
+  private listListed(): EntityClass[] {
+    const files = this.entityFiles.flatMap((file) => Object.values(this.loadFile(file)).flat());
+    const classes = Object.values(this.dataSource.options.entities ?? {});
+    return [...classes, ...files].filter(isEntityClass);
   }
 
   /** An entity that the data source leaves out belongs to another one, unless it lists none at all. */
+  private hasOnlyListed(builder: unknown): boolean {
+    const { aliases = [] } = Object(getExpressionMap(builder)) as Partial<ExpressionMap>;
+
+    return aliases
+      .flatMap((alias) => (alias.hasMetadata ? alias.metadata.target : []))
+      .filter(isEntityClass)
+      .every((entity) => this.isListed(entity));
+  }
+
+  /** A query can import the source of an entity that is listed as a built file, or the other way around. */
   private isListed(entity: EntityClass): boolean {
-    return this.listed.size === 0 || this.listed.has(entity) || this.listed.has(entity.name);
+    if (this.listed.length === 0 || this.listed.includes(entity)) {
+      return true;
+    }
+
+    const { tables } = this.getStorage();
+    const built = new Set(this.project.listBuiltExports());
+    const getTable = (each: EntityClass) => tables.find(({ target }) => target === each)?.name;
+
+    return this.listed.some((each) => {
+      const isOtherFile = built.has(each) !== built.has(entity);
+      return isOtherFile && each.name === entity.name && getTable(each) === getTable(entity);
+    });
   }
 
   private listEntities(): EntityClass[] {
