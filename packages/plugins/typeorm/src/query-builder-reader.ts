@@ -9,8 +9,7 @@ import {
   type QueryBuilderRuntime,
 } from "./query-builder-runtime";
 
-/** A "part" is a value inside an object that is kept in a variable. */
-type ArgumentUse = "sql" | "parameters" | "value" | "part";
+type ArgumentUse = "sql" | "parameters" | "value";
 
 const SORT_ORDER = /^(ASC|DESC|NULLS FIRST|NULLS LAST)$/;
 
@@ -181,7 +180,7 @@ export class QueryBuilderReader {
     use: ArgumentUse,
   ): unknown[] | typeof ast.UNRESOLVED {
     if (nodes.some(typescript.isSpreadElement)) {
-      return isValue(use) ? [PLACEHOLDER] : ast.UNRESOLVED;
+      return use === "value" ? [PLACEHOLDER] : ast.UNRESOLVED;
     }
 
     const items = nodes.map((node) => this.readArgument(node, use));
@@ -199,7 +198,7 @@ export class QueryBuilderReader {
     }
 
     if (first.isStringLiteral()) {
-      const isKnown = !type.isUnion() || isValue(use) || SORT_ORDER.test(first.value);
+      const isKnown = !type.isUnion() || use === "value" || SORT_ORDER.test(first.value);
       return isKnown ? first.value : ast.UNRESOLVED;
     }
 
@@ -219,17 +218,10 @@ export class QueryBuilderReader {
       return ast.UNRESOLVED;
     }
 
-    if (isValue(use)) {
+    if (use === "value") {
       const isList = types.some((each) => {
         return this.checker.isArrayType(each) || this.checker.isTupleType(each);
       });
-
-      const isObject = use === "value" && types.length === 1 && !isList;
-      const object = isObject ? this.readProperties(first, "part") : ast.UNRESOLVED;
-
-      if (object !== ast.UNRESOLVED) {
-        return object;
-      }
 
       return isList ? [PLACEHOLDER] : PLACEHOLDER;
     }
@@ -251,9 +243,8 @@ export class QueryBuilderReader {
     const isObject = type.flags & typescript.TypeFlags.Object;
     const isKnown = isObject && this.hasEveryName(type);
     const properties = isKnown ? this.checker.getPropertiesOfType(type) : [];
-    const fields = properties.filter(({ flags }) => !(flags & typescript.SymbolFlags.Method));
 
-    const entries = fields.map((property) => {
+    const entries = properties.map((property) => {
       const isMissingCondition = use === "sql" && property.flags & typescript.SymbolFlags.Optional;
       return [
         property.name,
@@ -269,15 +260,10 @@ export class QueryBuilderReader {
   /** A parameter is never SQL, so its type is enough. */
   private readProperty(property: ts.Symbol, use: ArgumentUse): unknown {
     const { valueDeclaration } = property;
-    const valueUse = use === "part" ? "part" : "value";
     const isWritten = valueDeclaration && typescript.isPropertyAssignment(valueDeclaration);
 
     return isWritten && use !== "parameters"
-      ? this.readArgument(valueDeclaration.initializer, valueUse)
-      : this.readType(this.checker.getTypeOfSymbol(property), valueUse);
+      ? this.readArgument(valueDeclaration.initializer, "value")
+      : this.readType(this.checker.getTypeOfSymbol(property), "value");
   }
-}
-
-function isValue(use: ArgumentUse): boolean {
-  return use === "value" || use === "part";
 }

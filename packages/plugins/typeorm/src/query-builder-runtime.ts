@@ -3,6 +3,9 @@ import path from "path";
 import { globSync } from "tinyglobby";
 import type { DataSource, EntityMetadata, QueryRunner } from "typeorm";
 import type * as typeorm from "typeorm";
+import type { ColumnMetadata } from "typeorm/metadata/ColumnMetadata.js";
+import type { EmbeddedMetadata } from "typeorm/metadata/EmbeddedMetadata.js";
+import type { Alias } from "typeorm/query-builder/Alias.js";
 import { findUp, ProjectFiles } from "./project-files";
 
 export type EntityClass = new () => object;
@@ -90,17 +93,14 @@ export class QueryBuilderRuntime {
     this.dataSource.createQueryRunner = () => this.createRecorder();
 
     attempt(() => {
-      const row = {};
-      const hasUnknownRow = calls.some(({ args }) => args.includes(EVERY_COLUMN));
       let receiver: unknown = entity ? this.dataSource.getRepository(entity) : this.dataSource;
 
       for (const { name, args } of calls) {
-        if (name === "execute" && hasUnknownRow) {
-          fillRow(row, receiver);
+        if (name === "execute") {
+          fillRows(receiver);
         }
 
-        const values = args.map((arg) => (arg === EVERY_COLUMN ? row : arg));
-        receiver = callMethod(sendAtOnce(receiver), name, values);
+        receiver = callMethod(sendAtOnce(receiver), name, args);
       }
     });
 
@@ -190,17 +190,40 @@ export class QueryBuilderRuntime {
   }
 }
 
-/** Sets the columns of the builder's entity, except for those that PostgreSQL fills. Fails without an entity. */
-function fillRow(row: object, builder: unknown): void {
+/** Gives a value to what the chain takes from a variable. Fails for an unknown row without an entity. */
+function fillRows(builder: unknown): void {
   const { expressionMap } = builder as {
-    expressionMap: { mainAlias?: { metadata: EntityMetadata } };
+    expressionMap: { mainAlias: Alias; valuesSet?: object | object[] | typeof EVERY_COLUMN };
   };
+  const { mainAlias, valuesSet } = expressionMap;
 
-  for (const column of expressionMap.mainAlias?.metadata.columns ?? []) {
-    if (!column.isGenerated && !column.asExpression) {
-      column.setEntityValue(row, PLACEHOLDER);
+  if (valuesSet === EVERY_COLUMN) {
+    expressionMap.valuesSet = {};
+    fillColumns(expressionMap.valuesSet, mainAlias.metadata.columns);
+  } else if (mainAlias.hasMetadata) {
+    [valuesSet ?? []].flat().forEach((row) => fillEmbedded(row, row, mainAlias.metadata.embeddeds));
+  }
+}
+
+/** Fills the embedded objects of a row, or of one of its embedded objects. */
+function fillEmbedded(row: object, owner: object, embeddeds: EmbeddedMetadata[]): void {
+  for (const { propertyName, columnsFromTree, embeddeds: nested } of embeddeds) {
+    const value: unknown = Reflect.get(owner, propertyName);
+
+    if (value === PLACEHOLDER) {
+      Reflect.set(owner, propertyName, {});
+      fillColumns(row, columnsFromTree);
+    } else if (value instanceof Object) {
+      fillEmbedded(row, value, nested);
     }
   }
+}
+
+/** Leaves out the columns that PostgreSQL fills. */
+function fillColumns(row: object, columns: ColumnMetadata[]): void {
+  columns
+    .filter(({ isGenerated, asExpression }) => !isGenerated && !asExpression)
+    .forEach((column) => column.setEntityValue(row, PLACEHOLDER));
 }
 
 /** TypeORM runs entity listeners before it sends a write, unless they are off. */

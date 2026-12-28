@@ -38,7 +38,8 @@ const schema = dedent`
     id SERIAL PRIMARY KEY,
     title TEXT NOT NULL,
     city TEXT NOT NULL,
-    zip TEXT NOT NULL
+    latitude INTEGER NOT NULL,
+    longitude INTEGER NOT NULL
   );
 `;
 
@@ -47,7 +48,7 @@ const toSource = (code: string) => dedent`
   import Badge from "./entity/badge";
   import { Member } from "./entity/member";
   import { Pet } from "./entity/pet";
-  import { Address, Place } from "./entity/place";
+  import { Address, Location, Place } from "./entity/place";
   import { Team } from "./entity/team";
 
   declare const dataSource: DataSource;
@@ -58,6 +59,7 @@ const toSource = (code: string) => dedent`
   declare const pets: Repository<Pet>;
   declare const places: Repository<Place>;
   declare const address: Address;
+  declare const location: Location;
   declare const name: string;
   declare const teamIds: number[];
   declare const team: Team;
@@ -114,6 +116,8 @@ describe("query builder", () => {
           dataSource.createQueryBuilder().insert().values(rows).into(Member).execute();
           members.createQueryBuilder().insert().values([members.create({ firstName: name, team })]).execute();
           places.createQueryBuilder().insert().values({ title: name, address }).execute();
+          places.createQueryBuilder().insert()
+            .values({ title: name, address: { city: name, location } }).execute();
           manager.createQueryBuilder().update(Member, patch).where("id = 1").execute();
           dataSource.createQueryBuilder().insert().into(Member).values(rows)
             .orUpdate(["nickname"], ["first_name", "team_id"]).execute();
@@ -219,7 +223,7 @@ describe("query builder", () => {
           pets.createQueryBuilder("p").where("p.missing = 1").getMany();
           badges.createQueryBuilder("b").where("b.missing = 1").getMany();
         `),
-        errors: [{ messageId: "invalidQuery", line: 28 }],
+        errors: [{ messageId: "invalidQuery", line: 29 }],
       },
       {
         name: "should report a table that is only named in the SQL",
@@ -289,9 +293,10 @@ describe("query builder", () => {
           members.createQueryBuilder().delete().whereInIds(teamIds).andWhere("age > 18").execute();
           members.createQueryBuilder().update().set(patch).where("age > 18").execute();
           members.createQueryBuilder().update().set({ visits: () => name }).where("age > 18").execute();
-          dataSource.createQueryBuilder().delete().from("audit_log").where("age > 18").execute();
+          dataSource.createQueryBuilder().update("audit_log").set({ message: name })
+            .where("age > 18").execute();
           members.createQueryBuilder().update(patch).where("age > 18").execute();
-          members.createQueryBuilder().update(Member).set({ team }).where("age > 18").execute();
+          manager.createQueryBuilder().update(Member).set({ team }).where("age > 18").execute();
         `),
         errors: Array.from({ length: 7 }, () => ({ messageId: "invalidQuery" as const })),
       },

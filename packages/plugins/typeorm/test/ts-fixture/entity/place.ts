@@ -1,15 +1,19 @@
 import { Column, Entity, PrimaryGeneratedColumn } from "typeorm";
 
+export class Location {
+  @Column("int")
+  latitude!: number;
+
+  @Column("int")
+  longitude!: number;
+}
+
 export class Address {
   @Column()
   city!: string;
 
-  @Column()
-  zip!: string;
-
-  format(): string {
-    return `${this.city} ${this.zip}`;
-  }
+  @Column(() => Location)
+  location!: Location;
 }
 
 @Entity()
