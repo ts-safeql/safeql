@@ -198,6 +198,26 @@ describe("check-sql", () => {
     ],
   });
 
+  ruleTester.run("call expression plugin that fails", checkSqlRule, {
+    valid: [],
+    invalid: [
+      {
+        name: "is reported at the query it failed on",
+        options: buildOptions({
+          plugins: [{ ...callQueryPlugin, config: { error: "tsx is missing" } }],
+        }),
+        code: normalizeIndent`
+        declare const db: {
+          run<T>(): Promise<T>;
+        };
+
+        db.run();
+      `,
+        errors: [{ messageId: "error", data: { error: "tsx is missing" }, line: 4 }],
+      },
+    ],
+  });
+
   ruleTester.run("call expression plugin with a custom method name", checkSqlRule, {
     valid: [
       {
