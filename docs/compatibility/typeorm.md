@@ -31,7 +31,7 @@ export default defineConfig(
 );
 ```
 
-You don't need any `targets`. The plugin finds the queries by their types, whatever your variables are called.
+You don't need any `targets`. The plugin finds the queries by their types, whatever your variables are called. This needs `projectService: true` in your parser options, as in [Getting started](/guide/getting-started). Without it, no query is checked.
 
 ::: tip DEMO
 Check out [@ts-safeql-demos/plugin-typeorm](https://github.com/ts-safeql/safeql/tree/main/demos/plugin-typeorm) for a working example.
