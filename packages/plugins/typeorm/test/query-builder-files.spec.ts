@@ -22,6 +22,15 @@ const DATA_SOURCE = dedent`
   export const dataSource = new DataSource({ type: "postgres", entities: [Member] });
 `;
 
+const BUILT_MEMBER = dedent`
+  const { Entity, PrimaryColumn } = require("typeorm");
+
+  class Member {}
+  PrimaryColumn("int")(Member.prototype, "id");
+  Entity()(Member);
+  exports.Member = Member;
+`;
+
 const MEMBER_OF_TEAM = dedent`
   import { Entity, ManyToOne, PrimaryColumn } from "typeorm";
   import type { Team } from "./team.entity";
@@ -85,6 +94,34 @@ describe("the files of a project with a query builder", () => {
     expect(buildSql()).toEqual({ sql: 'SELECT "m"."id" AS "m_id" FROM "app_member" "m"' });
   });
 
+  it("should read queries after an edit when two data sources share a folder", () => {
+    // ARRANGE
+    writeFile("data-source.ts", DATA_SOURCE);
+    writeFile("second-data-source.ts", DATA_SOURCE);
+    writeFile("member.ts", toEntity("Member"));
+    const [first, second] = ["data-source.ts", "second-data-source.ts"].map(createPlugin);
+    const inTurns = new PluginTestDriver({
+      projectDir: path.resolve(__dirname, ".."),
+      plugin: {
+        ...first,
+        resolveQuery: (context) => {
+          first.resolveQuery?.(context);
+          second.resolveQuery?.(context);
+          return first.resolveQuery?.(context) ?? "skip";
+        },
+      },
+    });
+    buildSql(inTurns);
+
+    // ACT
+    writeFile("member.ts", toEntity("Member", "member_id"));
+    const query = buildSql(inTurns);
+    inTurns.teardown();
+
+    // ASSERT
+    expect(query).toEqual({ sql: 'SELECT "m"."member_id" AS "m_member_id" FROM "member" "m"' });
+  });
+
   it("should find an entity by name", () => {
     // ARRANGE
     writeFile("data-source.ts", DATA_SOURCE);
@@ -137,23 +174,97 @@ describe("the files of a project with a query builder", () => {
     // ARRANGE
     writeDataSource();
     writeFile("member.d.ts", "export declare class Member { id: number; }");
-    writeFile(
-      "member.js",
-      dedent`
-        const { Entity, PrimaryColumn } = require("typeorm");
-
-        class Member {}
-        PrimaryColumn("int")(Member.prototype, "id");
-        Entity()(Member);
-        exports.Member = Member;
-      `,
-    );
+    writeFile("member.js", BUILT_MEMBER);
 
     // ACT
     const query = buildSql();
 
     // ASSERT
     expect(query).toEqual({ sql: 'SELECT "m"."id" AS "m_id" FROM "member" "m"' });
+  });
+
+  it("should leave an entity to the data source that lists it, also when both have one of that name", () => {
+    // ARRANGE
+    writeFile("data-source.ts", DATA_SOURCE.replace("./member", "./other-member"));
+    writeFile("other-member.ts", toEntity("Member"));
+    writeFile("second-data-source.ts", DATA_SOURCE);
+    writeFile("member.ts", toEntity("Member"));
+    const secondDriver = createDriver("second-data-source.ts");
+
+    // ACT
+    const queries = [buildSql(), buildSql(secondDriver)];
+    secondDriver.teardown();
+
+    // ASSERT
+    expect(queries).toEqual([
+      { skipped: true },
+      { sql: 'SELECT "m"."id" AS "m_id" FROM "member" "m"' },
+    ]);
+  });
+
+  it("should leave a name to the data source that lists its entity", () => {
+    // ARRANGE
+    const teamSource = DATA_SOURCE.replaceAll("Member", "Team").replace("member", "team");
+    writeFile("data-source.ts", `import "./member";\n${teamSource}`);
+    writeFile("team.ts", toEntity("Team"));
+    writeFile("member.ts", toEntity("Member"));
+
+    // ACT
+    const query = driver.toBuilderSQL(dedent`
+      import type { DataSource } from "typeorm";
+
+      declare const dataSource: DataSource;
+      dataSource.createQueryBuilder().select("m.id", "id").from("Member", "m").getRawMany();
+    `);
+
+    // ASSERT
+    expect(query).toEqual({ skipped: true });
+  });
+
+  it.each([
+    ["a pattern", () => writeDataSource("/*.js")],
+    [
+      "a class",
+      () => writeFile("data-source.ts", DATA_SOURCE.replace("./member", "./built-member")),
+    ],
+  ])("should build a query on the source of a built entity that is listed as %s", (_, write) => {
+    // ARRANGE
+    write();
+    writeFile("member.ts", toEntity("Member"));
+    writeFile("built-member.js", BUILT_MEMBER);
+
+    // ACT
+    const query = buildSql();
+
+    // ASSERT
+    expect(query).toEqual({ sql: 'SELECT "m"."id" AS "m_id" FROM "member" "m"' });
+  });
+
+  it("should build a query on the built file of an entity that is listed as source", () => {
+    // ARRANGE
+    writeFile("data-source.ts", DATA_SOURCE.replace("./member", "./source-member"));
+    writeFile("source-member.ts", toEntity("Member"));
+    writeFile("member.d.ts", "export declare class Member { id: number; }");
+    writeFile("member.js", BUILT_MEMBER);
+
+    // ACT
+    const query = buildSql();
+
+    // ASSERT
+    expect(query).toEqual({ sql: 'SELECT "m"."id" AS "m_id" FROM "member" "m"' });
+  });
+
+  it("should leave an entity of another table than a built one with the same name", () => {
+    // ARRANGE
+    writeDataSource("/*.js");
+    writeFile("member.ts", toEntity("Member").replace("@Entity()", '@Entity("club_member")'));
+    writeFile("built-member.js", BUILT_MEMBER);
+
+    // ACT
+    const query = buildSql();
+
+    // ASSERT
+    expect(query).toEqual({ skipped: true });
   });
 
   it("should skip the files next to an entity that TypeORM skips", () => {
@@ -203,8 +314,12 @@ describe("the files of a project with a query builder", () => {
   function createDriver(dataSource: string): PluginTestDriver {
     return new PluginTestDriver({
       projectDir: path.resolve(__dirname, ".."),
-      plugin: plugin.factory({ dataSource: path.join(folder, dataSource) }),
+      plugin: createPlugin(dataSource),
     });
+  }
+
+  function createPlugin(dataSource: string) {
+    return plugin.factory({ dataSource: path.join(folder, dataSource) });
   }
 
   function buildSql(source = driver) {
@@ -217,7 +332,7 @@ describe("the files of a project with a query builder", () => {
     `);
   }
 
-  function writeDataSource(pattern = "/*.entity{.ts,.js}"): void {
+  function writeDataSource(pattern = "/{member,*.entity}{.ts,.js}"): void {
     writeFile(
       "data-source.ts",
       dedent`

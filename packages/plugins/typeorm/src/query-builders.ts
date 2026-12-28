@@ -27,7 +27,7 @@ export class QueryBuilders {
     "execute",
   ];
 
-  private readonly runtimes = new Map<string, QueryBuilderRuntime>();
+  private static readonly runtimes = new Map<string, QueryBuilderRuntime>();
   private current: CurrentReader | undefined;
 
   constructor(private readonly dataSource: string) {}
@@ -79,16 +79,17 @@ export class QueryBuilders {
   }
 
   private getRuntime(dataSource: string): QueryBuilderRuntime {
-    const existing = this.runtimes.get(dataSource);
+    const { runtimes } = QueryBuilders;
+    const existing = runtimes.get(dataSource);
 
     if (existing !== undefined && !existing.isOutdated()) {
       return existing;
     }
 
     existing?.unload();
-    this.runtimes.delete(dataSource);
+    runtimes.delete(dataSource);
     const runtime = new QueryBuilderRuntime(dataSource);
-    this.runtimes.set(dataSource, runtime);
+    runtimes.set(dataSource, runtime);
     return runtime;
   }
 }
