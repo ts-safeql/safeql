@@ -55,7 +55,8 @@
     }
   },
   "dependencies": {
-    "@ts-safeql/plugin-utils": "workspace:*"
+    "@ts-safeql/plugin-utils": "workspace:*",
+    "tinyglobby": "^0.2.17"
   },
   "engines": {
     "node": ">=22.12.0"

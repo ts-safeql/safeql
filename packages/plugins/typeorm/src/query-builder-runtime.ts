@@ -1,7 +1,8 @@
 import path from "path";
+import { globSync } from "tinyglobby";
 import type { DataSource, EntityMetadata, QueryRunner } from "typeorm";
 import type * as typeorm from "typeorm";
-import { ProjectFiles } from "./project-files";
+import { findUp, ProjectFiles } from "./project-files";
 
 export type EntityClass = new () => object;
 
@@ -78,12 +79,27 @@ export class QueryBuilderRuntime {
         throw new Error("It doesn't export a DataSource.");
       }
 
+      for (const file of this.listEntityFiles(dataSource)) {
+        attempt(() => this.project.load(file));
+      }
+
       return dataSource;
     } catch (cause) {
       const reason = cause instanceof Error ? cause.message : String(cause);
       const message = `SafeQL could not load the TypeORM data source "${this.dataSourceFile}": ${reason}`;
       throw new Error(message, { cause });
     }
+  }
+
+  /** A data source lists its entities as classes, which are loaded with it, or as patterns of files. */
+  private listEntityFiles({ options }: DataSource): string[] {
+    const folder = path.dirname(this.dataSourceFile);
+    const cwd = path.dirname(findUp("package.json", folder) ?? this.dataSourceFile);
+    const patterns = Object.values(options.entities ?? {})
+      .filter((each) => typeof each === "string")
+      .map((pattern) => pattern.replaceAll(path.sep, "/"));
+
+    return globSync(patterns, { cwd, absolute: true });
   }
 
   private listEntities(): EntityClass[] {
