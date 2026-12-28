@@ -3,14 +3,22 @@ import path from "path";
 import { globSync } from "tinyglobby";
 import type { DataSource, EntityMetadata, QueryRunner } from "typeorm";
 import type * as typeorm from "typeorm";
+import type { ColumnMetadata } from "typeorm/metadata/ColumnMetadata.js";
+import type { EmbeddedMetadata } from "typeorm/metadata/EmbeddedMetadata.js";
+import type { RelationMetadata } from "typeorm/metadata/RelationMetadata.js";
+import type { Alias } from "typeorm/query-builder/Alias.js";
 import { findUp, ProjectFiles } from "./project-files";
 
 export type EntityClass = new () => object;
 
 export type BuilderCall = { name: string; args: unknown[] };
 
+export const EVERY_COLUMN = Symbol("a row with every column");
 export const PLACEHOLDER = 1;
+const CONDITION_METHODS = ["where", "andWhere", "orWhere"];
 const ENTITY_FILE = /(?<!\.d)\.[cm]?[jt]s$/;
+
+type ExpressionMap = { mainAlias?: Alias; valuesSet?: unknown };
 
 type MetadataArgsStorage = ReturnType<typeof typeorm.getMetadataArgsStorage>;
 
@@ -79,6 +87,10 @@ export class QueryBuilderRuntime {
     return entity;
   }
 
+  callFunction(name: string, args: unknown[]): unknown {
+    return callMethod(this.loadTypeorm("typeorm"), name, args);
+  }
+
   /** Returns the SQL that TypeORM sends first, or `undefined` when it can't build the query. */
   buildSql(entity: EntityClass | undefined, calls: BuilderCall[]): string | undefined {
     this.sent.length = 0;
@@ -88,7 +100,13 @@ export class QueryBuilderRuntime {
       let receiver: unknown = entity ? this.dataSource.getRepository(entity) : this.dataSource;
 
       for (const { name, args } of calls) {
-        receiver = callMethod(receiver, name, args);
+        if (name === "execute") {
+          fillRows(receiver);
+        } else if (CONDITION_METHODS.includes(name)) {
+          fillObjects(args[0], getExpressionMap(receiver).mainAlias);
+        }
+
+        receiver = callMethod(sendAtOnce(receiver), name, args);
       }
     });
 
@@ -143,6 +161,10 @@ export class QueryBuilderRuntime {
     const builder = new EntityMetadataBuilder(this.dataSource, this.getStorage());
     const entityMetadatas = builder.build(entities);
 
+    for (const column of entityMetadatas.flatMap(({ columns }) => columns)) {
+      column.transformer = undefined;
+    }
+
     Object.assign(this.dataSource, {
       entityMetadatas,
       entityMetadatasMap: new Map(entityMetadatas.map((metadata) => [metadata.target, metadata])),
@@ -172,6 +194,77 @@ export class QueryBuilderRuntime {
 
     return recorder as unknown as QueryRunner;
   }
+}
+
+function getExpressionMap(builder: unknown): ExpressionMap {
+  return (builder as { expressionMap: ExpressionMap }).expressionMap;
+}
+
+/** Fills the rows of a write. Fails for an unknown row without an entity. */
+function fillRows(builder: unknown): void {
+  const expressionMap = getExpressionMap(builder);
+  const { mainAlias, valuesSet } = expressionMap;
+
+  if (valuesSet === EVERY_COLUMN) {
+    const row = {};
+    fillColumns(row, mainAlias?.metadata.columns ?? []);
+    expressionMap.valuesSet = row;
+  } else {
+    fillObjects(valuesSet, mainAlias);
+  }
+}
+
+/** Fills the objects that a row or a condition takes from a variable, or those of each in a list. */
+function fillObjects(rows: unknown, alias: Alias | undefined): void {
+  for (const row of [rows].flat()) {
+    if (row instanceof Object && alias?.hasMetadata) {
+      fillEmbedded(row, row, alias.metadata.embeddeds);
+      fillRelated(row, alias.metadata.relations);
+    }
+  }
+}
+
+/** Fills the embedded objects of a row, or of one of its embedded objects. */
+function fillEmbedded(row: object, owner: object, embeddeds: EmbeddedMetadata[]): void {
+  for (const embedded of embeddeds) {
+    const value: unknown = Reflect.get(owner, embedded.propertyName);
+
+    if (value === PLACEHOLDER) {
+      Reflect.set(owner, embedded.propertyName, {});
+      const columns = embedded.entityMetadata.columns.filter(({ embeddedMetadata }) => {
+        return embeddedMetadata?.embeddedMetadataTree.includes(embedded);
+      });
+      fillColumns(row, columns);
+    } else if (value instanceof Object) {
+      fillEmbedded(row, value, embedded.embeddeds);
+    }
+  }
+}
+
+/** Fills the ids of the related entities of a row. */
+function fillRelated(row: object, relations: RelationMetadata[]): void {
+  for (const relation of relations) {
+    if (relation.getEntityValue(row) === PLACEHOLDER) {
+      const related = {};
+      relation.joinColumns.forEach(({ referencedColumn }) => {
+        referencedColumn?.setEntityValue(related, PLACEHOLDER);
+      });
+      relation.setEntityValue(row, related);
+    }
+  }
+}
+
+/** Leaves out the columns that PostgreSQL fills. */
+function fillColumns(row: object, columns: ColumnMetadata[]): void {
+  columns
+    .filter(({ isGenerated, asExpression }) => !isGenerated && !asExpression)
+    .forEach((column) => column.setEntityValue(row, PLACEHOLDER));
+}
+
+/** TypeORM runs entity listeners before it sends a write, unless they are off. */
+function sendAtOnce(builder: unknown): unknown {
+  const canHaveListeners = "callListeners" in Object(builder);
+  return canHaveListeners ? callMethod(builder, "callListeners", [false]) : builder;
 }
 
 function callMethod(receiver: unknown, name: string, args: unknown[]): unknown {

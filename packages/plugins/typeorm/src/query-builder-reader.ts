@@ -4,6 +4,7 @@ import type { MethodCall } from "./builder-chain";
 import {
   type BuilderCall,
   type EntityClass,
+  EVERY_COLUMN,
   PLACEHOLDER,
   type QueryBuilderRuntime,
 } from "./query-builder-runtime";
@@ -14,6 +15,16 @@ const SORT_ORDER = /^(ASC|DESC|NULLS FIRST|NULLS LAST)$/;
 
 /** The types of a built package are next to its code. */
 const DECLARATION_FILE = /\.d\.([cm]?)ts$/;
+
+/** The position of the argument that TypeORM sends as a value. */
+const VALUE_ARGUMENTS: Record<string, number> = {
+  setParameter: 1,
+  whereInIds: 0,
+  andWhereInIds: 0,
+  orWhereInIds: 0,
+};
+
+const ROW_METHODS = ["values", "set", "update"];
 
 /** A page of raw rows needs two queries, of which the first reads only ids. */
 const PAGE_METHODS = ["take", "skip"];
@@ -88,13 +99,34 @@ export class QueryBuilderReader {
 
   private readCall({ name, args }: MethodCall): BuilderCall | undefined {
     const values = args.map((arg, index) => {
+      if (ROW_METHODS.includes(name.text) && index === args.length - 1 && !this.isTarget(arg)) {
+        return this.readRow(arg);
+      }
+
       const use = index === 0 && name.text !== "setParameters" ? "sql" : "parameters";
-      const isValue = index === 1 && name.text === "setParameter";
-      return this.readArgument(arg, isValue ? "value" : use);
+      return this.readArgument(arg, index === VALUE_ARGUMENTS[name.text] ? "value" : use);
     });
 
     const isUnknown = name.text === "setFindOptions" || values.includes(ast.UNRESOLVED);
     return isUnknown ? undefined : { name: name.text, args: values };
+  }
+
+  /** Returns whether the argument is an entity or the name of a table, and not a row. */
+  private isTarget(node: ts.Expression): boolean {
+    const type = this.checker.getTypeAtLocation(node);
+    const isName = (type.flags & typescript.TypeFlags.StringLike) !== 0;
+    return isName || type.getConstructSignatures().length > 0;
+  }
+
+  private readRow(node: ts.Expression): unknown {
+    const argument = this.symbols.unwrap(node);
+    const rows = typescript.isArrayLiteralExpression(argument) ? argument.elements : [argument];
+    const isWritten = rows.every((row) => {
+      return typescript.isObjectLiteralExpression(this.symbols.unwrap(row));
+    });
+
+    const row = isWritten ? this.readArgument(node, "sql") : ast.UNRESOLVED;
+    return row === ast.UNRESOLVED ? EVERY_COLUMN : row;
   }
 
   private readArgument(node: ts.Expression, use: ArgumentUse): unknown {
@@ -110,11 +142,34 @@ export class QueryBuilderReader {
     }
 
     if (typescript.isObjectLiteralExpression(argument)) {
-      return this.readProperties(this.checker.getTypeAtLocation(argument), use);
+      const hasEveryName = argument.properties
+        .filter(typescript.isSpreadAssignment)
+        .every((each) => {
+          return this.hasEveryName(this.checker.getTypeAtLocation(each.expression));
+        });
+
+      return hasEveryName
+        ? this.readProperties(this.checker.getTypeAtLocation(argument), use)
+        : ast.UNRESOLVED;
     }
 
     if (typescript.isArrayLiteralExpression(argument)) {
       return this.readList(argument.elements, use);
+    }
+
+    const name =
+      typescript.isCallExpression(argument) &&
+      typescript.isIdentifier(argument.expression) &&
+      this.symbols.findExportName(this.symbols.getSymbol(argument.expression), "typeorm");
+
+    if (name) {
+      const args = this.readList(argument.arguments, name === "Raw" ? "sql" : "value");
+      return args === ast.UNRESOLVED ? args : this.runtime.callFunction(name, args);
+    }
+
+    if (typescript.isArrowFunction(argument)) {
+      const sql = this.symbols.getStaticValue(argument.body);
+      return typeof sql === "string" ? () => sql : ast.UNRESOLVED;
     }
 
     return this.readType(this.checker.getTypeAtLocation(argument), use);
@@ -178,11 +233,16 @@ export class QueryBuilderReader {
     return types.length === 1 ? this.readProperties(first, use) : ast.UNRESOLVED;
   }
 
+  /** Returns whether the type names each property, unlike `Record<string, unknown>`. */
+  private hasEveryName(type: ts.Type): boolean {
+    return this.checker.getIndexInfosOfType(type).length === 0;
+  }
+
   /** Reads conditions and parameters, unless the type doesn't tell which of them there are. */
   private readProperties(type: ts.Type, use: ArgumentUse): unknown {
     const isObject = type.flags & typescript.TypeFlags.Object;
-    const hasEveryName = this.checker.getIndexInfosOfType(type).length === 0;
-    const properties = isObject && hasEveryName ? this.checker.getPropertiesOfType(type) : [];
+    const isKnown = isObject && this.hasEveryName(type);
+    const properties = isKnown ? this.checker.getPropertiesOfType(type) : [];
 
     const entries = properties.map((property) => {
       const isMissingCondition = use === "sql" && property.flags & typescript.SymbolFlags.Optional;

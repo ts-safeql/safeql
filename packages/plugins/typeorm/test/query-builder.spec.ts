@@ -25,18 +25,32 @@ const schema = dedent`
     nickname TEXT,
     visits INTEGER NOT NULL DEFAULT 0,
     joined_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    initial TEXT GENERATED ALWAYS AS (left(first_name, 1)) STORED,
     team_id INTEGER NOT NULL REFERENCES teams (id),
     UNIQUE (first_name, team_id)
   );
 
   CREATE TABLE badges (id SERIAL PRIMARY KEY);
+
+  CREATE TABLE audit_log (message TEXT NOT NULL);
+
+  CREATE TABLE places (
+    id SERIAL PRIMARY KEY,
+    title TEXT NOT NULL,
+    city TEXT NOT NULL,
+    latitude INTEGER NOT NULL,
+    longitude INTEGER NOT NULL,
+    owner_id INTEGER NOT NULL REFERENCES teams (id),
+    team_id INTEGER NOT NULL REFERENCES teams (id)
+  );
 `;
 
 const toSource = (code: string) => dedent`
-  import { Repository, type DataSource, type EntityManager, type QueryRunner } from "typeorm";
+  import { In, Not as IsNot, Raw, Repository, type DataSource, type EntityManager, type QueryRunner } from "typeorm";
   import Badge from "./entity/badge";
   import { Member } from "./entity/member";
   import { Pet } from "./entity/pet";
+  import { Address, Location, Place } from "./entity/place";
   import { Team } from "./entity/team";
 
   declare const dataSource: DataSource;
@@ -45,8 +59,16 @@ const toSource = (code: string) => dedent`
   declare const members: Repository<Member>;
   declare const badges: Repository<Badge>;
   declare const pets: Repository<Pet>;
+  declare const places: Repository<Place>;
+  declare const address: Address;
+  declare const location: Location;
   declare const name: string;
   declare const teamIds: number[];
+  declare const team: Team;
+  declare const member: Member;
+  declare const rows: Partial<Member>[];
+  declare const patch: Partial<Member>;
+  declare const others: Record<string, unknown>;
   declare const direction: "ASC" | "DESC";
   declare const column: "m.firstName" | "m.visits";
   declare const isNamed: boolean;
@@ -83,6 +105,27 @@ describe("query builder", () => {
             .orderBy("t.name", direction)
             .limit(teamIds.length)
             .getRawMany<{ team: string; members: number }>();
+        `),
+      },
+      {
+        name: "should accept inserts, updates and deletes",
+        options: withConnection(),
+        code: toSource(dedent`
+          members.createQueryBuilder().insert().values({ firstName: name, team }).execute();
+          members.createQueryBuilder().insert().values(member).execute();
+          members.createQueryBuilder().insert().values({ ...patch, firstName: name }).execute();
+          members.createQueryBuilder().insert().values({ firstName: name, ...others }).execute();
+          dataSource.createQueryBuilder().insert().values(rows).into(Member).execute();
+          members.createQueryBuilder().insert().values([members.create({ firstName: name, team })]).execute();
+          places.createQueryBuilder().insert().values({ title: name, address, team }).execute();
+          places.createQueryBuilder().insert()
+            .values({ title: name, address: { city: name, location, owner: team }, teamId: 1 }).execute();
+          manager.createQueryBuilder().update(Member, patch).where("id = 1").execute();
+          dataSource.createQueryBuilder().insert().into(Member).values(rows)
+            .orUpdate(["nickname"], ["first_name", "team_id"]).execute();
+          members.createQueryBuilder().update().set({ visits: () => "visits + 1" })
+            .where("id = :id", { id: 1 }).returning("visits").execute();
+          manager.createQueryBuilder().delete().from(Member).where("firstName = :name", { name }).execute();
         `),
       },
       {
@@ -125,6 +168,11 @@ describe("query builder", () => {
             .setFindOptions({ select: { id: true, firstName: isNamed } }).getRawMany<{ m_id: number }>();
           declare const teams: Repository<Team>;
           (isNamed ? members : teams).createQueryBuilder("r").where("r.missing = 1").getMany();
+          members.createQueryBuilder("m").where({ firstName: Raw(name) }).getMany();
+          members.createQueryBuilder("m").where({ firstName: Raw((alias) => alias + " = 'a'") }).getMany();
+          members.createQueryBuilder().insert().values().execute();
+          dataSource.createQueryBuilder().insert().into("audit_log").values(others).execute();
+          members.createQueryBuilder("m").where("m.visits = :visits", { name, ...others }).getMany();
           function list<T extends object>(repository: Repository<T>) {
             return repository.createQueryBuilder("m").where("m.missing = 1").getMany();
           }
@@ -177,7 +225,7 @@ describe("query builder", () => {
           pets.createQueryBuilder("p").where("p.missing = 1").getMany();
           badges.createQueryBuilder("b").where("b.missing = 1").getMany();
         `),
-        errors: [{ messageId: "invalidQuery", line: 20 }],
+        errors: [{ messageId: "invalidQuery", line: 29 }],
       },
       {
         name: "should report a table that is only named in the SQL",
@@ -240,6 +288,23 @@ describe("query builder", () => {
         errors: [{ messageId: "invalidQuery" }, { messageId: "invalidQuery" }],
       },
       {
+        name: "should report a wrong condition next to values of a write",
+        options: withConnection(),
+        code: toSource(dedent`
+          members.createQueryBuilder().delete().where({ id: IsNot(In(teamIds)) }).andWhere("age > 18").execute();
+          members.createQueryBuilder().delete().whereInIds(teamIds).andWhere("age > 18").execute();
+          members.createQueryBuilder().update().set(patch).where("age > 18").execute();
+          members.createQueryBuilder().update().set({ visits: () => name }).where("age > 18").execute();
+          dataSource.createQueryBuilder().update("audit_log").set({ message: name })
+            .where("age > 18").execute();
+          members.createQueryBuilder().update(patch).where("age > 18").execute();
+          places.createQueryBuilder().update().set({ address }).where("age > 18").execute();
+          places.createQueryBuilder().delete().where({ address }).andWhere("age > 18").execute();
+          manager.createQueryBuilder().update(Member).set({ team }).where("age > 18").execute();
+        `),
+        errors: Array.from({ length: 9 }, () => ({ messageId: "invalidQuery" as const })),
+      },
+      {
         name: "should report a chain on a manager and on a data source",
         options: withConnection(),
         code: toSource(dedent`
@@ -265,6 +330,30 @@ describe("query builder", () => {
           'members.createQueryBuilder("m").select("COUNT(*)", "total").getRawOne<{ total: string }>();',
         ),
         errors: [{ messageId: "incorrectTypeAnnotations" }],
+      },
+      {
+        name: "should report an insert without a required column",
+        options: withConnection(),
+        code: toSource(dedent`
+          members.createQueryBuilder().insert().values({ firstName: name }).execute();
+          members.createQueryBuilder().insert().values({ firstName: name } as Member).execute();
+        `),
+        errors: [{ messageId: "invalidQuery" }, { messageId: "invalidQuery" }],
+      },
+      {
+        name: "should report an upsert on columns that aren't unique",
+        options: withConnection(),
+        code: toSource(dedent`
+          const added: Partial<Member>[] = [];
+          members.createQueryBuilder().insert().values(rows).orUpdate(["visits"], ["nickname"]).execute();
+          members.createQueryBuilder().insert().values(member).orUpdate(["visits"], ["nickname"]).execute();
+          members.createQueryBuilder().insert().values(added).orUpdate(["visits"], ["nickname"]).execute();
+        `),
+        errors: [
+          { messageId: "invalidQuery" },
+          { messageId: "invalidQuery" },
+          { messageId: "invalidQuery" },
+        ],
       },
     ],
   });
