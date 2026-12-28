@@ -215,15 +215,20 @@ function resolveColumns(analysis: Analysis, described: readonly DescribedColumn[
   const shown = ast.isSingleSettingShown(first) ? SHOWN_SETTING : null;
   const conditions = new CheckConditionReader({ catalog, parser });
   const checked = new CheckedTypeResolver({ catalog, options, conditions });
-  const derived = new DerivedNullabilityResolver({ policy: options.arrayElements, checked });
-  const context = { snapshot, catalog, params, builtins, derived, parser };
-  const scope = scopeBuilder.buildExpressionScope({ statement, context });
-  const sources = derived.listOutputSources(scope);
-
   const shapes = new JsonShapeBuilder({
     policy: options.arrayElements,
     checked: new CheckedShapeResolver({ conditions, builtins }),
   });
+
+  const derived = new DerivedNullabilityResolver({
+    policy: options.arrayElements,
+    checked,
+    shapes,
+  });
+
+  const context = { snapshot, catalog, params, builtins, derived, parser };
+  const scope = scopeBuilder.buildExpressionScope({ statement, context });
+  const sources = derived.listOutputSources(scope);
 
   return described.map((column, index) => {
     const origin =

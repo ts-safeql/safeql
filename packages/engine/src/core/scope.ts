@@ -44,6 +44,7 @@ export interface DerivedNullability {
   resolve(source: DerivedSource): Nullability;
   resolveSourceElements(source: ColumnSource | null): Nullability;
   resolveSourceDepth(scope: ExpressionScope, source: ColumnSource | null): number | null;
+  listKeyReadInputs(scope: ExpressionScope, expression: A_Expr): readonly Nullability[] | null;
 }
 
 export interface ExpressionScope {
