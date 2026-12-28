@@ -39,7 +39,9 @@ const schema = dedent`
     title TEXT NOT NULL,
     city TEXT NOT NULL,
     latitude INTEGER NOT NULL,
-    longitude INTEGER NOT NULL
+    longitude INTEGER NOT NULL,
+    owner_id INTEGER NOT NULL REFERENCES teams (id),
+    team_id INTEGER NOT NULL REFERENCES teams (id)
   );
 `;
 
@@ -115,9 +117,9 @@ describe("query builder", () => {
           members.createQueryBuilder().insert().values({ firstName: name, ...others }).execute();
           dataSource.createQueryBuilder().insert().values(rows).into(Member).execute();
           members.createQueryBuilder().insert().values([members.create({ firstName: name, team })]).execute();
-          places.createQueryBuilder().insert().values({ title: name, address }).execute();
+          places.createQueryBuilder().insert().values({ title: name, address, team }).execute();
           places.createQueryBuilder().insert()
-            .values({ title: name, address: { city: name, location } }).execute();
+            .values({ title: name, address: { city: name, location, owner: team }, teamId: 1 }).execute();
           manager.createQueryBuilder().update(Member, patch).where("id = 1").execute();
           dataSource.createQueryBuilder().insert().into(Member).values(rows)
             .orUpdate(["nickname"], ["first_name", "team_id"]).execute();
@@ -296,9 +298,10 @@ describe("query builder", () => {
           dataSource.createQueryBuilder().update("audit_log").set({ message: name })
             .where("age > 18").execute();
           members.createQueryBuilder().update(patch).where("age > 18").execute();
+          places.createQueryBuilder().update().set({ address }).where("age > 18").execute();
           manager.createQueryBuilder().update(Member).set({ team }).where("age > 18").execute();
         `),
-        errors: Array.from({ length: 7 }, () => ({ messageId: "invalidQuery" as const })),
+        errors: Array.from({ length: 8 }, () => ({ messageId: "invalidQuery" as const })),
       },
       {
         name: "should report a chain on a manager and on a data source",

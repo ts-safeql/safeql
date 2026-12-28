@@ -5,6 +5,7 @@ import type { DataSource, EntityMetadata, QueryRunner } from "typeorm";
 import type * as typeorm from "typeorm";
 import type { ColumnMetadata } from "typeorm/metadata/ColumnMetadata.js";
 import type { EmbeddedMetadata } from "typeorm/metadata/EmbeddedMetadata.js";
+import type { RelationMetadata } from "typeorm/metadata/RelationMetadata.js";
 import type { Alias } from "typeorm/query-builder/Alias.js";
 import { findUp, ProjectFiles } from "./project-files";
 
@@ -201,20 +202,39 @@ function fillRows(builder: unknown): void {
     expressionMap.valuesSet = {};
     fillColumns(expressionMap.valuesSet, mainAlias.metadata.columns);
   } else if (mainAlias.hasMetadata) {
-    [valuesSet ?? []].flat().forEach((row) => fillEmbedded(row, row, mainAlias.metadata.embeddeds));
+    for (const row of [valuesSet ?? []].flat()) {
+      fillEmbedded(row, row, mainAlias.metadata.embeddeds);
+      fillRelated(row, mainAlias.metadata.relations);
+    }
   }
 }
 
 /** Fills the embedded objects of a row, or of one of its embedded objects. */
 function fillEmbedded(row: object, owner: object, embeddeds: EmbeddedMetadata[]): void {
-  for (const { propertyName, columnsFromTree, embeddeds: nested } of embeddeds) {
-    const value: unknown = Reflect.get(owner, propertyName);
+  for (const embedded of embeddeds) {
+    const value: unknown = Reflect.get(owner, embedded.propertyName);
 
     if (value === PLACEHOLDER) {
-      Reflect.set(owner, propertyName, {});
-      fillColumns(row, columnsFromTree);
+      Reflect.set(owner, embedded.propertyName, {});
+      const columns = embedded.entityMetadata.columns.filter(({ embeddedMetadata }) => {
+        return embeddedMetadata?.embeddedMetadataTree.includes(embedded);
+      });
+      fillColumns(row, columns);
     } else if (value instanceof Object) {
-      fillEmbedded(row, value, nested);
+      fillEmbedded(row, value, embedded.embeddeds);
+    }
+  }
+}
+
+/** Fills the ids of the related entities of a row. */
+function fillRelated(row: object, relations: RelationMetadata[]): void {
+  for (const relation of relations) {
+    if (relation.getEntityValue(row) === PLACEHOLDER) {
+      const related = {};
+      relation.joinColumns.forEach(({ referencedColumn }) => {
+        referencedColumn?.setEntityValue(related, PLACEHOLDER);
+      });
+      relation.setEntityValue(row, related);
     }
   }
 }
