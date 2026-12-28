@@ -121,14 +121,25 @@ export class QueryBuilderReader {
     }
 
     if (typescript.isObjectLiteralExpression(argument)) {
-      return this.readProperties(this.checker.getTypeAtLocation(argument), use);
+      const hasEveryName = argument.properties
+        .filter(typescript.isSpreadAssignment)
+        .every((each) => {
+          return this.hasEveryName(this.checker.getTypeAtLocation(each.expression));
+        });
+
+      return hasEveryName
+        ? this.readProperties(this.checker.getTypeAtLocation(argument), use)
+        : ast.UNRESOLVED;
     }
 
     if (typescript.isArrayLiteralExpression(argument)) {
       return this.readList(argument.elements, use);
     }
 
-    const name = typescript.isCallExpression(argument) && this.findTypeormName(argument.expression);
+    const name =
+      typescript.isCallExpression(argument) &&
+      typescript.isIdentifier(argument.expression) &&
+      this.symbols.findExportName(this.symbols.getSymbol(argument.expression), "typeorm");
 
     if (name) {
       const args = this.readList(argument.arguments, name === "Raw" ? "sql" : "value");
@@ -153,15 +164,6 @@ export class QueryBuilderReader {
 
     const items = nodes.map((node) => this.readArgument(node, use));
     return items.includes(ast.UNRESOLVED) ? ast.UNRESOLVED : items;
-  }
-
-  /** Returns the name that TypeORM exports a function by, also when the import renames it. */
-  private findTypeormName(node: ts.Node): string | undefined {
-    const symbol = typescript.isIdentifier(node) ? this.symbols.getSymbol(node) : undefined;
-
-    return this.symbols.isSymbolImportedFrom(symbol, "typeorm")
-      ? this.symbols.resolveAliasedSymbol(symbol)?.name
-      : undefined;
   }
 
   /** Returns a value that the expression can have when the code runs, or `UNRESOLVED` when its value is SQL. */
@@ -210,11 +212,16 @@ export class QueryBuilderReader {
     return types.length === 1 ? this.readProperties(first, use) : ast.UNRESOLVED;
   }
 
+  /** Returns whether the type names each property, unlike `Record<string, unknown>`. */
+  private hasEveryName(type: ts.Type): boolean {
+    return this.checker.getIndexInfosOfType(type).length === 0;
+  }
+
   /** Reads conditions and parameters, unless the type doesn't tell which of them there are. */
   private readProperties(type: ts.Type, use: ArgumentUse): unknown {
     const isObject = type.flags & typescript.TypeFlags.Object;
-    const hasEveryName = this.checker.getIndexInfosOfType(type).length === 0;
-    const properties = isObject && hasEveryName ? this.checker.getPropertiesOfType(type) : [];
+    const isKnown = isObject && this.hasEveryName(type);
+    const properties = isKnown ? this.checker.getPropertiesOfType(type) : [];
 
     const entries = properties.map((property) => {
       const isMissingCondition = use === "sql" && property.flags & typescript.SymbolFlags.Optional;

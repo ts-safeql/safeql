@@ -52,6 +52,7 @@ const toSource = (code: string) => dedent`
   declare const member: Member;
   declare const rows: Partial<Member>[];
   declare const patch: Partial<Member>;
+  declare const others: Record<string, unknown>;
   declare const direction: "ASC" | "DESC";
   declare const column: "m.firstName" | "m.visits";
   declare const isNamed: boolean;
@@ -97,6 +98,7 @@ describe("query builder", () => {
           members.createQueryBuilder().insert().values({ firstName: name, team }).execute();
           members.createQueryBuilder().insert().values(member).execute();
           members.createQueryBuilder().insert().values({ ...patch, firstName: name }).execute();
+          members.createQueryBuilder().insert().values({ firstName: name, ...others }).execute();
           dataSource.createQueryBuilder().insert().values(rows).into(Member).execute();
           dataSource.createQueryBuilder().insert().into(Member).values(rows)
             .orUpdate(["nickname"], ["first_name", "team_id"]).execute();
@@ -148,6 +150,7 @@ describe("query builder", () => {
           members.createQueryBuilder("m").where({ firstName: Raw(name) }).getMany();
           members.createQueryBuilder("m").where({ firstName: Raw((alias) => alias + " = 'a'") }).getMany();
           members.createQueryBuilder().insert().values().execute();
+          members.createQueryBuilder("m").where("m.visits = :visits", { name, ...others }).getMany();
           function list<T extends object>(repository: Repository<T>) {
             return repository.createQueryBuilder("m").where("m.missing = 1").getMany();
           }
@@ -200,7 +203,7 @@ describe("query builder", () => {
           pets.createQueryBuilder("p").where("p.missing = 1").getMany();
           badges.createQueryBuilder("b").where("b.missing = 1").getMany();
         `),
-        errors: [{ messageId: "invalidQuery", line: 24 }],
+        errors: [{ messageId: "invalidQuery", line: 25 }],
       },
       {
         name: "should report a table that is only named in the SQL",
