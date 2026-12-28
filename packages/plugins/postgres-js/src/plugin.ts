@@ -61,6 +61,8 @@ type StaticValue =
   | StaticValue[]
   | { [key: string]: StaticValue };
 
+type PostgresHelper = "client" | "typed" | "json" | "array" | "unsafe";
+
 const POSTGRES_CLIENT_TYPE_NAMES = new Set(["Sql", "TransactionSql", "ReservedSql", "ISql"]);
 
 class PostgresExpressionSqlBuilder {
@@ -78,7 +80,7 @@ class PostgresExpressionSqlBuilder {
   buildValueSQL(node: TSESTree.Expression): ExpressionSql | undefined {
     const expression = this.resolveExpression(node, new Set());
 
-    if (expression.type !== "CallExpression" || !this.tags.isPostgresHelper(expression.callee)) {
+    if (expression.type !== "CallExpression") {
       return undefined;
     }
 
@@ -88,14 +90,12 @@ class PostgresExpressionSqlBuilder {
       return undefined;
     }
 
-    const [, ...names] = estree.getMemberNames({ node: expression.callee });
-
-    switch (true) {
-      case names.includes("typed") || names.includes("types"):
+    switch (this.tags.findHelper(expression.callee)) {
+      case "typed":
         return { sql: buildTypedPlaceholder(this.findDeclaredType(type)), values: [value] };
-      case names.at(-1) === "json":
+      case "json":
         return { sql: "$N::jsonb", values: [value] };
-      case names.at(-1) === "array":
+      case "array":
         return { sql: this.buildArraySQL(value, type), values: [value] };
       default:
         return undefined;
@@ -162,15 +162,18 @@ class PostgresExpressionSqlBuilder {
       return this.buildVariableSQL(expression, precedingSQL);
     }
 
-    if (expression.type !== "CallExpression" || !this.tags.isPostgresHelper(expression.callee)) {
+    if (expression.type !== "CallExpression") {
       return undefined;
     }
 
-    if (isUnsafeHelperCall(expression)) {
-      return this.buildUnsafeHelperSQL(expression);
+    switch (this.tags.findHelper(expression.callee)) {
+      case "client":
+        return this.buildDynamicHelperSQL(expression, precedingSQL);
+      case "unsafe":
+        return this.buildUnsafeHelperSQL(expression);
+      default:
+        return undefined;
     }
-
-    return this.buildDynamicHelperSQL(expression, precedingSQL);
   }
 
   private resolveExpression(
@@ -327,16 +330,23 @@ class PostgresTagResolver {
 
     return expression.type === "Identifier"
       ? this.isPostgresSqlIdentifier(expression)
-      : this.hasPostgresClientType(expression);
+      : this.hasPostgresClientType(node);
   }
 
-  isPostgresHelper(callee: TSESTree.Expression): boolean {
+  findHelper(callee: TSESTree.Expression): PostgresHelper | undefined {
+    if (this.isPostgresTag(callee)) {
+      return "client";
+    }
+
     const expression = estree.unwrap(callee);
 
-    return (
-      this.isPostgresTag(expression) ||
-      (expression.type === "MemberExpression" && this.isPostgresHelper(expression.object))
-    );
+    if (expression.type !== "MemberExpression") {
+      return undefined;
+    }
+
+    const owner = this.findHelper(expression.object);
+
+    return owner === "client" ? findClientHelper(expression) : owner;
   }
 
   isFragmentVariable(node: TSESTree.TaggedTemplateExpression): boolean {
@@ -631,8 +641,20 @@ function findSentTypeName(typeText: string): string | undefined {
   }
 }
 
-function isUnsafeHelperCall(node: TSESTree.CallExpression): boolean {
-  return estree.getMemberNames({ node: node.callee }).at(-1) === "unsafe";
+function findClientHelper(member: TSESTree.MemberExpression): PostgresHelper | undefined {
+  const name = estree.getMethodName({ node: member });
+
+  switch (name) {
+    case "typed":
+    case "types":
+      return "typed";
+    case "json":
+    case "array":
+    case "unsafe":
+      return name;
+    default:
+      return undefined;
+  }
 }
 
 type FunctionNode =

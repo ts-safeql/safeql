@@ -194,6 +194,46 @@ const cases: Case[] = [
     output: { skipped: true },
   },
   {
+    name: "a client in a property that may be missing",
+    source: `import type { Sql } from "postgres"; function run(context: { sql?: Sql }) { return context.sql!\`SELECT \${context.sql!("id")} FROM users\`; }`,
+    output: { sql: 'SELECT "id" FROM users' },
+  },
+  {
+    name: "a client returned from a function",
+    source: `import type { Sql } from "postgres"; declare function getClient(): Sql; getClient()\`SELECT \${getClient()("id")} FROM users\`;`,
+    output: { sql: 'SELECT "id" FROM users' },
+  },
+  {
+    name: "a client type extended by a generic interface",
+    source: `import type { Sql } from "postgres"; interface Database<T> extends Sql { tenant: T } function run(db: Database<string>) { return db\`SELECT \${db("id")} FROM users\`; }`,
+    output: { sql: 'SELECT "id" FROM users' },
+  },
+  {
+    name: "value helpers on a client in a property",
+    source: `import type { Sql } from "postgres"; class Users { constructor(private sql: Sql) {} run() { return this.sql\`SELECT \${this.sql.json({ id: 1 })}, \${this.sql.typed(1, 23)}, \${this.sql.array(["a"])}\`; } }`,
+    output: { sql: "SELECT $N::jsonb, $N::int4, $N::text[]" },
+  },
+  {
+    name: "a value helper on a client in a private field",
+    source: `import type { Sql } from "postgres"; class Users { #sql: Sql; constructor(sql: Sql) { this.#sql = sql; } run(names: string[]) { return this.#sql\`SELECT id FROM users WHERE name = ANY(\${this.#sql.array(names)})\`; } }`,
+    output: { sql: "SELECT id FROM users WHERE name = ANY($N::text[])" },
+  },
+  {
+    name: "raw sql on a client in a property",
+    source: `import type { Sql } from "postgres"; class Users { constructor(private sql: Sql) {} run() { return this.sql\`SELECT id FROM users \${this.sql.unsafe("LIMIT 1")}\`; } }`,
+    output: { sql: "SELECT id FROM users LIMIT 1" },
+  },
+  ...["json", "typed", "unsafe"].map((property) => ({
+    name: `an identifier from a client in a property named ${property}`,
+    source: `import type { Sql } from "postgres"; function run(context: { ${property}: Sql }) { return context.${property}\`SELECT \${context.${property}("id")} FROM users\`; }`,
+    output: { sql: 'SELECT "id" FROM users' },
+  })),
+  {
+    name: "a user's own method on a client returns a value",
+    source: `import type { Sql } from "postgres"; function run(db: Sql & { one(value: string): string }) { return db\`SELECT id FROM users WHERE name = \${db.one("id")}\`; }`,
+    output: { sql: "SELECT id FROM users WHERE name = $1" },
+  },
+  {
     name: "raw sql fragment helper",
     source: `import postgres from "postgres"; const sql = postgres(); sql\`SELECT * FROM users ORDER BY \${sql\`age DESC\`}\``,
     output: { sql: "SELECT * FROM users ORDER BY age DESC" },
@@ -248,6 +288,11 @@ sql\`SELECT \${sql.typed.rect({ x: 13, y: 37, width: 42, height: 80 })}\``,
     name: "transaction tag via savepoint",
     source: `import postgres from "postgres"; const sql = postgres(); sql.begin((tx) => tx.savepoint((sp) => sp\`SELECT 1\`))`,
     output: { sql: "SELECT 1" },
+  },
+  {
+    name: "an awaited reserved connection",
+    source: `import postgres from "postgres"; const sql = postgres(); async function run() { return (await sql.reserve())\`SELECT \${(await sql.reserve())("id")} FROM users\`; }`,
+    output: { sql: 'SELECT "id" FROM users' },
   },
   {
     name: "reserved connection tag",
