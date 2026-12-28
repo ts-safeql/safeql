@@ -37,7 +37,7 @@ export class ProjectFiles {
     this.loadPackage("typeorm", file);
 
     try {
-      return withColumnTypes(() => toExports(this.loader.require(file, file)));
+      return withColumnTypes(() => toExports(this.require(file)));
     } finally {
       Object.keys(this.cache)
         .filter((key) => !cachedBefore.has(key) && !INSTALLED_PACKAGE.test(key))
@@ -49,7 +49,7 @@ export class ProjectFiles {
   loadPackage(name: string, fromFile: string): unknown {
     const paths = [path.dirname(fromFile), path.dirname(fileURLToPath(import.meta.url))];
     const file = createRequire(import.meta.url).resolve(name, { paths });
-    return this.loader.require(file, file);
+    return this.require(file);
   }
 
   /** Has the next `load` read every file again. */
@@ -57,6 +57,18 @@ export class ProjectFiles {
     for (const key of this.listCacheKeys()) {
       delete this.cache[key];
     }
+  }
+
+  /**
+   * Node remembers where an import of a folder leads, for every loader. Without the files of the other
+   * loaders, it can't lead to one of theirs.
+   */
+  private require(file: string): unknown {
+    Object.keys(this.cache)
+      .filter((key) => key.includes("?namespace=safeql-") && !key.endsWith(this.loader.namespace))
+      .forEach((key) => delete this.cache[key]);
+
+    return this.loader.require(file, file);
   }
 
   /** tsx marks the files it loads with the namespace, except for JSON. */

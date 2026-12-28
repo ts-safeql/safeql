@@ -134,6 +134,7 @@ describe("the migrate hook", () => {
   it("should run a migration that imports an entity through paths added to its tsconfig.json", async () => {
     // ARRANGE
     const entity = dedent`
+      import "reflect-metadata";
       import { Column, Entity } from "typeorm";
 
       @Entity()
