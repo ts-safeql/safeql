@@ -89,7 +89,14 @@ function buildColumn({ name, type, nullability = NON_NULL }: BuildColumnOptions)
 }
 
 function renderColumns({ columns, options = {}, snapshot = SNAPSHOT }: RenderColumnsOptions) {
-  const analysis = { kind: "select" as const, columns, params: [], calls: [], diagnostics: [] };
+  const analysis = {
+    kind: "select" as const,
+    columns,
+    params: [],
+    calls: [],
+    diagnostics: [],
+    unreadViews: [],
+  };
   const { arrayElements } = OPTIONS;
   return render({ analysis, snapshot, arrayElements, options: { ...RENDER_OPTIONS, ...options } });
 }

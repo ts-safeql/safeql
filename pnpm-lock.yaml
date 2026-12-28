@@ -1164,6 +1164,9 @@ importers:
       '@ts-safeql/plugin-utils':
         specifier: workspace:*
         version: link:../../plugin-utils
+      tinyglobby:
+        specifier: ^0.2.17
+        version: 0.2.17
     devDependencies:
       '@ts-safeql/eslint-plugin':
         specifier: workspace:*
@@ -1186,6 +1189,9 @@ importers:
       publint:
         specifier: 'catalog:'
         version: 0.3.25
+      reflect-metadata:
+        specifier: ^0.2.2
+        version: 0.2.2
       tsx:
         specifier: 'catalog:'
         version: 4.23.15

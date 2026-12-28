@@ -1,6 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import {
   ResultCache,
+  connectDatabaseHost,
   createEngine,
   runBatch,
   type RunBatchParams,
@@ -11,6 +12,7 @@ import {
   type QueryUnit,
   type UnitOutcome,
 } from "../src/index";
+import { useBenchDatabase } from "../src/host/testing/harness";
 import { parser } from "../src/core/testing/engine";
 import {
   OID,
@@ -20,6 +22,8 @@ import {
   buildDescribedReply,
   buildDescribeRequest,
 } from "../src/core/testing/catalog-fixture";
+
+const database = useBenchDatabase();
 
 describe("runBatch", () => {
   it("should skip the engine and the host for a unit an earlier batch finished", async () => {
@@ -206,6 +210,53 @@ describe("runBatch", () => {
     // ASSERT
     await expect(outcomes).rejects.toThrow("connection lost");
   });
+
+  it("should read the definition of a system view once, and only when a query needs it", async () => {
+    // ARRANGE
+    const host = connectDatabaseHost({ databaseUrl: database().databaseUrl });
+    onTestFinished(() => host.close());
+    const read = vi.spyOn(host, "readSystemViews");
+    const engine = createEngine(parser);
+
+    const batches = [
+      ["SELECT id FROM team"],
+      ["SELECT indexname FROM pg_indexes", "SELECT tablename FROM pg_indexes"],
+      ["SELECT indexname, tablename FROM pg_indexes"],
+    ];
+
+    // ACT
+    const readsPerBatch: number[] = [];
+
+    for (const texts of batches) {
+      read.mockClear();
+      await run({ engine, host, batch: buildUnits(texts) });
+      readsPerBatch.push(read.mock.calls.length);
+    }
+
+    // ASSERT
+    expect(readsPerBatch).toEqual([0, 1, 0]);
+  });
+
+  it("should analyze a query again after the read of a system view failed", async () => {
+    // ARRANGE
+    const host = connectDatabaseHost({ databaseUrl: database().databaseUrl });
+    onTestFinished(() => host.close());
+    const lost = new Error("connection lost");
+    vi.spyOn(host, "readSystemViews").mockRejectedValueOnce(lost);
+    const cache = new ResultCache();
+    const engine = createEngine(parser);
+    const batch = buildUnits(["SELECT indexname FROM pg_indexes"]);
+    await expect(run({ engine, host, batch, cache })).rejects.toBe(lost);
+
+    // ACT
+    const [outcome] = await run({ engine, host, batch, cache });
+
+    // ASSERT
+    expect(outcome).toMatchObject({
+      kind: "ok",
+      analysis: { columns: [{ name: "indexname", nullability: { kind: "nonnull" } }] },
+    });
+  });
 });
 
 const TOO_DEEP = "This query is nested too deeply for SafeQL to analyze";
@@ -234,7 +285,14 @@ function buildUnits(texts: readonly string[]): QueryUnit[] {
 }
 
 function buildAnalysis(): QueryAnalysis {
-  return { kind: "select", columns: [], params: [], calls: [], diagnostics: [] };
+  return {
+    kind: "select",
+    columns: [],
+    params: [],
+    calls: [],
+    diagnostics: [],
+    unreadViews: [],
+  };
 }
 
 function createRecordingHost() {
@@ -242,6 +300,7 @@ function createRecordingHost() {
 
   const host: RunBatchParams["host"] = {
     getSnapshot: async () => SNAPSHOT,
+    readSystemViews: async () => {},
     async resolveRequests(requests) {
       calls.push([...requests]);
       return new Map(requests.map((request) => [request.id, buildDescribedReply()]));

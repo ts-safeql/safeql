@@ -21,6 +21,7 @@ import type {
   WithClause,
 } from "@pgsql/types";
 import {
+  SYSTEM_SCHEMAS,
   type CatalogRelation,
   type CatalogRelationColumn,
   type CatalogSnapshot,
@@ -106,6 +107,7 @@ interface Context {
   readonly builtins: CatalogBuiltinResolver;
   readonly derived: DerivedNullability;
   readonly parser: Parser | null;
+  readonly unreadViews: Set<Oid>;
 }
 
 interface BuildExpressionScopeOptions {
@@ -138,6 +140,7 @@ interface Base {
   readonly builtins: CatalogBuiltinResolver;
   readonly derived: DerivedNullability;
   readonly parser: Parser | null;
+  readonly unreadViews: Set<Oid>;
   readonly outer: ExpressionScope | null;
   readonly depth: number;
   readonly ctes: readonly WithQuery[];
@@ -379,6 +382,7 @@ type Produced = readonly (readonly [
 interface IsKeyedRowsOptions {
   readonly scope: ExpressionScope;
   readonly call: FuncCall;
+  readonly row: FunctionRow | null;
   readonly name: string | null;
 }
 
@@ -1088,12 +1092,26 @@ class ExpressionScopeBuilder {
     VIEW_OUTPUTS.set(level.derived, built);
 
     if (!built.has(key)) {
-      const tree = this.parseDefinition(level, relation.viewDefinition);
+      const tree = this.parseDefinition(level, this.findDefinition(level, relation));
       built.set(key, null);
       built.set(key, this.buildDefinedOutput(this.buildStoredBase(level), tree));
     }
 
     return built.get(key) ?? null;
+  }
+
+  private findDefinition({ snapshot, unreadViews }: Base, relation: CatalogRelation) {
+    if (relation.kind !== "view" || !SYSTEM_SCHEMAS.includes(relation.schema)) {
+      return relation.viewDefinition;
+    }
+
+    const definition = snapshot.systemViews.get(relation.oid);
+
+    if (definition === undefined) {
+      unreadViews.add(relation.oid);
+    }
+
+    return definition ?? null;
   }
 
   private buildDefinedOutput(base: Base, tree: ParseResult | null): Output | null {
@@ -1364,12 +1382,13 @@ class ExpressionScopeBuilder {
 
     const callee = ast.getBuiltinName(call.funcname);
 
-    if (this.isKeyedRows({ scope, call, name: callee })) {
-      const [keyType, valueType] = row?.resultTypes ?? [];
+    if (this.isKeyedRows({ scope, call, row, name: callee })) {
+      const [keyType, ...valueTypes] = row?.resultTypes ?? [];
+      const [key, ...values] = row?.resultColumns ?? ["key", "value"];
 
       return [
-        ["key", { ...NEVER_NULL, typeOid: keyType }],
-        ["value", this.toUnproven(scope, valueType)],
+        [key, { ...NEVER_NULL, typeOid: keyType }],
+        ...values.map((each, index) => [each, this.toUnproven(scope, valueTypes[index])] as const),
       ];
     }
 
@@ -1806,12 +1825,13 @@ class ExpressionScopeBuilder {
     return fields ?? null;
   }
 
-  private isKeyedRows({ scope, call, name }: IsKeyedRowsOptions) {
+  private isKeyedRows({ scope, call, row, name }: IsKeyedRowsOptions) {
     if (name === "each") {
       return scope.builtins.findOnlyExtension(ast.listNames(call.funcname)) === "hstore";
     }
 
-    return KEYED.has(name ?? "") && scope.builtins.isBuiltinCall(scope, call);
+    const unnestsTsvector = name === "unnest" && (row?.resultTypes.length ?? 0) > 1;
+    return (KEYED.has(name ?? "") || unnestsTsvector) && scope.builtins.isBuiltinCall(scope, call);
   }
 
   private buildTableFunctionItem({ walk, body, place }: BuildTableFunctionItemOptions) {

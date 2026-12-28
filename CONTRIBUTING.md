@@ -2,13 +2,13 @@
 
 ## Start with an issue
 
-A clear issue helps more than a PR. Writing code is fast now, and reviewing it is the slow part. Please open a PR only for an issue labelled [`help wanted`](https://github.com/ts-safeql/safeql/issues?q=is%3Aissue+state%3Aopen+label%3A%22help+wanted%22). Other PRs are closed automatically.
+A clear issue helps more than a PR. Writing code is fast now, and reviewing it is the slow part. Please open a PR only for an issue labelled [`help wanted`](https://github.com/ts-safeql/safeql/issues?q=is%3Aissue+state%3Aopen+label%3A%22help+wanted%22). Other PRs may be closed.
 
 ## Start with a failing test
 
 If your change affects behavior, write the test first, and watch it fail for the reason in the issue. Then write the smallest change that makes it pass.
 
-- **Show the failure.** Paste the failing output into the PR. A PR whose new tests pass without the change is closed.
+- **Show before and after.** In the PR, show what SafeQL did before your change and what it does now, for the same query. A PR whose new tests pass without the change is closed.
 - **Test what a user can hit.** One case that shows the bug is better than ten that repeat it. Coverage isn't a goal.
 - **Leave out code no test needs.** If you can remove some of the new code and every test still passes, remove it or add the case that needs it.
 

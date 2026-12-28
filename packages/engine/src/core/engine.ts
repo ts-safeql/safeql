@@ -76,6 +76,7 @@ interface Analysis {
   readonly options: EngineOptions;
   readonly builtins: CatalogBuiltinResolver;
   readonly parser: Parser;
+  readonly unreadViews: Set<Oid>;
 }
 
 export function createEngine(parser: Parser): Engine {
@@ -126,7 +127,19 @@ export function createEngine(parser: Parser): Engine {
       const builtins = new CatalogBuiltinResolver({ catalog, params: run.params });
       const { params: facts, sql: runSql } = sent ?? unit;
       const { tree } = run;
-      const analysis = { params: facts, tree, snapshot, catalog, options, builtins, parser };
+      const unreadViews = new Set<Oid>();
+
+      const analysis = {
+        params: facts,
+        tree,
+        snapshot,
+        catalog,
+        options,
+        builtins,
+        parser,
+        unreadViews,
+      };
+
       const columns = run.columns === null ? null : resolveColumns(analysis, run.columns);
 
       const diagnostics = new StatementDiagnosticBuilder({
@@ -158,6 +171,7 @@ export function createEngine(parser: Parser): Engine {
         params: checked.params.map((oid, index) => ({ index: index + 1, oid })),
         diagnostics: [...diagnostics, ...values.listDiagnostics(replies), ...nulls],
         calls: builtins.listResolvedCalls(tree),
+        unreadViews: [...unreadViews],
       };
     },
   };
@@ -206,7 +220,7 @@ function toCheckedPosition({ sourcemaps, sent }: QueryUnit, diagnostic: Diagnost
 }
 
 function resolveColumns(analysis: Analysis, described: readonly DescribedColumn[]): Column[] {
-  const { params, tree, snapshot, catalog, options, builtins, parser } = analysis;
+  const { params, tree, snapshot, catalog, options, builtins, parser, unreadViews } = analysis;
   const first = ast.getFirstStatementNode(tree);
   const statement = ast.toStatement(first);
   const [, body] = statement;
@@ -215,15 +229,20 @@ function resolveColumns(analysis: Analysis, described: readonly DescribedColumn[
   const shown = ast.isSingleSettingShown(first) ? SHOWN_SETTING : null;
   const conditions = new CheckConditionReader({ catalog, parser });
   const checked = new CheckedTypeResolver({ catalog, options, conditions });
-  const derived = new DerivedNullabilityResolver({ policy: options.arrayElements, checked });
-  const context = { snapshot, catalog, params, builtins, derived, parser };
-  const scope = scopeBuilder.buildExpressionScope({ statement, context });
-  const sources = derived.listOutputSources(scope);
-
   const shapes = new JsonShapeBuilder({
     policy: options.arrayElements,
     checked: new CheckedShapeResolver({ conditions, builtins }),
   });
+
+  const derived = new DerivedNullabilityResolver({
+    policy: options.arrayElements,
+    checked,
+    shapes,
+  });
+
+  const context = { snapshot, catalog, params, builtins, derived, parser, unreadViews };
+  const scope = scopeBuilder.buildExpressionScope({ statement, context });
+  const sources = derived.listOutputSources(scope);
 
   return described.map((column, index) => {
     const origin =
@@ -281,5 +300,5 @@ function readKind(tree: ParseResult): QueryAnalysis["kind"] {
 }
 
 function buildFailed(kind: QueryAnalysis["kind"], diagnostic: Diagnostic): QueryAnalysis {
-  return { kind, columns: null, params: [], diagnostics: [diagnostic], calls: [] };
+  return { kind, columns: null, params: [], diagnostics: [diagnostic], calls: [], unreadViews: [] };
 }

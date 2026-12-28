@@ -247,7 +247,7 @@ class ExpressionNullabilityResolver {
       inputs:
         rule.result === "never-null"
           ? []
-          : (call.args ?? []).map((arg) => this.resolveNullability(scope, arg)),
+          : (call.args ?? []).map((arg) => this.resolveArgument(scope, arg)),
       builtins: scope.builtins.listCallBuiltins(scope, call),
     });
   }
@@ -483,10 +483,20 @@ class ExpressionNullabilityResolver {
       });
     }
 
-    return (
-      resolveConstantPathNullability(scope.snapshot, expression) ??
-      this.mergeNullability({ nullClass: operator.result, rule: operator.id, inputs, builtins })
-    );
+    const constant = resolveConstantPathNullability(scope.snapshot, expression);
+
+    if (constant !== null) {
+      return constant;
+    }
+
+    const read = scope.derived.listKeyReadInputs(scope, expression);
+
+    const merged =
+      read === null
+        ? ({ nullClass: operator.result, rule: operator.id, inputs } as const)
+        : ({ nullClass: "all-args", rule: KEY_READ, inputs: read } as const);
+
+    return this.mergeNullability({ ...merged, builtins });
   }
 
   private evaluateCase(scope: ExpressionScope, caseExpr: CaseExpr): Nullability {
@@ -536,6 +546,14 @@ class ExpressionNullabilityResolver {
     const guarded = { ...narrowed, windowInput: scope.windowInput ?? scope };
     const countedGroup = args.map((arg) => aggregates.findCountedGroup(scope, arg)).find(Boolean);
     return countedGroup === undefined ? guarded : { ...guarded, countedGroup };
+  }
+
+  private resolveArgument(scope: ExpressionScope, arg: Node): Nullability {
+    const row = scopes.findStarredRow(scope, ast.unwrap(arg, "ColumnRef"));
+
+    return row === null
+      ? this.resolveNullability(scope, arg)
+      : scopes.resolveRowNullability({ scope, owner: scope, entry: row.entry });
   }
 
   private listOperandNullabilities(scope: ExpressionScope, node: Node): readonly Nullability[] {
@@ -715,6 +733,8 @@ export function canHoldJsonb({ catalog }: ExpressionScope, type: ArgType): boole
 }
 
 export const expressionNullability = new ExpressionNullabilityResolver();
+
+const KEY_READ = "json-key-nonnull-when-always-filled";
 
 type JsValue = string | number | boolean;
 
