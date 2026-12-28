@@ -126,12 +126,15 @@ export interface CatalogSnapshot {
   readonly hiddenSchemas: ReadonlyMap<string, readonly string[]>;
   readonly relations: ReadonlyMap<Oid, CatalogRelation>;
   readonly relationsByName: ReadonlyMap<string, Oid>;
+  readonly systemViews: Map<Oid, string | null>;
   readonly types: ReadonlyMap<Oid, CatalogType>;
   readonly checks: readonly CatalogCheck[];
   readonly functions: readonly FunctionRow[];
   readonly operators: readonly OperatorRow[];
   readonly casts: readonly CastRow[];
 }
+
+export const SYSTEM_SCHEMAS: readonly string[] = ["pg_catalog", "information_schema"];
 
 export interface StoredColumn {
   readonly relation: CatalogRelation;

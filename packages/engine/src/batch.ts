@@ -3,6 +3,7 @@ import type {
   EngineOptions,
   HostReply,
   HostRequest,
+  Oid,
   QueryAnalysis,
   QueryUnit,
   UnitOutcome,
@@ -17,6 +18,7 @@ export interface RunBatchParams {
   readonly engine: Engine;
   readonly host: {
     readonly getSnapshot: PostgresDatabaseHost["getSnapshot"];
+    readonly readSystemViews: PostgresDatabaseHost["readSystemViews"];
     resolveRequests: PostgresDatabaseHost["resolveRequests"];
   };
   readonly cache: ResultCache;
@@ -26,6 +28,7 @@ export interface RunBatchParams {
 }
 
 type Pending = Readonly<{ index: number; key: ResultCacheKey; parsedUnit: ParsedUnit }>;
+type ResolvedUnit = Readonly<{ outcome: UnitOutcome; unreadViews: readonly Oid[] }>;
 
 export async function runBatch(params: RunBatchParams): Promise<readonly UnitOutcome[]> {
   const { engine, host, cache, units, options, renderOptions } = params;
@@ -90,22 +93,36 @@ export async function runBatch(params: RunBatchParams): Promise<readonly UnitOut
     return { id, kind: "ok", analysis, rendered };
   };
 
-  for (const { index, key, parsedUnit } of pending) {
+  const resolveUnit = ({ key, parsedUnit }: Pending): ResolvedUnit => {
     const { id } = parsedUnit.unit;
 
     try {
       const analysis = engine.resolveAnalysis({ parsedUnit, snapshot, replies, options });
+      const { unreadViews } = analysis;
       const outcome = buildOutcome(id, analysis);
       const requests = [...parsedUnit.describes, ...listFollowUps(parsedUnit)];
 
-      if (!requests.some((request) => isTransientError(replies.get(request.id)))) {
+      const isTransient = requests.some(({ id }) => isTransientError(replies.get(id)));
+
+      if (unreadViews.length === 0 && !isTransient) {
         cache.set(key, outcome);
       }
 
-      outcomes[index] = outcome;
+      return { outcome, unreadViews };
     } catch (error) {
-      outcomes[index] = buildFailedOutcome(id, error);
+      return { outcome: buildFailedOutcome(id, error), unreadViews: [] };
     }
+  };
+
+  for (const unit of pending) {
+    let resolved = resolveUnit(unit);
+
+    while (resolved.unreadViews.length > 0) {
+      await host.readSystemViews(snapshot, resolved.unreadViews);
+      resolved = resolveUnit(unit);
+    }
+
+    outcomes[unit.index] = resolved.outcome;
   }
 
   return outcomes;

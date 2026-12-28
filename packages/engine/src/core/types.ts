@@ -96,6 +96,8 @@ export interface QueryAnalysis {
   readonly columns: readonly Column[] | null;
   readonly params: readonly Readonly<{ index: number; oid: Oid }>[];
   readonly diagnostics: readonly Diagnostic[];
+  /** Lists the system views whose definitions the analysis needs first. Until they are read, their columns are nullable. */
+  readonly unreadViews: readonly Oid[];
 }
 
 /** Reports one unit's result: typed columns and their rendered type, or its diagnostics. */

@@ -21,6 +21,7 @@ import type {
   WithClause,
 } from "@pgsql/types";
 import {
+  SYSTEM_SCHEMAS,
   type CatalogRelation,
   type CatalogRelationColumn,
   type CatalogSnapshot,
@@ -106,6 +107,7 @@ interface Context {
   readonly builtins: CatalogBuiltinResolver;
   readonly derived: DerivedNullability;
   readonly parser: Parser | null;
+  readonly unreadViews: Set<Oid>;
 }
 
 interface BuildExpressionScopeOptions {
@@ -138,6 +140,7 @@ interface Base {
   readonly builtins: CatalogBuiltinResolver;
   readonly derived: DerivedNullability;
   readonly parser: Parser | null;
+  readonly unreadViews: Set<Oid>;
   readonly outer: ExpressionScope | null;
   readonly depth: number;
   readonly ctes: readonly WithQuery[];
@@ -1089,12 +1092,26 @@ class ExpressionScopeBuilder {
     VIEW_OUTPUTS.set(level.derived, built);
 
     if (!built.has(key)) {
-      const tree = this.parseDefinition(level, relation.viewDefinition);
+      const tree = this.parseDefinition(level, this.findDefinition(level, relation));
       built.set(key, null);
       built.set(key, this.buildDefinedOutput(this.buildStoredBase(level), tree));
     }
 
     return built.get(key) ?? null;
+  }
+
+  private findDefinition({ snapshot, unreadViews }: Base, relation: CatalogRelation) {
+    if (relation.kind !== "view" || !SYSTEM_SCHEMAS.includes(relation.schema)) {
+      return relation.viewDefinition;
+    }
+
+    const definition = snapshot.systemViews.get(relation.oid);
+
+    if (definition === undefined) {
+      unreadViews.add(relation.oid);
+    }
+
+    return definition ?? null;
   }
 
   private buildDefinedOutput(base: Base, tree: ParseResult | null): Output | null {
