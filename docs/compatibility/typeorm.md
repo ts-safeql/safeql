@@ -95,6 +95,7 @@ This needs TypeORM 0.3.7 or later. A chain is checked when all of it is written 
 
 - A builder that is stored in a variable, for example to add a condition in an `if`.
 - SQL that is only known when your code runs, such as `where(condition)`.
+- The type of a value, such as a string for `:id` in `where("m.id = :id", { id: name })`. SafeQL checks the rest of the query.
 - A missing column in an insert whose row comes from a variable, such as `values(rows)`. SafeQL checks the rest of the query.
 - An entity from a built package that keeps its types in another folder than its code.
 - Conditions in a callback, such as `new Brackets((qb) => ...)`, and subqueries in a callback.
