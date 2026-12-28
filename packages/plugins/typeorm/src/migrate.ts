@@ -1,20 +1,12 @@
 import type { MigrateContext } from "@ts-safeql/plugin-utils";
 import fs from "fs";
-import { createRequire } from "module";
 import path from "path";
 import type { DataSource, Logger, MigrationInterface, QueryRunner } from "typeorm";
+import { ProjectFiles } from "./project-files";
 
 type MigrationClass = new () => MigrationInterface;
 
-type TsxApi = {
-  require: {
-    (id: string, fromFile: string): unknown;
-    cache: Record<string, unknown>;
-  };
-};
-
 const MIGRATION_FILE = /(?<!\.d)\.[mc]?[jt]s$/;
-const INSTALLED_PACKAGE = /[\\/]node_modules[\\/]/;
 
 const FAILS_IN_TRANSACTION = /cannot run inside a transaction block|unsafe use of new value/;
 
@@ -130,14 +122,11 @@ function loadMigrations(folder: string): MigrationClass[] {
     return [];
   }
 
-  const tsx = loadTsx();
-  const { cache } = tsx.require;
-  const cachedBefore = new Set(Object.keys(cache));
+  const project = new ProjectFiles(folder);
 
   const load = (paths: string[]) => {
     const exported = paths
-      .map((file) => tsx.require(path.join(folder, file), import.meta.url))
-      .flatMap((exports) => [exports, ...Object.values(exports ?? {}).flat()])
+      .flatMap((file) => Object.values(project.load(path.join(folder, file))).flat())
       .filter(isMigrationClass);
 
     return [...new Set(exported)];
@@ -147,27 +136,10 @@ function loadMigrations(folder: string): MigrationClass[] {
     const listedInIndex = load(files.filter((file) => file.startsWith("index.")));
     return listedInIndex.length > 0 ? listedInIndex : load(files);
   } finally {
-    for (const file of Object.keys(cache)) {
-      if (!cachedBefore.has(file) && !INSTALLED_PACKAGE.test(file)) {
-        delete cache[file];
-      }
-    }
+    project.unload();
   }
 }
 
 function isMigrationClass(value: unknown): value is MigrationClass {
   return typeof value === "function" && typeof value.prototype?.up === "function";
-}
-
-function loadTsx(): TsxApi {
-  try {
-    const tsx: TsxApi = createRequire(import.meta.url)("tsx/cjs/api");
-    return tsx;
-  } catch (cause) {
-    throw new Error(
-      'SafeQL could not load "tsx", which is required to run TypeORM migrations. ' +
-        "Install it in your project (e.g. `npm i -D tsx`).",
-      { cause },
-    );
-  }
 }

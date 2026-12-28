@@ -98,18 +98,68 @@ describe("the migrate hook", () => {
     expect(await listColumns("member")).toEqual(["id"]);
   });
 
-  it("should run a migration as it is after an edit", async () => {
+  it("should run a migration and the files it imports as they are after an edit", async () => {
     // ARRANGE
-    writeFile("create-member.ts", CREATE_MEMBER);
+    const migration = dedent`
+      import type { QueryRunner } from "typeorm";
+      import table from "./table.json";
+
+      export class CreateMember1700000000000 {
+        async up(queryRunner: QueryRunner) {
+          const { owner } = require("./owner");
+          const columns = ["id INT", table.column, owner];
+          await queryRunner.query("CREATE TABLE member (" + columns.join() + ")");
+        }
+        async down() {}
+      }
+    `;
+
+    writeFile("index.ts", 'export * from "./create-member";');
+    writeFile("create-member.ts", migration);
+    writeFile("table.json", '{ "column": "name TEXT" }');
+    writeFile("owner.ts", 'export const owner = "team INT";');
     await runMigrations();
     await emptyDatabase();
-    writeFile("create-member.ts", CREATE_MEMBER.replace("id INT", "code TEXT"));
+    writeFile("create-member.ts", migration.replace("id INT", "code INT"));
+    writeFile("table.json", '{ "column": "nickname TEXT" }');
+    writeFile("owner.ts", 'export const owner = "group_id INT";');
 
     // ACT
     await runMigrations();
 
     // ASSERT
-    expect(await listColumns("member")).toEqual(["code"]);
+    expect(await listColumns("member")).toEqual(["code", "nickname", "group_id"]);
+  });
+
+  it("should run a migration that imports an entity through paths added to its tsconfig.json", async () => {
+    // ARRANGE
+    const entity = dedent`
+      import { Column, Entity } from "typeorm";
+
+      @Entity()
+      export class Member {
+        @Column({ primary: true })
+        id!: number;
+      }
+    `;
+
+    writeFile("tsconfig.json", "{}");
+    writeFile("create-member.ts", CREATE_MEMBER);
+    await runMigrations();
+    await emptyDatabase();
+
+    writeFile(
+      "tsconfig.json",
+      '{ "compilerOptions": { "baseUrl": "${configDir}", "paths": { "@/*": ["${configDir}/*"] } } }',
+    );
+    writeFile("member.ts", entity);
+    writeFile("create-member.ts", `import "@/member"; import "member";\n${CREATE_MEMBER}`);
+
+    // ACT
+    await runMigrations();
+
+    // ASSERT
+    expect(await listColumns("member")).toEqual(["id"]);
   });
 
   it("should add the extensions and the table that generated migrations rely on", async () => {
