@@ -9,6 +9,7 @@ import {
   buildFunctionRow,
   buildRelation,
   buildCatalog,
+  buildOperatorRow,
 } from "../src/core/testing/catalog-fixture";
 import { resolveAnalysis } from "../src/core/testing/engine";
 
@@ -122,6 +123,64 @@ describe("expression nullability", () => {
 
     // ASSERT
     expect(result).toEqual(["nonnull", "nullable", "nullable", "nullable"]);
+  });
+
+  it("should type row-wise IS [NOT] DISTINCT FROM comparisons as non-null", () => {
+    // ARRANGE
+    const queries = [
+      "select (1, null::int) is not distinct from (1, null::int) as v",
+      "select (1, null::int) is not distinct from (1, 2) as v",
+      "select (1, null::int) is distinct from (2, 3) as v",
+      "select (null::int, null::int) is not distinct from (null::int, null::int) as v",
+      "select (id, pending_id) is not distinct from (pending_id, id) as v from member",
+    ];
+
+    // ACT
+    const result = queries.map((sql) => {
+      const { columns } = resolveAnalysis({
+        sql,
+        main: buildDescribedReply(buildComputedColumn("v", OID.bool)),
+      });
+      return columns?.[0]?.nullability.kind;
+    });
+
+    // ASSERT
+    expect(result).toEqual(["nonnull", "nonnull", "nonnull", "nonnull", "nonnull"]);
+  });
+
+  it("should type row-wise IS NOT DISTINCT FROM fields with built-in equality despite a user =", () => {
+    // ARRANGE
+    const snapshot = buildCatalog({
+      operators: [
+        buildOperatorRow({
+          name: "=",
+          schema: "pg_catalog",
+          oid: 96,
+          left: OID.int4,
+          right: OID.int4,
+          result: OID.bool,
+        }),
+        buildOperatorRow({
+          name: "=",
+          schema: "public",
+          oid: 70_000,
+          left: OID.text,
+          right: OID.text,
+          result: OID.bool,
+        }),
+      ],
+    });
+    const sql = "select (id, pending_id) is not distinct from (pending_id, id) as v from member";
+
+    // ACT
+    const { columns } = resolveAnalysis({
+      sql,
+      main: buildDescribedReply(buildComputedColumn("v", OID.bool)),
+      settings: { snapshot },
+    });
+
+    // ASSERT
+    expect(columns?.[0]?.nullability.kind).toBe("nonnull");
   });
 
   it("should take a domain's base type overload unless a type is named the same", () => {

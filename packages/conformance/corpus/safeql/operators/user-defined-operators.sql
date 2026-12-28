@@ -99,3 +99,8 @@ SELECT rank IN (rank) AS present FROM member WHERE rank IS NOT NULL
 --# then IS DISTINCT FROM gives a non-null boolean
 SELECT id IS DISTINCT FROM 1 AS differs, last_name IS NOT DISTINCT FROM NULL AS missing FROM member
 --> { differs: boolean; missing: boolean }
+
+--# when row-wise IS NOT DISTINCT FROM compares fields with built-in equality
+--# then it gives a non-null boolean
+SELECT (id, last_name) IS NOT DISTINCT FROM (1, NULL) AS same FROM member
+--> { same: boolean }
