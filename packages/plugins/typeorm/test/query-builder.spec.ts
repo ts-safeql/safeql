@@ -103,6 +103,8 @@ describe("query builder", () => {
         options: withConnection(),
         code: toSource(dedent`
           members.createQueryBuilder("m").where(name).getMany();
+          const parameters: Record<string, string> = { name };
+          members.createQueryBuilder("m").where("m.age = :name", parameters).getMany();
           members.createQueryBuilder("m").select([name]).getRawMany();
           members.createQueryBuilder("m").select(["m.id", ...[name]]).getRawMany();
           members.createQueryBuilder("m").select(column, "value").getRawOne<{ value: string | number }>();
@@ -140,8 +142,13 @@ describe("query builder", () => {
           members.createQueryBuilder("m").where("m.age = ANY(:ages)", { ages: [...teamIds] }).getMany();
           const ages = [18, 21] as const;
           members.createQueryBuilder("m").where("m.age IN (:...ages)", { ages }).getMany();
+          const parameters = { name, teamIds };
+          members.createQueryBuilder("m").where("m.age IN (:...teamIds)", parameters).getMany();
+          members.createQueryBuilder("m").where("m.age = :name", { ...parameters }).getMany();
         `),
         errors: [
+          { messageId: "invalidQuery" },
+          { messageId: "invalidQuery" },
           { messageId: "invalidQuery" },
           { messageId: "invalidQuery" },
           { messageId: "invalidQuery" },

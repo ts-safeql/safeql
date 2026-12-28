@@ -102,10 +102,6 @@ export class QueryBuilderReader {
       return known;
     }
 
-    if (typescript.isObjectLiteralExpression(argument)) {
-      return this.readObject(argument);
-    }
-
     if (typescript.isArrayLiteralExpression(argument)) {
       return this.readList(argument.elements, use);
     }
@@ -123,26 +119,6 @@ export class QueryBuilderReader {
 
     const items = nodes.map((node) => this.readArgument(node, use));
     return items.includes(ast.UNRESOLVED) ? ast.UNRESOLVED : items;
-  }
-
-  private readObject(node: ts.ObjectLiteralExpression): unknown {
-    const entries = node.properties.map((property) => {
-      if (typescript.isShorthandPropertyAssignment(property)) {
-        return [property.name.text, this.readArgument(property.name, "value")];
-      }
-
-      const isPlain =
-        typescript.isPropertyAssignment(property) &&
-        !typescript.isComputedPropertyName(property.name);
-
-      return isPlain
-        ? [property.name.text, this.readArgument(property.initializer, "value")]
-        : ["", ast.UNRESOLVED];
-    });
-
-    return entries.some(([, value]) => value === ast.UNRESOLVED)
-      ? ast.UNRESOLVED
-      : Object.fromEntries(entries);
   }
 
   /** Returns a value that the expression can have when the code runs, or `UNRESOLVED` when its value is SQL. */
@@ -175,6 +151,25 @@ export class QueryBuilderReader {
       return isList ? [PLACEHOLDER] : PLACEHOLDER;
     }
 
-    return first.flags & typescript.TypeFlags.NumberLike ? PLACEHOLDER : ast.UNRESOLVED;
+    if (first.flags & typescript.TypeFlags.NumberLike) {
+      return PLACEHOLDER;
+    }
+
+    return types.length === 1 ? this.readProperties(first) : ast.UNRESOLVED;
+  }
+
+  /** Reads conditions and parameters, unless the type doesn't tell all their names. */
+  private readProperties(type: ts.Type): unknown {
+    const isObject = type.flags & typescript.TypeFlags.Object;
+    const hasEveryName = this.checker.getIndexInfosOfType(type).length === 0;
+    const properties = isObject && hasEveryName ? this.checker.getPropertiesOfType(type) : [];
+
+    const entries = properties.map((property) => {
+      return [property.name, this.readType(this.checker.getTypeOfSymbol(property), "value")];
+    });
+
+    return entries.length === 0 || entries.some(([, value]) => value === ast.UNRESOLVED)
+      ? ast.UNRESOLVED
+      : Object.fromEntries(entries);
   }
 }
