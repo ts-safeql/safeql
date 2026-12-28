@@ -34,6 +34,7 @@ export class QueryBuilderRuntime {
     this.dataSource = this.loadDataSource();
     this.entityFiles = this.listEntityFiles();
     this.entityFiles.forEach((file) => this.loadFile(file));
+    attempt(() => this.buildMetadata(this.listEntities()));
     this.dataSource.queryResultCache = undefined;
   }
 

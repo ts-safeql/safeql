@@ -56,8 +56,8 @@ export class QueryBuilderReader {
     }
 
     const builder = this.checker.getNonNullableType(this.checker.getTypeAtLocation(node));
-    const [type] = this.checker.getTypeArguments(builder as ts.TypeReference);
-    const entity = this.findEntity(type);
+    const type = this.checker.getTypeArguments(builder as ts.TypeReference).at(0);
+    const entity = type && this.findEntity(type);
     return entity && { entity };
   }
 

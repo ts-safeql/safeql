@@ -123,6 +123,8 @@ describe("query builder", () => {
           members.createQueryBuilder("m").orderBy(isNamed ? "m.missing" : "m.joinedAt").getMany();
           members.createQueryBuilder("m")
             .setFindOptions({ select: { id: true, firstName: isNamed } }).getRawMany<{ m_id: number }>();
+          declare const teams: Repository<Team>;
+          (isNamed ? members : teams).createQueryBuilder("r").where("r.missing = 1").getMany();
           function list<T extends object>(repository: Repository<T>) {
             return repository.createQueryBuilder("m").where("m.missing = 1").getMany();
           }

@@ -42,11 +42,7 @@ describe("the files of a project with a query builder", () => {
 
   beforeEach(() => {
     folder = fs.mkdtempSync(path.join(__dirname, "project-"));
-
-    driver = new PluginTestDriver({
-      projectDir: path.resolve(__dirname, ".."),
-      plugin: plugin.factory({ dataSource: path.join(folder, "data-source.ts") }),
-    });
+    driver = createDriver("data-source.ts");
   });
 
   afterEach(() => {
@@ -68,6 +64,42 @@ describe("the files of a project with a query builder", () => {
     expect(buildSql()).toEqual({
       sql: 'SELECT "m"."member_id" AS "m_member_id" FROM "member" "m"',
     });
+  });
+
+  it("should read a data source again after an edit, also when another one was used since", () => {
+    // ARRANGE
+    writeFile("data-source.ts", DATA_SOURCE);
+    writeFile("member.ts", toEntity("Member"));
+    fs.mkdirSync(path.join(folder, "second"));
+    writeFile("second/data-source.ts", DATA_SOURCE);
+    writeFile("second/member.ts", toEntity("Member"));
+    const secondDriver = createDriver("second/data-source.ts");
+    buildSql();
+    buildSql(secondDriver);
+    secondDriver.teardown();
+
+    // ACT
+    writeFile("data-source.ts", DATA_SOURCE.replace("{ type", '{ entityPrefix: "app_", type'));
+
+    // ASSERT
+    expect(buildSql()).toEqual({ sql: 'SELECT "m"."id" AS "m_id" FROM "app_member" "m"' });
+  });
+
+  it("should find an entity by name", () => {
+    // ARRANGE
+    writeFile("data-source.ts", DATA_SOURCE);
+    writeFile("member.ts", toEntity("Member", "member_id"));
+
+    // ACT
+    const query = driver.toBuilderSQL(dedent`
+      import type { DataSource } from "typeorm";
+
+      declare const dataSource: DataSource;
+      dataSource.createQueryBuilder().select("m.id", "id").from("Member", "m").getRawMany();
+    `);
+
+    // ASSERT
+    expect(query).toEqual({ sql: 'SELECT "m"."member_id" AS "id" FROM "member" "m"' });
   });
 
   it("should find a relation by name in the files that the data source lists", () => {
@@ -168,8 +200,15 @@ describe("the files of a project with a query builder", () => {
     });
   });
 
-  function buildSql() {
-    return driver.toBuilderSQL(dedent`
+  function createDriver(dataSource: string): PluginTestDriver {
+    return new PluginTestDriver({
+      projectDir: path.resolve(__dirname, ".."),
+      plugin: plugin.factory({ dataSource: path.join(folder, dataSource) }),
+    });
+  }
+
+  function buildSql(source = driver) {
+    return source.toBuilderSQL(dedent`
       import type { Repository } from "typeorm";
       import { Member } from "${path.join(folder, "member")}";
 
