@@ -169,6 +169,31 @@ const cases: Case[] = [
     output: { sql: 'SELECT "id" FROM users' },
   },
   {
+    name: "a client in a property",
+    source: `import type { Sql } from "postgres"; function run(context: { sql: Sql }) { return context.sql\`SELECT \${context.sql("id")} FROM users\`; }`,
+    output: { sql: 'SELECT "id" FROM users' },
+  },
+  {
+    name: "a client type intersected with other members",
+    source: `import type { Sql } from "postgres"; function run(db: Sql & { tenant: string }) { return db\`SELECT \${db("id")} FROM users\`; }`,
+    output: { sql: 'SELECT "id" FROM users' },
+  },
+  {
+    name: "a client type extended by an interface",
+    source: `import type { Sql } from "postgres"; interface Database extends Sql { tenant: string } function run(db: Database) { return db\`SELECT \${db("id")} FROM users\`; }`,
+    output: { sql: 'SELECT "id" FROM users' },
+  },
+  {
+    name: "a client or transaction with other members",
+    source: `import type { Sql, TransactionSql } from "postgres"; function run(db: (Sql | TransactionSql) & { tenant: string }) { return db\`SELECT \${db("id")} FROM users\`; }`,
+    output: { sql: 'SELECT "id" FROM users' },
+  },
+  {
+    name: "a user's own tag on a client is not a postgres client",
+    source: `import type { Sql } from "postgres"; function run(db: Sql & { one(strings: TemplateStringsArray): Promise<unknown> }) { return db.one\`SELECT 1\`; }`,
+    output: { skipped: true },
+  },
+  {
     name: "raw sql fragment helper",
     source: `import postgres from "postgres"; const sql = postgres(); sql\`SELECT * FROM users ORDER BY \${sql\`age DESC\`}\``,
     output: { sql: "SELECT * FROM users ORDER BY age DESC" },
@@ -556,6 +581,12 @@ async function withISql(sql: ISql) {
         code: toPostgresSource(
           'const user = { id: 1, name: "Murray", age: 69 }; sql`UPDATE users SET ${sql(user, "name", "age")} WHERE nonexistent = ${user.id}`',
         ),
+        errors: [{ messageId: "invalidQuery" }],
+      },
+      {
+        name: "wrong column on a client in a property is reported",
+        options: withConnection(),
+        code: 'import type { Sql } from "postgres"; function run(context: { sql: Sql }) { return context.sql`SELECT idd FROM users`; }',
         errors: [{ messageId: "invalidQuery" }],
       },
       {

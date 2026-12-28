@@ -205,6 +205,7 @@ export class PluginTypeFactsReader implements PluginTypeFacts {
     const type = this.getType(node);
 
     return [type, this.checker.getApparentType(type)]
+      .flatMap((candidate) => this.listTypeParts(candidate))
       .flatMap((candidate) => [candidate.symbol, candidate.aliasSymbol])
       .filter((symbol): symbol is ts.Symbol => {
         return symbol !== undefined && this.symbols.isSymbolImportedFrom(symbol, moduleName);
@@ -242,17 +243,24 @@ export class PluginTypeFactsReader implements PluginTypeFacts {
     return this.symbols.getSymbol(this.nodes.getTsNode(node));
   }
 
+  private listTypeParts(type: ts.Type): ts.Type[] {
+    const parts = type.isUnionOrIntersection() ? type.types : this.listBaseTypes(type);
+    return [type, ...parts.flatMap((part) => this.listTypeParts(part))];
+  }
+
+  private listBaseTypes(type: ts.Type): ts.Type[] {
+    const declared = isTypeReference(type) ? type.target : type;
+    return declared.isClassOrInterface() ? (this.checker.getBaseTypes(declared) ?? []) : [];
+  }
+
   private collectBaseTypeNames(type: ts.Type, seen: Set<ts.Type>): string[] {
     if (seen.has(type)) {
       return [];
     }
 
     seen.add(type);
-    const declared = isTypeReference(type) ? type.target : type;
 
-    const bases = declared.isClassOrInterface() ? (this.checker.getBaseTypes(declared) ?? []) : [];
-
-    return bases.flatMap((base) => {
+    return this.listBaseTypes(type).flatMap((base) => {
       return [
         base.symbol?.name ?? this.checker.typeToString(base),
         ...this.collectBaseTypeNames(base, seen),

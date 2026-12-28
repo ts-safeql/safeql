@@ -78,7 +78,7 @@ class PostgresExpressionSqlBuilder {
   buildValueSQL(node: TSESTree.Expression): ExpressionSql | undefined {
     const expression = this.resolveExpression(node, new Set());
 
-    if (expression.type !== "CallExpression" || !this.tags.isPostgresTag(expression.callee)) {
+    if (expression.type !== "CallExpression" || !this.tags.isPostgresHelper(expression.callee)) {
       return undefined;
     }
 
@@ -162,7 +162,7 @@ class PostgresExpressionSqlBuilder {
       return this.buildVariableSQL(expression, precedingSQL);
     }
 
-    if (expression.type !== "CallExpression" || !this.tags.isPostgresTag(expression.callee)) {
+    if (expression.type !== "CallExpression" || !this.tags.isPostgresHelper(expression.callee)) {
       return undefined;
     }
 
@@ -323,13 +323,20 @@ class PostgresTagResolver {
   constructor(private readonly types: PluginTypeFacts) {}
 
   isPostgresTag(node: TSESTree.Expression): boolean {
-    const rootIdentifier = estree.getRootIdentifier({ node });
+    const expression = estree.unwrap(node);
 
-    if (!rootIdentifier) {
-      return false;
-    }
+    return expression.type === "Identifier"
+      ? this.isPostgresSqlIdentifier(expression)
+      : this.hasPostgresClientType(expression);
+  }
 
-    return this.isPostgresSqlIdentifier(rootIdentifier);
+  isPostgresHelper(callee: TSESTree.Expression): boolean {
+    const expression = estree.unwrap(callee);
+
+    return (
+      this.isPostgresTag(expression) ||
+      (expression.type === "MemberExpression" && this.isPostgresHelper(expression.object))
+    );
   }
 
   isFragmentVariable(node: TSESTree.TaggedTemplateExpression): boolean {
@@ -363,15 +370,13 @@ class PostgresTagResolver {
       return true;
     }
 
-    if (
-      this.types
-        .listTypeNamesFrom(identifier, "postgres")
-        .some((n) => POSTGRES_CLIENT_TYPE_NAMES.has(n))
-    ) {
-      return true;
-    }
+    return this.hasPostgresClientType(identifier) || this.isTransactionSqlParameter(identifier);
+  }
 
-    return this.isTransactionSqlParameter(identifier);
+  private hasPostgresClientType(node: TSESTree.Expression): boolean {
+    return this.types
+      .listTypeNamesFrom(node, "postgres")
+      .some((name) => POSTGRES_CLIENT_TYPE_NAMES.has(name));
   }
 
   private isPostgresSqlInitializer(node: TSESTree.Expression): boolean {
