@@ -18,6 +18,7 @@ type Loader = {
 };
 
 const INSTALLED_PACKAGE = /[\\/]node_modules[\\/]/;
+const BUILT_FILE = /\.[cm]?js$/;
 
 /** Loads TypeScript files of the linted project, with the settings of its `tsconfig.json`. */
 export class ProjectFiles {
@@ -25,11 +26,13 @@ export class ProjectFiles {
   private readonly cache = createRequire(import.meta.url).cache;
   private readonly loader: Loader;
 
-  constructor(folder: string) {
+  /** Files loaded for one owner stay loaded when those of another one are loaded or unloaded. */
+  constructor(folder: string, owner = folder) {
     const settings = JSON.stringify(buildSettings(folder));
+    const key = `${owner}${settings}`;
     const { loaders } = ProjectFiles;
-    this.loader = loaders.get(settings) ?? createLoader(`safeql-${loaders.size}`, settings);
-    loaders.set(settings, this.loader);
+    this.loader = loaders.get(key) ?? createLoader(`safeql-${loaders.size}`, settings);
+    loaders.set(key, this.loader);
   }
 
   load(file: string): Record<string, unknown> {
@@ -58,9 +61,13 @@ export class ProjectFiles {
 
   /** Lists what the loaded files export, or only `file` and the files it imports. */
   listExports(file?: string): unknown[] {
-    const modules = this.listCacheKeys().flatMap((key) => this.cache[key] ?? []);
-    const used = file === undefined ? modules : listImports(file, modules);
-    return used.flatMap((module) => Object.values(toExports(module.exports)));
+    const modules = this.listModules();
+    return toExportList(file === undefined ? modules : listImports(file, modules));
+  }
+
+  /** Lists what the loaded JavaScript files export, such as those built from the project's source. */
+  listBuiltExports(): unknown[] {
+    return toExportList(this.listModules().filter(({ id }) => BUILT_FILE.test(toFileName(id))));
   }
 
   /** Has the next `load` read every file again. */
@@ -71,15 +78,29 @@ export class ProjectFiles {
   }
 
   /**
-   * Node remembers where an import of a folder leads, for every loader. Without the files of the other
-   * loaders, it can't lead to one of theirs.
+   * Node remembers where an import of a folder leads, for every loader. While the files of the other
+   * loaders are away, it can't lead to one of theirs.
    */
   private require(file: string): unknown {
-    Object.keys(this.cache)
-      .filter((key) => key.includes("?namespace=safeql-") && !key.endsWith(this.loader.namespace))
-      .forEach((key) => delete this.cache[key]);
+    if (`${file}?namespace=${this.loader.namespace}` in this.cache) {
+      return this.loader.require(file, file);
+    }
 
-    return this.loader.require(file, file);
+    const others = Object.entries(this.cache).filter(([key]) => {
+      return key.includes("?namespace=safeql-") && !key.endsWith(this.loader.namespace);
+    });
+
+    others.forEach(([key]) => delete this.cache[key]);
+
+    try {
+      return this.loader.require(file, file);
+    } finally {
+      Object.assign(this.cache, Object.fromEntries(others));
+    }
+  }
+
+  private listModules(): NodeJS.Module[] {
+    return this.listCacheKeys().flatMap((key) => this.cache[key] ?? []);
   }
 
   /** tsx marks the files it loads with the namespace, except for JSON. */
@@ -91,6 +112,10 @@ export class ProjectFiles {
       return isProjectFile || loaded.has(key);
     });
   }
+}
+
+function toExportList(modules: NodeJS.Module[]): unknown[] {
+  return modules.flatMap((module) => Object.values(toExports(module.exports)));
 }
 
 function toFileName(cacheKey: string): string {
