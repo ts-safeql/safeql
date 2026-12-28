@@ -17,6 +17,7 @@ export const EVERY_COLUMN = Symbol("a row with every column");
 export const PLACEHOLDER = 1;
 const CONDITION_METHODS = ["where", "andWhere", "orWhere"];
 const ENTITY_FILE = /(?<!\.d)\.[cm]?[jt]s$/;
+const BUILT_FILE = /\.[cm]?js$/;
 
 type ExpressionMap = { mainAlias?: Alias; valuesSet?: unknown };
 
@@ -34,6 +35,7 @@ export class QueryBuilderRuntime {
   private readonly project: ProjectFiles;
   private readonly dataSource: DataSource;
   private readonly entityFiles: string[];
+  private readonly listed: Set<unknown>;
   private readonly loadedAt = Date.now();
   private readonly sent: string[] = [];
 
@@ -41,7 +43,10 @@ export class QueryBuilderRuntime {
     this.project = new ProjectFiles(path.dirname(dataSourceFile));
     this.dataSource = this.loadDataSource();
     this.entityFiles = this.listEntityFiles();
-    this.entityFiles.forEach((file) => this.loadFile(file));
+    this.listed = new Set([
+      ...Object.values(this.dataSource.options.entities ?? {}).filter(isEntityClass),
+      ...this.entityFiles.flatMap((file) => this.loadEntityFile(file)),
+    ]);
     attempt(() => this.buildMetadata(this.listEntities()));
     this.dataSource.queryResultCache = undefined;
   }
@@ -69,7 +74,11 @@ export class QueryBuilderRuntime {
     const entities = this.listEntities();
     const entity = entities.find((each) => each === exported);
 
-    if (entity === undefined || this.dataSource.hasMetadata(entity)) {
+    if (entity === undefined || !this.isListed(entity)) {
+      return undefined;
+    }
+
+    if (this.dataSource.hasMetadata(entity)) {
       return entity;
     }
 
@@ -141,6 +150,17 @@ export class QueryBuilderRuntime {
       .map((pattern) => pattern.replaceAll(path.sep, "/"));
 
     return globSync(patterns, { cwd, absolute: true }).filter((file) => ENTITY_FILE.test(file));
+  }
+
+  /** The name stands for the class of a built file, since a query can import its source instead. */
+  private loadEntityFile(file: string): unknown[] {
+    const entities = Object.values(this.loadFile(file)).filter(isEntityClass);
+    return BUILT_FILE.test(file) ? entities.flatMap((each) => [each, each.name]) : entities;
+  }
+
+  /** An entity that the data source leaves out belongs to another one, unless it lists none at all. */
+  private isListed(entity: EntityClass): boolean {
+    return this.listed.size === 0 || this.listed.has(entity) || this.listed.has(entity.name);
   }
 
   private listEntities(): EntityClass[] {

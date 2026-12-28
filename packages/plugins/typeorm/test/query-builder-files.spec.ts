@@ -22,6 +22,15 @@ const DATA_SOURCE = dedent`
   export const dataSource = new DataSource({ type: "postgres", entities: [Member] });
 `;
 
+const BUILT_MEMBER = dedent`
+  const { Entity, PrimaryColumn } = require("typeorm");
+
+  class Member {}
+  PrimaryColumn("int")(Member.prototype, "id");
+  Entity()(Member);
+  exports.Member = Member;
+`;
+
 const MEMBER_OF_TEAM = dedent`
   import { Entity, ManyToOne, PrimaryColumn } from "typeorm";
   import type { Team } from "./team.entity";
@@ -137,17 +146,39 @@ describe("the files of a project with a query builder", () => {
     // ARRANGE
     writeDataSource();
     writeFile("member.d.ts", "export declare class Member { id: number; }");
-    writeFile(
-      "member.js",
-      dedent`
-        const { Entity, PrimaryColumn } = require("typeorm");
+    writeFile("member.js", BUILT_MEMBER);
 
-        class Member {}
-        PrimaryColumn("int")(Member.prototype, "id");
-        Entity()(Member);
-        exports.Member = Member;
-      `,
-    );
+    // ACT
+    const query = buildSql();
+
+    // ASSERT
+    expect(query).toEqual({ sql: 'SELECT "m"."id" AS "m_id" FROM "member" "m"' });
+  });
+
+  it("should leave an entity to the data source that lists it", () => {
+    // ARRANGE
+    writeFile("data-source.ts", DATA_SOURCE.replaceAll("Member", "Team").replace("member", "team"));
+    writeFile("team.ts", toEntity("Team"));
+    writeFile("second-data-source.ts", DATA_SOURCE);
+    writeFile("member.ts", toEntity("Member"));
+    const secondDriver = createDriver("second-data-source.ts");
+
+    // ACT
+    const queries = [buildSql(), buildSql(secondDriver)];
+    secondDriver.teardown();
+
+    // ASSERT
+    expect(queries).toEqual([
+      { skipped: true },
+      { sql: 'SELECT "m"."id" AS "m_id" FROM "member" "m"' },
+    ]);
+  });
+
+  it("should build a query on an entity that the data source lists as a built file", () => {
+    // ARRANGE
+    writeDataSource("/*.js");
+    writeFile("member.ts", toEntity("Member"));
+    writeFile("built-member.js", BUILT_MEMBER);
 
     // ACT
     const query = buildSql();
@@ -217,7 +248,7 @@ describe("the files of a project with a query builder", () => {
     `);
   }
 
-  function writeDataSource(pattern = "/*.entity{.ts,.js}"): void {
+  function writeDataSource(pattern = "/{member,*.entity}{.ts,.js}"): void {
     writeFile(
       "data-source.ts",
       dedent`

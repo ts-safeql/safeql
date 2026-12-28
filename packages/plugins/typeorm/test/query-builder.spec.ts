@@ -16,6 +16,16 @@ const secondPackagePlugin = {
   config: { dataSource: "test/ts-fixture/second-package/data-source.ts" },
 };
 
+const membersPlugin = {
+  ...typeormPlugin,
+  config: { dataSource: "test/ts-fixture/members-data-source.ts" },
+};
+
+const badgesPlugin = {
+  ...typeormPlugin,
+  config: { dataSource: "test/ts-fixture/second-package/badges-data-source.ts" },
+};
+
 const schema = dedent`
   CREATE TABLE teams (id SERIAL PRIMARY KEY, name TEXT NOT NULL);
 
@@ -44,6 +54,8 @@ const schema = dedent`
     team_id INTEGER NOT NULL REFERENCES teams (id)
   );
 `;
+
+const badgesSchema = "CREATE TABLE badges (id SERIAL PRIMARY KEY, title TEXT NOT NULL);";
 
 const toSource = (code: string) => dedent`
   import { In, Not as IsNot, Raw, Repository, type DataSource, type EntityManager, type QueryRunner } from "typeorm";
@@ -79,6 +91,8 @@ const toSource = (code: string) => dedent`
 describe("query builder", () => {
   const withConnection = usePluginTestDatabase({ plugins: [typeormPlugin], schema });
   const withSecondPackage = usePluginTestDatabase({ plugins: [secondPackagePlugin], schema });
+  const withMembers = usePluginTestDatabase({ plugins: [membersPlugin], schema });
+  const withBadges = usePluginTestDatabase({ plugins: [badgesPlugin], schema: badgesSchema });
 
   ruleTester.run("check-sql", rules["check-sql"], {
     valid: [
@@ -245,6 +259,21 @@ describe("query builder", () => {
           'members.createQueryBuilder("m").innerJoin("m.team", "t").where("m.age > 18").getMany();',
         ),
         errors: [{ messageId: "invalidQuery" }],
+      },
+      {
+        name: "should check each query only in the database of its entity",
+        options: [
+          { connections: [...withMembers(), ...withBadges()].flatMap((each) => each.connections) },
+        ],
+        code: toSource(dedent`
+          members.createQueryBuilder("m").where("m.age > 18").getMany();
+          badges.createQueryBuilder("b").getMany();
+          members.createQueryBuilder("m").where("m.age > 18").getMany();
+        `),
+        errors: [
+          { messageId: "invalidQuery", line: 28 },
+          { messageId: "invalidQuery", line: 30 },
+        ],
       },
       {
         name: "should report and fix the type of the raw rows of a page",

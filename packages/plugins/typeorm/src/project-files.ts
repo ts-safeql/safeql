@@ -71,15 +71,25 @@ export class ProjectFiles {
   }
 
   /**
-   * Node remembers where an import of a folder leads, for every loader. Without the files of the other
-   * loaders, it can't lead to one of theirs.
+   * Node remembers where an import of a folder leads, for every loader. While the files of the other
+   * loaders are away, it can't lead to one of theirs.
    */
   private require(file: string): unknown {
-    Object.keys(this.cache)
-      .filter((key) => key.includes("?namespace=safeql-") && !key.endsWith(this.loader.namespace))
-      .forEach((key) => delete this.cache[key]);
+    if (`${file}?namespace=${this.loader.namespace}` in this.cache) {
+      return this.loader.require(file, file);
+    }
 
-    return this.loader.require(file, file);
+    const others = Object.entries(this.cache).filter(([key]) => {
+      return key.includes("?namespace=safeql-") && !key.endsWith(this.loader.namespace);
+    });
+
+    others.forEach(([key]) => delete this.cache[key]);
+
+    try {
+      return this.loader.require(file, file);
+    } finally {
+      Object.assign(this.cache, Object.fromEntries(others));
+    }
   }
 
   /** tsx marks the files it loads with the namespace, except for JSON. */
