@@ -66,6 +66,7 @@ export default defineConfig({
           { text: "@vercel/postgres", link: "/compatibility/vercel" },
           { text: "slonik", link: "/compatibility/slonik" },
           { text: "Kysely", link: "/compatibility/kysely" },
+          { text: "TypeORM", link: "/compatibility/typeorm" },
           { text: "node-postgres (pg)", link: "/compatibility/node-postgres" },
           { text: "Sequelize", link: "/compatibility/sequelize" },
         ],

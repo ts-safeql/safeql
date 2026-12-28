@@ -1,10 +1,10 @@
 import { Column, Entity, PrimaryGeneratedColumn } from "typeorm";
 
-@Entity("person")
+@Entity()
 export class Person {
   @PrimaryGeneratedColumn()
-  id: number;
+  id!: number;
 
-  @Column({ type: "varchar", length: 255, nullable: false })
-  name: string;
+  @Column("text")
+  name!: string;
 }
