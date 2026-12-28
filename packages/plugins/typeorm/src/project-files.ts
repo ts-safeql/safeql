@@ -11,7 +11,11 @@ type Tsx = {
   };
 };
 
-type Loader = { require: (id: string, fromFile: string) => unknown; cacheKeys: Set<string> };
+type Loader = {
+  namespace: string;
+  require: (id: string, fromFile: string) => unknown;
+  loaded: Set<string>;
+};
 
 const INSTALLED_PACKAGE = /[\\/]node_modules[\\/]/;
 
@@ -37,7 +41,7 @@ export class ProjectFiles {
     } finally {
       Object.keys(this.cache)
         .filter((key) => !cachedBefore.has(key) && !INSTALLED_PACKAGE.test(key))
-        .forEach((key) => this.loader.cacheKeys.add(key));
+        .forEach((key) => this.loader.loaded.add(key));
     }
   }
 
@@ -50,11 +54,19 @@ export class ProjectFiles {
 
   /** Has the next `load` read every file again. */
   unload(): void {
-    for (const key of this.loader.cacheKeys) {
+    for (const key of this.listCacheKeys()) {
       delete this.cache[key];
     }
+  }
 
-    this.loader.cacheKeys.clear();
+  /** tsx marks the files it loads with the namespace, except for JSON. */
+  private listCacheKeys(): string[] {
+    const { namespace, loaded } = this.loader;
+
+    return Object.keys(this.cache).filter((key) => {
+      const isProjectFile = key.endsWith(`namespace=${namespace}`) && !INSTALLED_PACKAGE.test(key);
+      return isProjectFile || loaded.has(key);
+    });
   }
 }
 
@@ -86,7 +98,7 @@ function createLoader(namespace: string, folder: string, tsconfig: string | unde
 
   const content = {
     extends: tsconfig,
-    compilerOptions: { experimentalDecorators: true, paths: tsconfig && readPaths(tsconfig) },
+    compilerOptions: { experimentalDecorators: true, ...(tsconfig && readPathOptions(tsconfig)) },
     include: listParents(folder).map((parent) => path.join(parent, "**/*")),
     exclude: [],
   };
@@ -94,7 +106,7 @@ function createLoader(namespace: string, folder: string, tsconfig: string | unde
   try {
     fs.writeFileSync(settings, JSON.stringify(content));
     process.env.TSX_TSCONFIG_PATH = settings;
-    return { require: tsx.register({ namespace }).require, cacheKeys: new Set() };
+    return { namespace, require: tsx.register({ namespace }).require, loaded: new Set() };
   } finally {
     if (previous === undefined) {
       delete process.env.TSX_TSCONFIG_PATH;
@@ -106,20 +118,19 @@ function createLoader(namespace: string, folder: string, tsconfig: string | unde
   }
 }
 
-/** Returns the path aliases as absolute paths, because `${configDir}` depends on where the settings are. */
-function readPaths(tsconfig: string): Record<string, string[]> | undefined {
+/** Makes the paths of a `tsconfig.json` absolute, because `${configDir}` depends on where the settings are. */
+function readPathOptions(tsconfig: string): object {
   const host = { ...typescript.sys, readDirectory: () => [] };
   const { config } = typescript.readConfigFile(tsconfig, typescript.sys.readFile);
   const folder = path.dirname(tsconfig);
-  const parsed = typescript.parseJsonConfigFileContent(config, host, folder, {}, tsconfig);
-  const { paths, baseUrl, pathsBasePath } = parsed.options;
-  const base = baseUrl ?? String(pathsBasePath);
+  const { options } = typescript.parseJsonConfigFileContent(config, host, folder, {}, tsconfig);
+  const { paths, baseUrl, pathsBasePath } = options;
 
   const entries = Object.entries(paths ?? {}).map(([alias, targets]) => {
-    return [alias, targets.map((target) => path.resolve(base, target))];
+    return [alias, targets.map((target) => path.resolve(baseUrl ?? String(pathsBasePath), target))];
   });
 
-  return paths && Object.fromEntries(entries);
+  return { baseUrl, paths: paths && Object.fromEntries(entries) };
 }
 
 /** tsx leaves out the types that TypeORM reads for a plain `@Column()`, so it gets `Object` for them. */
@@ -139,7 +150,7 @@ function withColumnTypes<T>(load: () => T): T {
 }
 
 function toExports(exports: unknown): Record<string, unknown> {
-  return typeof exports === "function" ? { default: exports } : { ...(exports ?? {}) };
+  return typeof exports === "function" ? { default: exports, ...exports } : { ...(exports ?? {}) };
 }
 
 function loadTsx(): Tsx {

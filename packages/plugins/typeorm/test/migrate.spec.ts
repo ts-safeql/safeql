@@ -98,7 +98,7 @@ describe("the migrate hook", () => {
     expect(await listColumns("member")).toEqual(["id"]);
   });
 
-  it("should run a migration and the JSON it imports as they are after an edit", async () => {
+  it("should run a migration and the files it imports as they are after an edit", async () => {
     // ARRANGE
     const migration = dedent`
       import type { QueryRunner } from "typeorm";
@@ -106,24 +106,28 @@ describe("the migrate hook", () => {
 
       export class CreateMember1700000000000 {
         async up(queryRunner: QueryRunner) {
-          await queryRunner.query("CREATE TABLE member (id INT, " + table.column + " TEXT)");
+          const { owner } = require("./owner");
+          const columns = ["id INT", table.column, owner];
+          await queryRunner.query("CREATE TABLE member (" + columns.join() + ")");
         }
         async down() {}
       }
     `;
 
     writeFile("create-member.ts", migration);
-    writeFile("table.json", '{ "column": "name" }');
+    writeFile("table.json", '{ "column": "name TEXT" }');
+    writeFile("owner.ts", 'export const owner = "team INT";');
     await runMigrations();
     await emptyDatabase();
     writeFile("create-member.ts", migration.replace("id INT", "code INT"));
-    writeFile("table.json", '{ "column": "nickname" }');
+    writeFile("table.json", '{ "column": "nickname TEXT" }');
+    writeFile("owner.ts", 'export const owner = "group_id INT";');
 
     // ACT
     await runMigrations();
 
     // ASSERT
-    expect(await listColumns("member")).toEqual(["code", "nickname"]);
+    expect(await listColumns("member")).toEqual(["code", "nickname", "group_id"]);
   });
 
   it("should run a migration that imports an entity through a path of its tsconfig.json", async () => {
@@ -138,7 +142,10 @@ describe("the migrate hook", () => {
       }
     `;
 
-    writeFile("tsconfig.json", '{ "compilerOptions": { "paths": { "@/*": ["${configDir}/*"] } } }');
+    writeFile(
+      "tsconfig.json",
+      '{ "compilerOptions": { "baseUrl": "${configDir}", "paths": { "@/*": ["./*"] } } }',
+    );
     writeFile("member.ts", entity);
     writeFile("create-member.ts", `import "@/member";\n${CREATE_MEMBER}`);
 
