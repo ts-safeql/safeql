@@ -25,11 +25,25 @@ import type {
 import { ast } from "./ast";
 import { callRules } from "./calls";
 import { scopeBuilder, type Slot, type NamespaceItem } from "./relations";
-import { findConstructorName, listPathKeys } from "./json-paths";
+import {
+  findConstructorName,
+  isArrayIndex,
+  type Key,
+  listPathKeys,
+  PATH_OPERATORS,
+  resolvePath,
+} from "./json-paths";
 import type { CheckedShapeResolver } from "./json-schema";
 import type { ArrayElementPolicy, Oid } from "./types";
 import type { ColumnOrigin, SqlType } from "../render/render";
-import { type Nullability, UNPROVEN, toElementNullability, buildNonnull } from "./rules";
+import {
+  type Nullability,
+  UNPROVEN,
+  toElementNullability,
+  buildNonnull,
+  buildNullable,
+  removeBuiltins,
+} from "./rules";
 
 interface ShapeInputs {
   readonly policy: ArrayElementPolicy;
@@ -88,6 +102,25 @@ interface ResultShape {
   readonly constant: boolean;
 }
 
+interface ChangeShapeOptions {
+  readonly scope: ExpressionScope;
+  readonly expression: A_Expr;
+  readonly left: JsonShape;
+  readonly right: JsonShape | null;
+}
+
+interface KeyRead {
+  readonly shape: JsonShape;
+  readonly present: Nullability;
+  readonly filled: Nullability;
+}
+
+interface ReadKeyOptions {
+  readonly shape: JsonShape;
+  readonly key: Key;
+  readonly fromPath: boolean;
+}
+
 interface FromCallOptions {
   readonly scope: ExpressionScope;
   readonly call: FuncCall;
@@ -141,6 +174,7 @@ interface StandardConstructor {
 
 export class JsonShapeBuilder {
   private readonly sourceShapes = new SourceCache<JsonShape>();
+  private readonly keyReads = new WeakMap<ExpressionScope, Map<A_Expr, KeyRead | null>>();
 
   constructor(private readonly inputs: ShapeInputs) {}
 
@@ -164,6 +198,13 @@ export class JsonShapeBuilder {
     const json = resolveShape();
     const nullability = node === undefined ? null : this.resolveNullability(scope, node);
     return { type: hasUnknown(json) ? type : { ...type, shape: json }, nullability };
+  }
+
+  listKeyReadInputs(scope: ExpressionScope, expression: A_Expr): readonly Nullability[] | null {
+    const read = this.readKeys(scope, expression);
+    const isText = TEXT_READS.has(ast.getOperatorName(expression) ?? "");
+    const inputs = read && (isText ? [read.present, resolveFilled(read)] : [read.present]);
+    return inputs && inputs.map(removeBuiltins);
   }
 
   private fromNode(scope: ExpressionScope, node: Node | undefined): JsonShape {
@@ -529,9 +570,10 @@ export class JsonShapeBuilder {
   private fromOperation(scope: ExpressionScope, expression: A_Expr): JsonShape | null {
     const operator = ast.getOperatorName(expression) ?? "";
     const source = { kind: "expression", scope, node: { A_Expr: expression } } as const;
+    const isRead = READS.has(operator);
 
     if (
-      !CHANGES.has(operator) ||
+      !(isRead || CHANGES.has(operator)) ||
       !this.isJsonValued(scope, source) ||
       !scope.builtins.isBuiltinOperation(scope, expression)
     ) {
@@ -540,17 +582,62 @@ export class JsonShapeBuilder {
 
     const left = this.fromNode(scope, expression.lexpr);
     const right = operator === "||" ? this.fromNode(scope, expression.rexpr) : null;
+    const read = isRead ? this.readKeys(scope, expression) : null;
     const isStored = [left, right].some((shape) => shape && this.isJsonStored(scope, shape));
     const type = scope.builtins.resolveSourceType(source);
+    const shape = isRead ? read?.shape : this.changeShape({ scope, expression, left, right });
 
-    const shape =
-      right === null
-        ? removeKeys(left, this.listRemovedKeys(scope, expression))
-        : mergeDocuments(left, right);
+    if (!shape) {
+      return null;
+    }
 
-    return shape && isStored && isType(type)
-      ? setSource(shape, { type: type.oid, column: null })
-      : shape;
+    const typed =
+      isStored && isType(type) ? setSource(shape, { type: type.oid, column: null }) : shape;
+
+    return read === null ? typed : addNull(typed, read.filled);
+  }
+
+  private changeShape({ scope, expression, left, right }: ChangeShapeOptions): JsonShape | null {
+    return right === null
+      ? removeKeys(left, this.listRemovedKeys(scope, expression))
+      : mergeDocuments(left, right);
+  }
+
+  private readKeys(scope: ExpressionScope, expression: A_Expr): KeyRead | null {
+    const known = this.keyReads.get(scope) ?? new Map<A_Expr, KeyRead | null>();
+    const found = known.get(expression);
+
+    if (found !== undefined) {
+      return found;
+    }
+
+    const read = this.buildKeyRead(scope, expression);
+    this.keyReads.set(scope, known.set(expression, read));
+    return read;
+  }
+
+  private buildKeyRead(scope: ExpressionScope, expression: A_Expr): KeyRead | null {
+    const { lexpr, rexpr } = expression;
+    const operator = ast.getOperatorName(expression) ?? "";
+    const isRead = READS.has(operator) || TEXT_READS.has(operator);
+    const right = { snapshot: scope.snapshot, operator, right: rexpr };
+    const keys = isRead ? resolvePath(right) : null;
+
+    if (keys === null) {
+      return null;
+    }
+
+    const document: KeyRead = {
+      shape: this.fromNode(scope, lexpr),
+      present: this.resolveNullability(scope, lexpr),
+      filled: BUILT,
+    };
+
+    const fromPath = PATH_OPERATORS.has(operator);
+
+    return keys.reduce<KeyRead | null>((read, key) => {
+      return read && readKey(read, { key, fromPath });
+    }, document);
   }
 
   private listRemovedKeys(scope: ExpressionScope, expression: A_Expr): readonly string[] | null {
@@ -791,6 +878,9 @@ const NUMBER_TYPES = new Set(["int2", "int4", "int8", "float4", "float8", "numer
 export const JSON_TYPES = new Set(["json", "jsonb"]);
 const NULLABLE_KINDS = new Set<JsonShape["kind"]>(["any", "null"]);
 const CHANGES = new Set(["||", "-", "#-"]);
+const READS = new Set(["->", "#>"]);
+const TEXT_READS = new Set(["->>", "#>>"]);
+const MISSING_KEY = buildNullable("json-key-can-be-missing");
 const TO_JSON = new Set(["to_json", "to_jsonb", "row_to_json", "array_to_json"]);
 
 function findCastName(node: Node | undefined): string | undefined {
@@ -1049,6 +1139,48 @@ function mergeDocuments(left: JsonShape, right: JsonShape): JsonShape | null {
 
   const fields = [...left.fields, ...listHiddenFields(left, right.fields), ...right.fields];
   return { kind: "object", fields: mergeRepeatedKeys(fields), open: left.open };
+}
+
+function readKey(read: KeyRead, step: Omit<ReadKeyOptions, "shape">): KeyRead | null {
+  const objects = listMembers(read.shape).filter((member) => member.kind !== "null");
+  const found = objects
+    .map((shape) => readMember({ ...step, shape }))
+    .filter((each) => each !== null);
+
+  if (found.length === 0 || found.length < objects.length) {
+    return null;
+  }
+
+  const present = [read.present, resolveFilled(read), ...found.map((each) => each.present)];
+
+  return {
+    shape: buildUnion(found.map((each) => each.shape)),
+    present: mergeNullabilities(present),
+    filled: mergeNullabilities(found.map((each) => each.filled)),
+  };
+}
+
+function readMember({ shape, key, fromPath }: ReadKeyOptions): KeyRead | null {
+  if (shape.kind === "array" && isArrayIndex(key, fromPath)) {
+    return { shape: shape.element, present: MISSING_KEY, filled: shape.elements };
+  }
+
+  const field = shape.kind === "object" && shape.fields.find((each) => each.key === key);
+
+  if (!field) {
+    return null;
+  }
+
+  const present = field.optional ? MISSING_KEY : BUILT;
+  return { shape: field.shape, present, filled: field.nullability };
+}
+
+function resolveFilled({ shape, filled }: KeyRead): Nullability {
+  return canBeJsonNull(shape) ? UNPROVEN : filled;
+}
+
+function addNull(shape: JsonShape, filled: Nullability): JsonShape {
+  return filled.kind === "nullable" ? buildUnion([shape, NULL_SHAPE]) : shape;
 }
 
 function listHiddenFields(
