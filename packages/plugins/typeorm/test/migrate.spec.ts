@@ -114,6 +114,7 @@ describe("the migrate hook", () => {
       }
     `;
 
+    writeFile("index.ts", 'export * from "./create-member";');
     writeFile("create-member.ts", migration);
     writeFile("table.json", '{ "column": "name TEXT" }');
     writeFile("owner.ts", 'export const owner = "team INT";');
@@ -130,7 +131,7 @@ describe("the migrate hook", () => {
     expect(await listColumns("member")).toEqual(["code", "nickname", "group_id"]);
   });
 
-  it("should run a migration that imports an entity through a path of its tsconfig.json", async () => {
+  it("should run a migration that imports an entity through the paths of its tsconfig.json", async () => {
     // ARRANGE
     const entity = dedent`
       import { Column, Entity } from "typeorm";
@@ -144,10 +145,10 @@ describe("the migrate hook", () => {
 
     writeFile(
       "tsconfig.json",
-      '{ "compilerOptions": { "baseUrl": "${configDir}", "paths": { "@/*": ["./*"] } } }',
+      '{ "compilerOptions": { "baseUrl": "${configDir}", "paths": { "@/*": ["${configDir}/*"] } } }',
     );
     writeFile("member.ts", entity);
-    writeFile("create-member.ts", `import "@/member";\n${CREATE_MEMBER}`);
+    writeFile("create-member.ts", `import "@/member"; import "member";\n${CREATE_MEMBER}`);
 
     // ACT
     await runMigrations();
