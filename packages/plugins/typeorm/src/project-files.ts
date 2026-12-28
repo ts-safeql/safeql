@@ -150,7 +150,7 @@ function withColumnTypes<T>(load: () => T): T {
 }
 
 function toExports(exports: unknown): Record<string, unknown> {
-  return typeof exports === "function" ? { default: exports, ...exports } : { ...(exports ?? {}) };
+  return typeof exports === "function" ? { ...exports, default: exports } : { ...(exports ?? {}) };
 }
 
 function loadTsx(): Tsx {
