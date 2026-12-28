@@ -25,6 +25,9 @@ export class Member {
   @Column({ default: 0 })
   visits!: number;
 
+  @Column({ type: "text", generatedType: "STORED", asExpression: "left(first_name, 1)" })
+  initial!: string;
+
   @CreateDateColumn()
   joinedAt!: Date;
 

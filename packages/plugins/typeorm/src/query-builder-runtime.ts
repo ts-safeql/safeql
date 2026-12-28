@@ -90,11 +90,15 @@ export class QueryBuilderRuntime {
     this.dataSource.createQueryRunner = () => this.createRecorder();
 
     attempt(() => {
+      const row = {};
       let receiver: unknown = entity ? this.dataSource.getRepository(entity) : this.dataSource;
 
       for (const { name, args } of calls) {
-        const values = args[0] === EVERY_COLUMN ? [this.fillRow(receiver)] : args;
-        receiver = callMethod(sendAtOnce(receiver), name, values);
+        if (name === "execute") {
+          fillRow(row, receiver);
+        }
+
+        receiver = callMethod(sendAtOnce(receiver), name, args[0] === EVERY_COLUMN ? [row] : args);
       }
     });
 
@@ -182,24 +186,18 @@ export class QueryBuilderRuntime {
 
     return recorder as unknown as QueryRunner;
   }
+}
 
-  private fillRow(builder: unknown): object {
-    const { expressionMap } = builder as {
-      expressionMap: { mainAlias?: { metadata: EntityMetadata } };
-    };
-    const columns = expressionMap.mainAlias?.metadata.columns ?? [];
-    const row = {};
+/** Sets the columns of the builder's entity, except for those that PostgreSQL fills. */
+function fillRow(row: object, builder: unknown): void {
+  const { expressionMap } = builder as {
+    expressionMap: { mainAlias?: { metadata: EntityMetadata } };
+  };
 
-    for (const column of columns) {
-      const isFilledByTypeorm =
-        column.isGenerated || column.isCreateDate || column.isUpdateDate || column.isVersion;
-
-      if (column.isInsert && !isFilledByTypeorm) {
-        column.setEntityValue(row, PLACEHOLDER);
-      }
+  for (const column of expressionMap.mainAlias?.metadata.columns ?? []) {
+    if (!column.isGenerated && !column.asExpression) {
+      column.setEntityValue(row, PLACEHOLDER);
     }
-
-    return row;
   }
 }
 

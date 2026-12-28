@@ -24,6 +24,8 @@ const VALUE_ARGUMENTS: Record<string, number> = {
   orWhereInIds: 0,
 };
 
+const ROW_METHODS = ["values", "set"];
+
 /** A page of raw rows needs two queries, of which the first reads only ids. */
 const PAGE_METHODS = ["take", "skip"];
 
@@ -101,8 +103,9 @@ export class QueryBuilderReader {
       return this.readArgument(arg, index === VALUE_ARGUMENTS[name.text] ? "value" : use);
     });
 
-    if (name.text === "values" && (!isLiteral(args[0]) || values[0] === ast.UNRESOLVED)) {
-      return { name: name.text, args: [EVERY_COLUMN] };
+    if (ROW_METHODS.includes(name.text) && args.length === 1) {
+      const isKnown = isLiteral(this.symbols.unwrap(args[0])) && values[0] !== ast.UNRESOLVED;
+      return { name: name.text, args: isKnown ? values : [EVERY_COLUMN] };
     }
 
     const isUnknown = name.text === "setFindOptions" || values.includes(ast.UNRESOLVED);

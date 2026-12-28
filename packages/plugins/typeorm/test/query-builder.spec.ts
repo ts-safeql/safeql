@@ -25,6 +25,7 @@ const schema = dedent`
     nickname TEXT,
     visits INTEGER NOT NULL DEFAULT 0,
     joined_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    initial TEXT GENERATED ALWAYS AS (left(first_name, 1)) STORED,
     team_id INTEGER NOT NULL REFERENCES teams (id),
     UNIQUE (first_name, team_id)
   );
@@ -50,6 +51,7 @@ const toSource = (code: string) => dedent`
   declare const team: Team;
   declare const member: Member;
   declare const rows: Partial<Member>[];
+  declare const patch: Partial<Member>;
   declare const direction: "ASC" | "DESC";
   declare const column: "m.firstName" | "m.visits";
   declare const isNamed: boolean;
@@ -94,6 +96,8 @@ describe("query builder", () => {
         code: toSource(dedent`
           members.createQueryBuilder().insert().values({ firstName: name, team }).execute();
           members.createQueryBuilder().insert().values(member).execute();
+          members.createQueryBuilder().insert().values({ ...patch, firstName: name }).execute();
+          dataSource.createQueryBuilder().insert().values(rows).into(Member).execute();
           dataSource.createQueryBuilder().insert().into(Member).values(rows)
             .orUpdate(["nickname"], ["first_name", "team_id"]).execute();
           members.createQueryBuilder().update().set({ visits: () => "visits + 1" })
@@ -143,7 +147,7 @@ describe("query builder", () => {
           (isNamed ? members : teams).createQueryBuilder("r").where("r.missing = 1").getMany();
           members.createQueryBuilder("m").where({ firstName: Raw(name) }).getMany();
           members.createQueryBuilder("m").where({ firstName: Raw((alias) => alias + " = 'a'") }).getMany();
-          members.createQueryBuilder().update().set({ visits: () => name }).where("age = 1").execute();
+          members.createQueryBuilder().insert().values().execute();
           function list<T extends object>(repository: Repository<T>) {
             return repository.createQueryBuilder("m").where("m.missing = 1").getMany();
           }
@@ -196,7 +200,7 @@ describe("query builder", () => {
           pets.createQueryBuilder("p").where("p.missing = 1").getMany();
           badges.createQueryBuilder("b").where("b.missing = 1").getMany();
         `),
-        errors: [{ messageId: "invalidQuery", line: 23 }],
+        errors: [{ messageId: "invalidQuery", line: 24 }],
       },
       {
         name: "should report a table that is only named in the SQL",
@@ -259,13 +263,15 @@ describe("query builder", () => {
         errors: [{ messageId: "invalidQuery" }, { messageId: "invalidQuery" }],
       },
       {
-        name: "should report a wrong condition next to lists of values",
+        name: "should report a wrong condition next to values of a write",
         options: withConnection(),
         code: toSource(dedent`
           members.createQueryBuilder().delete().where({ id: IsNot(In(teamIds)) }).andWhere("age > 18").execute();
           members.createQueryBuilder().delete().whereInIds(teamIds).andWhere("age > 18").execute();
+          members.createQueryBuilder().update().set(patch).where("age > 18").execute();
+          members.createQueryBuilder().update().set({ visits: () => name }).where("age > 18").execute();
         `),
-        errors: [{ messageId: "invalidQuery" }, { messageId: "invalidQuery" }],
+        errors: Array.from({ length: 4 }, () => ({ messageId: "invalidQuery" as const })),
       },
       {
         name: "should report a chain on a manager and on a data source",
@@ -297,10 +303,11 @@ describe("query builder", () => {
       {
         name: "should report an insert without a required column",
         options: withConnection(),
-        code: toSource(
-          "members.createQueryBuilder().insert().values({ firstName: name }).execute();",
-        ),
-        errors: [{ messageId: "invalidQuery" }],
+        code: toSource(dedent`
+          members.createQueryBuilder().insert().values({ firstName: name }).execute();
+          members.createQueryBuilder().insert().values({ firstName: name } as Member).execute();
+        `),
+        errors: [{ messageId: "invalidQuery" }, { messageId: "invalidQuery" }],
       },
       {
         name: "should report an upsert on columns that aren't unique",
