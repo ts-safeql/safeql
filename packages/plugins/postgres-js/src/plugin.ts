@@ -477,9 +477,27 @@ class PostgresTagResolver {
         node.type === "TaggedTemplateExpression" &&
         node.quasi.expressions.some((expression) => {
           return estree.hasDescendant(expression, isReference);
-        })
+        }) &&
+        this.isTagOfClient(node.tag)
       );
     });
+  }
+
+  private isTagOfClient(tag: TSESTree.Expression): boolean {
+    if (this.isPostgresTag(tag)) {
+      return true;
+    }
+
+    const expression = estree.unwrap(tag);
+
+    switch (expression.type) {
+      case "MemberExpression":
+        return this.isTagOfClient(expression.object);
+      case "CallExpression":
+        return this.isTagOfClient(expression.callee);
+      default:
+        return false;
+    }
   }
 }
 
