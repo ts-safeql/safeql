@@ -1,0 +1,113 @@
+import { rules } from "@ts-safeql/eslint-plugin";
+import { createPluginRuleTester, usePluginTestDatabase } from "@ts-safeql/test-utils/rule-tester";
+import dedent from "dedent";
+import path from "path";
+import { describe } from "vitest";
+
+const ruleTester = createPluginRuleTester(path.resolve(__dirname, "./ts-fixture"));
+
+const typeormPlugin = {
+  package: path.resolve(__dirname, "../src/index.ts"),
+  config: { dataSource: "test/ts-fixture/data-source.ts" },
+};
+
+const schema = dedent`
+  CREATE TABLE teams (id SERIAL PRIMARY KEY, name TEXT NOT NULL);
+
+  CREATE TABLE members (
+    id INTEGER PRIMARY KEY GENERATED ALWAYS AS IDENTITY,
+    first_name TEXT NOT NULL,
+    nickname TEXT,
+    visits INTEGER NOT NULL DEFAULT 0,
+    joined_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    team_id INTEGER NOT NULL REFERENCES teams (id),
+    UNIQUE (first_name, team_id)
+  );
+`;
+
+const toSource = (code: string) => dedent`
+  import type { DataSource, Repository } from "typeorm";
+  import { Member } from "./entity/member";
+  import { Team } from "./entity/team";
+
+  declare const dataSource: DataSource;
+  declare const members: Repository<Member>;
+  declare const name: string;
+  declare const teamIds: number[];
+  declare const direction: "ASC" | "DESC";
+
+  ${code}
+`;
+
+describe("query builder", () => {
+  const withConnection = usePluginTestDatabase({ plugins: [typeormPlugin], schema });
+
+  ruleTester.run("check-sql", rules["check-sql"], {
+    valid: [
+      {
+        name: "should accept a chain on a repository",
+        options: withConnection(),
+        code: toSource(dedent`
+          members.createQueryBuilder("m").where("m.firstName = :name", { name }).getMany();
+          members.createQueryBuilder("m").leftJoinAndSelect("m.team", "t").getOne();
+          dataSource.getRepository(Team).createQueryBuilder("t").innerJoin("t.members", "m").getCount();
+        `),
+      },
+      {
+        name: "should accept the rows of a join with groups and parameters",
+        options: withConnection(),
+        code: toSource(dedent`
+          members
+            .createQueryBuilder("m")
+            .innerJoin("m.team", "t")
+            .select("t.name", "team")
+            .addSelect("COUNT(*)::int", "members")
+            .where("t.id IN (:...teamIds)", { teamIds })
+            .groupBy("t.name")
+            .orderBy("t.name", direction)
+            .limit(teamIds.length)
+            .getRawMany<{ team: string; members: number }>();
+        `),
+      },
+      {
+        name: "should accept a list that starts empty",
+        options: withConnection(),
+        code: toSource(dedent`
+          const ids: number[] = [];
+          ids.push(1);
+          members.createQueryBuilder("m").where("m.id IN (:...ids)", { ids }).getMany();
+        `),
+      },
+      {
+        name: "should leave SQL that is only known when the code runs",
+        options: withConnection(),
+        code: toSource(dedent`
+          members.createQueryBuilder("m").where(name).getMany();
+          members.createQueryBuilder("m").select([name]).getRawMany();
+          function list<T extends object>(repository: Repository<T>) {
+            return repository.createQueryBuilder("m").where("m.missing = 1").getMany();
+          }
+        `),
+      },
+    ],
+    invalid: [
+      {
+        name: "should report a condition on a property the entity doesn't have",
+        options: withConnection(),
+        code: toSource('members.createQueryBuilder("m").where("m.age > 18").getMany();'),
+        errors: [{ messageId: "invalidQuery" }],
+      },
+      {
+        name: "should report and fix the type of raw rows",
+        options: withConnection(),
+        code: toSource(
+          'members.createQueryBuilder("m").select("COUNT(*)", "total").getRawOne<{ total: number }>();',
+        ),
+        output: toSource(
+          'members.createQueryBuilder("m").select("COUNT(*)", "total").getRawOne<{ total: string }>();',
+        ),
+        errors: [{ messageId: "incorrectTypeAnnotations" }],
+      },
+    ],
+  });
+});

@@ -52,6 +52,12 @@ export class ProjectFiles {
     return this.loader.require(file, file);
   }
 
+  listExports(): unknown[] {
+    return this.listCacheKeys().flatMap((key) => {
+      return Object.values(toExports(this.cache[key]?.exports));
+    });
+  }
+
   /** Has the next `load` read every file again. */
   unload(): void {
     for (const key of this.listCacheKeys()) {
@@ -70,7 +76,7 @@ export class ProjectFiles {
   }
 }
 
-function findUp(name: string, folder: string): string | undefined {
+export function findUp(name: string, folder: string): string | undefined {
   const file = path.join(folder, name);
   const parent = path.dirname(folder);
 

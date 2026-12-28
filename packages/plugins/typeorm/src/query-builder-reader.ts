@@ -1,0 +1,154 @@
+import { ast, typescript } from "@ts-safeql/plugin-utils";
+import type * as ts from "typescript";
+import type { MethodCall } from "./builder-chain";
+import {
+  type BuilderCall,
+  type EntityClass,
+  PLACEHOLDER,
+  type QueryBuilderRuntime,
+} from "./query-builder-runtime";
+
+type ArgumentUse = "sql" | "value";
+
+/** Reads a chain such as `repository.createQueryBuilder("m").where(…).getMany()` and has TypeORM build it. */
+export class QueryBuilderReader {
+  private readonly symbols: ast.TypeScriptSymbolResolver;
+
+  constructor(
+    private readonly checker: ts.TypeChecker,
+    private readonly runtime: QueryBuilderRuntime,
+  ) {
+    this.symbols = new ast.TypeScriptSymbolResolver(checker);
+  }
+
+  readSql(chain: MethodCall[]): string | undefined {
+    const entity = this.findRepositoryEntity(chain[0].receiver);
+
+    if (entity === undefined) {
+      return undefined;
+    }
+
+    const calls = chain.map((call) => this.readCall(call));
+    return calls.every((call) => call !== undefined)
+      ? this.runtime.buildSql(entity, calls)
+      : undefined;
+  }
+
+  private findRepositoryEntity(node: ts.Expression): EntityClass | undefined {
+    const type = this.checker.getTypeAtLocation(node);
+    const symbol = type.getSymbol();
+
+    if (symbol?.name !== "Repository" || !this.symbols.isSymbolImportedFrom(symbol, "typeorm")) {
+      return undefined;
+    }
+
+    const [entity] = this.checker.getTypeArguments(type as ts.TypeReference);
+    return this.findEntity(entity);
+  }
+
+  private findEntity(type: ts.Type): EntityClass | undefined {
+    const symbol = type.getSymbol();
+    const declaration = symbol?.valueDeclaration;
+
+    if (
+      declaration === undefined ||
+      !typescript.isClassDeclaration(declaration) ||
+      this.symbols.isSymbolImportedFrom(symbol, "typeorm")
+    ) {
+      return undefined;
+    }
+
+    const isDefault = declaration.modifiers?.some(({ kind }) => {
+      return kind === typescript.SyntaxKind.DefaultKeyword;
+    });
+
+    const exportName = isDefault ? "default" : (declaration.name?.text ?? "default");
+    return this.runtime.findEntity(declaration.getSourceFile().fileName, exportName);
+  }
+
+  private readCall({ name, args }: MethodCall): BuilderCall | undefined {
+    const values = args.map((arg) => this.readArgument(arg, "sql"));
+    return values.includes(ast.UNRESOLVED) ? undefined : { name: name.text, args: values };
+  }
+
+  private readArgument(node: ts.Expression, use: ArgumentUse): unknown {
+    const argument = this.symbols.unwrap(node);
+    const known = this.symbols.getStaticValue(argument);
+
+    if (known !== ast.UNRESOLVED && !isEmptyList(known)) {
+      return known;
+    }
+
+    if (typescript.isObjectLiteralExpression(argument)) {
+      return this.readObject(argument);
+    }
+
+    if (typescript.isArrayLiteralExpression(argument)) {
+      return this.readList(argument.elements, use);
+    }
+
+    return this.readType(this.checker.getTypeAtLocation(argument), use);
+  }
+
+  private readList(
+    nodes: readonly ts.Expression[],
+    use: ArgumentUse,
+  ): unknown[] | typeof ast.UNRESOLVED {
+    if (nodes.some(typescript.isSpreadElement)) {
+      return use === "value" ? [PLACEHOLDER] : ast.UNRESOLVED;
+    }
+
+    const items = nodes.map((node) => this.readArgument(node, use));
+    return items.includes(ast.UNRESOLVED) ? ast.UNRESOLVED : items;
+  }
+
+  private readObject(node: ts.ObjectLiteralExpression): unknown {
+    const entries = node.properties.map((property) => {
+      if (typescript.isShorthandPropertyAssignment(property)) {
+        return [property.name.text, this.readArgument(property.name, "value")];
+      }
+
+      const isPlain =
+        typescript.isPropertyAssignment(property) &&
+        !typescript.isComputedPropertyName(property.name);
+
+      return isPlain
+        ? [property.name.text, this.readArgument(property.initializer, "value")]
+        : ["", ast.UNRESOLVED];
+    });
+
+    return entries.some(([, value]) => value === ast.UNRESOLVED)
+      ? ast.UNRESOLVED
+      : Object.fromEntries(entries);
+  }
+
+  /** Returns a value that the expression can have when the code runs, or `UNRESOLVED` when its value is SQL. */
+  private readType(type: ts.Type, use: ArgumentUse): unknown {
+    const nonNullable = this.checker.getNonNullableType(type);
+    const types = nonNullable.isUnion() ? nonNullable.types : [nonNullable];
+    const [first] = types;
+
+    if (first.isStringLiteral() || first.isNumberLiteral()) {
+      return first.value;
+    }
+
+    const isUnknownSql =
+      types.some((each) => each.getCallSignatures().length > 0) ||
+      this.symbols.isSymbolImportedFrom(first.getSymbol(), "typeorm");
+
+    if (isUnknownSql) {
+      return ast.UNRESOLVED;
+    }
+
+    if (use === "value") {
+      return types.some((each) => this.checker.isArrayType(each)) ? [PLACEHOLDER] : PLACEHOLDER;
+    }
+
+    return first.flags & typescript.TypeFlags.NumberLike ? PLACEHOLDER : ast.UNRESOLVED;
+  }
+}
+
+/** A list that is written as `[]` gets its items when the code runs. */
+function isEmptyList(value: unknown): boolean {
+  return Array.isArray(value) && value.length === 0;
+}

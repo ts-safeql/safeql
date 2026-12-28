@@ -10,17 +10,26 @@ import {
 } from "@ts-safeql/plugin-utils";
 import type { TSESTree } from "@typescript-eslint/utils";
 import { runMigrations } from "./migrate";
+import { QueryBuilders } from "./query-builders";
+
+type TypeormPluginConfig = {
+  /** The file that exports your `DataSource`. Set it to check the queries you write with the query builder. */
+  dataSource?: string;
+};
 
 type ExpressionParams = { node: TSESTree.Expression; context: ExpressionContext };
 
 export default definePlugin({
   name: "typeorm",
   package: "@ts-safeql/plugin-typeorm",
-  setup() {
+  setup({ dataSource }: TypeormPluginConfig = {}) {
+    const queryBuilders = dataSource === undefined ? undefined : new QueryBuilders(dataSource);
+    const methods = ["query", ...(queryBuilders ? QueryBuilders.TERMINALS : [])];
+
     return {
       connectionDefaults: { overrides: { types: NODE_POSTGRES_TYPES } },
-      queryNodeKinds: [{ kind: "CallExpression", callee: { property: { nameIn: ["query"] } } }],
-      resolveQuery,
+      queryNodeKinds: [{ kind: "CallExpression", callee: { property: { nameIn: methods } } }],
+      resolveQuery: (context) => queryBuilders?.resolve(context) ?? resolveQuery(context),
       onTarget: ({ node, context }) => {
         return isTypeormMethod(node.tag, "sql", context.types)
           ? { transform: toResult, sendsUntypedValues: true }
