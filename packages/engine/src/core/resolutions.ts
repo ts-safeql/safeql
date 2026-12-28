@@ -6,6 +6,7 @@ import { type ExpressionScope, scopes } from "./scope";
 import { type Query, ast } from "./ast";
 import { CatalogBuiltinResolver } from "./builtins";
 import type { ColumnOrigin } from "../render/render";
+import type { Oid } from "./types";
 
 export interface ColumnResolution {
   readonly location: number;
@@ -30,6 +31,7 @@ export function listColumnResolutions(
       listKeyReadInputs: () => null,
     },
     parser: null,
+    unreadViews: new Set<Oid>(),
   };
 
   return collectResolutions(

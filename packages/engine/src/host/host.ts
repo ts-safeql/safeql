@@ -1,8 +1,13 @@
 import postgres, { type Sql } from "postgres";
-import type { HostReply, HostRequest, HostReplies } from "../core/types";
+import type { HostReply, HostRequest, HostReplies, Oid } from "../core/types";
 import type { DatabaseError } from "../core/diagnostics";
 import type { CatalogSnapshot } from "../core/catalog";
-import { readCatalogVersion, readCatalogWithVersion, type LoadedCatalog } from "./snapshot";
+import {
+  readCatalogVersion,
+  readCatalogWithVersion,
+  readSystemViews,
+  type LoadedCatalog,
+} from "./snapshot";
 
 export const DEFAULT_POOL_SIZE = 10;
 
@@ -39,6 +44,10 @@ export class PostgresDatabaseHost {
   async getSnapshot(): Promise<CatalogSnapshot> {
     const { snapshot } = await this.loadCurrentCatalog();
     return snapshot;
+  }
+
+  readSystemViews(snapshot: CatalogSnapshot, views: readonly Oid[]): Promise<void> {
+    return readSystemViews(this.sql, snapshot, views);
   }
 
   async resolveRequests(requests: readonly HostRequest[]): Promise<HostReplies> {

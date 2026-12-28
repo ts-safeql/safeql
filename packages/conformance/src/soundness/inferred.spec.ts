@@ -90,6 +90,7 @@ function buildUnknownTypeOutcome(oid: number, rendered: TsType): UnitOutcome {
       ],
       params: [],
       diagnostics: [],
+      unreadViews: [],
     },
     rendered: { output: { kind: "object", value: [["v", rendered]] }, unknownColumns: [] },
   };
