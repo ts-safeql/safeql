@@ -9,6 +9,7 @@ export type EntityClass = new () => object;
 export type BuilderCall = { name: string; args: unknown[] };
 
 export const PLACEHOLDER = 1;
+const ENTITY_FILE = /(?<!\.d)\.[cm]?[jt]s$/;
 
 type MetadataArgsStorage = ReturnType<typeof typeorm.getMetadataArgsStorage>;
 
@@ -71,32 +72,33 @@ export class QueryBuilderRuntime {
   }
 
   private loadDataSource(): DataSource {
+    const dataSource = Object.values(this.loadFile(this.dataSourceFile)).find(isDataSource);
+
+    if (dataSource === undefined) {
+      throw new Error(`SafeQL found no TypeORM data source in "${this.dataSourceFile}".`);
+    }
+
+    this.listEntityFiles(dataSource).forEach((file) => this.loadFile(file));
+    return dataSource;
+  }
+
+  private loadFile(file: string): Record<string, unknown> {
     try {
-      const exported = Object.values(this.project.load(this.dataSourceFile));
-      const dataSource = exported.find(isDataSource);
-
-      if (dataSource === undefined) {
-        throw new Error("It doesn't export a DataSource.");
-      }
-
-      this.listEntityFiles(dataSource).forEach((file) => this.project.load(file));
-      return dataSource;
+      return this.project.load(file);
     } catch (cause) {
       const reason = cause instanceof Error ? cause.message : String(cause);
-      const message = `SafeQL could not load the TypeORM data source "${this.dataSourceFile}": ${reason}`;
-      throw new Error(message, { cause });
+      throw new Error(`SafeQL could not load the TypeORM file "${file}": ${reason}`, { cause });
     }
   }
 
   /** A data source lists its entities as classes, which are loaded with it, or as patterns of files. */
   private listEntityFiles({ options }: DataSource): string[] {
-    const folder = path.dirname(this.dataSourceFile);
-    const cwd = path.dirname(findUp("package.json", folder) ?? this.dataSourceFile);
+    const cwd = path.dirname(findUp("package.json", this.dataSourceFile) ?? this.dataSourceFile);
     const patterns = Object.values(options.entities ?? {})
       .filter((each) => typeof each === "string")
       .map((pattern) => pattern.replaceAll(path.sep, "/"));
 
-    return globSync(patterns, { cwd, absolute: true });
+    return globSync(patterns, { cwd, absolute: true }).filter((file) => ENTITY_FILE.test(file));
   }
 
   private listEntities(): EntityClass[] {

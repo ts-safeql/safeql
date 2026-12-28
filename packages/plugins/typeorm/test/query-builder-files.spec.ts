@@ -5,6 +5,16 @@ import path from "path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import plugin from "../src/index";
 
+const toEntity = (name: string) => dedent`
+  import { Entity, PrimaryColumn } from "typeorm";
+
+  @Entity()
+  export class ${name} {
+    @PrimaryColumn("int")
+    id!: number;
+  }
+`;
+
 describe("the files of a project with a query builder", () => {
   let folder!: string;
   let driver!: PluginTestDriver;
@@ -42,18 +52,7 @@ describe("the files of a project with a query builder", () => {
         }
       `,
     );
-    writeFile(
-      "team.entity.ts",
-      dedent`
-        import { Entity, PrimaryColumn } from "typeorm";
-
-        @Entity()
-        export class Team {
-          @PrimaryColumn("int")
-          id!: number;
-        }
-      `,
-    );
+    writeFile("team.entity.ts", toEntity("Team"));
 
     // ACT
     const query = buildSql();
@@ -87,6 +86,21 @@ describe("the files of a project with a query builder", () => {
     expect(query).toEqual({ sql: 'SELECT "m"."id" AS "m_id" FROM "member" "m"' });
   });
 
+  it("should skip the files next to an entity that TypeORM skips", () => {
+    // ARRANGE
+    writeDataSource("/*");
+    writeFile("member.ts", toEntity("Member"));
+    writeFile("team.js", "");
+    writeFile("team.js.map", '{ "version": 3, "file": "team.js" }');
+    writeFile("team.d.ts", "declare class Team {}\nexport default Team;");
+
+    // ACT
+    const query = buildSql();
+
+    // ASSERT
+    expect(query).toEqual({ sql: 'SELECT "m"."id" AS "m_id" FROM "member" "m"' });
+  });
+
   it("should report an entity file that can't be loaded", () => {
     // ARRANGE
     writeDataSource();
@@ -97,7 +111,7 @@ describe("the files of a project with a query builder", () => {
     const build = () => buildSql();
 
     // ASSERT
-    expect(build).toThrow("TEAM_TABLE is not set");
+    expect(build).toThrow(/team\.entity\.ts": TEAM_TABLE is not set/);
   });
 
   function buildSql() {
@@ -110,13 +124,13 @@ describe("the files of a project with a query builder", () => {
     `);
   }
 
-  function writeDataSource(): void {
+  function writeDataSource(pattern = "/*.entity{.ts,.js}"): void {
     writeFile(
       "data-source.ts",
       dedent`
         import { DataSource } from "typeorm";
 
-        const entities = [__dirname + "/*.entity{.ts,.js}"];
+        const entities = [__dirname + "${pattern}"];
         export const dataSource = new DataSource({ type: "postgres", entities });
       `,
     );
