@@ -54,6 +54,7 @@ export interface ExpressionScope {
   readonly builtins: CatalogBuiltinResolver;
   readonly derived: DerivedNullability;
   readonly parser: Parser | null;
+  readonly unreadViews: Set<Oid>;
   readonly outer: ExpressionScope | null;
   readonly depth: number;
   readonly ctes: readonly WithQuery[];

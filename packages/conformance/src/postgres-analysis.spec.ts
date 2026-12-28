@@ -235,7 +235,14 @@ function buildOutcome(columns: readonly Column[], calls?: readonly ResolvedCall[
   return {
     id: "stmt",
     kind: "ok",
-    analysis: { kind: "select", columns, params: [], calls: calls ?? [], diagnostics: [] },
+    analysis: {
+      kind: "select",
+      columns,
+      params: [],
+      calls: calls ?? [],
+      diagnostics: [],
+      unreadViews: [],
+    },
     rendered: { output: null, unknownColumns: [] },
   };
 }

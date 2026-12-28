@@ -257,6 +257,7 @@ function buildSnapshot(options: BuildSnapshotOptions): CatalogSnapshot {
     relationsByName: new Map(
       relations.map(({ schema, name, oid }) => [buildRelationKey(schema, name), oid]),
     ),
+    systemViews: new Map(),
     types: new Map(types.map((row) => [row.oid, toCatalogType(row, labels.get(row.oid) ?? [])])),
     checks: [...checks],
     functions: buildFunctions({ rows: functions, printed }),
@@ -313,6 +314,18 @@ function buildRelations(parts: RelationParts): CatalogRelation[] {
 export async function loadSnapshot(sql: Sql): Promise<CatalogSnapshot> {
   const { snapshot } = await readCatalogWithVersion(sql);
   return snapshot;
+}
+
+export async function readSystemViews(
+  sql: Sql,
+  { systemViews }: CatalogSnapshot,
+  views: readonly Oid[],
+): Promise<void> {
+  const rows = await sql.unsafe<OwnedValue<string | null>[]>(`
+SELECT oid AS owner, pg_catalog.pg_get_viewdef(oid) AS value
+FROM pg_catalog.unnest('{${views.join(",")}}'::pg_catalog.oid[]) AS view (oid)`);
+
+  rows.forEach(({ owner, value }) => systemViews.set(owner, value));
 }
 
 export async function readCatalogVersion(sql: Sql, known: CatalogVersion): Promise<CatalogVersion> {
