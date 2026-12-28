@@ -1,4 +1,5 @@
 import { normalizeIndent } from "@ts-safeql/shared";
+import dedent from "dedent";
 import path from "path";
 import {
   checkSqlRule,
@@ -202,21 +203,19 @@ describe("check-sql", () => {
     valid: [],
     invalid: [
       {
-        name: "is reported at each query it failed on",
+        name: "should report the error at each query that failed",
         options: buildOptions({
           plugins: [{ ...callQueryPlugin, config: { error: "tsx is missing" } }],
         }),
-        code: normalizeIndent`
-        declare const db: {
-          run<T>(): Promise<T>;
-        };
+        code: dedent`
+          declare const db: { run<T>(): Promise<T> };
 
-        db.run();
-        db.run();
-      `,
+          db.run();
+          db.run();
+        `,
         errors: [
+          { messageId: "error", data: { error: "tsx is missing" }, line: 3 },
           { messageId: "error", data: { error: "tsx is missing" }, line: 4 },
-          { messageId: "error", data: { error: "tsx is missing" }, line: 5 },
         ],
       },
     ],
