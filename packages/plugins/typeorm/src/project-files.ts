@@ -52,6 +52,10 @@ export class ProjectFiles {
     return this.require(file);
   }
 
+  listLoaded(): string[] {
+    return this.listCacheKeys().map(toFileName);
+  }
+
   /** Lists what the loaded files export, or only `file` and the files it imports. */
   listExports(file?: string): unknown[] {
     const modules = this.listCacheKeys().flatMap((key) => this.cache[key] ?? []);
@@ -89,9 +93,13 @@ export class ProjectFiles {
   }
 }
 
+function toFileName(cacheKey: string): string {
+  return cacheKey.split("?namespace=")[0];
+}
+
 /** Returns the module of `file` and those it imports, also through other files. */
 function listImports(file: string, modules: NodeJS.Module[]): NodeJS.Module[] {
-  const found = new Set(modules.filter(({ id }) => id.split("?namespace=")[0] === file));
+  const found = new Set(modules.filter(({ id }) => toFileName(id) === file));
 
   for (const { children } of found) {
     children.filter((child) => modules.includes(child)).forEach((child) => found.add(child));

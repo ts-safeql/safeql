@@ -2,8 +2,8 @@ import { ast, typescript } from "@ts-safeql/plugin-utils";
 import type * as ts from "typescript";
 
 export type MethodCall = {
+  node: ts.CallExpression;
   name: ts.Identifier;
-  receiver: ts.Expression;
   args: readonly ts.Expression[];
 };
 
@@ -28,7 +28,7 @@ export function listBuilderCalls(
     return undefined;
   }
 
-  const methodCall = { name, receiver, args: call.arguments };
+  const methodCall = { node: call, name, args: call.arguments };
 
   if (name.text === "createQueryBuilder") {
     return [methodCall];

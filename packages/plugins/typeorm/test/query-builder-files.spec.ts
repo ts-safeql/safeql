@@ -5,13 +5,34 @@ import path from "path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import plugin from "../src/index";
 
-const toEntity = (name: string) => dedent`
+const toEntity = (name: string, column = "id") => dedent`
   import { Entity, PrimaryColumn } from "typeorm";
 
   @Entity()
   export class ${name} {
+    @PrimaryColumn("int", { name: "${column}" })
+    id!: number;
+  }
+`;
+
+const DATA_SOURCE = dedent`
+  import { DataSource } from "typeorm";
+  import { Member } from "./member";
+
+  export const dataSource = new DataSource({ type: "postgres", entities: [Member] });
+`;
+
+const MEMBER_OF_TEAM = dedent`
+  import { Entity, ManyToOne, PrimaryColumn } from "typeorm";
+  import type { Team } from "./team.entity";
+
+  @Entity()
+  export class Member {
     @PrimaryColumn("int")
     id!: number;
+
+    @ManyToOne("Team")
+    team!: Team;
   }
 `;
 
@@ -21,11 +42,7 @@ describe("the files of a project with a query builder", () => {
 
   beforeEach(() => {
     folder = fs.mkdtempSync(path.join(__dirname, "project-"));
-
-    driver = new PluginTestDriver({
-      projectDir: path.resolve(__dirname, ".."),
-      plugin: plugin.factory({ dataSource: path.join(folder, "data-source.ts") }),
-    });
+    driver = createDriver("data-source.ts");
   });
 
   afterEach(() => {
@@ -33,25 +50,62 @@ describe("the files of a project with a query builder", () => {
     fs.rmSync(folder, { recursive: true });
   });
 
+  it("should read an entity again after an edit", () => {
+    // ARRANGE
+    writeFile("data-source.ts", DATA_SOURCE);
+    writeFile("member.ts", toEntity("Member"));
+    const before = buildSql();
+
+    // ACT
+    writeFile("member.ts", toEntity("Member", "member_id"));
+
+    // ASSERT
+    expect(before).toEqual({ sql: 'SELECT "m"."id" AS "m_id" FROM "member" "m"' });
+    expect(buildSql()).toEqual({
+      sql: 'SELECT "m"."member_id" AS "m_member_id" FROM "member" "m"',
+    });
+  });
+
+  it("should read a data source again after an edit, also when another one was used since", () => {
+    // ARRANGE
+    writeFile("data-source.ts", DATA_SOURCE);
+    writeFile("member.ts", toEntity("Member"));
+    fs.mkdirSync(path.join(folder, "second"));
+    writeFile("second/data-source.ts", DATA_SOURCE);
+    writeFile("second/member.ts", toEntity("Member"));
+    const secondDriver = createDriver("second/data-source.ts");
+    buildSql();
+    buildSql(secondDriver);
+    secondDriver.teardown();
+
+    // ACT
+    writeFile("data-source.ts", DATA_SOURCE.replace("{ type", '{ entityPrefix: "app_", type'));
+
+    // ASSERT
+    expect(buildSql()).toEqual({ sql: 'SELECT "m"."id" AS "m_id" FROM "app_member" "m"' });
+  });
+
+  it("should find an entity by name", () => {
+    // ARRANGE
+    writeFile("data-source.ts", DATA_SOURCE);
+    writeFile("member.ts", toEntity("Member", "member_id"));
+
+    // ACT
+    const query = driver.toBuilderSQL(dedent`
+      import type { DataSource } from "typeorm";
+
+      declare const dataSource: DataSource;
+      dataSource.createQueryBuilder().select("m.id", "id").from("Member", "m").getRawMany();
+    `);
+
+    // ASSERT
+    expect(query).toEqual({ sql: 'SELECT "m"."member_id" AS "id" FROM "member" "m"' });
+  });
+
   it("should find a relation by name in the files that the data source lists", () => {
     // ARRANGE
     writeDataSource();
-    writeFile(
-      "member.ts",
-      dedent`
-        import { Entity, ManyToOne, PrimaryColumn } from "typeorm";
-        import type { Team } from "./team.entity";
-
-        @Entity()
-        export class Member {
-          @PrimaryColumn("int")
-          id!: number;
-
-          @ManyToOne("Team")
-          team!: Team;
-        }
-      `,
-    );
+    writeFile("member.ts", MEMBER_OF_TEAM);
     writeFile("team.entity.ts", toEntity("Team"));
 
     // ACT
@@ -59,6 +113,22 @@ describe("the files of a project with a query builder", () => {
 
     // ASSERT
     expect(query).toEqual({
+      sql: 'SELECT "m"."id" AS "m_id", "m"."teamId" AS "m_teamId" FROM "member" "m"',
+    });
+  });
+
+  it("should find a relation by name in a file that is added later", () => {
+    // ARRANGE
+    writeDataSource();
+    writeFile("member.ts", MEMBER_OF_TEAM);
+    const before = buildSql();
+
+    // ACT
+    writeFile("team.entity.ts", toEntity("Team"));
+
+    // ASSERT
+    expect(before).toEqual({ skipped: true });
+    expect(buildSql()).toEqual({
       sql: 'SELECT "m"."id" AS "m_id", "m"."teamId" AS "m_teamId" FROM "member" "m"',
     });
   });
@@ -114,8 +184,31 @@ describe("the files of a project with a query builder", () => {
     expect(build).toThrow(/team\.entity\.ts": TEAM_TABLE is not set/);
   });
 
-  function buildSql() {
-    return driver.toBuilderSQL(dedent`
+  it("should name a data source that it can't load, until it can", () => {
+    // ARRANGE
+    writeFile("member.ts", toEntity("Member"));
+    writeFile("data-source.ts", 'import "./member"; throw new Error("DATABASE_URL is not set");');
+
+    // ACT & ASSERT
+    expect(buildSql).toThrow(/data-source\.ts": DATABASE_URL is not set/);
+
+    writeFile("member.ts", toEntity("Member", "member_id"));
+    writeFile("data-source.ts", DATA_SOURCE);
+
+    expect(buildSql()).toEqual({
+      sql: 'SELECT "m"."member_id" AS "m_member_id" FROM "member" "m"',
+    });
+  });
+
+  function createDriver(dataSource: string): PluginTestDriver {
+    return new PluginTestDriver({
+      projectDir: path.resolve(__dirname, ".."),
+      plugin: plugin.factory({ dataSource: path.join(folder, dataSource) }),
+    });
+  }
+
+  function buildSql(source = driver) {
+    return source.toBuilderSQL(dedent`
       import type { Repository } from "typeorm";
       import { Member } from "${path.join(folder, "member")}";
 

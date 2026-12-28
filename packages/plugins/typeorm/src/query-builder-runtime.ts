@@ -1,3 +1,4 @@
+import fs from "fs";
 import path from "path";
 import { globSync } from "tinyglobby";
 import type { DataSource, EntityMetadata, QueryRunner } from "typeorm";
@@ -24,12 +25,35 @@ type MetadataBuilderModule = {
 export class QueryBuilderRuntime {
   private readonly project: ProjectFiles;
   private readonly dataSource: DataSource;
+  private readonly entityFiles: string[];
+  private readonly loadedAt = Date.now();
   private readonly sent: string[] = [];
 
   constructor(private readonly dataSourceFile: string) {
     this.project = new ProjectFiles(path.dirname(dataSourceFile));
     this.dataSource = this.loadDataSource();
+    this.entityFiles = this.listEntityFiles();
+    this.entityFiles.forEach((file) => this.loadFile(file));
+    attempt(() => this.buildMetadata(this.listEntities()));
     this.dataSource.queryResultCache = undefined;
+  }
+
+  /** Returns whether a file was added, changed, or dropped to load another package. */
+  isOutdated(): boolean {
+    const loaded = this.project.listLoaded();
+
+    return (
+      !loaded.includes(this.dataSourceFile) ||
+      this.listEntityFiles().join() !== this.entityFiles.join() ||
+      loaded.some((file) => {
+        const stats = fs.statSync(file, { throwIfNoEntry: false });
+        return stats === undefined || stats.mtimeMs > this.loadedAt;
+      })
+    );
+  }
+
+  unload(): void {
+    this.project.unload();
   }
 
   findEntity(file: string, exportName: string): EntityClass | undefined {
@@ -56,12 +80,12 @@ export class QueryBuilderRuntime {
   }
 
   /** Returns the SQL that TypeORM sends first, or `undefined` when it can't build the query. */
-  buildSql(entity: EntityClass, calls: BuilderCall[]): string | undefined {
+  buildSql(entity: EntityClass | undefined, calls: BuilderCall[]): string | undefined {
     this.sent.length = 0;
     this.dataSource.createQueryRunner = () => this.createRecorder();
 
     attempt(() => {
-      let receiver: unknown = this.dataSource.getRepository(entity);
+      let receiver: unknown = entity ? this.dataSource.getRepository(entity) : this.dataSource;
 
       for (const { name, args } of calls) {
         receiver = callMethod(receiver, name, args);
@@ -78,7 +102,6 @@ export class QueryBuilderRuntime {
       throw new Error(`SafeQL found no TypeORM data source in "${this.dataSourceFile}".`);
     }
 
-    this.listEntityFiles(dataSource).forEach((file) => this.loadFile(file));
     return dataSource;
   }
 
@@ -86,15 +109,16 @@ export class QueryBuilderRuntime {
     try {
       return this.project.load(file);
     } catch (cause) {
+      this.unload();
       const reason = cause instanceof Error ? cause.message : String(cause);
       throw new Error(`SafeQL could not load the TypeORM file "${file}": ${reason}`, { cause });
     }
   }
 
   /** A data source lists its entities as classes, which are loaded with it, or as patterns of files. */
-  private listEntityFiles({ options }: DataSource): string[] {
+  private listEntityFiles(): string[] {
     const cwd = path.dirname(findUp("package.json", this.dataSourceFile) ?? this.dataSourceFile);
-    const patterns = Object.values(options.entities ?? {})
+    const patterns = Object.values(this.dataSource.options.entities ?? {})
       .filter((each) => typeof each === "string")
       .map((pattern) => pattern.replaceAll(path.sep, "/"));
 
