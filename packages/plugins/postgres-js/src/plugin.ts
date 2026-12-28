@@ -477,8 +477,7 @@ class PostgresTagResolver {
         node.type === "TaggedTemplateExpression" &&
         node.quasi.expressions.some((expression) => {
           return estree.hasDescendant(expression, isReference);
-        }) &&
-        this.isPostgresTag(node.tag)
+        })
       );
     });
   }

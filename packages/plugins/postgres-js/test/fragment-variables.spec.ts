@@ -70,6 +70,20 @@ describe("postgres-js fragments held in a variable", () => {
           }
         `,
       ),
+      ...["db.one", "db.first({})", "one"].map((tag) =>
+        accept(
+          `a filter in a variable that only the user's own tag ${tag} uses`,
+          dedent`
+            type Tag = (strings: TemplateStringsArray, ...values: unknown[]) => Promise<unknown>;
+            type Database = postgres.Sql & { one: Tag; first(options: object): Tag };
+
+            function find(db: Database, one: Tag, id: number) {
+              const filter = db\`WHERE id = \${id}\`;
+              return ${tag}\`SELECT id FROM member \${filter}\`;
+            }
+          `,
+        ),
+      ),
       accept(
         "columns that another file chooses",
         dedent`
