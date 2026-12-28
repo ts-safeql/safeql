@@ -183,10 +183,10 @@ describe("the files of a project with a query builder", () => {
     expect(query).toEqual({ sql: 'SELECT "m"."id" AS "m_id" FROM "member" "m"' });
   });
 
-  it("should leave an entity to the data source that lists it", () => {
+  it("should leave an entity to the data source that lists it, also when both have one of that name", () => {
     // ARRANGE
-    writeFile("data-source.ts", DATA_SOURCE.replaceAll("Member", "Team").replace("member", "team"));
-    writeFile("team.ts", toEntity("Team"));
+    writeFile("data-source.ts", DATA_SOURCE.replace("./member", "./other-member"));
+    writeFile("other-member.ts", toEntity("Member"));
     writeFile("second-data-source.ts", DATA_SOURCE);
     writeFile("member.ts", toEntity("Member"));
     const secondDriver = createDriver("second-data-source.ts");
