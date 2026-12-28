@@ -91,7 +91,7 @@ export class QueryBuilderRuntime {
 
     attempt(() => {
       const row = {};
-      const hasUnknownRow = calls.some(({ args }) => args[0] === EVERY_COLUMN);
+      const hasUnknownRow = calls.some(({ args }) => args.includes(EVERY_COLUMN));
       let receiver: unknown = entity ? this.dataSource.getRepository(entity) : this.dataSource;
 
       for (const { name, args } of calls) {
@@ -99,7 +99,8 @@ export class QueryBuilderRuntime {
           fillRow(row, receiver);
         }
 
-        receiver = callMethod(sendAtOnce(receiver), name, args[0] === EVERY_COLUMN ? [row] : args);
+        const values = args.map((arg) => (arg === EVERY_COLUMN ? row : arg));
+        receiver = callMethod(sendAtOnce(receiver), name, values);
       }
     });
 

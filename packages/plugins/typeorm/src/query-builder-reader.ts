@@ -9,7 +9,8 @@ import {
   type QueryBuilderRuntime,
 } from "./query-builder-runtime";
 
-type ArgumentUse = "sql" | "parameters" | "value";
+/** A "part" is a value inside an object that is kept in a variable. */
+type ArgumentUse = "sql" | "parameters" | "value" | "part";
 
 const SORT_ORDER = /^(ASC|DESC|NULLS FIRST|NULLS LAST)$/;
 
@@ -24,7 +25,7 @@ const VALUE_ARGUMENTS: Record<string, number> = {
   orWhereInIds: 0,
 };
 
-const ROW_METHODS = ["values", "set"];
+const ROW_METHODS = ["values", "set", "update"];
 
 /** A page of raw rows needs two queries, of which the first reads only ids. */
 const PAGE_METHODS = ["take", "skip"];
@@ -99,24 +100,45 @@ export class QueryBuilderReader {
 
   private readCall({ name, args }: MethodCall): BuilderCall | undefined {
     const values = args.map((arg, index) => {
+      if (ROW_METHODS.includes(name.text) && index === args.length - 1 && !this.isTarget(arg)) {
+        return this.readRow(arg);
+      }
+
       const use = index === 0 && name.text !== "setParameters" ? "sql" : "parameters";
       return this.readArgument(arg, index === VALUE_ARGUMENTS[name.text] ? "value" : use);
     });
 
-    if (ROW_METHODS.includes(name.text) && args.length === 1) {
-      const isKnown = isLiteral(this.symbols.unwrap(args[0])) && values[0] !== ast.UNRESOLVED;
-      return { name: name.text, args: isKnown ? values : [EVERY_COLUMN] };
-    }
-
     const isUnknown = name.text === "setFindOptions" || values.includes(ast.UNRESOLVED);
     return isUnknown ? undefined : { name: name.text, args: values };
+  }
+
+  /** Returns whether the argument is an entity or the name of a table, and not a row. */
+  private isTarget(node: ts.Expression): boolean {
+    const type = this.checker.getTypeAtLocation(node);
+    const isName = (type.flags & typescript.TypeFlags.StringLike) !== 0;
+    return isName || type.getConstructSignatures().length > 0;
+  }
+
+  private readRow(node: ts.Expression): unknown {
+    const argument = this.symbols.unwrap(node);
+    const rows = typescript.isArrayLiteralExpression(argument) ? argument.elements : [argument];
+    const isWritten = rows.every((row) => {
+      return typescript.isObjectLiteralExpression(this.symbols.unwrap(row));
+    });
+
+    const row = isWritten ? this.readArgument(node, "sql") : ast.UNRESOLVED;
+    return row === ast.UNRESOLVED ? EVERY_COLUMN : row;
   }
 
   private readArgument(node: ts.Expression, use: ArgumentUse): unknown {
     const argument = this.symbols.unwrap(node);
     const known = this.symbols.getStaticValue(argument);
 
-    if (known !== ast.UNRESOLVED && (isLiteral(argument) || !(known instanceof Object))) {
+    const isLiteral =
+      typescript.isObjectLiteralExpression(argument) ||
+      typescript.isArrayLiteralExpression(argument);
+
+    if (known !== ast.UNRESOLVED && (isLiteral || !(known instanceof Object))) {
       return known;
     }
 
@@ -159,7 +181,7 @@ export class QueryBuilderReader {
     use: ArgumentUse,
   ): unknown[] | typeof ast.UNRESOLVED {
     if (nodes.some(typescript.isSpreadElement)) {
-      return use === "value" ? [PLACEHOLDER] : ast.UNRESOLVED;
+      return isValue(use) ? [PLACEHOLDER] : ast.UNRESOLVED;
     }
 
     const items = nodes.map((node) => this.readArgument(node, use));
@@ -177,7 +199,7 @@ export class QueryBuilderReader {
     }
 
     if (first.isStringLiteral()) {
-      const isKnown = !type.isUnion() || use === "value" || SORT_ORDER.test(first.value);
+      const isKnown = !type.isUnion() || isValue(use) || SORT_ORDER.test(first.value);
       return isKnown ? first.value : ast.UNRESOLVED;
     }
 
@@ -197,10 +219,17 @@ export class QueryBuilderReader {
       return ast.UNRESOLVED;
     }
 
-    if (use === "value") {
+    if (isValue(use)) {
       const isList = types.some((each) => {
         return this.checker.isArrayType(each) || this.checker.isTupleType(each);
       });
+
+      const isObject = use === "value" && types.length === 1 && !isList;
+      const object = isObject ? this.readProperties(first, "part") : ast.UNRESOLVED;
+
+      if (object !== ast.UNRESOLVED) {
+        return object;
+      }
 
       return isList ? [PLACEHOLDER] : PLACEHOLDER;
     }
@@ -222,8 +251,9 @@ export class QueryBuilderReader {
     const isObject = type.flags & typescript.TypeFlags.Object;
     const isKnown = isObject && this.hasEveryName(type);
     const properties = isKnown ? this.checker.getPropertiesOfType(type) : [];
+    const fields = properties.filter(({ flags }) => !(flags & typescript.SymbolFlags.Method));
 
-    const entries = properties.map((property) => {
+    const entries = fields.map((property) => {
       const isMissingCondition = use === "sql" && property.flags & typescript.SymbolFlags.Optional;
       return [
         property.name,
@@ -239,14 +269,15 @@ export class QueryBuilderReader {
   /** A parameter is never SQL, so its type is enough. */
   private readProperty(property: ts.Symbol, use: ArgumentUse): unknown {
     const { valueDeclaration } = property;
+    const valueUse = use === "part" ? "part" : "value";
     const isWritten = valueDeclaration && typescript.isPropertyAssignment(valueDeclaration);
 
     return isWritten && use !== "parameters"
-      ? this.readArgument(valueDeclaration.initializer, "value")
-      : this.readType(this.checker.getTypeOfSymbol(property), "value");
+      ? this.readArgument(valueDeclaration.initializer, valueUse)
+      : this.readType(this.checker.getTypeOfSymbol(property), valueUse);
   }
 }
 
-function isLiteral(node: ts.Node): boolean {
-  return typescript.isObjectLiteralExpression(node) || typescript.isArrayLiteralExpression(node);
+function isValue(use: ArgumentUse): boolean {
+  return use === "value" || use === "part";
 }
