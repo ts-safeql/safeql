@@ -10,4 +10,8 @@ class SnakeCase extends DefaultNamingStrategy {
   }
 }
 
-export const dataSource = new DataSource({ type: "postgres", namingStrategy: new SnakeCase() });
+export const dataSource = new DataSource({
+  type: "postgres",
+  namingStrategy: new SnakeCase(),
+  cache: true,
+});

@@ -15,6 +15,7 @@ export class QueryBuilders {
     "getOneOrFail",
     "getRawMany",
     "getRawOne",
+    "getRawAndEntities",
     "getCount",
     "getExists",
   ];

@@ -28,14 +28,23 @@ export class QueryBuilderRuntime {
     this.project = new ProjectFiles(path.dirname(dataSourceFile));
     this.dataSource = this.loadDataSource();
     this.dataSource.createQueryRunner = () => this.createRecorder();
+    this.dataSource.queryResultCache = undefined;
   }
 
   findEntity(file: string, exportName: string): EntityClass | undefined {
+    const loadedBefore = new Set(this.listEntities());
     const exported = attempt(() => this.project.load(file)[exportName]);
-    const entity = this.listEntities().find((each) => each === exported);
+    const entities = this.listEntities();
+    const entity = entities.find((each) => each === exported);
 
-    if (entity !== undefined && !this.dataSource.hasMetadata(entity)) {
-      attempt(() => this.buildMetadata());
+    const usable = entities.filter((each) => {
+      return !loadedBefore.has(each) || this.dataSource.hasMetadata(each);
+    });
+
+    for (const candidates of [entities, usable]) {
+      if (entity !== undefined && !this.dataSource.hasMetadata(entity)) {
+        attempt(() => this.buildMetadata(candidates));
+      }
     }
 
     return entity;
@@ -82,13 +91,14 @@ export class QueryBuilderRuntime {
       .filter((target) => exported.has(target));
   }
 
-  private buildMetadata(): void {
+  /** Fails when an entity has a relation to one that isn't in the list. */
+  private buildMetadata(entities: EntityClass[]): void {
     const { EntityMetadataBuilder } = this.loadTypeorm<MetadataBuilderModule>(
       "typeorm/metadata-builder/EntityMetadataBuilder.js",
     );
 
     const builder = new EntityMetadataBuilder(this.dataSource, this.getStorage());
-    const entityMetadatas = builder.build(this.listEntities());
+    const entityMetadatas = builder.build(entities);
 
     Object.assign(this.dataSource, {
       entityMetadatas,

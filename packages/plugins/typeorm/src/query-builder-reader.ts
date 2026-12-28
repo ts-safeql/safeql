@@ -12,6 +12,9 @@ type ArgumentUse = "columns" | "sql" | "value";
 
 const COLUMN_METHODS = ["select", "addSelect"];
 
+/** The position of the argument that TypeORM sends as a value. */
+const VALUE_ARGUMENTS: Record<string, number> = { setParameter: 1 };
+
 /** Reads a chain such as `repository.createQueryBuilder("m").where(…).getMany()` and has TypeORM build it. */
 export class QueryBuilderReader {
   private readonly symbols: ast.TypeScriptSymbolResolver;
@@ -69,8 +72,12 @@ export class QueryBuilderReader {
   }
 
   private readCall({ name, args }: MethodCall): BuilderCall | undefined {
-    const use = COLUMN_METHODS.includes(name.text) ? "columns" : "sql";
-    const values = args.map((arg) => this.readArgument(arg, use));
+    const sqlUse = COLUMN_METHODS.includes(name.text) ? "columns" : "sql";
+
+    const values = args.map((arg, index) => {
+      return this.readArgument(arg, index === VALUE_ARGUMENTS[name.text] ? "value" : sqlUse);
+    });
+
     return values.includes(ast.UNRESOLVED) ? undefined : { name: name.text, args: values };
   }
 
@@ -78,7 +85,7 @@ export class QueryBuilderReader {
     const argument = this.symbols.unwrap(node);
     const known = this.symbols.getStaticValue(argument);
 
-    if (known !== ast.UNRESOLVED && !isEmptyList(known)) {
+    if (known !== ast.UNRESOLVED && !(Array.isArray(known) && this.canGrow(argument))) {
       return known;
     }
 
@@ -91,6 +98,12 @@ export class QueryBuilderReader {
     }
 
     return this.readType(this.checker.getTypeAtLocation(argument), use);
+  }
+
+  /** Code can add items to a list in a variable, unless it is `as const`. */
+  private canGrow(list: ts.Node): boolean {
+    const isTuple = this.checker.isTupleType(this.checker.getTypeAtLocation(list));
+    return !isTuple && !typescript.isArrayLiteralExpression(list);
   }
 
   private readList(
@@ -153,9 +166,4 @@ export class QueryBuilderReader {
 
     return first.flags & typescript.TypeFlags.NumberLike ? PLACEHOLDER : ast.UNRESOLVED;
   }
-}
-
-/** A list that is written as `[]` gets its items when the code runs. */
-function isEmptyList(value: unknown): boolean {
-  return Array.isArray(value) && value.length === 0;
 }
