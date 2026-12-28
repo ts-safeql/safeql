@@ -2,7 +2,7 @@
 
 ## Start with an issue
 
-A clear issue helps more than a PR. Writing code is fast now, and reviewing it is the slow part. Please open a PR only for an issue labelled [`help wanted`](https://github.com/ts-safeql/safeql/issues?q=is%3Aissue+state%3Aopen+label%3A%22help+wanted%22). Other PRs are closed automatically.
+A clear issue helps more than a PR. Writing code is fast now, and reviewing it is the slow part. Please open a PR only for an issue labelled [`help wanted`](https://github.com/ts-safeql/safeql/issues?q=is%3Aissue+state%3Aopen+label%3A%22help+wanted%22). Other PRs may be closed.
 
 ## Start with a failing test
 
