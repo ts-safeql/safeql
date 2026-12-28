@@ -8,9 +8,9 @@ import {
   type QueryBuilderRuntime,
 } from "./query-builder-runtime";
 
-type ArgumentUse = "sql" | "order" | "value";
+type ArgumentUse = "sql" | "parameters" | "value";
 
-const ORDER_METHODS = ["orderBy", "addOrderBy"];
+const SORT_ORDER = /^(ASC|DESC|NULLS FIRST|NULLS LAST)$/;
 
 /** The position of the argument that TypeORM sends as a value. */
 const VALUE_ARGUMENTS: Record<string, number> = { setParameter: 1 };
@@ -31,17 +31,12 @@ export class QueryBuilderReader {
 
   readSql(chain: MethodCall[]): string | undefined {
     const entity = this.findRepositoryEntity(chain[0].receiver);
-
-    if (entity === undefined) {
-      return undefined;
-    }
-
     const isRawPage = chain.at(-1)?.name.text === "getRawAndEntities";
     const calls = chain
       .filter(({ name }) => !(isRawPage && PAGE_METHODS.includes(name.text)))
       .map((call) => this.readCall(call));
 
-    return calls.every((call) => call !== undefined)
+    return entity && calls.every((call) => call !== undefined)
       ? this.runtime.buildSql(entity, calls)
       : undefined;
   }
@@ -82,11 +77,9 @@ export class QueryBuilderReader {
   }
 
   private readCall({ name, args }: MethodCall): BuilderCall | undefined {
-    const isOrder = ORDER_METHODS.includes(name.text);
-
     const values = args.map((arg, index) => {
-      const sqlUse = isOrder && index > 0 ? "order" : "sql";
-      return this.readArgument(arg, index === VALUE_ARGUMENTS[name.text] ? "value" : sqlUse);
+      const use = index === 0 ? "sql" : "parameters";
+      return this.readArgument(arg, index === VALUE_ARGUMENTS[name.text] ? "value" : use);
     });
 
     return values.includes(ast.UNRESOLVED) ? undefined : { name: name.text, args: values };
@@ -100,6 +93,10 @@ export class QueryBuilderReader {
 
     if (known !== ast.UNRESOLVED && !canGrow) {
       return known;
+    }
+
+    if (typescript.isObjectLiteralExpression(argument)) {
+      return this.readProperties(this.checker.getTypeAtLocation(argument), use);
     }
 
     if (typescript.isArrayLiteralExpression(argument)) {
@@ -127,12 +124,13 @@ export class QueryBuilderReader {
     const types = nonNullable.isUnion() ? nonNullable.types : [nonNullable];
     const [first] = types;
 
-    if (use === "sql" && type.isUnion() && first.isStringLiteral()) {
-      return ast.UNRESOLVED;
+    if (first.isNumberLiteral()) {
+      return first.value;
     }
 
-    if (first.isStringLiteral() || first.isNumberLiteral()) {
-      return first.value;
+    if (first.isStringLiteral()) {
+      const isKnown = !type.isUnion() || use === "value" || SORT_ORDER.test(first.value);
+      return isKnown ? first.value : ast.UNRESOLVED;
     }
 
     const isUnknownSql =
@@ -155,21 +153,30 @@ export class QueryBuilderReader {
       return PLACEHOLDER;
     }
 
-    return types.length === 1 ? this.readProperties(first) : ast.UNRESOLVED;
+    return types.length === 1 ? this.readProperties(first, use) : ast.UNRESOLVED;
   }
 
-  /** Reads conditions and parameters, unless the type doesn't tell all their names. */
-  private readProperties(type: ts.Type): unknown {
+  /** Reads conditions and parameters, unless the type doesn't tell which of them there are. */
+  private readProperties(type: ts.Type, use: ArgumentUse): unknown {
     const isObject = type.flags & typescript.TypeFlags.Object;
     const hasEveryName = this.checker.getIndexInfosOfType(type).length === 0;
     const properties = isObject && hasEveryName ? this.checker.getPropertiesOfType(type) : [];
 
     const entries = properties.map((property) => {
-      return [property.name, this.readType(this.checker.getTypeOfSymbol(property), "value")];
+      const isMissingCondition = use === "sql" && property.flags & typescript.SymbolFlags.Optional;
+      return [property.name, isMissingCondition ? ast.UNRESOLVED : this.readProperty(property)];
     });
 
     return entries.length === 0 || entries.some(([, value]) => value === ast.UNRESOLVED)
       ? ast.UNRESOLVED
       : Object.fromEntries(entries);
+  }
+
+  private readProperty(property: ts.Symbol): unknown {
+    const { valueDeclaration } = property;
+
+    return valueDeclaration && typescript.isPropertyAssignment(valueDeclaration)
+      ? this.readArgument(valueDeclaration.initializer, "value")
+      : this.readType(this.checker.getTypeOfSymbol(property), "value");
   }
 }

@@ -38,17 +38,9 @@ export class QueryBuilders {
     }
 
     const text = tsNode.getText();
-
-    return {
-      kind: "sql",
-      text: sql,
-      sourcemaps: [
-        {
-          generated: { start: 0, end: sql.length, text: sql },
-          original: { start: 0, end: text.length, text },
-        },
-      ],
-    };
+    const generated = { start: 0, end: sql.length, text: sql };
+    const original = { start: 0, end: text.length, text };
+    return { kind: "sql", text: sql, sourcemaps: [{ generated, original }] };
   }
 
   private getReader(checker: ts.TypeChecker, fileName: string): QueryBuilderReader {

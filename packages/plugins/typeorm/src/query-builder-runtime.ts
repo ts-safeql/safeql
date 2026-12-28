@@ -105,10 +105,10 @@ export class QueryBuilderRuntime {
   private listEntities(): EntityClass[] {
     const { tables } = this.getStorage();
     const exported = new Set(this.project.listExports());
-    return tables
-      .map(({ target }) => target)
-      .filter(isEntityClass)
-      .filter((target) => exported.has(target));
+
+    return tables.flatMap(({ target }) => {
+      return isEntityClass(target) && exported.has(target) ? [target] : [];
+    });
   }
 
   /** Fails when an entity has a relation to one that isn't in the list. */

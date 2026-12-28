@@ -103,8 +103,11 @@ describe("query builder", () => {
         options: withConnection(),
         code: toSource(dedent`
           members.createQueryBuilder("m").where(name).getMany();
-          const parameters: Record<string, string> = { name };
-          members.createQueryBuilder("m").where("m.age = :name", parameters).getMany();
+          declare const parameters: { name: string; [other: string]: string };
+          members.createQueryBuilder("m").where("m.age = :age", parameters).getMany();
+          declare const filter: { nickname?: string };
+          members.createQueryBuilder("m").select("m.nickname", "nickname")
+            .where(filter).getRawMany<{ nickname: string | null }>();
           members.createQueryBuilder("m").select([name]).getRawMany();
           members.createQueryBuilder("m").select(["m.id", ...[name]]).getRawMany();
           members.createQueryBuilder("m").select(column, "value").getRawOne<{ value: string | number }>();
@@ -145,8 +148,13 @@ describe("query builder", () => {
           const parameters = { name, teamIds };
           members.createQueryBuilder("m").where("m.age IN (:...teamIds)", parameters).getMany();
           members.createQueryBuilder("m").where("m.age = :name", { ...parameters }).getMany();
+          members.createQueryBuilder("m").where({ team: { id: teamIds.length } }).andWhere("m.age = 1").getMany();
+          members.createQueryBuilder("m").where("m.age = 1").limit(isNamed ? 1 : 2)
+            .orderBy({ "m.joinedAt": { order: direction, nulls: "NULLS LAST" } }).getMany();
         `),
         errors: [
+          { messageId: "invalidQuery" },
+          { messageId: "invalidQuery" },
           { messageId: "invalidQuery" },
           { messageId: "invalidQuery" },
           { messageId: "invalidQuery" },
@@ -162,6 +170,17 @@ describe("query builder", () => {
           badges.createQueryBuilder("b").where("b.missing = 1").getMany();
         `),
         errors: [{ messageId: "invalidQuery", line: 18 }],
+      },
+      {
+        name: "should report a table that is only named in the SQL",
+        options: withConnection(),
+        code: dedent`
+          import type { Repository } from "typeorm";
+          import Badge from "./entity/badge";
+          declare const repository: Repository<Badge>;
+          repository.createQueryBuilder("b").getMany();
+        `,
+        errors: [{ messageId: "invalidQuery" }],
       },
       {
         name: "should report a wrong condition in a second package with the same entities",
