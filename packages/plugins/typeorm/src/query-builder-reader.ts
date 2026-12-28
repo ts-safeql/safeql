@@ -12,6 +12,9 @@ type ArgumentUse = "sql" | "parameters" | "value";
 
 const SORT_ORDER = /^(ASC|DESC|NULLS FIRST|NULLS LAST)$/;
 
+/** The types of a built package are next to its code. */
+const DECLARATION_FILE = /\.d\.([cm]?)ts$/;
+
 /** A page of raw rows needs two queries, of which the first reads only ids. */
 const PAGE_METHODS = ["take", "skip"];
 
@@ -70,7 +73,8 @@ export class QueryBuilderReader {
         return this.checker.getDeclaredTypeOfSymbol(each) === type;
       });
 
-    return exported && this.runtime.findEntity(file.fileName, exported.name);
+    const loadedFile = file.fileName.replace(DECLARATION_FILE, ".$1js");
+    return exported && this.runtime.findEntity(loadedFile, exported.name);
   }
 
   private readCall({ name, args }: MethodCall): BuilderCall | undefined {
@@ -80,7 +84,8 @@ export class QueryBuilderReader {
       return this.readArgument(arg, isValue ? "value" : use);
     });
 
-    return values.includes(ast.UNRESOLVED) ? undefined : { name: name.text, args: values };
+    const isUnknown = name.text === "setFindOptions" || values.includes(ast.UNRESOLVED);
+    return isUnknown ? undefined : { name: name.text, args: values };
   }
 
   private readArgument(node: ts.Expression, use: ArgumentUse): unknown {

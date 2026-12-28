@@ -117,6 +117,8 @@ describe("query builder", () => {
           members.createQueryBuilder("m").select("m.nickname", "nickname")
             .where(isNamed ? "m.nickname IS NOT NULL" : "m.visits > 0").getRawMany<{ nickname: string | null }>();
           members.createQueryBuilder("m").orderBy(isNamed ? "m.missing" : "m.joinedAt").getMany();
+          members.createQueryBuilder("m")
+            .setFindOptions({ select: { id: true, firstName: isNamed } }).getRawMany<{ m_id: number }>();
           function list<T extends object>(repository: Repository<T>) {
             return repository.createQueryBuilder("m").where("m.missing = 1").getMany();
           }

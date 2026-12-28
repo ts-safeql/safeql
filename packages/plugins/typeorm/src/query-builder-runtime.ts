@@ -79,10 +79,7 @@ export class QueryBuilderRuntime {
         throw new Error("It doesn't export a DataSource.");
       }
 
-      for (const file of this.listEntityFiles(dataSource)) {
-        attempt(() => this.project.load(file));
-      }
-
+      this.listEntityFiles(dataSource).forEach((file) => this.project.load(file));
       return dataSource;
     } catch (cause) {
       const reason = cause instanceof Error ? cause.message : String(cause);
