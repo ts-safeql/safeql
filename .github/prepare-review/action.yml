@@ -1,0 +1,27 @@
+name: Prepare SafeQL
+description: Installs and builds the PR and starts the test database, while the review already reads the code.
+runs:
+  using: composite
+  steps:
+    - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+      with:
+        package_json_file: pr/package.json
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version: 24
+        cache: pnpm
+        cache-dependency-path: pr/pnpm-lock.yaml
+    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: pr/.turbo/cache
+        key: safeql-build-${{ github.run_id }}
+        restore-keys: safeql-build-
+    - run: |
+        {
+          set +e
+          docker compose up --detach --wait postgres &
+          pnpm install --frozen-lockfile && wait $! && pnpm build --filter='./packages/**'
+          echo "exit code $?" > ../context/prepared.txt
+        } > ../context/prepare.log 2>&1 &
+      shell: bash
+      working-directory: pr
