@@ -154,7 +154,7 @@ safeql.configs.connections([
 ]);
 ```
 
-Each chain is then checked only in the database whose data source lists its entity. `query()` and `sql` don't say which database they are for, so they are checked in both, and SafeQL reports a table that one of them doesn't have.
+Each chain is then checked only in the database whose data source lists its entity. SafeQL can't tell which database a `query()` or `sql` is for: it checks `query()` only in the first one, and `sql` in both. Keep those in folders with one connection.
 
 ## What isn't checked
 
@@ -162,6 +162,7 @@ Each chain is then checked only in the database whose data source lists its enti
 - SQL that is built when your code runs. SafeQL reads a string, a template without `${}`, or a constant that holds one.
 - A `sql` tag with a function in `${}`, because TypeORM turns what it returns into SQL.
 - Several statements in one `query()`.
+- The values of a `query()` that gets them from a variable, such as `query("SELECT $1::int", values)`.
 - A `query()` that gets its SQL from a tag of your own, such as ``query(...SQL`SELECT 1`)``.
 - The type of the rows of `QueryRunner.query()` and of an entity's `query()`. Their SQL and values are checked.
 - A method of your own that passes a string on to `query()`. If it is a tag, or takes a tagged query, add a [target](/api/#connections-targets-tag) for it.
