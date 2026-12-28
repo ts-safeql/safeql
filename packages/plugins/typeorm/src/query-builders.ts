@@ -24,6 +24,7 @@ export class QueryBuilders {
     "getRawAndEntities",
     "getCount",
     "getExists",
+    "execute",
   ];
 
   private readonly runtimes = new Map<string, QueryBuilderRuntime>();

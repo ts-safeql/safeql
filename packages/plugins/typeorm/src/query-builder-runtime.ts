@@ -9,6 +9,7 @@ export type EntityClass = new () => object;
 
 export type BuilderCall = { name: string; args: unknown[] };
 
+export const EVERY_COLUMN = Symbol("a row with every column");
 export const PLACEHOLDER = 1;
 const ENTITY_FILE = /(?<!\.d)\.[cm]?[jt]s$/;
 
@@ -79,6 +80,10 @@ export class QueryBuilderRuntime {
     return entity;
   }
 
+  callFunction(name: string, args: unknown[]): unknown {
+    return callMethod(this.loadTypeorm("typeorm"), name, args);
+  }
+
   /** Returns the SQL that TypeORM sends first, or `undefined` when it can't build the query. */
   buildSql(entity: EntityClass | undefined, calls: BuilderCall[]): string | undefined {
     this.sent.length = 0;
@@ -88,7 +93,8 @@ export class QueryBuilderRuntime {
       let receiver: unknown = entity ? this.dataSource.getRepository(entity) : this.dataSource;
 
       for (const { name, args } of calls) {
-        receiver = callMethod(receiver, name, args);
+        const values = args[0] === EVERY_COLUMN ? [this.fillRow(receiver)] : args;
+        receiver = callMethod(sendAtOnce(receiver), name, values);
       }
     });
 
@@ -143,6 +149,10 @@ export class QueryBuilderRuntime {
     const builder = new EntityMetadataBuilder(this.dataSource, this.getStorage());
     const entityMetadatas = builder.build(entities);
 
+    for (const column of entityMetadatas.flatMap(({ columns }) => columns)) {
+      column.transformer = undefined;
+    }
+
     Object.assign(this.dataSource, {
       entityMetadatas,
       entityMetadatasMap: new Map(entityMetadatas.map((metadata) => [metadata.target, metadata])),
@@ -172,6 +182,31 @@ export class QueryBuilderRuntime {
 
     return recorder as unknown as QueryRunner;
   }
+
+  private fillRow(builder: unknown): object {
+    const { expressionMap } = builder as {
+      expressionMap: { mainAlias?: { metadata: EntityMetadata } };
+    };
+    const columns = expressionMap.mainAlias?.metadata.columns ?? [];
+    const row = {};
+
+    for (const column of columns) {
+      const isFilledByTypeorm =
+        column.isGenerated || column.isCreateDate || column.isUpdateDate || column.isVersion;
+
+      if (column.isInsert && !isFilledByTypeorm) {
+        column.setEntityValue(row, PLACEHOLDER);
+      }
+    }
+
+    return row;
+  }
+}
+
+/** TypeORM runs entity listeners before it sends a write, unless they are off. */
+function sendAtOnce(builder: unknown): unknown {
+  const canHaveListeners = "callListeners" in Object(builder);
+  return canHaveListeners ? callMethod(builder, "callListeners", [false]) : builder;
 }
 
 function callMethod(receiver: unknown, name: string, args: unknown[]): unknown {

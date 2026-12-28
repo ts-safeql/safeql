@@ -4,6 +4,7 @@ import type { MethodCall } from "./builder-chain";
 import {
   type BuilderCall,
   type EntityClass,
+  EVERY_COLUMN,
   PLACEHOLDER,
   type QueryBuilderRuntime,
 } from "./query-builder-runtime";
@@ -14,6 +15,14 @@ const SORT_ORDER = /^(ASC|DESC|NULLS FIRST|NULLS LAST)$/;
 
 /** The types of a built package are next to its code. */
 const DECLARATION_FILE = /\.d\.([cm]?)ts$/;
+
+/** The position of the argument that TypeORM sends as a value. */
+const VALUE_ARGUMENTS: Record<string, number> = {
+  setParameter: 1,
+  whereInIds: 0,
+  andWhereInIds: 0,
+  orWhereInIds: 0,
+};
 
 /** A page of raw rows needs two queries, of which the first reads only ids. */
 const PAGE_METHODS = ["take", "skip"];
@@ -89,9 +98,12 @@ export class QueryBuilderReader {
   private readCall({ name, args }: MethodCall): BuilderCall | undefined {
     const values = args.map((arg, index) => {
       const use = index === 0 && name.text !== "setParameters" ? "sql" : "parameters";
-      const isValue = index === 1 && name.text === "setParameter";
-      return this.readArgument(arg, isValue ? "value" : use);
+      return this.readArgument(arg, index === VALUE_ARGUMENTS[name.text] ? "value" : use);
     });
+
+    if (name.text === "values" && (!isLiteral(args[0]) || values[0] === ast.UNRESOLVED)) {
+      return { name: name.text, args: [EVERY_COLUMN] };
+    }
 
     const isUnknown = name.text === "setFindOptions" || values.includes(ast.UNRESOLVED);
     return isUnknown ? undefined : { name: name.text, args: values };
@@ -101,11 +113,7 @@ export class QueryBuilderReader {
     const argument = this.symbols.unwrap(node);
     const known = this.symbols.getStaticValue(argument);
 
-    const isLiteral =
-      typescript.isObjectLiteralExpression(argument) ||
-      typescript.isArrayLiteralExpression(argument);
-
-    if (known !== ast.UNRESOLVED && (isLiteral || !(known instanceof Object))) {
+    if (known !== ast.UNRESOLVED && (isLiteral(argument) || !(known instanceof Object))) {
       return known;
     }
 
@@ -115,6 +123,17 @@ export class QueryBuilderReader {
 
     if (typescript.isArrayLiteralExpression(argument)) {
       return this.readList(argument.elements, use);
+    }
+
+    if (typescript.isCallExpression(argument) && this.isFromTypeorm(argument.expression)) {
+      const name = argument.expression.getText();
+      const args = this.readList(argument.arguments, name === "Raw" ? "sql" : "value");
+      return args === ast.UNRESOLVED ? args : this.runtime.callFunction(name, args);
+    }
+
+    if (typescript.isArrowFunction(argument)) {
+      const sql = this.symbols.getStaticValue(argument.body);
+      return typeof sql === "string" ? () => sql : ast.UNRESOLVED;
     }
 
     return this.readType(this.checker.getTypeAtLocation(argument), use);
@@ -130,6 +149,13 @@ export class QueryBuilderReader {
 
     const items = nodes.map((node) => this.readArgument(node, use));
     return items.includes(ast.UNRESOLVED) ? ast.UNRESOLVED : items;
+  }
+
+  private isFromTypeorm(node: ts.Node): boolean {
+    return (
+      typescript.isIdentifier(node) &&
+      this.symbols.isSymbolImportedFrom(this.symbols.getSymbol(node), "typeorm")
+    );
   }
 
   /** Returns a value that the expression can have when the code runs, or `UNRESOLVED` when its value is SQL. */
@@ -206,4 +232,8 @@ export class QueryBuilderReader {
       ? this.readArgument(valueDeclaration.initializer, "value")
       : this.readType(this.checker.getTypeOfSymbol(property), "value");
   }
+}
+
+function isLiteral(node: ts.Node): boolean {
+  return typescript.isObjectLiteralExpression(node) || typescript.isArrayLiteralExpression(node);
 }

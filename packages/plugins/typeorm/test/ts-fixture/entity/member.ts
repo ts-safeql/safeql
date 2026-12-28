@@ -16,7 +16,10 @@ export class Member {
   @Column()
   firstName!: string;
 
-  @Column("text", { nullable: true })
+  @Column("text", {
+    nullable: true,
+    transformer: { from: (value: string) => value, to: (value: string) => value.trim() },
+  })
   nickname!: string | null;
 
   @Column({ default: 0 })
