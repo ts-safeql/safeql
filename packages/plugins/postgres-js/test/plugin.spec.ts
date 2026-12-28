@@ -629,6 +629,14 @@ async function withISql(sql: ISql) {
         errors: [{ messageId: "invalidQuery" }],
       },
       {
+        name: "a missing type goes after the parentheses of a chosen client",
+        options: withConnection(),
+        code: 'import type { Sql } from "postgres"; function run(db: Sql, tx?: Sql) { return (tx ?? db)`SELECT id FROM users`; }',
+        output:
+          'import type { Sql } from "postgres"; function run(db: Sql, tx?: Sql) { return (tx ?? db)<{ id: number }[]>`SELECT id FROM users`; }',
+        errors: [{ messageId: "missingTypeAnnotations" }],
+      },
+      {
         name: "wrong column on a client in a property is reported",
         options: withConnection(),
         code: 'import type { Sql } from "postgres"; function run(context: { sql: Sql }) { return context.sql`SELECT idd FROM users`; }',

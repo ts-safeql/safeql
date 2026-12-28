@@ -1,4 +1,5 @@
 ---
+"@ts-safeql/eslint-plugin": patch
 "@ts-safeql/plugin-postgres-js": patch
 "@ts-safeql/plugin-utils": patch
 ---
@@ -13,4 +14,4 @@ function listMembers(context: { db: Sql }) {
 }
 ```
 
-This covers types such as `Sql & { tenant: string }`, `Sql | TransactionSql` and an interface that extends `Sql`. Helpers such as `this.sql("name")` no longer report a type without a PostgreSQL equivalent.
+This covers types such as `Sql & { tenant: string }`, `Sql | TransactionSql` and an interface that extends `Sql`. Helpers such as `this.sql("name")` no longer report a type without a PostgreSQL equivalent. The autofix for a missing type now also works on a client in parentheses, such as `(tx ?? sql)`.
