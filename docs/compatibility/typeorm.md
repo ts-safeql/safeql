@@ -89,7 +89,7 @@ SafeQL loads the data source file and your entities, and has your own TypeORM bu
 
 This runs the code of those files each time you lint, so use it only on code you trust.
 
-SafeQL finds entities in the `entities` of your data source and in the files your queries import. For a relation that is given by name, such as `@ManyToOne("Team")`, make sure `entities` lists the file of `Team`.
+SafeQL checks the queries on the `entities` that your data source lists, and skips those on other entities. If the list is empty, for example because NestJS fills it with `autoLoadEntities`, SafeQL uses the entities that your queries import. A relation that is given by name, such as `@ManyToOne("Team")`, then needs a list that includes `Team`.
 
 This needs TypeORM 0.3.7 or later. A chain is checked when all of it is written in one place. SafeQL leaves these alone:
 
@@ -144,6 +144,17 @@ export default defineConfig(
   },
 );
 ```
+
+If files in one folder use the query builder on both databases, pass both connections, each with its own `dataSource`:
+
+```js
+safeql.configs.connections([
+  { databaseUrl: CATALOG_URL, plugins: [typeorm({ dataSource: "src/catalog/data-source.ts" })] },
+  { databaseUrl: BILLING_URL, plugins: [typeorm({ dataSource: "src/billing/data-source.ts" })] },
+]);
+```
+
+Each chain is then checked only in the database whose data source lists its entity. `query()` and `sql` don't say which database they are for, so they are checked in both, and SafeQL reports a table that one of them doesn't have.
 
 ## What isn't checked
 
