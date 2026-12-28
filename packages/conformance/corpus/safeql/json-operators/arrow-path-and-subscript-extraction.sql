@@ -52,16 +52,15 @@ FROM item p
 WHERE p.meta ->> 'canonical' IS NOT NULL
 --> { id: number; canonical: string }
 
---# then ->> on jsonb_build_object() of columns is a nullable string
+--# then a key that jsonb_build_object() always sets has the type of its column
 SELECT jsonb_build_object('id', p.id, 'title', p.title) -> 'title' AS title, jsonb_build_object('id', p.id) ->> 'id' AS id_text
 FROM item p
---> { title: any; id_text: string | null }
---~ id_text is never null: the object always holds id, and p.id is not null
+--> { title: string; id_text: string }
 
---# then -> and ->> on jsonb_agg() are typed like on a column
+--# then an item of jsonb_agg() has the type of its column and can be null
 SELECT jsonb_agg(p.title) -> 0 AS first_title, jsonb_agg(p.id) ->> 0 AS first_id
 FROM item p
---> { first_title: any; first_id: string | null }
+--> { first_title: string | null; first_id: string | null }
 
 --# then -> and ->> on a jsonb domain are typed like on jsonb
 SELECT ap.doc -> 'layout' AS layout, ap.doc ->> 'layout' AS layout_text, ap.extra ->> 'layout' AS extra_layout

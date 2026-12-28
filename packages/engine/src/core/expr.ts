@@ -483,10 +483,20 @@ class ExpressionNullabilityResolver {
       });
     }
 
-    return (
-      resolveConstantPathNullability(scope.snapshot, expression) ??
-      this.mergeNullability({ nullClass: operator.result, rule: operator.id, inputs, builtins })
-    );
+    const constant = resolveConstantPathNullability(scope.snapshot, expression);
+
+    if (constant !== null) {
+      return constant;
+    }
+
+    const read = scope.derived.listKeyReadInputs(scope, expression);
+
+    const merged =
+      read === null
+        ? ({ nullClass: operator.result, rule: operator.id, inputs } as const)
+        : ({ nullClass: "all-args", rule: KEY_READ, inputs: read } as const);
+
+    return this.mergeNullability({ ...merged, builtins });
   }
 
   private evaluateCase(scope: ExpressionScope, caseExpr: CaseExpr): Nullability {
@@ -723,6 +733,8 @@ export function canHoldJsonb({ catalog }: ExpressionScope, type: ArgType): boole
 }
 
 export const expressionNullability = new ExpressionNullabilityResolver();
+
+const KEY_READ = "json-key-nonnull-when-always-filled";
 
 type JsValue = string | number | boolean;
 

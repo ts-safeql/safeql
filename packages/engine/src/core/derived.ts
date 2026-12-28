@@ -1,5 +1,5 @@
 import { aggregates } from "./aggregates";
-import type { ColumnRef, FuncCall, Node, TypeCast, TypeName } from "@pgsql/types";
+import type { A_Expr, ColumnRef, FuncCall, Node, TypeCast, TypeName } from "@pgsql/types";
 import { ast, type NodeHandlers } from "./ast";
 import {
   type Constant,
@@ -36,6 +36,7 @@ import type { ArrayElementPolicy, Oid } from "./types";
 import type { CatalogType } from "./catalog";
 import type { SqlType } from "../render/render";
 import type { CheckedTypeResolver } from "./checks";
+import type { JsonShapeBuilder } from "./json";
 import type { StoredColumn } from "./catalog";
 
 export type DerivedSource =
@@ -101,6 +102,7 @@ type Constants = readonly Constant[] | null;
 interface DerivedNullabilityResolverOptions {
   readonly policy: ArrayElementPolicy;
   readonly checked: CheckedTypeResolver;
+  readonly shapes: JsonShapeBuilder;
 }
 
 interface ArmColumn {
@@ -114,12 +116,14 @@ export class DerivedNullabilityResolver implements DerivedNullability {
   private readonly sourceConstants = new SourceCache<Constants>();
   private readonly sourceElements = new SourceCache<Nullability>();
   private readonly checked: CheckedTypeResolver;
+  private readonly shapes: JsonShapeBuilder;
   private readonly declared: Nullability;
   private readonly depths: ArrayDepthResolver;
   private readonly elements: ElementRules;
 
-  constructor({ policy, checked }: DerivedNullabilityResolverOptions) {
+  constructor({ policy, checked, shapes }: DerivedNullabilityResolverOptions) {
     this.checked = checked;
+    this.shapes = shapes;
     this.declared = toElementNullability(policy);
     this.depths = new ArrayDepthResolver((source) => this.resolveRecursiveColumns(source));
     this.elements = this.buildElementRules();
@@ -158,6 +162,10 @@ export class DerivedNullabilityResolver implements DerivedNullability {
 
   resolveSourceDepth(scope: ExpressionScope, source: ColumnSource | null): Depth {
     return this.depths.resolveSourceDepth(scope, source);
+  }
+
+  listKeyReadInputs(scope: ExpressionScope, expression: A_Expr): readonly Nullability[] | null {
+    return this.shapes.listKeyReadInputs(scope, expression);
   }
 
   resolveArrayDepth({ scope, source, node }: ResolveArrayDepthOptions): number {
