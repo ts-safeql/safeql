@@ -15,8 +15,8 @@ const ORDER_METHODS = ["orderBy", "addOrderBy"];
 /** The position of the argument that TypeORM sends as a value. */
 const VALUE_ARGUMENTS: Record<string, number> = { setParameter: 1 };
 
-/** With `take()`, TypeORM reads the ids first and then these rows, so they come from another method. */
-const RAW_ROWS_METHODS: Record<string, string> = { getRawAndEntities: "getRawMany" };
+/** A page of raw rows needs two queries, of which the first reads only ids. */
+const PAGE_METHODS = ["take", "skip"];
 
 /** Reads a chain such as `repository.createQueryBuilder("m").where(…).getMany()` and has TypeORM build it. */
 export class QueryBuilderReader {
@@ -36,7 +36,11 @@ export class QueryBuilderReader {
       return undefined;
     }
 
-    const calls = chain.map((call) => this.readCall(call));
+    const isRawPage = chain.at(-1)?.name.text === "getRawAndEntities";
+    const calls = chain
+      .filter(({ name }) => !(isRawPage && PAGE_METHODS.includes(name.text)))
+      .map((call) => this.readCall(call));
+
     return calls.every((call) => call !== undefined)
       ? this.runtime.buildSql(entity, calls)
       : undefined;
@@ -81,9 +85,7 @@ export class QueryBuilderReader {
       return this.readArgument(arg, index === VALUE_ARGUMENTS[name.text] ? "value" : sqlUse);
     });
 
-    return values.includes(ast.UNRESOLVED)
-      ? undefined
-      : { name: RAW_ROWS_METHODS[name.text] ?? name.text, args: values };
+    return values.includes(ast.UNRESOLVED) ? undefined : { name: name.text, args: values };
   }
 
   private readArgument(node: ts.Expression, use: ArgumentUse): unknown {
@@ -162,7 +164,11 @@ export class QueryBuilderReader {
     }
 
     if (use === "value") {
-      return types.some((each) => this.checker.isArrayType(each)) ? [PLACEHOLDER] : PLACEHOLDER;
+      const isList = types.some((each) => {
+        return this.checker.isArrayType(each) || this.checker.isTupleType(each);
+      });
+
+      return isList ? [PLACEHOLDER] : PLACEHOLDER;
     }
 
     return first.flags & typescript.TypeFlags.NumberLike ? PLACEHOLDER : ast.UNRESOLVED;

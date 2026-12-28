@@ -183,21 +183,17 @@ function readPathOptions(tsconfig: string): object {
 
 /** tsx leaves out the types that TypeORM reads for a plain `@Column()`, so it gets `Object` for them. */
 function withColumnTypes<T>(load: () => T): T {
-  const original = Reflect;
+  const { getMetadata } = Reflect;
 
-  const getMetadata = (key: unknown, ...target: [object, string | symbol]): unknown => {
-    const value: unknown = original.getMetadata(key, ...target);
+  Reflect.getMetadata = (key: unknown, ...target: [object, (string | symbol)?]) => {
+    const value: unknown = Reflect.apply(getMetadata, Reflect, [key, ...target]);
     return value === undefined && key === "design:type" ? Object : value;
   };
-
-  globalThis.Reflect = new Proxy(original, {
-    get: (target, name) => (name === "getMetadata" ? getMetadata : original.get(target, name)),
-  });
 
   try {
     return load();
   } finally {
-    globalThis.Reflect = original;
+    Reflect.getMetadata = getMetadata;
   }
 }
 

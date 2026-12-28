@@ -137,8 +137,14 @@ describe("query builder", () => {
         code: toSource(dedent`
           members.createQueryBuilder("m").where("m.age = :name").setParameter("name", name).getMany();
           members.createQueryBuilder("m").where("m.age = ANY(:ages)", { ages: [...teamIds] }).getMany();
+          const ages = [18, 21] as const;
+          members.createQueryBuilder("m").where("m.age IN (:...ages)", { ages }).getMany();
         `),
-        errors: [{ messageId: "invalidQuery" }, { messageId: "invalidQuery" }],
+        errors: [
+          { messageId: "invalidQuery" },
+          { messageId: "invalidQuery" },
+          { messageId: "invalidQuery" },
+        ],
       },
       {
         name: "should report a query next to an entity whose relation can't be found",
@@ -161,10 +167,10 @@ describe("query builder", () => {
         name: "should report and fix the type of the raw rows of a page",
         options: withConnection(),
         code: toSource(
-          'dataSource.getRepository(Team).createQueryBuilder("t").innerJoin("t.members", "m").take(10).getRawAndEntities();',
+          'dataSource.getRepository(Team).createQueryBuilder("t").innerJoin("t.members", "m").select("t.name").take(10).getRawAndEntities();',
         ),
         output: toSource(
-          'dataSource.getRepository(Team).createQueryBuilder("t").innerJoin("t.members", "m").take(10).getRawAndEntities<{ t_id: number; t_name: string }>();',
+          'dataSource.getRepository(Team).createQueryBuilder("t").innerJoin("t.members", "m").select("t.name").take(10).getRawAndEntities<{ t_name: string; t_id: number }>();',
         ),
         errors: [{ messageId: "missingTypeAnnotations" }],
       },
