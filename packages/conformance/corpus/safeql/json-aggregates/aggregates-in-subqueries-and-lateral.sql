@@ -77,12 +77,12 @@ LEFT JOIN LATERAL (
 ) last_note ON true
 --> { id: number; j: number[] | null }
 
---# then jsonb_agg() of to_jsonb() minus a key has any elements
+--# then jsonb_agg() of to_jsonb() minus a key has the other keys
 SELECT
   p.id,
   (SELECT jsonb_agg(to_jsonb(r) - 'body') FROM note r WHERE r.item_id = p.id) AS notes
 FROM item p
---> { id: number; notes: any[] | null }
+--> { id: number; notes: { id: number; item_id: number; member_id: number | null; stars: number }[] | null }
 
 --# then jsonb_agg() of a scalar subquery has nullable elements
 SELECT jsonb_agg((SELECT c.email FROM member c WHERE c.id = o.member_id)) AS emails
