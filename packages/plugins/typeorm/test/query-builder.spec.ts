@@ -11,6 +11,11 @@ const typeormPlugin = {
   config: { dataSource: "test/ts-fixture/data-source.ts" },
 };
 
+const secondPackagePlugin = {
+  ...typeormPlugin,
+  config: { dataSource: "test/ts-fixture/second-package/data-source.ts" },
+};
+
 const schema = dedent`
   CREATE TABLE teams (id SERIAL PRIMARY KEY, name TEXT NOT NULL);
 
@@ -47,6 +52,7 @@ const toSource = (code: string) => dedent`
 
 describe("query builder", () => {
   const withConnection = usePluginTestDatabase({ plugins: [typeormPlugin], schema });
+  const withSecondPackage = usePluginTestDatabase({ plugins: [secondPackagePlugin], schema });
 
   ruleTester.run("check-sql", rules["check-sql"], {
     valid: [
@@ -141,6 +147,14 @@ describe("query builder", () => {
           pets.createQueryBuilder("p").where("p.missing = 1").getMany();
           badges.createQueryBuilder("b").where("b.missing = 1").getMany();
         `),
+        errors: [{ messageId: "invalidQuery" }],
+      },
+      {
+        name: "should report a wrong condition in a second package with the same entities",
+        options: withSecondPackage(),
+        code: toSource(
+          'members.createQueryBuilder("m").innerJoin("m.team", "t").where("m.age > 18").getMany();',
+        ),
         errors: [{ messageId: "invalidQuery" }],
       },
       {

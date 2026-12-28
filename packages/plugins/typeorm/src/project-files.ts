@@ -37,7 +37,7 @@ export class ProjectFiles {
     this.loadPackage("typeorm", file);
 
     try {
-      return withColumnTypes(() => toExports(this.loader.require(file, file)));
+      return withColumnTypes(() => toExports(this.require(file)));
     } finally {
       Object.keys(this.cache)
         .filter((key) => !cachedBefore.has(key) && !INSTALLED_PACKAGE.test(key))
@@ -49,7 +49,7 @@ export class ProjectFiles {
   loadPackage(name: string, fromFile: string): unknown {
     const paths = [path.dirname(fromFile), path.dirname(fileURLToPath(import.meta.url))];
     const file = createRequire(import.meta.url).resolve(name, { paths });
-    return this.loader.require(file, file);
+    return this.require(file);
   }
 
   /** Lists what the loaded files export, or only `file` and the files it imports. */
@@ -63,6 +63,31 @@ export class ProjectFiles {
   unload(): void {
     for (const key of this.listCacheKeys()) {
       delete this.cache[key];
+    }
+  }
+
+  /**
+   * Node remembers where an import of a folder leads, for every loader. Without the files of the other
+   * loaders, it can't lead to one of theirs.
+   */
+  private require(file: string): unknown {
+    const marker = `?namespace=${this.loader.namespace}`;
+    const loaded = this.cache[file + marker];
+
+    if (loaded !== undefined) {
+      return loaded.exports;
+    }
+
+    const others = Object.entries(this.cache).filter(([key]) => {
+      return key.includes("?namespace=safeql-") && !key.endsWith(marker);
+    });
+
+    others.forEach(([key]) => delete this.cache[key]);
+
+    try {
+      return this.loader.require(file, file);
+    } finally {
+      Object.assign(this.cache, Object.fromEntries(others));
     }
   }
 
