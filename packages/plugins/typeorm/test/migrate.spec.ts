@@ -131,7 +131,7 @@ describe("the migrate hook", () => {
     expect(await listColumns("member")).toEqual(["code", "nickname", "group_id"]);
   });
 
-  it("should run a migration that imports an entity through the paths of its tsconfig.json", async () => {
+  it("should run a migration that imports an entity through paths added to its tsconfig.json", async () => {
     // ARRANGE
     const entity = dedent`
       import { Column, Entity } from "typeorm";
@@ -142,6 +142,11 @@ describe("the migrate hook", () => {
         id!: number;
       }
     `;
+
+    writeFile("tsconfig.json", "{}");
+    writeFile("create-member.ts", CREATE_MEMBER);
+    await runMigrations();
+    await emptyDatabase();
 
     writeFile(
       "tsconfig.json",

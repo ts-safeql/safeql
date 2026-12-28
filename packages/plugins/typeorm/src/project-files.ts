@@ -21,15 +21,15 @@ const INSTALLED_PACKAGE = /[\\/]node_modules[\\/]/;
 
 /** Loads TypeScript files of the linted project, with the settings of its `tsconfig.json`. */
 export class ProjectFiles {
-  private static readonly loaders = new Map<string | undefined, Loader>();
+  private static readonly loaders = new Map<string, Loader>();
   private readonly cache = createRequire(import.meta.url).cache;
   private readonly loader: Loader;
 
   constructor(folder: string) {
-    const tsconfig = findUp("tsconfig.json", folder);
+    const settings = JSON.stringify(buildSettings(folder));
     const { loaders } = ProjectFiles;
-    this.loader = loaders.get(tsconfig) ?? createLoader(`safeql-${loaders.size}`, folder, tsconfig);
-    loaders.set(tsconfig, this.loader);
+    this.loader = loaders.get(settings) ?? createLoader(`safeql-${loaders.size}`, settings);
+    loaders.set(settings, this.loader);
   }
 
   load(file: string): Record<string, unknown> {
@@ -87,25 +87,30 @@ function listParents(folder: string): string[] {
 }
 
 /**
- * tsx takes its settings from a file, and applies them only to the files that it includes. A
- * pattern doesn't match folders such as `.cache` below it, so each parent folder gets its own.
+ * tsx applies its settings only to the files that they include. A pattern doesn't match folders such
+ * as `.cache` below it, so each parent folder gets its own.
  */
-function createLoader(namespace: string, folder: string, tsconfig: string | undefined): Loader {
-  const tsx = loadTsx();
-  const settingsFolder = fs.mkdtempSync(path.join(os.tmpdir(), "safeql-"));
-  const settings = path.join(settingsFolder, "tsconfig.json");
-  const previous = process.env.TSX_TSCONFIG_PATH;
+function buildSettings(folder: string): object {
+  const tsconfig = findUp("tsconfig.json", folder);
 
-  const content = {
+  return {
     extends: tsconfig,
     compilerOptions: { experimentalDecorators: true, ...(tsconfig && readPathOptions(tsconfig)) },
     include: listParents(folder).map((parent) => path.join(parent, "**/*")),
     exclude: [],
   };
+}
+
+/** tsx takes its settings from a file. */
+function createLoader(namespace: string, settings: string): Loader {
+  const tsx = loadTsx();
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), "safeql-"));
+  const file = path.join(folder, "tsconfig.json");
+  const previous = process.env.TSX_TSCONFIG_PATH;
 
   try {
-    fs.writeFileSync(settings, JSON.stringify(content));
-    process.env.TSX_TSCONFIG_PATH = settings;
+    fs.writeFileSync(file, settings);
+    process.env.TSX_TSCONFIG_PATH = file;
     return { namespace, require: tsx.register({ namespace }).require, loaded: new Set() };
   } finally {
     if (previous === undefined) {
@@ -114,7 +119,7 @@ function createLoader(namespace: string, folder: string, tsconfig: string | unde
       process.env.TSX_TSCONFIG_PATH = previous;
     }
 
-    fs.rmSync(settingsFolder, { recursive: true });
+    fs.rmSync(folder, { recursive: true });
   }
 }
 
