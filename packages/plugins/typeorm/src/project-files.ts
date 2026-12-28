@@ -71,24 +71,11 @@ export class ProjectFiles {
    * loaders, it can't lead to one of theirs.
    */
   private require(file: string): unknown {
-    const marker = `?namespace=${this.loader.namespace}`;
-    const loaded = this.cache[file + marker];
+    Object.keys(this.cache)
+      .filter((key) => key.includes("?namespace=safeql-") && !key.endsWith(this.loader.namespace))
+      .forEach((key) => delete this.cache[key]);
 
-    if (loaded !== undefined) {
-      return loaded.exports;
-    }
-
-    const others = Object.entries(this.cache).filter(([key]) => {
-      return key.includes("?namespace=safeql-") && !key.endsWith(marker);
-    });
-
-    others.forEach(([key]) => delete this.cache[key]);
-
-    try {
-      return this.loader.require(file, file);
-    } finally {
-      Object.assign(this.cache, Object.fromEntries(others));
-    }
+    return this.loader.require(file, file);
   }
 
   /** tsx marks the files it loads with the namespace, except for JSON. */
