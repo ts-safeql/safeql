@@ -112,7 +112,7 @@ describe("the migrate hook", () => {
     expect(await listColumns("member")).toEqual(["code"]);
   });
 
-  it("should run a migration that imports an entity", async () => {
+  it("should run a migration that imports an entity through a path of its tsconfig.json", async () => {
     // ARRANGE
     const entity = dedent`
       import { Column, Entity } from "typeorm";
@@ -124,8 +124,9 @@ describe("the migrate hook", () => {
       }
     `;
 
+    writeFile("tsconfig.json", '{ "compilerOptions": { "paths": { "@/*": ["./*"] } } }');
     writeFile("member.ts", entity);
-    writeFile("create-member.ts", `import "./member";\n${CREATE_MEMBER}`);
+    writeFile("create-member.ts", `import "@/member";\n${CREATE_MEMBER}`);
 
     // ACT
     await runMigrations();
