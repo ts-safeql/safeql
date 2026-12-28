@@ -44,6 +44,7 @@ export interface DerivedNullability {
   resolve(source: DerivedSource): Nullability;
   resolveSourceElements(source: ColumnSource | null): Nullability;
   resolveSourceDepth(scope: ExpressionScope, source: ColumnSource | null): number | null;
+  listKeyReadInputs(scope: ExpressionScope, expression: A_Expr): readonly Nullability[] | null;
 }
 
 export interface ExpressionScope {
@@ -192,6 +193,12 @@ class ScopeReferenceResolver {
     const [qualifier] = fields;
     const named = scope.namespace.find((item) => item.name === ast.getSval(qualifier));
     return [fields.length === 2 ? (named ?? UNKNOWN_ITEM) : UNKNOWN_ITEM];
+  }
+
+  findStarredRow(scope: ExpressionScope, columnRef: ColumnRef | undefined): NamespaceItem | null {
+    const [item, ...rest] = this.findStarredItems(scope, columnRef) ?? [];
+    const isRow = item !== undefined && rest.length === 0 && !this.findScalarFunctionSlot(item);
+    return isRow ? item : null;
   }
 
   toArgumentRef(number: number): ColumnRef {

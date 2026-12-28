@@ -5,7 +5,7 @@ import { constantLiterals } from "./expr";
 import { type Nullability, buildNonnull, buildNullable } from "./rules";
 import type { TypedExpression } from "./expr";
 
-type Key = string | number;
+export type Key = string | number;
 type Evaluated = { readonly value: unknown } | null;
 
 interface FindConstructorNameOptions {
@@ -28,7 +28,7 @@ export function findConstructorName({
   return user || foreign || call.func_variadic !== undefined ? null : name;
 }
 
-const PATH_OPERATORS = new Set(["#>", "#>>"]);
+export const PATH_OPERATORS = new Set(["#>", "#>>"]);
 const FIELD_OPERATORS = new Set(["->", "->>"]);
 const JSON_CASTS = new Set(["json", "jsonb"]);
 const TEXT_CASTS = new Set(["text", "varchar"]);
@@ -161,7 +161,11 @@ interface ResolvePathOptions {
   readonly right: Node | undefined;
 }
 
-function resolvePath({ snapshot, operator, right }: ResolvePathOptions): readonly Key[] | null {
+export function resolvePath({
+  snapshot,
+  operator,
+  right,
+}: ResolvePathOptions): readonly Key[] | null {
   const constant = evaluateOperand(snapshot, right)?.value;
 
   if (FIELD_OPERATORS.has(operator)) {
@@ -174,6 +178,21 @@ function resolvePath({ snapshot, operator, right }: ResolvePathOptions): readonl
   return steps?.every((item) => typeof item === "string") ? steps : null;
 }
 
+interface ListPathKeysOptions {
+  readonly snapshot: CatalogSnapshot;
+  readonly node: Node | undefined;
+  readonly isList: boolean;
+}
+
+export function listPathKeys({ snapshot, node, isList }: ListPathKeysOptions) {
+  const keys = resolvePath({ snapshot, operator: isList ? "#>" : "->", right: node });
+  return keys?.every((key) => typeof key === "string") ? keys : null;
+}
+
+export function isArrayIndex(key: Key, fromPath: boolean): boolean {
+  return typeof key === "number" || (fromPath && /^-?\d+$/.test(key));
+}
+
 interface ApplyStepOptions {
   readonly value: unknown;
   readonly key: Key;
@@ -182,8 +201,7 @@ interface ApplyStepOptions {
 
 function applyStep({ value, key, fromPath }: ApplyStepOptions): unknown {
   if (Array.isArray(value)) {
-    const index = fromPath && typeof key === "string" && /^-?\d+$/.test(key) ? Number(key) : key;
-    return typeof index === "number" ? value.at(index) : undefined;
+    return isArrayIndex(key, fromPath) ? value.at(Number(key)) : undefined;
   }
 
   if (typeof value !== "object" || value === null || typeof key !== "string") {

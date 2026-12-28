@@ -97,10 +97,9 @@ SELECT m.first_name::varchar AS v FROM member m LEFT JOIN team t ON t.id = m.id
 SELECT ('{}'::jsonb ->> m.first_name) AS v FROM member m LEFT JOIN team t ON t.id = m.id
 --> { v: string | null }
 
---# then ->> on jsonb_build_object() of the column is nullable
+--# then ->> on jsonb_build_object() of the column is non-null
 SELECT (jsonb_build_object('k', m.first_name) ->> 'k') AS v FROM member m LEFT JOIN team t ON t.id = m.id
---> { v: string | null }
---~ v is never null: the object always holds k, and first_name is not null
+--> { v: string }
 
 --# then jsonb_build_object() has a non-null value
 SELECT jsonb_build_object('k', m.first_name) AS v FROM member m LEFT JOIN team t ON t.id = m.id
