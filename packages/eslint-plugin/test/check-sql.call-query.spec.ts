@@ -202,7 +202,7 @@ describe("check-sql", () => {
     valid: [],
     invalid: [
       {
-        name: "is reported at the query it failed on",
+        name: "is reported at each query it failed on",
         options: buildOptions({
           plugins: [{ ...callQueryPlugin, config: { error: "tsx is missing" } }],
         }),
@@ -212,8 +212,12 @@ describe("check-sql", () => {
         };
 
         db.run();
+        db.run();
       `,
-        errors: [{ messageId: "error", data: { error: "tsx is missing" }, line: 4 }],
+        errors: [
+          { messageId: "error", data: { error: "tsx is missing" }, line: 4 },
+          { messageId: "error", data: { error: "tsx is missing" }, line: 5 },
+        ],
       },
     ],
   });
