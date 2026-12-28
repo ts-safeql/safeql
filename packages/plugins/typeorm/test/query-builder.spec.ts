@@ -28,16 +28,20 @@ const schema = dedent`
     team_id INTEGER NOT NULL REFERENCES teams (id),
     UNIQUE (first_name, team_id)
   );
+
+  CREATE TABLE badges (id SERIAL PRIMARY KEY);
 `;
 
 const toSource = (code: string) => dedent`
-  import type { DataSource, Repository } from "typeorm";
+  import { Repository, type DataSource, type EntityManager, type QueryRunner } from "typeorm";
   import Badge from "./entity/badge";
   import { Member } from "./entity/member";
   import { Pet } from "./entity/pet";
   import { Team } from "./entity/team";
 
   declare const dataSource: DataSource;
+  declare const manager: EntityManager;
+  declare const queryRunner: QueryRunner;
   declare const members: Repository<Member>;
   declare const badges: Repository<Badge>;
   declare const pets: Repository<Pet>;
@@ -57,11 +61,11 @@ describe("query builder", () => {
   ruleTester.run("check-sql", rules["check-sql"], {
     valid: [
       {
-        name: "should accept a chain on a repository",
+        name: "should accept entities read from a repository, a manager and a data source",
         options: withConnection(),
         code: toSource(dedent`
           members.createQueryBuilder("m").where("m.firstName = :name", { name }).getMany();
-          members.createQueryBuilder("m").leftJoinAndSelect("m.team", "t").getOne();
+          manager.createQueryBuilder(Member, "m", queryRunner).leftJoinAndSelect("m.team", "t").getOne();
           dataSource.getRepository(Team).createQueryBuilder("t").innerJoin("t.members", "m").getCount();
         `),
       },
@@ -171,7 +175,7 @@ describe("query builder", () => {
           pets.createQueryBuilder("p").where("p.missing = 1").getMany();
           badges.createQueryBuilder("b").where("b.missing = 1").getMany();
         `),
-        errors: [{ messageId: "invalidQuery", line: 18 }],
+        errors: [{ messageId: "invalidQuery", line: 20 }],
       },
       {
         name: "should report a table that is only named in the SQL",
@@ -202,6 +206,27 @@ describe("query builder", () => {
           'dataSource.getRepository(Team).createQueryBuilder("t").innerJoin("t.members", "m").select("t.name").take(10).getRawAndEntities<{ t_name: string; t_id: number }>();',
         ),
         errors: [{ messageId: "missingTypeAnnotations" }],
+      },
+      {
+        name: "should report a chain on a custom repository, inside and outside its class",
+        options: withConnection(),
+        code: toSource(dedent`
+          class MemberRepository extends Repository<Member> {
+            listAdults() {
+              return this.createQueryBuilder("m").where("m.age > 18").getMany();
+            }
+          }
+
+          declare const repository: MemberRepository;
+          repository.createQueryBuilder("m").where("m.age > 18").getMany();
+        `),
+        errors: [{ messageId: "invalidQuery" }, { messageId: "invalidQuery" }],
+      },
+      {
+        name: "should report an entity column that the database doesn't have",
+        options: withConnection(),
+        code: toSource('Badge.createQueryBuilder("b").getMany();'),
+        errors: [{ messageId: "invalidQuery" }],
       },
       {
         name: "should report and fix the type of raw rows",

@@ -18,6 +18,8 @@ const DECLARATION_FILE = /\.d\.([cm]?)ts$/;
 /** A page of raw rows needs two queries, of which the first reads only ids. */
 const PAGE_METHODS = ["take", "skip"];
 
+const BUILDER_OWNERS = ["Repository", "EntityManager", "DataSource"];
+
 /** Reads a chain such as `repository.createQueryBuilder("m").where(…).getMany()` and has TypeORM build it. */
 export class QueryBuilderReader {
   private readonly symbols: ast.TypeScriptSymbolResolver;
@@ -30,27 +32,53 @@ export class QueryBuilderReader {
   }
 
   readSql(chain: MethodCall[]): string | undefined {
-    const entity = this.findRepositoryEntity(chain[0].receiver);
+    const owner = this.findOwner(chain[0].receiver);
     const isRawPage = chain.at(-1)?.name.text === "getRawAndEntities";
     const calls = chain
       .filter(({ name }) => !(isRawPage && PAGE_METHODS.includes(name.text)))
       .map((call) => this.readCall(call));
 
-    return entity && calls.every((call) => call !== undefined)
-      ? this.runtime.buildSql(entity, calls)
+    return owner && calls.every((call) => call !== undefined)
+      ? this.runtime.buildSql(owner.entity, calls)
       : undefined;
   }
 
-  private findRepositoryEntity(node: ts.Expression): EntityClass | undefined {
+  private findOwner(node: ts.Expression): { entity?: EntityClass } | undefined {
     const type = this.checker.getTypeAtLocation(node);
-    const symbol = type.getSymbol();
 
-    if (symbol?.name !== "Repository" || !this.symbols.isSymbolImportedFrom(symbol, "typeorm")) {
-      return undefined;
+    if (type.getConstructSignatures().length > 0) {
+      return this.toOwner(type);
     }
 
-    const [entity] = this.checker.getTypeArguments(type as ts.TypeReference);
-    return this.findEntity(entity);
+    const owner = this.findBuilderOwner(type);
+
+    if (owner?.getSymbol()?.name !== "Repository") {
+      return owner && {};
+    }
+
+    const [entity] = this.checker.getTypeArguments(owner as ts.TypeReference);
+    return this.toOwner(entity);
+  }
+
+  private toOwner(type: ts.Type): { entity: EntityClass } | undefined {
+    const entity = this.findEntity(type);
+    return entity && { entity };
+  }
+
+  private findBuilderOwner(type: ts.Type): ts.Type | undefined {
+    const symbol = type.getSymbol();
+
+    if (
+      symbol &&
+      BUILDER_OWNERS.includes(symbol.name) &&
+      this.symbols.isSymbolImportedFrom(symbol, "typeorm")
+    ) {
+      return type;
+    }
+
+    const declared = symbol && this.checker.getDeclaredTypeOfSymbol(symbol);
+    const bases = declared?.isClassOrInterface() ? this.checker.getBaseTypes(declared) : [];
+    return bases.map((base) => this.findBuilderOwner(base)).find((owner) => owner !== undefined);
   }
 
   private findEntity(type: ts.Type): EntityClass | undefined {
@@ -66,11 +94,12 @@ export class QueryBuilderReader {
     }
 
     const file = declaration.getSourceFile();
+    const entityType = this.checker.getTypeAtLocation(declaration);
     const module = this.checker.getSymbolAtLocation(file);
     const exported =
       module &&
       this.checker.getExportsOfModule(module).find((each) => {
-        return this.checker.getDeclaredTypeOfSymbol(each) === type;
+        return this.checker.getDeclaredTypeOfSymbol(each) === entityType;
       });
 
     const loadedFile = file.fileName.replace(DECLARATION_FILE, ".$1js");
@@ -136,6 +165,14 @@ export class QueryBuilderReader {
     if (first.isStringLiteral()) {
       const isKnown = !type.isUnion() || use === "value" || SORT_ORDER.test(first.value);
       return isKnown ? first.value : ast.UNRESOLVED;
+    }
+
+    if (first.getConstructSignatures().length > 0) {
+      return this.findEntity(first) ?? ast.UNRESOLVED;
+    }
+
+    if (first.getSymbol()?.name === "QueryRunner") {
+      return undefined;
     }
 
     const isUnknownSql =

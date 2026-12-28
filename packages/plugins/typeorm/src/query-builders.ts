@@ -6,6 +6,12 @@ import { findUp } from "./project-files";
 import { QueryBuilderReader } from "./query-builder-reader";
 import { QueryBuilderRuntime } from "./query-builder-runtime";
 
+type CurrentReader = {
+  checker: ts.TypeChecker;
+  dataSource: string;
+  reader: QueryBuilderReader | Error;
+};
+
 /** Checks the queries of TypeORM's query builder, against the entities and the settings of one data source. */
 export class QueryBuilders {
   static readonly TERMINALS = [
@@ -21,6 +27,7 @@ export class QueryBuilders {
   ];
 
   private readonly runtimes = new Map<string, QueryBuilderRuntime>();
+  private current: CurrentReader | undefined;
 
   constructor(private readonly dataSource: string) {}
 
@@ -43,11 +50,44 @@ export class QueryBuilders {
     return { kind: "sql", text: sql, sourcemaps: [{ generated, original }] };
   }
 
+  /** The type checker is a new one after each edit, which is when an entity can have changed too. */
   private getReader(checker: ts.TypeChecker, fileName: string): QueryBuilderReader {
     const packageFile = findUp("package.json", path.dirname(fileName)) ?? fileName;
     const dataSource = path.resolve(path.dirname(packageFile), this.dataSource);
-    const runtime = this.runtimes.get(dataSource) ?? new QueryBuilderRuntime(dataSource);
+
+    if (this.current?.checker !== checker || this.current.dataSource !== dataSource) {
+      const reader = this.createReader(checker, dataSource);
+      this.current = { checker, dataSource, reader };
+    }
+
+    const { reader } = this.current;
+
+    if (reader instanceof Error) {
+      throw reader;
+    }
+
+    return reader;
+  }
+
+  private createReader(checker: ts.TypeChecker, dataSource: string): QueryBuilderReader | Error {
+    try {
+      return new QueryBuilderReader(checker, this.getRuntime(dataSource));
+    } catch (error) {
+      return error as Error;
+    }
+  }
+
+  private getRuntime(dataSource: string): QueryBuilderRuntime {
+    const existing = this.runtimes.get(dataSource);
+
+    if (existing !== undefined && !existing.isOutdated()) {
+      return existing;
+    }
+
+    existing?.unload();
+    this.runtimes.delete(dataSource);
+    const runtime = new QueryBuilderRuntime(dataSource);
     this.runtimes.set(dataSource, runtime);
-    return new QueryBuilderReader(checker, runtime);
+    return runtime;
   }
 }
