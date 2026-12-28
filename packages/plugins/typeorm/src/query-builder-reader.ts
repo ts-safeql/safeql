@@ -8,12 +8,15 @@ import {
   type QueryBuilderRuntime,
 } from "./query-builder-runtime";
 
-type ArgumentUse = "columns" | "sql" | "value";
+type ArgumentUse = "sql" | "order" | "value";
 
-const COLUMN_METHODS = ["select", "addSelect"];
+const ORDER_METHODS = ["orderBy", "addOrderBy"];
 
 /** The position of the argument that TypeORM sends as a value. */
 const VALUE_ARGUMENTS: Record<string, number> = { setParameter: 1 };
+
+/** With `take()`, TypeORM reads the ids first and then these rows, so they come from another method. */
+const RAW_ROWS_METHODS: Record<string, string> = { getRawAndEntities: "getRawMany" };
 
 /** Reads a chain such as `repository.createQueryBuilder("m").where(…).getMany()` and has TypeORM build it. */
 export class QueryBuilderReader {
@@ -72,20 +75,24 @@ export class QueryBuilderReader {
   }
 
   private readCall({ name, args }: MethodCall): BuilderCall | undefined {
-    const sqlUse = COLUMN_METHODS.includes(name.text) ? "columns" : "sql";
+    const sqlUse = ORDER_METHODS.includes(name.text) ? "order" : "sql";
 
     const values = args.map((arg, index) => {
       return this.readArgument(arg, index === VALUE_ARGUMENTS[name.text] ? "value" : sqlUse);
     });
 
-    return values.includes(ast.UNRESOLVED) ? undefined : { name: name.text, args: values };
+    return values.includes(ast.UNRESOLVED)
+      ? undefined
+      : { name: RAW_ROWS_METHODS[name.text] ?? name.text, args: values };
   }
 
   private readArgument(node: ts.Expression, use: ArgumentUse): unknown {
     const argument = this.symbols.unwrap(node);
     const known = this.symbols.getStaticValue(argument);
 
-    if (known !== ast.UNRESOLVED && !(Array.isArray(known) && this.canGrow(argument))) {
+    const canGrow = Array.isArray(known) && !typescript.isArrayLiteralExpression(argument);
+
+    if (known !== ast.UNRESOLVED && !canGrow) {
       return known;
     }
 
@@ -98,12 +105,6 @@ export class QueryBuilderReader {
     }
 
     return this.readType(this.checker.getTypeAtLocation(argument), use);
-  }
-
-  /** Code can add items to a list in a variable, unless it is `as const`. */
-  private canGrow(list: ts.Node): boolean {
-    const isTuple = this.checker.isTupleType(this.checker.getTypeAtLocation(list));
-    return !isTuple && !typescript.isArrayLiteralExpression(list);
   }
 
   private readList(
@@ -140,13 +141,13 @@ export class QueryBuilderReader {
 
   /** Returns a value that the expression can have when the code runs, or `UNRESOLVED` when its value is SQL. */
   private readType(type: ts.Type, use: ArgumentUse): unknown {
-    if (use === "columns" && type.isUnion()) {
-      return ast.UNRESOLVED;
-    }
-
     const nonNullable = this.checker.getNonNullableType(type);
     const types = nonNullable.isUnion() ? nonNullable.types : [nonNullable];
     const [first] = types;
+
+    if (use === "sql" && type.isUnion() && first.isStringLiteral()) {
+      return ast.UNRESOLVED;
+    }
 
     if (first.isStringLiteral() || first.isNumberLiteral()) {
       return first.value;

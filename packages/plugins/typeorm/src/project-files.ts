@@ -52,10 +52,11 @@ export class ProjectFiles {
     return this.loader.require(file, file);
   }
 
-  listExports(): unknown[] {
-    return this.listCacheKeys().flatMap((key) => {
-      return Object.values(toExports(this.cache[key]?.exports));
-    });
+  /** Lists what the loaded files export, or only `file` and the files it imports. */
+  listExports(file?: string): unknown[] {
+    const modules = this.listCacheKeys().flatMap((key) => this.cache[key] ?? []);
+    const used = file === undefined ? modules : listImports(file, modules);
+    return used.flatMap((module) => Object.values(toExports(module.exports)));
   }
 
   /** Has the next `load` read every file again. */
@@ -74,6 +75,17 @@ export class ProjectFiles {
       return isProjectFile || loaded.has(key);
     });
   }
+}
+
+/** Returns the module of `file` and those it imports, also through other files. */
+function listImports(file: string, modules: NodeJS.Module[]): NodeJS.Module[] {
+  const found = new Set(modules.filter(({ id }) => id.split("?namespace=")[0] === file));
+
+  for (const { children } of found) {
+    children.filter((child) => modules.includes(child)).forEach((child) => found.add(child));
+  }
+
+  return [...found];
 }
 
 export function findUp(name: string, folder: string): string | undefined {
@@ -146,17 +158,21 @@ function readPathOptions(tsconfig: string): object {
 
 /** tsx leaves out the types that TypeORM reads for a plain `@Column()`, so it gets `Object` for them. */
 function withColumnTypes<T>(load: () => T): T {
-  const { getMetadata } = Reflect;
+  const original = Reflect;
 
-  Reflect.getMetadata = (key: unknown, ...target: [object, (string | symbol)?]) => {
-    const value: unknown = Reflect.apply(getMetadata, Reflect, [key, ...target]);
+  const getMetadata = (key: unknown, ...target: [object, string | symbol]): unknown => {
+    const value: unknown = original.getMetadata(key, ...target);
     return value === undefined && key === "design:type" ? Object : value;
   };
+
+  globalThis.Reflect = new Proxy(original, {
+    get: (target, name) => (name === "getMetadata" ? getMetadata : original.get(target, name)),
+  });
 
   try {
     return load();
   } finally {
-    Reflect.getMetadata = getMetadata;
+    globalThis.Reflect = original;
   }
 }
 

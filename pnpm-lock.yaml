@@ -1198,6 +1198,9 @@ importers:
       publint:
         specifier: 'catalog:'
         version: 0.3.25
+      reflect-metadata:
+        specifier: ^0.2.2
+        version: 0.2.2
       tsx:
         specifier: 'catalog:'
         version: 4.23.15

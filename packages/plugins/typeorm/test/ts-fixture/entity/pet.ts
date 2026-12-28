@@ -1,5 +1,5 @@
 import { Entity, ManyToOne, PrimaryGeneratedColumn } from "typeorm";
-import type { Member } from "./member";
+import Badge from "./badge";
 
 @Entity()
 export class Pet {
@@ -7,5 +7,8 @@ export class Pet {
   id!: number;
 
   @ManyToOne("Owner")
-  owner!: Member;
+  owner!: object;
+
+  @ManyToOne(() => Badge)
+  badge!: Badge;
 }

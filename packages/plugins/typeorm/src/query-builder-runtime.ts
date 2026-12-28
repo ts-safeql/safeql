@@ -32,17 +32,21 @@ export class QueryBuilderRuntime {
   }
 
   findEntity(file: string, exportName: string): EntityClass | undefined {
-    const loadedBefore = new Set(this.listEntities());
     const exported = attempt(() => this.project.load(file)[exportName]);
     const entities = this.listEntities();
     const entity = entities.find((each) => each === exported);
 
+    if (entity === undefined || this.dataSource.hasMetadata(entity)) {
+      return entity;
+    }
+
+    const imported = new Set(this.project.listExports(file));
     const usable = entities.filter((each) => {
-      return !loadedBefore.has(each) || this.dataSource.hasMetadata(each);
+      return imported.has(each) || this.dataSource.hasMetadata(each);
     });
 
     for (const candidates of [entities, usable]) {
-      if (entity !== undefined && !this.dataSource.hasMetadata(entity)) {
+      if (!this.dataSource.hasMetadata(entity)) {
         attempt(() => this.buildMetadata(candidates));
       }
     }

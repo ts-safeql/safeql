@@ -40,6 +40,7 @@ const toSource = (code: string) => dedent`
   declare const teamIds: number[];
   declare const direction: "ASC" | "DESC";
   declare const column: "m.firstName" | "m.visits";
+  declare const isNamed: boolean;
 
   ${code}
 `;
@@ -99,6 +100,8 @@ describe("query builder", () => {
           members.createQueryBuilder("m").select([name]).getRawMany();
           members.createQueryBuilder("m").select(["m.id", ...[name]]).getRawMany();
           members.createQueryBuilder("m").select(column, "value").getRawOne<{ value: string | number }>();
+          members.createQueryBuilder("m").select("m.nickname", "nickname")
+            .where(isNamed ? "m.nickname IS NOT NULL" : "m.visits > 0").getRawMany<{ nickname: string | null }>();
           function list<T extends object>(repository: Repository<T>) {
             return repository.createQueryBuilder("m").where("m.missing = 1").getMany();
           }
@@ -139,6 +142,17 @@ describe("query builder", () => {
           badges.createQueryBuilder("b").where("b.missing = 1").getMany();
         `),
         errors: [{ messageId: "invalidQuery" }],
+      },
+      {
+        name: "should report and fix the type of the raw rows of a page",
+        options: withConnection(),
+        code: toSource(
+          'dataSource.getRepository(Team).createQueryBuilder("t").innerJoin("t.members", "m").take(10).getRawAndEntities();',
+        ),
+        output: toSource(
+          'dataSource.getRepository(Team).createQueryBuilder("t").innerJoin("t.members", "m").take(10).getRawAndEntities<{ t_id: number; t_name: string }>();',
+        ),
+        errors: [{ messageId: "missingTypeAnnotations" }],
       },
       {
         name: "should report and fix the type of raw rows",
