@@ -299,9 +299,10 @@ describe("query builder", () => {
             .where("age > 18").execute();
           members.createQueryBuilder().update(patch).where("age > 18").execute();
           places.createQueryBuilder().update().set({ address }).where("age > 18").execute();
+          places.createQueryBuilder().delete().where({ address }).andWhere("age > 18").execute();
           manager.createQueryBuilder().update(Member).set({ team }).where("age > 18").execute();
         `),
-        errors: Array.from({ length: 8 }, () => ({ messageId: "invalidQuery" as const })),
+        errors: Array.from({ length: 9 }, () => ({ messageId: "invalidQuery" as const })),
       },
       {
         name: "should report a chain on a manager and on a data source",

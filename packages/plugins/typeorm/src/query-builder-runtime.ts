@@ -15,7 +15,10 @@ export type BuilderCall = { name: string; args: unknown[] };
 
 export const EVERY_COLUMN = Symbol("a row with every column");
 export const PLACEHOLDER = 1;
+const CONDITION_METHODS = ["where", "andWhere", "orWhere"];
 const ENTITY_FILE = /(?<!\.d)\.[cm]?[jt]s$/;
+
+type ExpressionMap = { mainAlias?: Alias; valuesSet?: unknown };
 
 type MetadataArgsStorage = ReturnType<typeof typeorm.getMetadataArgsStorage>;
 
@@ -99,6 +102,8 @@ export class QueryBuilderRuntime {
       for (const { name, args } of calls) {
         if (name === "execute") {
           fillRows(receiver);
+        } else if (CONDITION_METHODS.includes(name)) {
+          fillObjects(args[0], getExpressionMap(receiver).mainAlias);
         }
 
         receiver = callMethod(sendAtOnce(receiver), name, args);
@@ -191,20 +196,30 @@ export class QueryBuilderRuntime {
   }
 }
 
-/** Gives a value to what the chain takes from a variable. Fails for an unknown row without an entity. */
+function getExpressionMap(builder: unknown): ExpressionMap {
+  return (builder as { expressionMap: ExpressionMap }).expressionMap;
+}
+
+/** Fills the rows of a write. Fails for an unknown row without an entity. */
 function fillRows(builder: unknown): void {
-  const { expressionMap } = builder as {
-    expressionMap: { mainAlias: Alias; valuesSet?: object | object[] | typeof EVERY_COLUMN };
-  };
+  const expressionMap = getExpressionMap(builder);
   const { mainAlias, valuesSet } = expressionMap;
 
   if (valuesSet === EVERY_COLUMN) {
-    expressionMap.valuesSet = {};
-    fillColumns(expressionMap.valuesSet, mainAlias.metadata.columns);
-  } else if (mainAlias.hasMetadata) {
-    for (const row of [valuesSet ?? []].flat()) {
-      fillEmbedded(row, row, mainAlias.metadata.embeddeds);
-      fillRelated(row, mainAlias.metadata.relations);
+    const row = {};
+    fillColumns(row, mainAlias?.metadata.columns ?? []);
+    expressionMap.valuesSet = row;
+  } else {
+    fillObjects(valuesSet, mainAlias);
+  }
+}
+
+/** Fills the objects that a row or a condition takes from a variable, or those of each in a list. */
+function fillObjects(rows: unknown, alias: Alias | undefined): void {
+  for (const row of [rows].flat()) {
+    if (row instanceof Object && alias?.hasMetadata) {
+      fillEmbedded(row, row, alias.metadata.embeddeds);
+      fillRelated(row, alias.metadata.relations);
     }
   }
 }
