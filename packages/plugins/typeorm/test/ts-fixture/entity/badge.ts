@@ -1,10 +1,12 @@
 import { Column, Entity, PrimaryGeneratedColumn } from "typeorm";
 
 @Entity()
-export default class Badge {
+class Badge {
   @PrimaryGeneratedColumn()
   id!: number;
 
   @Column()
   title!: string;
 }
+
+export default Badge;

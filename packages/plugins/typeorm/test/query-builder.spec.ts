@@ -108,6 +108,7 @@ describe("query builder", () => {
           members.createQueryBuilder("m").select(column, "value").getRawOne<{ value: string | number }>();
           members.createQueryBuilder("m").select("m.nickname", "nickname")
             .where(isNamed ? "m.nickname IS NOT NULL" : "m.visits > 0").getRawMany<{ nickname: string | null }>();
+          members.createQueryBuilder("m").orderBy(isNamed ? "m.missing" : "m.joinedAt").getMany();
           function list<T extends object>(repository: Repository<T>) {
             return repository.createQueryBuilder("m").where("m.missing = 1").getMany();
           }
@@ -153,7 +154,7 @@ describe("query builder", () => {
           pets.createQueryBuilder("p").where("p.missing = 1").getMany();
           badges.createQueryBuilder("b").where("b.missing = 1").getMany();
         `),
-        errors: [{ messageId: "invalidQuery" }],
+        errors: [{ messageId: "invalidQuery", line: 18 }],
       },
       {
         name: "should report a wrong condition in a second package with the same entities",

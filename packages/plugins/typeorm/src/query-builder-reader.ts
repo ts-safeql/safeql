@@ -70,18 +70,22 @@ export class QueryBuilderReader {
       return undefined;
     }
 
-    const isDefault = declaration.modifiers?.some(({ kind }) => {
-      return kind === typescript.SyntaxKind.DefaultKeyword;
-    });
+    const file = declaration.getSourceFile();
+    const module = this.checker.getSymbolAtLocation(file);
+    const exported =
+      module &&
+      this.checker.getExportsOfModule(module).find((each) => {
+        return this.checker.getDeclaredTypeOfSymbol(each) === type;
+      });
 
-    const exportName = isDefault ? "default" : (declaration.name?.text ?? "default");
-    return this.runtime.findEntity(declaration.getSourceFile().fileName, exportName);
+    return exported && this.runtime.findEntity(file.fileName, exported.name);
   }
 
   private readCall({ name, args }: MethodCall): BuilderCall | undefined {
-    const sqlUse = ORDER_METHODS.includes(name.text) ? "order" : "sql";
+    const isOrder = ORDER_METHODS.includes(name.text);
 
     const values = args.map((arg, index) => {
+      const sqlUse = isOrder && index > 0 ? "order" : "sql";
       return this.readArgument(arg, index === VALUE_ARGUMENTS[name.text] ? "value" : sqlUse);
     });
 

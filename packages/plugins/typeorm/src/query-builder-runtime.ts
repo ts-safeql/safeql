@@ -27,7 +27,6 @@ export class QueryBuilderRuntime {
   constructor(private readonly dataSourceFile: string) {
     this.project = new ProjectFiles(path.dirname(dataSourceFile));
     this.dataSource = this.loadDataSource();
-    this.dataSource.createQueryRunner = () => this.createRecorder();
     this.dataSource.queryResultCache = undefined;
   }
 
@@ -57,6 +56,7 @@ export class QueryBuilderRuntime {
   /** Returns the SQL that TypeORM sends first, or `undefined` when it can't build the query. */
   buildSql(entity: EntityClass, calls: BuilderCall[]): string | undefined {
     this.sent.length = 0;
+    this.dataSource.createQueryRunner = () => this.createRecorder();
 
     attempt(() => {
       let receiver: unknown = this.dataSource.getRepository(entity);
