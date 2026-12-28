@@ -12,9 +12,6 @@ type ArgumentUse = "sql" | "parameters" | "value";
 
 const SORT_ORDER = /^(ASC|DESC|NULLS FIRST|NULLS LAST)$/;
 
-/** The position of the argument that TypeORM sends as a value. */
-const VALUE_ARGUMENTS: Record<string, number> = { setParameter: 1 };
-
 /** A page of raw rows needs two queries, of which the first reads only ids. */
 const PAGE_METHODS = ["take", "skip"];
 
@@ -78,8 +75,9 @@ export class QueryBuilderReader {
 
   private readCall({ name, args }: MethodCall): BuilderCall | undefined {
     const values = args.map((arg, index) => {
-      const use = index === 0 ? "sql" : "parameters";
-      return this.readArgument(arg, index === VALUE_ARGUMENTS[name.text] ? "value" : use);
+      const use = index === 0 && name.text !== "setParameters" ? "sql" : "parameters";
+      const isValue = index === 1 && name.text === "setParameter";
+      return this.readArgument(arg, isValue ? "value" : use);
     });
 
     return values.includes(ast.UNRESOLVED) ? undefined : { name: name.text, args: values };
@@ -89,9 +87,11 @@ export class QueryBuilderReader {
     const argument = this.symbols.unwrap(node);
     const known = this.symbols.getStaticValue(argument);
 
-    const canGrow = Array.isArray(known) && !typescript.isArrayLiteralExpression(argument);
+    const isLiteral =
+      typescript.isObjectLiteralExpression(argument) ||
+      typescript.isArrayLiteralExpression(argument);
 
-    if (known !== ast.UNRESOLVED && !canGrow) {
+    if (known !== ast.UNRESOLVED && (isLiteral || !(known instanceof Object))) {
       return known;
     }
 
@@ -164,7 +164,10 @@ export class QueryBuilderReader {
 
     const entries = properties.map((property) => {
       const isMissingCondition = use === "sql" && property.flags & typescript.SymbolFlags.Optional;
-      return [property.name, isMissingCondition ? ast.UNRESOLVED : this.readProperty(property)];
+      return [
+        property.name,
+        isMissingCondition ? ast.UNRESOLVED : this.readProperty(property, use),
+      ];
     });
 
     return entries.length === 0 || entries.some(([, value]) => value === ast.UNRESOLVED)
@@ -172,10 +175,12 @@ export class QueryBuilderReader {
       : Object.fromEntries(entries);
   }
 
-  private readProperty(property: ts.Symbol): unknown {
+  /** A parameter is never SQL, so its type is enough. */
+  private readProperty(property: ts.Symbol, use: ArgumentUse): unknown {
     const { valueDeclaration } = property;
+    const isWritten = valueDeclaration && typescript.isPropertyAssignment(valueDeclaration);
 
-    return valueDeclaration && typescript.isPropertyAssignment(valueDeclaration)
+    return isWritten && use !== "parameters"
       ? this.readArgument(valueDeclaration.initializer, "value")
       : this.readType(this.checker.getTypeOfSymbol(property), "value");
   }

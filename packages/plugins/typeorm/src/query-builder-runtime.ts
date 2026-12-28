@@ -152,12 +152,7 @@ export class QueryBuilderRuntime {
 }
 
 function callMethod(receiver: unknown, name: string, args: unknown[]): unknown {
-  const method: unknown = Reflect.get(Object(receiver), name);
-
-  if (typeof method !== "function") {
-    throw new Error(`${name} is not a method.`);
-  }
-
+  const method = Reflect.get(Object(receiver), name) as () => unknown;
   const result: unknown = Reflect.apply(method, receiver, args);
 
   if (result instanceof Promise) {

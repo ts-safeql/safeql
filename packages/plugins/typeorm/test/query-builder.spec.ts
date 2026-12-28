@@ -93,6 +93,9 @@ describe("query builder", () => {
           const ids: number[] = [];
           ids.push(1);
           members.createQueryBuilder("m").where("m.id IN (:...ids)", { ids }).getMany();
+          const parameters = { ids: [] as number[] };
+          parameters.ids.push(1);
+          members.createQueryBuilder("m").where("m.id IN (:...ids)", parameters).getMany();
           const columns = ["m.id"];
           columns.push("m.visits");
           members.createQueryBuilder("m").select(columns).getRawMany<{ m_id: number; m_visits: number }>();
@@ -151,16 +154,13 @@ describe("query builder", () => {
           members.createQueryBuilder("m").where({ team: { id: teamIds.length } }).andWhere("m.age = 1").getMany();
           members.createQueryBuilder("m").where("m.age = 1").limit(isNamed ? 1 : 2)
             .orderBy({ "m.joinedAt": { order: direction, nulls: "NULLS LAST" } }).getMany();
+          declare const optional: { name?: string };
+          members.createQueryBuilder("m").where("m.age = :name", optional).getMany();
+          members.createQueryBuilder("m").where("m.age = 1").setParameters({ list: {} }).getMany();
+          members.createQueryBuilder("m").where("m.age = 1 OR :json = '{}'", { json: {} }).getMany();
+          members.createQueryBuilder("m").where("m.age = 1").orderBy("m.id", direction).getMany();
         `),
-        errors: [
-          { messageId: "invalidQuery" },
-          { messageId: "invalidQuery" },
-          { messageId: "invalidQuery" },
-          { messageId: "invalidQuery" },
-          { messageId: "invalidQuery" },
-          { messageId: "invalidQuery" },
-          { messageId: "invalidQuery" },
-        ],
+        errors: Array.from({ length: 11 }, () => ({ messageId: "invalidQuery" as const })),
       },
       {
         name: "should report a query next to an entity whose relation can't be found",
