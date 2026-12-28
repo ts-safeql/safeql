@@ -1,0 +1,219 @@
+import { rules } from "@ts-safeql/eslint-plugin";
+import { createPluginRuleTester, usePluginTestDatabase } from "@ts-safeql/test-utils/rule-tester";
+import dedent from "dedent";
+import path from "path";
+import { describe } from "vitest";
+
+const ruleTester = createPluginRuleTester(path.resolve(__dirname, "./ts-fixture"));
+
+const typeormPlugin = {
+  package: path.resolve(__dirname, "../src/index.ts"),
+  config: { dataSource: "test/ts-fixture/data-source.ts" },
+};
+
+const secondPackagePlugin = {
+  ...typeormPlugin,
+  config: { dataSource: "test/ts-fixture/second-package/data-source.ts" },
+};
+
+const schema = dedent`
+  CREATE TABLE teams (id SERIAL PRIMARY KEY, name TEXT NOT NULL);
+
+  CREATE TABLE members (
+    id INTEGER PRIMARY KEY GENERATED ALWAYS AS IDENTITY,
+    first_name TEXT NOT NULL,
+    nickname TEXT,
+    visits INTEGER NOT NULL DEFAULT 0,
+    joined_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    team_id INTEGER NOT NULL REFERENCES teams (id),
+    UNIQUE (first_name, team_id)
+  );
+`;
+
+const toSource = (code: string) => dedent`
+  import type { DataSource, Repository } from "typeorm";
+  import Badge from "./entity/badge";
+  import { Member } from "./entity/member";
+  import { Pet } from "./entity/pet";
+  import { Team } from "./entity/team";
+
+  declare const dataSource: DataSource;
+  declare const members: Repository<Member>;
+  declare const badges: Repository<Badge>;
+  declare const pets: Repository<Pet>;
+  declare const name: string;
+  declare const teamIds: number[];
+  declare const direction: "ASC" | "DESC";
+  declare const column: "m.firstName" | "m.visits";
+  declare const isNamed: boolean;
+
+  ${code}
+`;
+
+describe("query builder", () => {
+  const withConnection = usePluginTestDatabase({ plugins: [typeormPlugin], schema });
+  const withSecondPackage = usePluginTestDatabase({ plugins: [secondPackagePlugin], schema });
+
+  ruleTester.run("check-sql", rules["check-sql"], {
+    valid: [
+      {
+        name: "should accept a chain on a repository",
+        options: withConnection(),
+        code: toSource(dedent`
+          members.createQueryBuilder("m").where("m.firstName = :name", { name }).getMany();
+          members.createQueryBuilder("m").leftJoinAndSelect("m.team", "t").getOne();
+          dataSource.getRepository(Team).createQueryBuilder("t").innerJoin("t.members", "m").getCount();
+        `),
+      },
+      {
+        name: "should accept the rows of a join with groups and parameters",
+        options: withConnection(),
+        code: toSource(dedent`
+          members
+            .createQueryBuilder("m")
+            .innerJoin("m.team", "t")
+            .select("t.name", "team")
+            .addSelect("COUNT(*)::int", "members")
+            .where("t.id IN (:...teamIds)", { teamIds })
+            .groupBy("t.name")
+            .orderBy("t.name", direction)
+            .limit(teamIds.length)
+            .getRawMany<{ team: string; members: number }>();
+        `),
+      },
+      {
+        name: "should accept a cached query",
+        options: withConnection(),
+        code: toSource('members.createQueryBuilder("m").cache(60000).getMany();'),
+      },
+      {
+        name: "should accept lists that grow",
+        options: withConnection(),
+        code: toSource(dedent`
+          const ids: number[] = [];
+          ids.push(1);
+          members.createQueryBuilder("m").where("m.id IN (:...ids)", { ids }).getMany();
+          const parameters = { ids: [] as number[] };
+          parameters.ids.push(1);
+          members.createQueryBuilder("m").where("m.id IN (:...ids)", parameters).getMany();
+          const columns = ["m.id"];
+          columns.push("m.visits");
+          members.createQueryBuilder("m").select(columns).getRawMany<{ m_id: number; m_visits: number }>();
+        `),
+      },
+      {
+        name: "should leave SQL that is only known when the code runs",
+        options: withConnection(),
+        code: toSource(dedent`
+          members.createQueryBuilder("m").where(name).getMany();
+          declare const parameters: { name: string; [other: string]: string };
+          members.createQueryBuilder("m").where("m.age = :age", parameters).getMany();
+          declare const filter: { nickname?: string };
+          members.createQueryBuilder("m").select("m.nickname", "nickname")
+            .where(filter).getRawMany<{ nickname: string | null }>();
+          members.createQueryBuilder("m").select([name]).getRawMany();
+          members.createQueryBuilder("m").select(["m.id", ...[name]]).getRawMany();
+          members.createQueryBuilder("m").select(column, "value").getRawOne<{ value: string | number }>();
+          members.createQueryBuilder("m").select("m.nickname", "nickname")
+            .where(isNamed ? "m.nickname IS NOT NULL" : "m.visits > 0").getRawMany<{ nickname: string | null }>();
+          members.createQueryBuilder("m").orderBy(isNamed ? "m.missing" : "m.joinedAt").getMany();
+          members.createQueryBuilder("m")
+            .setFindOptions({ select: { id: true, firstName: isNamed } }).getRawMany<{ m_id: number }>();
+          function list<T extends object>(repository: Repository<T>) {
+            return repository.createQueryBuilder("m").where("m.missing = 1").getMany();
+          }
+        `),
+      },
+    ],
+    invalid: [
+      ...[
+        "getMany",
+        "getManyAndCount",
+        "getOne",
+        "getOneOrFail",
+        "getRawMany",
+        "getRawOne",
+        "getRawAndEntities",
+        "getCount",
+        "getExists",
+      ].map((method) => ({
+        name: `should report a property the entity doesn't have before ${method}()`,
+        options: withConnection(),
+        code: toSource(`members.createQueryBuilder("m").where("m.age > 18").${method}();`),
+        errors: [{ messageId: "invalidQuery" as const }],
+      })),
+      {
+        name: "should report a wrong condition next to values that are only known when the code runs",
+        options: withConnection(),
+        code: toSource(dedent`
+          members.createQueryBuilder("m").where("m.age = :name").setParameter("name", name).getMany();
+          members.createQueryBuilder("m").where("m.age = ANY(:ages)", { ages: [...teamIds] }).getMany();
+          const ages = [18, 21] as const;
+          members.createQueryBuilder("m").where("m.age IN (:...ages)", { ages }).getMany();
+          const parameters = { name, teamIds };
+          members.createQueryBuilder("m").where("m.age IN (:...teamIds)", parameters).getMany();
+          members.createQueryBuilder("m").where("m.age = :name", { ...parameters }).getMany();
+          members.createQueryBuilder("m").where({ team: { id: teamIds.length } }).andWhere("m.age = 1").getMany();
+          members.createQueryBuilder("m").where("m.age = 1").limit(isNamed ? 1 : 2)
+            .orderBy({ "m.joinedAt": { order: direction, nulls: "NULLS LAST" } }).getMany();
+          declare const optional: { name?: string };
+          members.createQueryBuilder("m").where("m.age = :name", optional).getMany();
+          members.createQueryBuilder("m").where("m.age = 1").setParameters({ list: {} }).getMany();
+          members.createQueryBuilder("m").where("m.age = 1 OR :json = '{}'", { json: {} }).getMany();
+          members.createQueryBuilder("m").where("m.age = 1").orderBy("m.id", direction).getMany();
+        `),
+        errors: Array.from({ length: 11 }, () => ({ messageId: "invalidQuery" as const })),
+      },
+      {
+        name: "should report a query next to an entity whose relation can't be found",
+        options: withConnection(),
+        code: toSource(dedent`
+          pets.createQueryBuilder("p").where("p.missing = 1").getMany();
+          badges.createQueryBuilder("b").where("b.missing = 1").getMany();
+        `),
+        errors: [{ messageId: "invalidQuery", line: 18 }],
+      },
+      {
+        name: "should report a table that is only named in the SQL",
+        options: withConnection(),
+        code: dedent`
+          import type { Repository } from "typeorm";
+          import Badge from "./entity/badge";
+          declare const repository: Repository<Badge>;
+          repository.createQueryBuilder("b").getMany();
+        `,
+        errors: [{ messageId: "invalidQuery" }],
+      },
+      {
+        name: "should report a wrong condition in a second package with the same entities",
+        options: withSecondPackage(),
+        code: toSource(
+          'members.createQueryBuilder("m").innerJoin("m.team", "t").where("m.age > 18").getMany();',
+        ),
+        errors: [{ messageId: "invalidQuery" }],
+      },
+      {
+        name: "should report and fix the type of the raw rows of a page",
+        options: withConnection(),
+        code: toSource(
+          'dataSource.getRepository(Team).createQueryBuilder("t").innerJoin("t.members", "m").select("t.name").take(10).getRawAndEntities();',
+        ),
+        output: toSource(
+          'dataSource.getRepository(Team).createQueryBuilder("t").innerJoin("t.members", "m").select("t.name").take(10).getRawAndEntities<{ t_name: string; t_id: number }>();',
+        ),
+        errors: [{ messageId: "missingTypeAnnotations" }],
+      },
+      {
+        name: "should report and fix the type of raw rows",
+        options: withConnection(),
+        code: toSource(
+          'members.createQueryBuilder("m").select("COUNT(*)", "total").getRawOne<{ total: number }>();',
+        ),
+        output: toSource(
+          'members.createQueryBuilder("m").select("COUNT(*)", "total").getRawOne<{ total: string }>();',
+        ),
+        errors: [{ messageId: "incorrectTypeAnnotations" }],
+      },
+    ],
+  });
+});
