@@ -87,10 +87,16 @@ It also finds an entity column that your database doesn't have, an insert withou
 
 SafeQL loads the data source file and your entities, and has your own TypeORM build each query. It never connects with that data source, so your naming strategy, prefix and schema apply without more setup. Loading the file must not need a running service. If it reads environment variables, set them where you run ESLint.
 
-A chain is checked when all of it is written in one place. SafeQL leaves these alone:
+This runs the code of those files each time you lint, so use it only on code you trust.
+
+SafeQL finds entities in the `entities` of your data source and in the files your queries import. For a relation that is given by name, such as `@ManyToOne("Team")`, make sure `entities` lists the file of `Team`.
+
+This needs TypeORM 0.3.7 or later. A chain is checked when all of it is written in one place. SafeQL leaves these alone:
 
 - A builder that is stored in a variable, for example to add a condition in an `if`.
 - SQL that is only known when your code runs, such as `where(condition)`.
+- A missing column in an insert whose row comes from a variable, such as `values(rows)`. SafeQL checks the rest of the query.
+- An entity from a built package that keeps its types in another folder than its code.
 - Conditions in a callback, such as `new Brackets((qb) => ...)`, and subqueries in a callback.
 - `find()`, `save()` and the other repository methods.
 
