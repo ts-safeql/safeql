@@ -22,3 +22,11 @@ FROM item
 --# then = over rows of non-null fields is non-null
 SELECT ROW(id, title) = ROW(1, 'a') AS same FROM item
 --> { same: boolean }
+
+--# when row constructors are compared with IS [NOT] DISTINCT FROM
+--# then results are non-null booleans even when fields accept null
+SELECT
+  ROW(id, note) IS DISTINCT FROM ROW(1, 'x') AS distinct_values,
+  ROW(id, note) IS NOT DISTINCT FROM ROW(1, NULL::text) AS same_values
+FROM item
+--> { distinct_values: boolean; same_values: boolean }
