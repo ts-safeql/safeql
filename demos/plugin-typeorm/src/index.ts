@@ -1,4 +1,5 @@
 import { dataSource } from "./data-source";
+import { Person } from "./person.entity";
 
 export function findPerson(id: number) {
   return dataSource.query<{ id: number; name: string }[]>(
@@ -22,6 +23,15 @@ export function renameStarship(id: number, name: string) {
   `;
 }
 
+export function searchPeople(name: string) {
+  return dataSource
+    .getRepository(Person)
+    .createQueryBuilder("person")
+    .where("person.name ILIKE :name", { name })
+    .orderBy("person.name")
+    .getMany();
+}
+
 export function findPersonByName(name: string) {
   // eslint-disable-next-line @ts-safeql/check-sql -- the id is a number, not a string
   return dataSource.query<{ id: number }[]>("SELECT id FROM person WHERE id = $1", [name]);
@@ -30,4 +40,9 @@ export function findPersonByName(name: string) {
 export function listCaptains() {
   // eslint-disable-next-line @ts-safeql/check-sql -- captain_id can be null
   return dataSource.query<{ captain_id: number }[]>("SELECT captain_id FROM starship");
+}
+
+export function listAdults() {
+  // eslint-disable-next-line @ts-safeql/check-sql -- a person has no age
+  return dataSource.getRepository(Person).createQueryBuilder("p").where("p.age > 17").getMany();
 }

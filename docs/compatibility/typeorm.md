@@ -4,7 +4,7 @@ layout: doc
 
 # SafeQL :heart: TypeORM
 
-SafeQL is compatible with [TypeORM](https://typeorm.io). The TypeORM plugin checks the raw SQL you run through TypeORM against your database, and can build that database from your TypeORM migrations.
+SafeQL is compatible with [TypeORM](https://typeorm.io). The TypeORM plugin checks the raw SQL and the query builder chains you run through TypeORM against your database, and can build that database from your TypeORM migrations.
 
 ## Installation
 
@@ -12,7 +12,7 @@ SafeQL is compatible with [TypeORM](https://typeorm.io). The TypeORM plugin chec
 npm install -D @ts-safeql/plugin-typeorm
 ```
 
-The plugin uses the `typeorm` installed in your project, version 0.3 or later. To build the database from migrations, install `tsx` as well.
+The plugin uses the `typeorm` installed in your project, version 0.3 or later. To check the query builder, or to build the database from migrations, install `tsx` 4.22 or later as well.
 
 ## Setup
 
@@ -65,6 +65,35 @@ dataSource.query("SELECT id FROM member WHERE id = $1", [name]);
 
 Columns get the types node-postgres returns. If your data source sets `parseInt8: true`, set the type of `bigint` columns yourself with [`overrides: { types: { int8: "number" } }`](/api/#connections-overrides-types-optional).
 
+## Checking the query builder
+
+Set `dataSource` to the file that exports your `DataSource`, relative to the nearest `package.json`:
+
+```js
+plugins: [typeorm({ dataSource: "src/data-source.ts" })],
+```
+
+SafeQL then checks the chains you write with `createQueryBuilder`:
+
+```typescript
+members.createQueryBuilder("m").where("m.age > 18").getMany();
+// column m.age does not exist
+
+members.createQueryBuilder("m").select("COUNT(*)", "total").getRawOne<{ total: number }>();
+// the query returns { total: string }
+```
+
+It also finds an entity column that your database doesn't have, an insert without a required column, and an upsert on columns that aren't unique.
+
+SafeQL loads the data source file and your entities, and has your own TypeORM build each query. It never connects with that data source, so your naming strategy, prefix and schema apply without more setup. Loading the file must not need a running service. If it reads environment variables, set them where you run ESLint.
+
+A chain is checked when all of it is written in one place. SafeQL leaves these alone:
+
+- A builder that is stored in a variable, for example to add a condition in an `if`.
+- SQL that is only known when your code runs, such as `where(condition)`.
+- Conditions in a callback, such as `new Brackets((qb) => ...)`, and subqueries in a callback.
+- `find()`, `save()` and the other repository methods.
+
 ## Building the database from your migrations
 
 Set [`migrationsDir`](/api/#connections-migrationsdir) to the folder of your migration classes instead of `databaseUrl`. SafeQL creates a database of its own and runs them with TypeORM's runner:
@@ -89,10 +118,7 @@ A migration's own queries run against an older schema than the one SafeQL checks
 { files: ["src/migrations/**"], rules: { "@ts-safeql/check-sql": "off" } }
 ```
 
-Two limits:
-
-- A migration can't import an entity file whose columns have no explicit type, such as `@Column() name: string`. Write `@Column("text")`, or move what the migration needs to another file.
-- It doesn't work with the [PGlite plugin](/plugins/pglite) yet.
+It doesn't work with the [PGlite plugin](/plugins/pglite) yet.
 
 ## Several databases
 
@@ -114,7 +140,7 @@ export default defineConfig(
 
 ## What isn't checked
 
-- The query builder, and methods such as `find()` and `save()`.
+- Methods such as `find()` and `save()`, and the query builder chains [listed above](#checking-the-query-builder).
 - SQL that is built when your code runs. SafeQL reads a string, a template without `${}`, or a constant that holds one.
 - A `sql` tag with a function in `${}`, because TypeORM turns what it returns into SQL.
 - Several statements in one `query()`.

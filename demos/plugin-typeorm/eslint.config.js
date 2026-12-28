@@ -17,7 +17,7 @@ export default defineConfig({
     safeql.configs.connections({
       connectionUrl: "postgres://postgres:postgres@localhost:55432/postgres",
       migrationsDir: "migrations",
-      plugins: [typeorm()],
+      plugins: [typeorm({ dataSource: "src/data-source.ts" })],
     }),
   ],
 });
