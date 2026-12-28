@@ -194,6 +194,12 @@ class ScopeReferenceResolver {
     return [fields.length === 2 ? (named ?? UNKNOWN_ITEM) : UNKNOWN_ITEM];
   }
 
+  findStarredRow(scope: ExpressionScope, columnRef: ColumnRef | undefined): NamespaceItem | null {
+    const [item, ...rest] = this.findStarredItems(scope, columnRef) ?? [];
+    const isRow = item !== undefined && rest.length === 0 && !this.findScalarFunctionSlot(item);
+    return isRow ? item : null;
+  }
+
   toArgumentRef(number: number): ColumnRef {
     return { fields: ast.buildNames([ARGUMENTS, `$${number}`]) };
   }

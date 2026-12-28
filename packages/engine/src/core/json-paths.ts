@@ -174,6 +174,17 @@ function resolvePath({ snapshot, operator, right }: ResolvePathOptions): readonl
   return steps?.every((item) => typeof item === "string") ? steps : null;
 }
 
+interface ListPathKeysOptions {
+  readonly snapshot: CatalogSnapshot;
+  readonly node: Node | undefined;
+  readonly isList: boolean;
+}
+
+export function listPathKeys({ snapshot, node, isList }: ListPathKeysOptions) {
+  const keys = resolvePath({ snapshot, operator: isList ? "#>" : "->", right: node });
+  return keys?.every((key) => typeof key === "string") ? keys : null;
+}
+
 interface ApplyStepOptions {
   readonly value: unknown;
   readonly key: Key;

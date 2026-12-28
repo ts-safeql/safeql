@@ -106,3 +106,8 @@ SELECT p, to_jsonb(p) AS phone, jsonb_agg(p) OVER () AS phones FROM list_phones(
 --# then the JSON of its row stays non-null
 SELECT to_jsonb(t) AS team FROM read_teams() t
 --> { team: { id: number; name: string } }
+
+--# when a function returns plain values
+--# then x.* is the value, not an object, and can be null
+SELECT to_jsonb(x.*) AS value, quote_literal(x.*) AS quoted FROM unnest(ARRAY['a', NULL]) AS x(name)
+--> { value: any; quoted: string | null }
