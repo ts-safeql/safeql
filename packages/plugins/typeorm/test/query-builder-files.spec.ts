@@ -22,6 +22,20 @@ const DATA_SOURCE = dedent`
   export const dataSource = new DataSource({ type: "postgres", entities: [Member] });
 `;
 
+const MEMBER_OF_TEAM = dedent`
+  import { Entity, ManyToOne, PrimaryColumn } from "typeorm";
+  import type { Team } from "./team.entity";
+
+  @Entity()
+  export class Member {
+    @PrimaryColumn("int")
+    id!: number;
+
+    @ManyToOne("Team")
+    team!: Team;
+  }
+`;
+
 describe("the files of a project with a query builder", () => {
   let folder!: string;
   let driver!: PluginTestDriver;
@@ -59,22 +73,7 @@ describe("the files of a project with a query builder", () => {
   it("should find a relation by name in the files that the data source lists", () => {
     // ARRANGE
     writeDataSource();
-    writeFile(
-      "member.ts",
-      dedent`
-        import { Entity, ManyToOne, PrimaryColumn } from "typeorm";
-        import type { Team } from "./team.entity";
-
-        @Entity()
-        export class Member {
-          @PrimaryColumn("int")
-          id!: number;
-
-          @ManyToOne("Team")
-          team!: Team;
-        }
-      `,
-    );
+    writeFile("member.ts", MEMBER_OF_TEAM);
     writeFile("team.entity.ts", toEntity("Team"));
 
     // ACT
@@ -82,6 +81,22 @@ describe("the files of a project with a query builder", () => {
 
     // ASSERT
     expect(query).toEqual({
+      sql: 'SELECT "m"."id" AS "m_id", "m"."teamId" AS "m_teamId" FROM "member" "m"',
+    });
+  });
+
+  it("should find a relation by name in a file that is added later", () => {
+    // ARRANGE
+    writeDataSource();
+    writeFile("member.ts", MEMBER_OF_TEAM);
+    const before = buildSql();
+
+    // ACT
+    writeFile("team.entity.ts", toEntity("Team"));
+
+    // ASSERT
+    expect(before).toEqual({ skipped: true });
+    expect(buildSql()).toEqual({
       sql: 'SELECT "m"."id" AS "m_id", "m"."teamId" AS "m_teamId" FROM "member" "m"',
     });
   });

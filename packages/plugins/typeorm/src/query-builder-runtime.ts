@@ -25,21 +25,25 @@ type MetadataBuilderModule = {
 export class QueryBuilderRuntime {
   private readonly project: ProjectFiles;
   private readonly dataSource: DataSource;
+  private readonly entityFiles: string[];
   private readonly loadedAt = Date.now();
   private readonly sent: string[] = [];
 
   constructor(private readonly dataSourceFile: string) {
     this.project = new ProjectFiles(path.dirname(dataSourceFile));
     this.dataSource = this.loadDataSource();
+    this.entityFiles = this.listEntityFiles();
+    this.entityFiles.forEach((file) => this.loadFile(file));
     this.dataSource.queryResultCache = undefined;
   }
 
-  /** Returns whether a file it loaded has changed since, or was dropped to load another package. */
+  /** Returns whether a file was added, changed, or dropped to load another package. */
   isOutdated(): boolean {
     const loaded = this.project.listLoaded();
 
     return (
       !loaded.includes(this.dataSourceFile) ||
+      this.listEntityFiles().join() !== this.entityFiles.join() ||
       loaded.some((file) => {
         const stats = fs.statSync(file, { throwIfNoEntry: false });
         return stats === undefined || stats.mtimeMs > this.loadedAt;
@@ -97,7 +101,6 @@ export class QueryBuilderRuntime {
       throw new Error(`SafeQL found no TypeORM data source in "${this.dataSourceFile}".`);
     }
 
-    this.listEntityFiles(dataSource).forEach((file) => this.loadFile(file));
     return dataSource;
   }
 
@@ -112,9 +115,9 @@ export class QueryBuilderRuntime {
   }
 
   /** A data source lists its entities as classes, which are loaded with it, or as patterns of files. */
-  private listEntityFiles({ options }: DataSource): string[] {
+  private listEntityFiles(): string[] {
     const cwd = path.dirname(findUp("package.json", this.dataSourceFile) ?? this.dataSourceFile);
-    const patterns = Object.values(options.entities ?? {})
+    const patterns = Object.values(this.dataSource.options.entities ?? {})
       .filter((each) => typeof each === "string")
       .map((pattern) => pattern.replaceAll(path.sep, "/"));
 

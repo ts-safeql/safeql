@@ -18,7 +18,11 @@ const DECLARATION_FILE = /\.d\.([cm]?)ts$/;
 /** A page of raw rows needs two queries, of which the first reads only ids. */
 const PAGE_METHODS = ["take", "skip"];
 
-const BUILDER_OWNERS = ["Repository", "EntityManager", "DataSource"];
+/** The classes whose builder reads the entity that the chain names. */
+const GENERAL_OWNERS = ["EntityManager", "DataSource"];
+
+/** The classes whose builder reads their own entity. */
+const ENTITY_OWNERS = ["Repository", "BaseEntity"];
 
 /** Reads a chain such as `repository.createQueryBuilder("m").where(…).getMany()` and has TypeORM build it. */
 export class QueryBuilderReader {
@@ -32,7 +36,7 @@ export class QueryBuilderReader {
   }
 
   readSql(chain: MethodCall[]): string | undefined {
-    const owner = this.findOwner(chain[0].receiver);
+    const owner = this.findOwner(chain[0]);
     const isRawPage = chain.at(-1)?.name.text === "getRawAndEntities";
     const calls = chain
       .filter(({ name }) => !(isRawPage && PAGE_METHODS.includes(name.text)))
@@ -43,42 +47,18 @@ export class QueryBuilderReader {
       : undefined;
   }
 
-  private findOwner(node: ts.Expression): { entity?: EntityClass } | undefined {
-    const type = this.checker.getTypeAtLocation(node);
+  private findOwner({ node, name }: MethodCall): { entity?: EntityClass } | undefined {
+    const owner = this.symbols.getSymbol(name)?.valueDeclaration?.parent;
+    const ownerName = owner && typescript.isClassDeclaration(owner) ? owner.name?.text : undefined;
 
-    if (type.getConstructSignatures().length > 0) {
-      return this.toOwner(type);
+    if (ownerName === undefined || !ENTITY_OWNERS.includes(ownerName)) {
+      return ownerName && GENERAL_OWNERS.includes(ownerName) ? {} : undefined;
     }
 
-    const owner = this.findBuilderOwner(type);
-
-    if (owner?.getSymbol()?.name !== "Repository") {
-      return owner && {};
-    }
-
-    const [entity] = this.checker.getTypeArguments(owner as ts.TypeReference);
-    return this.toOwner(entity);
-  }
-
-  private toOwner(type: ts.Type): { entity: EntityClass } | undefined {
+    const builder = this.checker.getNonNullableType(this.checker.getTypeAtLocation(node));
+    const [type] = this.checker.getTypeArguments(builder as ts.TypeReference);
     const entity = this.findEntity(type);
     return entity && { entity };
-  }
-
-  private findBuilderOwner(type: ts.Type): ts.Type | undefined {
-    const symbol = type.getSymbol();
-
-    if (
-      symbol &&
-      BUILDER_OWNERS.includes(symbol.name) &&
-      this.symbols.isSymbolImportedFrom(symbol, "typeorm")
-    ) {
-      return type;
-    }
-
-    const declared = symbol && this.checker.getDeclaredTypeOfSymbol(symbol);
-    const bases = declared?.isClassOrInterface() ? this.checker.getBaseTypes(declared) : [];
-    return bases.map((base) => this.findBuilderOwner(base)).find((owner) => owner !== undefined);
   }
 
   private findEntity(type: ts.Type): EntityClass | undefined {

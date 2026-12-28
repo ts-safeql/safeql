@@ -223,6 +223,31 @@ describe("query builder", () => {
         errors: [{ messageId: "invalidQuery" }, { messageId: "invalidQuery" }],
       },
       {
+        name: "should report a chain on a repository that extends a shared one",
+        options: withConnection(),
+        code: toSource(dedent`
+          class BaseRepository<T extends object> extends Repository<T> {}
+          class TeamRepository extends BaseRepository<Team> {}
+
+          declare const repository: TeamRepository;
+          repository.createQueryBuilder("t").where("t.age > 18").getMany();
+
+          declare const optional: TeamRepository | undefined;
+          optional?.createQueryBuilder("t").where("t.age > 18").getMany();
+        `),
+        errors: [{ messageId: "invalidQuery" }, { messageId: "invalidQuery" }],
+      },
+      {
+        name: "should report a chain on a manager and on a data source",
+        options: withConnection(),
+        code: toSource(dedent`
+          manager.createQueryBuilder(Member, "m", queryRunner).where("m.age > 18").getMany();
+          dataSource.createQueryBuilder(Member, "m").where("m.age > 18").getMany();
+          queryRunner.manager.createQueryBuilder().select("m").from(Member, "m").where("m.age > 18").getMany();
+        `),
+        errors: Array.from({ length: 3 }, () => ({ messageId: "invalidQuery" as const })),
+      },
+      {
         name: "should report an entity column that the database doesn't have",
         options: withConnection(),
         code: toSource('Badge.createQueryBuilder("b").getMany();'),
