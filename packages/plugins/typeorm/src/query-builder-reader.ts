@@ -8,7 +8,9 @@ import {
   type QueryBuilderRuntime,
 } from "./query-builder-runtime";
 
-type ArgumentUse = "sql" | "value";
+type ArgumentUse = "columns" | "sql" | "value";
+
+const COLUMN_METHODS = ["select", "addSelect"];
 
 /** Reads a chain such as `repository.createQueryBuilder("m").where(…).getMany()` and has TypeORM build it. */
 export class QueryBuilderReader {
@@ -67,7 +69,8 @@ export class QueryBuilderReader {
   }
 
   private readCall({ name, args }: MethodCall): BuilderCall | undefined {
-    const values = args.map((arg) => this.readArgument(arg, "sql"));
+    const use = COLUMN_METHODS.includes(name.text) ? "columns" : "sql";
+    const values = args.map((arg) => this.readArgument(arg, use));
     return values.includes(ast.UNRESOLVED) ? undefined : { name: name.text, args: values };
   }
 
@@ -124,6 +127,10 @@ export class QueryBuilderReader {
 
   /** Returns a value that the expression can have when the code runs, or `UNRESOLVED` when its value is SQL. */
   private readType(type: ts.Type, use: ArgumentUse): unknown {
+    if (use === "columns" && type.isUnion()) {
+      return ast.UNRESOLVED;
+    }
+
     const nonNullable = this.checker.getNonNullableType(type);
     const types = nonNullable.isUnion() ? nonNullable.types : [nonNullable];
     const [first] = types;

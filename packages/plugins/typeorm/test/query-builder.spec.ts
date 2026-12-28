@@ -35,6 +35,7 @@ const toSource = (code: string) => dedent`
   declare const name: string;
   declare const teamIds: number[];
   declare const direction: "ASC" | "DESC";
+  declare const column: "m.firstName" | "m.visits";
 
   ${code}
 `;
@@ -84,6 +85,7 @@ describe("query builder", () => {
         code: toSource(dedent`
           members.createQueryBuilder("m").where(name).getMany();
           members.createQueryBuilder("m").select([name]).getRawMany();
+          members.createQueryBuilder("m").select(column, "value").getRawOne<{ value: string | number }>();
           function list<T extends object>(repository: Repository<T>) {
             return repository.createQueryBuilder("m").where("m.missing = 1").getMany();
           }
