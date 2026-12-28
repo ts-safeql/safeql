@@ -112,6 +112,28 @@ describe("the migrate hook", () => {
     expect(await listColumns("member")).toEqual(["code"]);
   });
 
+  it("should run a migration that imports an entity", async () => {
+    // ARRANGE
+    const entity = dedent`
+      import { Column, Entity } from "typeorm";
+
+      @Entity()
+      export class Member {
+        @Column({ primary: true })
+        id!: number;
+      }
+    `;
+
+    writeFile("member.ts", entity);
+    writeFile("create-member.ts", `import "./member";\n${CREATE_MEMBER}`);
+
+    // ACT
+    await runMigrations();
+
+    // ASSERT
+    expect(await listColumns("member")).toEqual(["id"]);
+  });
+
   it("should add the extensions and the table that generated migrations rely on", async () => {
     // ARRANGE
     const migration = dedent`
