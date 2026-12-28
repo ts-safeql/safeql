@@ -98,18 +98,32 @@ describe("the migrate hook", () => {
     expect(await listColumns("member")).toEqual(["id"]);
   });
 
-  it("should run a migration as it is after an edit", async () => {
+  it("should run a migration and the JSON it imports as they are after an edit", async () => {
     // ARRANGE
-    writeFile("create-member.ts", CREATE_MEMBER);
+    const migration = dedent`
+      import type { QueryRunner } from "typeorm";
+      import table from "./table.json";
+
+      export class CreateMember1700000000000 {
+        async up(queryRunner: QueryRunner) {
+          await queryRunner.query("CREATE TABLE member (id INT, " + table.column + " TEXT)");
+        }
+        async down() {}
+      }
+    `;
+
+    writeFile("create-member.ts", migration);
+    writeFile("table.json", '{ "column": "name" }');
     await runMigrations();
     await emptyDatabase();
-    writeFile("create-member.ts", CREATE_MEMBER.replace("id INT", "code TEXT"));
+    writeFile("create-member.ts", migration.replace("id INT", "code INT"));
+    writeFile("table.json", '{ "column": "nickname" }');
 
     // ACT
     await runMigrations();
 
     // ASSERT
-    expect(await listColumns("member")).toEqual(["code"]);
+    expect(await listColumns("member")).toEqual(["code", "nickname"]);
   });
 
   it("should run a migration that imports an entity through a path of its tsconfig.json", async () => {
@@ -124,7 +138,7 @@ describe("the migrate hook", () => {
       }
     `;
 
-    writeFile("tsconfig.json", '{ "compilerOptions": { "paths": { "@/*": ["./*"] } } }');
+    writeFile("tsconfig.json", '{ "compilerOptions": { "paths": { "@/*": ["${configDir}/*"] } } }');
     writeFile("member.ts", entity);
     writeFile("create-member.ts", `import "@/member";\n${CREATE_MEMBER}`);
 

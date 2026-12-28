@@ -1,7 +1,9 @@
+import { typescript } from "@ts-safeql/plugin-utils";
 import fs from "fs";
 import { createRequire } from "module";
 import os from "os";
 import path from "path";
+import { fileURLToPath } from "url";
 
 type Tsx = {
   register(options: { namespace: string }): {
@@ -9,7 +11,7 @@ type Tsx = {
   };
 };
 
-type Loader = { namespace: string; require: (id: string, fromFile: string) => unknown };
+type Loader = { require: (id: string, fromFile: string) => unknown; cacheKeys: Set<string> };
 
 const INSTALLED_PACKAGE = /[\\/]node_modules[\\/]/;
 
@@ -27,27 +29,32 @@ export class ProjectFiles {
   }
 
   load(file: string): Record<string, unknown> {
+    const cachedBefore = new Set(Object.keys(this.cache));
     this.loadPackage("typeorm", file);
-    return withColumnTypes(() => toExports(this.loader.require(file, file)));
+
+    try {
+      return withColumnTypes(() => toExports(this.loader.require(file, file)));
+    } finally {
+      Object.keys(this.cache)
+        .filter((key) => !cachedBefore.has(key) && !INSTALLED_PACKAGE.test(key))
+        .forEach((key) => this.loader.cacheKeys.add(key));
+    }
   }
 
-  /** Loads the version that `fromFile` gets when it imports the package. */
+  /** Loads the version that `fromFile` gets when it imports the package, or else the plugin's. */
   loadPackage(name: string, fromFile: string): unknown {
-    const file = createRequire(fromFile).resolve(name);
+    const paths = [path.dirname(fromFile), path.dirname(fileURLToPath(import.meta.url))];
+    const file = createRequire(import.meta.url).resolve(name, { paths });
     return this.loader.require(file, file);
   }
 
   /** Has the next `load` read every file again. */
   unload(): void {
-    for (const key of this.listCacheKeys()) {
+    for (const key of this.loader.cacheKeys) {
       delete this.cache[key];
     }
-  }
 
-  private listCacheKeys(): string[] {
-    return Object.keys(this.cache).filter((key) => {
-      return key.endsWith(`namespace=${this.loader.namespace}`) && !INSTALLED_PACKAGE.test(key);
-    });
+    this.loader.cacheKeys.clear();
   }
 }
 
@@ -79,7 +86,7 @@ function createLoader(namespace: string, folder: string, tsconfig: string | unde
 
   const content = {
     extends: tsconfig,
-    compilerOptions: { experimentalDecorators: true },
+    compilerOptions: { experimentalDecorators: true, paths: tsconfig && readPaths(tsconfig) },
     include: listParents(folder).map((parent) => path.join(parent, "**/*")),
     exclude: [],
   };
@@ -87,7 +94,7 @@ function createLoader(namespace: string, folder: string, tsconfig: string | unde
   try {
     fs.writeFileSync(settings, JSON.stringify(content));
     process.env.TSX_TSCONFIG_PATH = settings;
-    return { namespace, require: tsx.register({ namespace }).require };
+    return { require: tsx.register({ namespace }).require, cacheKeys: new Set() };
   } finally {
     if (previous === undefined) {
       delete process.env.TSX_TSCONFIG_PATH;
@@ -97,6 +104,22 @@ function createLoader(namespace: string, folder: string, tsconfig: string | unde
 
     fs.rmSync(settingsFolder, { recursive: true });
   }
+}
+
+/** Returns the path aliases as absolute paths, because `${configDir}` depends on where the settings are. */
+function readPaths(tsconfig: string): Record<string, string[]> | undefined {
+  const host = { ...typescript.sys, readDirectory: () => [] };
+  const { config } = typescript.readConfigFile(tsconfig, typescript.sys.readFile);
+  const folder = path.dirname(tsconfig);
+  const parsed = typescript.parseJsonConfigFileContent(config, host, folder, {}, tsconfig);
+  const { paths, baseUrl, pathsBasePath } = parsed.options;
+  const base = baseUrl ?? String(pathsBasePath);
+
+  const entries = Object.entries(paths ?? {}).map(([alias, targets]) => {
+    return [alias, targets.map((target) => path.resolve(base, target))];
+  });
+
+  return paths && Object.fromEntries(entries);
 }
 
 /** tsx leaves out the types that TypeORM reads for a plain `@Column()`, so it gets `Object` for them. */
