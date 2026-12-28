@@ -91,10 +91,11 @@ export class QueryBuilderRuntime {
 
     attempt(() => {
       const row = {};
+      const hasUnknownRow = calls.some(({ args }) => args[0] === EVERY_COLUMN);
       let receiver: unknown = entity ? this.dataSource.getRepository(entity) : this.dataSource;
 
       for (const { name, args } of calls) {
-        if (name === "execute") {
+        if (name === "execute" && hasUnknownRow) {
           fillRow(row, receiver);
         }
 
@@ -188,7 +189,7 @@ export class QueryBuilderRuntime {
   }
 }
 
-/** Sets the columns of the builder's entity, except for those that PostgreSQL fills. */
+/** Sets the columns of the builder's entity, except for those that PostgreSQL fills. Fails without an entity. */
 function fillRow(row: object, builder: unknown): void {
   const { expressionMap } = builder as {
     expressionMap: { mainAlias?: { metadata: EntityMetadata } };

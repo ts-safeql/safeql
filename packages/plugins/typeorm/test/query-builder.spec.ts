@@ -31,6 +31,8 @@ const schema = dedent`
   );
 
   CREATE TABLE badges (id SERIAL PRIMARY KEY);
+
+  CREATE TABLE audit_log (message TEXT NOT NULL);
 `;
 
 const toSource = (code: string) => dedent`
@@ -150,6 +152,7 @@ describe("query builder", () => {
           members.createQueryBuilder("m").where({ firstName: Raw(name) }).getMany();
           members.createQueryBuilder("m").where({ firstName: Raw((alias) => alias + " = 'a'") }).getMany();
           members.createQueryBuilder().insert().values().execute();
+          dataSource.createQueryBuilder().insert().into("audit_log").values(others).execute();
           members.createQueryBuilder("m").where("m.visits = :visits", { name, ...others }).getMany();
           function list<T extends object>(repository: Repository<T>) {
             return repository.createQueryBuilder("m").where("m.missing = 1").getMany();
@@ -273,8 +276,9 @@ describe("query builder", () => {
           members.createQueryBuilder().delete().whereInIds(teamIds).andWhere("age > 18").execute();
           members.createQueryBuilder().update().set(patch).where("age > 18").execute();
           members.createQueryBuilder().update().set({ visits: () => name }).where("age > 18").execute();
+          dataSource.createQueryBuilder().delete().from("audit_log").where("age > 18").execute();
         `),
-        errors: Array.from({ length: 4 }, () => ({ messageId: "invalidQuery" as const })),
+        errors: Array.from({ length: 5 }, () => ({ messageId: "invalidQuery" as const })),
       },
       {
         name: "should report a chain on a manager and on a data source",
