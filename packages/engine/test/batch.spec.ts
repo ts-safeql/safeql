@@ -236,6 +236,27 @@ describe("runBatch", () => {
     // ASSERT
     expect(readsPerBatch).toEqual([0, 1, 0]);
   });
+
+  it("should analyze a query again after the read of a system view failed", async () => {
+    // ARRANGE
+    const host = connectDatabaseHost({ databaseUrl: database().databaseUrl });
+    onTestFinished(() => host.close());
+    const lost = new Error("connection lost");
+    vi.spyOn(host, "readSystemViews").mockRejectedValueOnce(lost);
+    const cache = new ResultCache();
+    const engine = createEngine(parser);
+    const batch = buildUnits(["SELECT indexname FROM pg_indexes"]);
+    await expect(run({ engine, host, batch, cache })).rejects.toBe(lost);
+
+    // ACT
+    const [outcome] = await run({ engine, host, batch, cache });
+
+    // ASSERT
+    expect(outcome).toMatchObject({
+      kind: "ok",
+      analysis: { columns: [{ name: "indexname", nullability: { kind: "nonnull" } }] },
+    });
+  });
 });
 
 const TOO_DEEP = "This query is nested too deeply for SafeQL to analyze";

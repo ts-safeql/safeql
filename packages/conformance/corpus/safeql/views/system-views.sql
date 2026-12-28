@@ -6,11 +6,11 @@ CREATE FUNCTION list_index_names() RETURNS TABLE (index_name NAME, space NAME)
   LANGUAGE sql STABLE AS $$ SELECT indexname, tablespace FROM pg_indexes $$
 
 --# when a query reads a view that comes with PostgreSQL
---# then a pg_indexes column is nullable only when it can be null
+--# then pg_indexes columns are as nullable as its definition says
 SELECT indexname, tablespace FROM pg_indexes
 --> { indexname: string; tablespace: string | null }
 
---# then an information_schema column is nullable only when it can be null
+--# then information_schema columns are as nullable as their definition says
 SELECT column_name, column_default FROM information_schema.columns
 --> { column_name: string; column_default: string | null }
 

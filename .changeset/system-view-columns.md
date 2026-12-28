@@ -2,7 +2,7 @@
 "@ts-safeql/eslint-plugin": patch
 ---
 
-Columns of PostgreSQL's own views, such as `pg_indexes` and `information_schema.columns`, are now `| null` only when they can be null, so you don't have to handle a null that never comes.
+Columns of PostgreSQL's own views, such as `pg_indexes` and `information_schema.columns`, are no longer all `| null`. A column is non-null when the view's definition shows it can't be null, as with your own views.
 
 ```ts
 // before: { column_name: string | null; column_default: string | null }
