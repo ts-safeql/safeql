@@ -40,9 +40,7 @@ const users = await sequelize.query(sql`SELECT * FROM users WHERE id = ${userId}
 
 ## TypeORM
 
-::: tip DEMO
-Check out [@ts-safeql-demos/typeorm](https://github.com/ts-safeql/safeql/tree/main/demos/typeorm) for a working example.
-:::
+TypeORM has a `sql` tag of its own, so you don't need this library. The [TypeORM plugin](/compatibility/typeorm) checks it.
 
 ---
 
