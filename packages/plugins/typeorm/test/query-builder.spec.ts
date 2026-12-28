@@ -33,7 +33,7 @@ const schema = dedent`
 `;
 
 const toSource = (code: string) => dedent`
-  import { In, Not, Raw, Repository, type DataSource, type EntityManager, type QueryRunner } from "typeorm";
+  import { In, Not as IsNot, Raw, Repository, type DataSource, type EntityManager, type QueryRunner } from "typeorm";
   import Badge from "./entity/badge";
   import { Member } from "./entity/member";
   import { Pet } from "./entity/pet";
@@ -262,7 +262,7 @@ describe("query builder", () => {
         name: "should report a wrong condition next to lists of values",
         options: withConnection(),
         code: toSource(dedent`
-          members.createQueryBuilder().delete().where({ id: Not(In(teamIds)) }).andWhere("age > 18").execute();
+          members.createQueryBuilder().delete().where({ id: IsNot(In(teamIds)) }).andWhere("age > 18").execute();
           members.createQueryBuilder().delete().whereInIds(teamIds).andWhere("age > 18").execute();
         `),
         errors: [{ messageId: "invalidQuery" }, { messageId: "invalidQuery" }],

@@ -125,8 +125,9 @@ export class QueryBuilderReader {
       return this.readList(argument.elements, use);
     }
 
-    if (typescript.isCallExpression(argument) && this.isFromTypeorm(argument.expression)) {
-      const name = argument.expression.getText();
+    const name = typescript.isCallExpression(argument) && this.findTypeormName(argument.expression);
+
+    if (name) {
       const args = this.readList(argument.arguments, name === "Raw" ? "sql" : "value");
       return args === ast.UNRESOLVED ? args : this.runtime.callFunction(name, args);
     }
@@ -151,11 +152,13 @@ export class QueryBuilderReader {
     return items.includes(ast.UNRESOLVED) ? ast.UNRESOLVED : items;
   }
 
-  private isFromTypeorm(node: ts.Node): boolean {
-    return (
-      typescript.isIdentifier(node) &&
-      this.symbols.isSymbolImportedFrom(this.symbols.getSymbol(node), "typeorm")
-    );
+  /** Returns the name that TypeORM exports a function by, also when the import renames it. */
+  private findTypeormName(node: ts.Node): string | undefined {
+    const symbol = typescript.isIdentifier(node) ? this.symbols.getSymbol(node) : undefined;
+
+    return this.symbols.isSymbolImportedFrom(symbol, "typeorm")
+      ? this.symbols.resolveAliasedSymbol(symbol)?.name
+      : undefined;
   }
 
   /** Returns a value that the expression can have when the code runs, or `UNRESOLVED` when its value is SQL. */
