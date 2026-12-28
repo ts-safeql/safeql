@@ -262,6 +262,10 @@ class QuerySiteCollector {
 
       const query = resolved.plugins.resolveQuery(node, facts);
 
+      if (query instanceof Error) {
+        return [{ kind: "base-error", error: query, tag: node }];
+      }
+
       if (query !== undefined) {
         const skipTypeAnnotations = query.kind === "text" && query.skipTypeAnnotations;
 
@@ -654,6 +658,14 @@ function listPluginEntries(connection: RuleOptionConnection) {
   }));
 }
 
+function runPlugin<T>(run: () => T): T | Error {
+  try {
+    return run();
+  } catch (error) {
+    return error instanceof Error ? error : new Error(String(error));
+  }
+}
+
 class ConnectionPluginsAccessor {
   constructor(readonly plugins: readonly SafeQLPlugin[]) {}
 
@@ -664,15 +676,15 @@ class ConnectionPluginsAccessor {
   resolveQuery(
     node: TSESTree.CallExpression,
     facts: TsTypeFactsResolver,
-  ): ResolvedQuery | TextQuery | undefined {
+  ): ResolvedQuery | TextQuery | Error | undefined {
     const resolveContext = facts.contexts.buildResolveQueryContext(node);
 
     for (const plugin of this.plugins) {
-      if (!plugin.resolveQuery || !hasCallSelector(plugin, node)) {
+      if (!hasCallSelector(plugin, node)) {
         continue;
       }
 
-      const result = plugin.resolveQuery(resolveContext);
+      const result = runPlugin(() => plugin.resolveQuery?.(resolveContext));
 
       if (result !== "skip" && result !== undefined) {
         return result;

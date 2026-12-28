@@ -3,7 +3,7 @@ import { definePlugin } from "@ts-safeql/plugin-utils";
 export default definePlugin({
   name: "call-query-dry-plugin",
   package: "./src/rules/ts-fixture/call-query-plugin.ts",
-  setup() {
+  setup({ error }: { error?: string } = {}) {
     return {
       queryNodeKinds: [
         {
@@ -16,6 +16,10 @@ export default definePlugin({
         },
       ],
       resolveQuery() {
+        if (error !== undefined) {
+          throw new Error(error);
+        }
+
         return {
           kind: "sql",
           text: "SELECT 1 AS one",
