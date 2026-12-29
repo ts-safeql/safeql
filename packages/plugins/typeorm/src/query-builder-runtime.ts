@@ -75,8 +75,10 @@ export class QueryBuilderRuntime {
 
   findEntity(file: string, exportName: string): Entity | undefined {
     const exported = attempt(() => this.project.load(file)[exportName]);
+    const schema = this.listSchemas().find((each) => each === exported);
+    const target = schema ? getTarget(schema) : exported;
     const entities = this.listEntities();
-    const entity = entities.find((each) => each === exported);
+    const entity = entities.find((each) => each === target);
 
     if (entity === undefined || this.dataSource.hasMetadata(entity)) {
       return entity;

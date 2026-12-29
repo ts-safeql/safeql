@@ -92,6 +92,54 @@ describe("a query builder on an entity schema", () => {
     expect(query).toEqual({ sql });
   });
 
+  it("should use the schema that a query names when its type has another one", () => {
+    // ARRANGE
+    writeFile(
+      "club.ts",
+      dedent`
+        import { EntitySchema } from "typeorm";
+        import { TeamSchema, type Team } from "./team";
+
+        export const ClubSchema = new EntitySchema<Team>({
+          ...TeamSchema.options,
+          name: "Club",
+          tableName: "clubs",
+        });
+      `,
+    );
+    writeFile(
+      "data-source.ts",
+      DATA_SOURCE.replace("TeamSchema]", "TeamSchema, ClubSchema]").concat(
+        '\nimport { ClubSchema } from "./club";',
+      ),
+    );
+
+    // ACT
+    const query = buildSql(dedent`
+      import { ClubSchema } from "${path.join(folder, "club")}";
+      manager.createQueryBuilder(ClubSchema, "c").getMany()
+    `);
+
+    // ASSERT
+    expect(query).toEqual({ sql: 'SELECT "c"."id" AS "c_id" FROM "clubs" "c"' });
+  });
+
+  it("should build a query on a schema whose class is not exported", () => {
+    // ARRANGE
+    writeFile(
+      "team.ts",
+      TEAM.replace("export type Team = { id: number };", "class Team { id!: number; }")
+        .replace("columns:", "target: Team,\n  columns:")
+        .concat("\nexport type { Team };"),
+    );
+
+    // ACT
+    const query = buildSql('manager.createQueryBuilder(TeamSchema, "t").getMany()');
+
+    // ASSERT
+    expect(query).toEqual({ sql: 'SELECT "t"."id" AS "t_id" FROM "teams" "t"' });
+  });
+
   it("should build a query on a class whose schema is in another file", () => {
     // ARRANGE
     writeFile("team-class.ts", "export class Team { id!: number; }");

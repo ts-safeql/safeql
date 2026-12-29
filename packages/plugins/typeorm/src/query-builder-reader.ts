@@ -108,6 +108,17 @@ export class QueryBuilderReader {
     return file && schemas.length === 1 ? this.loadEntity(file, schemas[0]) : undefined;
   }
 
+  /** Finds the schema that the expression names, which can be another one than its type has. */
+  private findNamedSchema(node: ts.Node): Entity | undefined {
+    const symbol = this.symbols.resolveAliasedSymbol(this.symbols.getSymbol(node));
+    const file = symbol?.declarations?.at(0)?.getSourceFile();
+    const exported =
+      file &&
+      this.listExports(file).find((each) => this.symbols.resolveAliasedSymbol(each) === symbol);
+
+    return exported && this.loadEntity(file, exported);
+  }
+
   /** Returns `Member` for an `EntitySchema<Member>`. */
   private getSchemaType(type: ts.Type): ts.Type | undefined {
     const isSchema = this.symbols.findExportName(type.getSymbol(), "typeorm") === "EntitySchema";
@@ -199,7 +210,13 @@ export class QueryBuilderReader {
       return typeof sql === "string" ? () => sql : ast.UNRESOLVED;
     }
 
-    return this.readType(this.checker.getTypeAtLocation(argument), use);
+    const type = this.checker.getTypeAtLocation(argument);
+
+    if (this.getSchemaType(type)) {
+      return this.findNamedSchema(argument) ?? ast.UNRESOLVED;
+    }
+
+    return this.readType(type, use);
   }
 
   private readList(
@@ -231,12 +248,6 @@ export class QueryBuilderReader {
 
     if (first.getConstructSignatures().length > 0) {
       return this.findEntity(first) ?? ast.UNRESOLVED;
-    }
-
-    const schemaType = this.getSchemaType(first);
-
-    if (schemaType) {
-      return this.findEntity(schemaType) ?? ast.UNRESOLVED;
     }
 
     if (first.getSymbol()?.name === "QueryRunner") {
