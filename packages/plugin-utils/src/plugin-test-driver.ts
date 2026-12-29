@@ -3,8 +3,10 @@ import os from "os";
 import path from "path";
 import parser from "@typescript-eslint/parser";
 import type { TSESTree } from "@typescript-eslint/utils";
+import type * as ts from "typescript";
 import { estree } from "./ast-estree";
 import { matchesQueryNodeSelector, type SafeQLPlugin } from "./index";
+import { TS } from "./ts";
 import { PluginContextBuilder } from "./typefacts-ts";
 
 export interface PluginTestDriverOptions {
@@ -14,7 +16,10 @@ export interface PluginTestDriverOptions {
 
 export type ToSQLResult = { sql: string } | { skipped: true };
 
+const INSTALLED_PACKAGE = /[\\/]node_modules[\\/]/;
+
 export class PluginTestDriver {
+  private static readonly installedFiles = new Map<string, ts.SourceFile | undefined>();
   private readonly plugin: SafeQLPlugin;
   private readonly tmpDir: string;
   private parseCount = 0;
@@ -32,37 +37,49 @@ export class PluginTestDriver {
   }
 
   private parse(source: string): ReturnType<typeof parser.parseForESLint> {
-    const id = this.parseCount++;
-    const fileName = `test-${id}.ts`;
-    const filePath = path.join(this.tmpDir, fileName);
-    const tsconfigPath = path.join(this.tmpDir, `tsconfig-${id}.json`);
-
+    const filePath = path.join(this.tmpDir, `test-${this.parseCount++}.ts`);
     fs.writeFileSync(filePath, source);
-    fs.writeFileSync(
-      tsconfigPath,
-      JSON.stringify({
-        compilerOptions: {
-          strict: true,
-          target: "ES2022",
-          module: "ES2022",
-          moduleResolution: "bundler",
-          esModuleInterop: true,
-          skipLibCheck: true,
-        },
-        include: [fileName],
-      }),
-    );
-
-    parser.clearCaches();
 
     return parser.parseForESLint(source, {
       filePath,
-      project: tsconfigPath,
+      programs: [this.createProgram(filePath)],
       loc: true,
       range: true,
       comment: false,
       jsxPragma: null,
     });
+  }
+
+  /** Reads the types of installed packages once, because they make up most of a program. */
+  private createProgram(filePath: string): ts.Program {
+    const { installedFiles } = PluginTestDriver;
+
+    const options: ts.CompilerOptions = {
+      strict: true,
+      target: TS.ScriptTarget.ES2022,
+      module: TS.ModuleKind.ES2022,
+      moduleResolution: TS.ModuleResolutionKind.Bundler,
+      esModuleInterop: true,
+      skipLibCheck: true,
+    };
+
+    const host = TS.createCompilerHost(options, true);
+    const { getSourceFile } = host;
+    host.getCurrentDirectory = () => this.tmpDir;
+
+    host.getSourceFile = (fileName, ...rest) => {
+      if (!INSTALLED_PACKAGE.test(fileName)) {
+        return getSourceFile(fileName, ...rest);
+      }
+
+      if (!installedFiles.has(fileName)) {
+        installedFiles.set(fileName, getSourceFile(fileName, ...rest));
+      }
+
+      return installedFiles.get(fileName);
+    };
+
+    return TS.createProgram([filePath], options, host);
   }
 
   toSQL(source: string): ToSQLResult {
