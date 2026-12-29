@@ -2,7 +2,7 @@
 "@ts-safeql/plugin-slonik": patch
 ---
 
-Accept correct schemas for enums, literals and `.transform()`, and keep checks such as `.max(200)` when `eslint --fix` changes a schema.
+Accept correct schemas for enums, literals and `.transform()`, and keep checks such as `.max(200)` when a fix changes a schema.
 
 ```ts
 // 🔴 Before: reported

@@ -2,7 +2,7 @@
 "@ts-safeql/eslint-plugin": patch
 ---
 
-Remove `| null` from more results that are never null: comparisons, `IN (SELECT ...)`, `NOT (...)`, `RETURNING`, many built-in functions, your own SQL functions and PostgreSQL's system views. `eslint --fix` updates your annotations.
+Remove `| null` from more results that are never null: comparisons, `IN (SELECT ...)`, `NOT (...)`, `RETURNING`, many built-in functions, your own SQL functions and PostgreSQL's system views. `eslint --fix` updates your annotations, unless `enforceType` is `"suggest"`.
 
 ```ts
 // 🔴 Before: { deleted_at: Date | null }
