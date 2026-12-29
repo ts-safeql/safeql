@@ -3,7 +3,7 @@ import type * as ts from "typescript";
 import type { MethodCall } from "./builder-chain";
 import {
   type BuilderCall,
-  type EntityClass,
+  type Entity,
   EVERY_COLUMN,
   PLACEHOLDER,
   type QueryBuilderRuntime,
@@ -58,12 +58,19 @@ export class QueryBuilderReader {
       : undefined;
   }
 
-  private findOwner({ node, name }: MethodCall): { entity?: EntityClass } | undefined {
+  private findOwner({ node, receiver, name }: MethodCall): { entity?: Entity } | undefined {
     const owner = this.symbols.getSymbol(name)?.valueDeclaration?.parent;
     const ownerName = owner && typescript.isClassDeclaration(owner) ? owner.name?.text : undefined;
 
     if (ownerName === undefined || !ENTITY_OWNERS.includes(ownerName)) {
       return ownerName && GENERAL_OWNERS.includes(ownerName) ? {} : undefined;
+    }
+
+    const schema = this.findSchemaArgument(receiver);
+
+    if (schema) {
+      const entity = this.findNamedSchema(schema);
+      return entity && { entity };
     }
 
     const builder = this.checker.getNonNullableType(this.checker.getTypeAtLocation(node));
@@ -72,7 +79,45 @@ export class QueryBuilderReader {
     return entity && { entity };
   }
 
-  private findEntity(type: ts.Type): EntityClass | undefined {
+  /** Returns the schema in `getRepository(MemberSchema)`, also when a variable or a field holds the repository. */
+  private findSchemaArgument(node: ts.Expression): ts.Node | undefined {
+    const repository = this.symbols.unwrap(node);
+    const name = typescript.isPropertyAccessExpression(repository) ? repository.name : repository;
+    const symbol = this.symbols.resolveAliasedSymbol(this.symbols.getSymbol(name));
+    const declaration = symbol?.valueDeclaration;
+
+    const isHeld =
+      declaration &&
+      (typescript.isVariableDeclaration(declaration) ||
+        typescript.isPropertyDeclaration(declaration));
+
+    return this.findSchemaInCalls((isHeld && declaration.initializer) || repository);
+  }
+
+  /** Reads `getRepository(MemberSchema)`, or a call on it such as `.extend({})`. */
+  private findSchemaInCalls(node: ts.Node): ts.Node | undefined {
+    const call = this.symbols.unwrap(node);
+
+    if (!typescript.isCallExpression(call)) {
+      return undefined;
+    }
+
+    const [argument] = call.arguments;
+
+    if (argument && this.getSchemaType(this.checker.getTypeAtLocation(argument))) {
+      return this.symbols.unwrap(argument);
+    }
+
+    return typescript.isPropertyAccessExpression(call.expression)
+      ? this.findSchemaInCalls(call.expression.expression)
+      : undefined;
+  }
+
+  private findEntity(type: ts.Type): Entity | undefined {
+    return this.findClass(type) ?? this.findSchema(type);
+  }
+
+  private findClass(type: ts.Type): Entity | undefined {
     const symbol = type.getSymbol();
     const declaration = symbol?.valueDeclaration;
 
@@ -84,17 +129,50 @@ export class QueryBuilderReader {
       return undefined;
     }
 
-    const file = declaration.getSourceFile();
     const entityType = this.checker.getTypeAtLocation(declaration);
-    const module = this.checker.getSymbolAtLocation(file);
-    const exported =
-      module &&
-      this.checker.getExportsOfModule(module).find((each) => {
-        return this.checker.getDeclaredTypeOfSymbol(each) === entityType;
-      });
+    const [exported] = this.listExports(declaration.getSourceFile()).filter((each) => {
+      return this.checker.getDeclaredTypeOfSymbol(each) === entityType;
+    });
 
-    const loadedFile = file.fileName.replace(DECLARATION_FILE, ".$1js");
-    return exported && this.runtime.findEntity(loadedFile, exported.name);
+    return exported && this.loadEntity(declaration.getSourceFile(), exported);
+  }
+
+  /** Finds the only schema of the type in the file that declares the type. */
+  private findSchema(type: ts.Type): Entity | undefined {
+    const file = (type.aliasSymbol ?? type.getSymbol())?.declarations?.at(0)?.getSourceFile();
+    const exports = file ? this.listExports(file) : [];
+    const schemas = exports.filter((each) => {
+      return this.getSchemaType(this.checker.getTypeOfSymbol(each)) === type;
+    });
+
+    const distinct = new Set(schemas.map((each) => this.symbols.resolveAliasedSymbol(each)));
+    return file && distinct.size === 1 ? this.loadEntity(file, schemas[0]) : undefined;
+  }
+
+  /** Finds the schema that the expression names, which can be another one than its type has. */
+  private findNamedSchema(node: ts.Node): Entity | undefined {
+    const symbol = this.symbols.resolveAliasedSymbol(this.symbols.getSymbol(node));
+    const file = symbol?.declarations?.at(0)?.getSourceFile();
+    const exported =
+      file &&
+      this.listExports(file).find((each) => this.symbols.resolveAliasedSymbol(each) === symbol);
+
+    return exported && this.loadEntity(file, exported);
+  }
+
+  /** Returns `Member` for an `EntitySchema<Member>`. */
+  private getSchemaType(type: ts.Type): ts.Type | undefined {
+    const isSchema = this.symbols.findExportName(type.getSymbol(), "typeorm") === "EntitySchema";
+    return isSchema ? this.checker.getTypeArguments(type as ts.TypeReference).at(0) : undefined;
+  }
+
+  private listExports(file: ts.SourceFile): ts.Symbol[] {
+    const module = this.checker.getSymbolAtLocation(file);
+    return module ? this.checker.getExportsOfModule(module) : [];
+  }
+
+  private loadEntity(file: ts.SourceFile, exported: ts.Symbol): Entity | undefined {
+    return this.runtime.findEntity(file.fileName.replace(DECLARATION_FILE, ".$1js"), exported.name);
   }
 
   private readCall({ name, args }: MethodCall): BuilderCall | undefined {
@@ -115,7 +193,8 @@ export class QueryBuilderReader {
   private isTarget(node: ts.Expression): boolean {
     const type = this.checker.getTypeAtLocation(node);
     const isName = (type.flags & typescript.TypeFlags.StringLike) !== 0;
-    return isName || type.getConstructSignatures().length > 0;
+    const isEntity = type.getConstructSignatures().length > 0 || this.getSchemaType(type);
+    return isName || Boolean(isEntity);
   }
 
   private readRow(node: ts.Expression): unknown {
@@ -172,7 +251,13 @@ export class QueryBuilderReader {
       return typeof sql === "string" ? () => sql : ast.UNRESOLVED;
     }
 
-    return this.readType(this.checker.getTypeAtLocation(argument), use);
+    const type = this.checker.getTypeAtLocation(argument);
+
+    if (this.getSchemaType(type)) {
+      return this.findNamedSchema(argument) ?? ast.UNRESOLVED;
+    }
+
+    return this.readType(type, use);
   }
 
   private readList(
