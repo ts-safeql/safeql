@@ -3,6 +3,7 @@ import type * as ts from "typescript";
 
 export type MethodCall = {
   node: ts.CallExpression;
+  receiver: ts.Expression;
   name: ts.Identifier;
   args: readonly ts.Expression[];
 };
@@ -28,7 +29,7 @@ export function listBuilderCalls(
     return undefined;
   }
 
-  const methodCall = { node: call, name, args: call.arguments };
+  const methodCall = { node: call, receiver, name, args: call.arguments };
 
   if (name.text === "createQueryBuilder") {
     return [methodCall];

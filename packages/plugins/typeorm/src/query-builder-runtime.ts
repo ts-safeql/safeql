@@ -1,7 +1,7 @@
 import fs from "fs";
 import path from "path";
 import { globSync } from "tinyglobby";
-import type { DataSource, EntityMetadata, QueryRunner } from "typeorm";
+import type { DataSource, EntityMetadata, EntitySchema, QueryRunner } from "typeorm";
 import type * as typeorm from "typeorm";
 import type { ColumnMetadata } from "typeorm/metadata/ColumnMetadata.js";
 import type { EmbeddedMetadata } from "typeorm/metadata/EmbeddedMetadata.js";
@@ -9,7 +9,9 @@ import type { RelationMetadata } from "typeorm/metadata/RelationMetadata.js";
 import type { Alias } from "typeorm/query-builder/Alias.js";
 import { findUp, ProjectFiles } from "./project-files";
 
-export type EntityClass = new () => object;
+type EntityClass = new () => object;
+
+export type Entity = EntityClass | EntitySchema;
 
 export type BuilderCall = { name: string; args: unknown[] };
 
@@ -26,7 +28,13 @@ type MetadataBuilderModule = {
   EntityMetadataBuilder: new (
     dataSource: DataSource,
     storage: MetadataArgsStorage,
-  ) => { build(entities: EntityClass[]): EntityMetadata[] };
+  ) => { build(entities?: EntityClass[]): EntityMetadata[] };
+};
+
+type SchemaTransformerModule = {
+  EntitySchemaTransformer: new () => {
+    transform(schemas: EntitySchema[]): MetadataArgsStorage;
+  };
 };
 
 /** Builds queries with the project's own TypeORM, data source and entities, without a database. */
@@ -34,7 +42,7 @@ export class QueryBuilderRuntime {
   private readonly project: ProjectFiles;
   private readonly dataSource: DataSource;
   private readonly entityFiles: string[];
-  private readonly listed: EntityClass[];
+  private readonly listed: Entity[];
   private readonly loadedAt = Date.now();
   private readonly sent: string[] = [];
 
@@ -65,10 +73,14 @@ export class QueryBuilderRuntime {
     this.project.unload();
   }
 
-  findEntity(file: string, exportName: string): EntityClass | undefined {
+  findEntity(file: string, exportName: string): Entity | undefined {
     const exported = attempt(() => this.project.load(file)[exportName]);
+    const schema = isSchema(exported)
+      ? this.listSchemas().find((each) => each === exported || this.isCopy(each, exported))
+      : undefined;
+    const target = schema ? getTarget(schema) : exported;
     const entities = this.listEntities();
-    const entity = entities.find((each) => each === exported);
+    const entity = entities.find((each) => each === target);
 
     if (entity === undefined || this.dataSource.hasMetadata(entity)) {
       return entity;
@@ -93,7 +105,7 @@ export class QueryBuilderRuntime {
   }
 
   /** Returns the SQL that TypeORM sends first, or `undefined` when it can't build the query. */
-  buildSql(entity: EntityClass | undefined, calls: BuilderCall[]): string | undefined {
+  buildSql(entity: Entity | undefined, calls: BuilderCall[]): string | undefined {
     this.sent.length = 0;
     this.dataSource.createQueryRunner = () => this.createRecorder();
 
@@ -138,7 +150,7 @@ export class QueryBuilderRuntime {
     }
   }
 
-  /** A data source lists its entities as classes, which are loaded with it, or as patterns of files. */
+  /** A data source lists its entities themselves, which are loaded with it, or patterns of files. */
   private listEntityFiles(): string[] {
     const cwd = path.dirname(findUp("package.json", this.dataSourceFile) ?? this.dataSourceFile);
     const patterns = Object.values(this.dataSource.options.entities ?? {})
@@ -148,10 +160,10 @@ export class QueryBuilderRuntime {
     return globSync(patterns, { cwd, absolute: true }).filter((file) => ENTITY_FILE.test(file));
   }
 
-  private listListed(): EntityClass[] {
+  private listListed(): Entity[] {
     const files = this.entityFiles.flatMap((file) => Object.values(this.loadFile(file)).flat());
-    const classes = Object.values(this.dataSource.options.entities ?? {});
-    return [...classes, ...files].filter(isEntityClass);
+    const entities: unknown[] = Object.values(this.dataSource.options.entities ?? {});
+    return [...entities, ...files].filter((each) => isEntityClass(each) || isSchema(each));
   }
 
   /** An entity that the data source leaves out belongs to another one, unless it lists none at all. */
@@ -164,39 +176,64 @@ export class QueryBuilderRuntime {
       .every((entity) => this.isListed(entity));
   }
 
-  /** A query can import the source of an entity that is listed as a built file, or the other way around. */
   private isListed(entity: EntityClass): boolean {
-    if (this.listed.length === 0 || this.listed.includes(entity)) {
-      return true;
-    }
-
-    const { tables } = this.getStorage();
-    const built = new Set(this.project.listBuiltExports());
-    const getTable = (each: EntityClass) => tables.find(({ target }) => target === each)?.name;
-
-    return this.listed.some((each) => {
-      const isOtherFile = built.has(each) !== built.has(entity);
-      return isOtherFile && each.name === entity.name && getTable(each) === getTable(entity);
-    });
+    return (
+      this.listed.length === 0 ||
+      this.listed.some((each) => getTarget(each) === entity || this.isCopy(each, entity))
+    );
   }
 
-  private listEntities(): EntityClass[] {
+  /** A query can import the source of an entity that is listed as a built file, or the other way around. */
+  private isCopy(listed: Entity, entity: Entity): boolean {
+    if (getName(listed) !== getName(entity) || this.getTable(listed) !== this.getTable(entity)) {
+      return false;
+    }
+
+    const built = this.project.listBuiltExports();
+    return built.includes(listed) !== built.includes(entity);
+  }
+
+  private getTable(entity: Entity): string | undefined {
+    return isSchema(entity)
+      ? entity.options.tableName
+      : this.getStorage().tables.find(({ target }) => target === entity)?.name;
+  }
+
+  private listEntities(): Entity[] {
     const { tables } = this.getStorage();
     const exported = new Set(this.project.listExports());
 
-    return tables.flatMap(({ target }) => {
+    const classes = tables.flatMap(({ target }) => {
       return isEntityClass(target) && exported.has(target) ? [target] : [];
     });
+
+    return [...classes, ...this.listSchemas().map(getTarget)];
+  }
+
+  /** TypeORM finds a schema by its name, so one that another data source lists could be mistaken for it. */
+  private listSchemas(): EntitySchema[] {
+    const entities = this.listed.length > 0 ? this.listed : this.project.listExports();
+    return [...new Set(entities.filter(isSchema))];
   }
 
   /** Fails when an entity has a relation to one that isn't in the list. */
-  private buildMetadata(entities: EntityClass[]): void {
+  private buildMetadata(entities: Entity[]): void {
     const { EntityMetadataBuilder } = this.loadTypeorm<MetadataBuilderModule>(
       "typeorm/metadata-builder/EntityMetadataBuilder.js",
     );
+    const { EntitySchemaTransformer } = this.loadTypeorm<SchemaTransformerModule>(
+      "typeorm/entity-schema/EntitySchemaTransformer.js",
+    );
 
-    const builder = new EntityMetadataBuilder(this.dataSource, this.getStorage());
-    const entityMetadatas = builder.build(entities);
+    const schemas = this.listSchemas().filter((schema) => entities.includes(getTarget(schema)));
+    const schemaStorage = new EntitySchemaTransformer().transform(schemas);
+
+    const entityMetadatas = [
+      ...new EntityMetadataBuilder(this.dataSource, this.getStorage()).build(
+        entities.filter(isEntityClass),
+      ),
+      ...new EntityMetadataBuilder(this.dataSource, schemaStorage).build(),
+    ];
 
     for (const column of entityMetadatas.flatMap(({ columns }) => columns)) {
       column.transformer = undefined;
@@ -325,6 +362,25 @@ function attempt<T>(run: () => T): T | undefined {
 
 function isEntityClass(value: unknown): value is EntityClass {
   return typeof value === "function" && value.prototype !== undefined;
+}
+
+function isSchema(value: unknown): value is EntitySchema {
+  const key = "@instanceof";
+  return (
+    value instanceof Object &&
+    key in value &&
+    Reflect.get(value, key) === Symbol.for("EntitySchema")
+  );
+}
+
+function getName(entity: Entity): string {
+  return isSchema(entity) ? entity.options.name : entity.name;
+}
+
+/** Returns the class that a schema describes, if it has one. */
+function getTarget(entity: Entity): Entity {
+  const target = isSchema(entity) ? entity.options.target : undefined;
+  return isEntityClass(target) ? target : entity;
 }
 
 function isDataSource(value: unknown): value is DataSource {
