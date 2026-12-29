@@ -3,7 +3,7 @@ import type * as ts from "typescript";
 import type { MethodCall } from "./builder-chain";
 import {
   type BuilderCall,
-  type EntityClass,
+  type Entity,
   EVERY_COLUMN,
   PLACEHOLDER,
   type QueryBuilderRuntime,
@@ -58,7 +58,7 @@ export class QueryBuilderReader {
       : undefined;
   }
 
-  private findOwner({ node, name }: MethodCall): { entity?: EntityClass } | undefined {
+  private findOwner({ node, name }: MethodCall): { entity?: Entity } | undefined {
     const owner = this.symbols.getSymbol(name)?.valueDeclaration?.parent;
     const ownerName = owner && typescript.isClassDeclaration(owner) ? owner.name?.text : undefined;
 
@@ -72,7 +72,11 @@ export class QueryBuilderReader {
     return entity && { entity };
   }
 
-  private findEntity(type: ts.Type): EntityClass | undefined {
+  private findEntity(type: ts.Type): Entity | undefined {
+    return this.findClass(type) ?? this.findSchema(type);
+  }
+
+  private findClass(type: ts.Type): Entity | undefined {
     const symbol = type.getSymbol();
     const declaration = symbol?.valueDeclaration;
 
@@ -84,17 +88,39 @@ export class QueryBuilderReader {
       return undefined;
     }
 
-    const file = declaration.getSourceFile();
     const entityType = this.checker.getTypeAtLocation(declaration);
-    const module = this.checker.getSymbolAtLocation(file);
-    const exported =
-      module &&
-      this.checker.getExportsOfModule(module).find((each) => {
-        return this.checker.getDeclaredTypeOfSymbol(each) === entityType;
-      });
+    const [exported] = this.listExports(declaration.getSourceFile()).filter((each) => {
+      return this.checker.getDeclaredTypeOfSymbol(each) === entityType;
+    });
 
-    const loadedFile = file.fileName.replace(DECLARATION_FILE, ".$1js");
-    return exported && this.runtime.findEntity(loadedFile, exported.name);
+    return exported && this.loadEntity(declaration.getSourceFile(), exported);
+  }
+
+  /** Finds the only schema of the type in the file that declares the type. */
+  private findSchema(type: ts.Type): Entity | undefined {
+    const file = (type.aliasSymbol ?? type.getSymbol())?.declarations?.at(0)?.getSourceFile();
+    const schemas = file
+      ? this.listExports(file).filter((each) => {
+          return this.getSchemaType(this.checker.getTypeOfSymbol(each)) === type;
+        })
+      : [];
+
+    return file && schemas.length === 1 ? this.loadEntity(file, schemas[0]) : undefined;
+  }
+
+  /** Returns `Member` for an `EntitySchema<Member>`. */
+  private getSchemaType(type: ts.Type): ts.Type | undefined {
+    const isSchema = this.symbols.findExportName(type.getSymbol(), "typeorm") === "EntitySchema";
+    return isSchema ? this.checker.getTypeArguments(type as ts.TypeReference).at(0) : undefined;
+  }
+
+  private listExports(file: ts.SourceFile): ts.Symbol[] {
+    const module = this.checker.getSymbolAtLocation(file);
+    return module ? this.checker.getExportsOfModule(module) : [];
+  }
+
+  private loadEntity(file: ts.SourceFile, exported: ts.Symbol): Entity | undefined {
+    return this.runtime.findEntity(file.fileName.replace(DECLARATION_FILE, ".$1js"), exported.name);
   }
 
   private readCall({ name, args }: MethodCall): BuilderCall | undefined {
@@ -115,7 +141,8 @@ export class QueryBuilderReader {
   private isTarget(node: ts.Expression): boolean {
     const type = this.checker.getTypeAtLocation(node);
     const isName = (type.flags & typescript.TypeFlags.StringLike) !== 0;
-    return isName || type.getConstructSignatures().length > 0;
+    const isEntity = type.getConstructSignatures().length > 0 || this.getSchemaType(type);
+    return isName || Boolean(isEntity);
   }
 
   private readRow(node: ts.Expression): unknown {
@@ -204,6 +231,12 @@ export class QueryBuilderReader {
 
     if (first.getConstructSignatures().length > 0) {
       return this.findEntity(first) ?? ast.UNRESOLVED;
+    }
+
+    const schemaType = this.getSchemaType(first);
+
+    if (schemaType) {
+      return this.findEntity(schemaType) ?? ast.UNRESOLVED;
     }
 
     if (first.getSymbol()?.name === "QueryRunner") {

@@ -91,6 +91,22 @@ This runs the code of those files each time you lint, so use it only on code you
 
 SafeQL checks the queries on the `entities` that your data source lists, and skips those on other entities. If the list is empty, for example because NestJS fills it with `autoLoadEntities`, SafeQL uses the entities that your queries import. A relation that is given by name, such as `@ManyToOne("Team")`, then needs a list that includes `Team`.
 
+An `EntitySchema` works too. Export it from the file that declares its type, so that SafeQL can tell which schema a `Repository<Member>` reads:
+
+```ts
+export interface Member {
+  id: number;
+  age: number;
+}
+
+export const MemberSchema = new EntitySchema<Member>({
+  name: "member",
+  columns: { id: { type: "int", primary: true }, age: { type: "int" } },
+});
+```
+
+If the schema has a `target` class, it can be in another file.
+
 This needs TypeORM 0.3.7 or later. A chain is checked when all of it is written in one place. SafeQL leaves these alone:
 
 - A builder that is stored in a variable, for example to add a condition in an `if`.
