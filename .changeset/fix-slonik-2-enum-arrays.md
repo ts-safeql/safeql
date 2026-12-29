@@ -2,7 +2,7 @@
 "@ts-safeql/plugin-slonik": patch
 ---
 
-Fix the type of an array of an enum, which Slonik returns as text. If you registered your own parser for one, set its type in `overrides.types`, such as `"_mood": "Mood[]"`.
+Fix the type of an array of an enum, which Slonik returns as text. If you registered your own parser for one, set `"_mood": "any"` in `overrides.types`, so your schema is accepted.
 
 ```ts
 // 🔴 Before: reported, an array was expected

@@ -2,7 +2,7 @@
 "@ts-safeql/plugin-slonik": minor
 ---
 
-Check tags made with `createSqlTag()`, and schemas written with `zod/mini`.
+Check tags made with `createSqlTag()`, and schemas written with `zod/mini`. If your tag has its own `typeParsers`, describe them in `overrides.types`.
 
 ```ts
 const sql = createSqlTag({ typeAliases: { id: z.object({ id: z.number() }) } });

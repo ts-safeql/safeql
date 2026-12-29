@@ -2,7 +2,7 @@
 "@ts-safeql/eslint-plugin": patch
 ---
 
-Accept a `string` for a `uuid`, `bigint` or `numeric` column. With Prisma and Slonik, a `string` for a `uuid` is still an error. To accept only your own type, such as a branded id, set it in `overrides.types`.
+Accept a `string` for a `uuid`, `bigint` or `numeric` column. With Prisma and Slonik, this is still an error. To accept only your own type, such as a branded id, set it in `overrides.types`.
 
 ```ts
 // id: string
