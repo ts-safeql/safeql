@@ -6,9 +6,9 @@ import { setTimeout as sleep } from "node:timers/promises";
 
 type WorkspacePackage = { name: string; version: string; dir: string };
 
-type NotesEntry = { entry: string; alsoIn: string[] };
+type ChangelogEntry = { heading: string; entry: string };
 
-type NotesSection = { name: string; entries: NotesEntry[] };
+type NotesEntry = ChangelogEntry & { packageName: string; alsoIn: string[] };
 
 type GitObject = { sha: string; type: string };
 
@@ -24,6 +24,12 @@ type Release = {
 };
 
 const RELEASE_BODY_LIMIT = 120_000;
+
+const NOTES_SECTIONS = [
+  { title: "Breaking changes", heading: "### Major Changes" },
+  { title: "Features", heading: "### Minor Changes" },
+  { title: "Bug fixes", heading: "### Patch Changes" },
+];
 
 const repository = readRequiredEnv("GITHUB_REPOSITORY");
 const npmWaitSeconds = Number(process.env.NPM_WAIT_SECONDS ?? "120");
@@ -180,42 +186,44 @@ function readVersionAt(commit: string, file: string): string | undefined {
   return json.version;
 }
 
-function collectNotesSections(group: WorkspacePackage[], version: string): NotesSection[] {
+function collectNotesEntries(group: WorkspacePackage[], version: string): NotesEntry[] {
   const shown = new Map<string, NotesEntry>();
-  const sections: NotesSection[] = [];
 
-  for (const pkg of group) {
-    const entries: NotesEntry[] = [];
+  for (const { heading } of NOTES_SECTIONS) {
+    for (const pkg of group) {
+      const entries = readChangelogEntries(pkg, version).filter((item) => item.heading === heading);
 
-    for (const entry of readChangelogEntries(pkg, version)) {
-      const text = entry.replace(/^- [0-9a-f]{7,}: /, "");
-      const earlier = shown.get(text);
+      for (const { entry } of entries) {
+        const text = entry.replace(/^- [0-9a-f]{7,}: /, "");
+        const earlier = shown.get(text);
 
-      if (earlier) {
-        earlier.alsoIn.push(pkg.name);
-        continue;
+        if (earlier) {
+          earlier.alsoIn.push(pkg.name);
+        } else {
+          shown.set(text, { heading, entry, packageName: pkg.name, alsoIn: [] });
+        }
       }
-
-      const item: NotesEntry = { entry, alsoIn: [] };
-      shown.set(text, item);
-      entries.push(item);
-    }
-
-    if (entries.length > 0) {
-      sections.push({ name: pkg.name, entries });
     }
   }
 
-  return sections;
+  return [...shown.values()];
 }
 
 function buildReleaseNotes(group: WorkspacePackage[], version: string): string {
-  const changes = collectNotesSections(group, version).map(({ name, entries }) => {
-    const lines = entries.map(({ entry, alsoIn }) => {
-      return alsoIn.length > 0 ? `${entry}\n\n  Also in ${alsoIn.join(", ")}.` : entry;
+  const entries = collectNotesEntries(group, version);
+
+  const changes = NOTES_SECTIONS.flatMap(({ title, heading }) => {
+    const packages = group.flatMap(({ name }) => {
+      const lines = entries
+        .filter((item) => item.heading === heading && item.packageName === name)
+        .map(({ entry, alsoIn }) =>
+          alsoIn.length > 0 ? `${entry}\n\n  Also in ${alsoIn.join(", ")}.` : entry,
+        );
+
+      return lines.length > 0 ? [`### ${name}\n\n${lines.join("\n")}`] : [];
     });
 
-    return `## ${name}\n\n${lines.join("\n")}`;
+    return packages.length > 0 ? [`## ${title}`, ...packages] : [];
   });
 
   const published = `Published to npm: ${group.map((pkg) => `\`${pkg.name}@${version}\``).join(", ")}.`;
@@ -229,7 +237,7 @@ function buildReleaseNotes(group: WorkspacePackage[], version: string): string {
     : `${body.slice(0, RELEASE_BODY_LIMIT)}\n\nThe rest is in each package's CHANGELOG.md.`;
 }
 
-function readChangelogEntries(pkg: WorkspacePackage, version: string): string[] {
+function readChangelogEntries(pkg: WorkspacePackage, version: string): ChangelogEntry[] {
   const changelog = readFileSync(path.join(pkg.dir, "CHANGELOG.md"), "utf8");
   const heading = `## ${version}`;
   const lines = changelog.split("\n");
@@ -241,15 +249,19 @@ function readChangelogEntries(pkg: WorkspacePackage, version: string): string[] 
 
   const end = lines.findIndex((line, index) => index > start && line.startsWith("## "));
 
-  const section = lines
+  return lines
     .slice(start + 1, end === -1 ? undefined : end)
-    .filter((line) => !line.startsWith("### "))
-    .join("\n");
+    .join("\n")
+    .split(/\n(?=### )/)
+    .flatMap((section) => {
+      const [heading] = section.trim().split("\n", 1);
 
-  return section
-    .split(/\n(?=- )/)
-    .map((block) => block.trim())
-    .filter((block) => block.startsWith("- ") && !block.startsWith("- Updated dependencies"));
+      return section
+        .split(/\n(?=- )/)
+        .map((block) => block.trim())
+        .filter((block) => block.startsWith("- ") && !block.startsWith("- Updated dependencies"))
+        .map((entry) => ({ heading, entry }));
+    });
 }
 
 function getTagCommit(tag: string): string | null {

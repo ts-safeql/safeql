@@ -212,7 +212,7 @@ describe("github-release", () => {
     });
   });
 
-  it("should merge the changelogs without dependency-only or repeated entries", () => {
+  it("should split the merged changelogs into breaking changes, features and bug fixes", () => {
     // ARRANGE
     const repo = new ReleaseRepository();
 
@@ -220,9 +220,13 @@ describe("github-release", () => {
       core: [
         "### Major Changes",
         "",
-        "- 1a2b3c4: Fix both packages.",
+        "- 1a2b3c4: Change both packages.",
         "",
         "  With a second paragraph.",
+        "",
+        "### Minor Changes",
+        "",
+        "- 2b3c4d5: Add to the core.",
         "",
         "### Patch Changes",
         "",
@@ -233,9 +237,11 @@ describe("github-release", () => {
       plugin: [
         "### Patch Changes",
         "",
-        "- 1a2b3c4: Fix both packages.",
+        "- 1a2b3c4: Change both packages.",
         "",
         "  With a second paragraph.",
+        "",
+        "- 5d6e7f8: Fix the plugin.",
       ],
     });
 
@@ -247,14 +253,31 @@ describe("github-release", () => {
     // ASSERT
     expect(repo.readState().releases["v6.0.0"].body).toBe(
       [
-        "## @scope/core",
+        "## Breaking changes",
         "",
-        "- 1a2b3c4: Fix both packages.",
+        "### @scope/core",
+        "",
+        "- 1a2b3c4: Change both packages.",
         "",
         "  With a second paragraph.",
         "",
         "  Also in @scope/plugin.",
+        "",
+        "## Features",
+        "",
+        "### @scope/core",
+        "",
+        "- 2b3c4d5: Add to the core.",
+        "",
+        "## Bug fixes",
+        "",
+        "### @scope/core",
+        "",
         "- 9f8e7d6: Fix the core.",
+        "",
+        "### @scope/plugin",
+        "",
+        "- 5d6e7f8: Fix the plugin.",
         "",
         "Published to npm: `@scope/core@6.0.0`, `@scope/plugin@6.0.0`.",
       ].join("\n"),
