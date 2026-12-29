@@ -139,6 +139,14 @@ describe("a query builder on an entity schema", () => {
       "a repository in a variable",
       'const clubs = manager.getRepository(ClubSchema);\nclubs.createQueryBuilder("c")',
     ],
+    [
+      "a repository with more methods",
+      'manager.getRepository(ClubSchema).extend({}).createQueryBuilder("c")',
+    ],
+    [
+      "a repository in a class field",
+      'class Clubs { items = manager.getRepository(ClubSchema); }\nnew Clubs().items.createQueryBuilder("c")',
+    ],
   ])("should use the schema that %s names when its type has another one", (_, code) => {
     // ARRANGE
     writeFile("club.ts", CLUB);
@@ -169,6 +177,22 @@ describe("a query builder on an entity schema", () => {
     // ASSERT
     expect(query).toEqual({ sql: 'SELECT "t"."id" AS "t_id" FROM "teams" "t"' });
   });
+
+  it.each(["teams", "Team"])(
+    "should leave a schema whose %s differs from the built one",
+    (name) => {
+      // ARRANGE
+      writeFile("data-source.ts", DATA_SOURCE.replace("./team", "./built-team"));
+      writeFile("built-team.js", BUILT_TEAM);
+      writeFile("team.ts", TEAM.replace(`"${name}"`, '"clubs"'));
+
+      // ACT
+      const query = buildSql('manager.createQueryBuilder(TeamSchema, "t").getMany()');
+
+      // ASSERT
+      expect(query).toEqual({ skipped: true });
+    },
+  );
 
   it("should count a schema with a named and a default export once", () => {
     // ARRANGE

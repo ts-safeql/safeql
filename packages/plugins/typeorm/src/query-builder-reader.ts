@@ -79,17 +79,37 @@ export class QueryBuilderReader {
     return entity && { entity };
   }
 
-  /** Returns the schema in `getRepository(MemberSchema)`, also when a variable holds the repository. */
+  /** Returns the schema in `getRepository(MemberSchema)`, also when a variable or a field holds the repository. */
   private findSchemaArgument(node: ts.Expression): ts.Node | undefined {
     const repository = this.symbols.unwrap(node);
-    const initializer = typescript.isIdentifier(repository)
-      ? this.symbols.findInitializer(repository)
-      : repository;
-    const call = initializer && this.symbols.unwrap(initializer);
-    const [argument] = call && typescript.isCallExpression(call) ? call.arguments : [];
+    const name = typescript.isPropertyAccessExpression(repository) ? repository.name : repository;
+    const symbol = this.symbols.resolveAliasedSymbol(this.symbols.getSymbol(name));
+    const declaration = symbol?.valueDeclaration;
 
-    return argument && this.getSchemaType(this.checker.getTypeAtLocation(argument))
-      ? this.symbols.unwrap(argument)
+    const isHeld =
+      declaration &&
+      (typescript.isVariableDeclaration(declaration) ||
+        typescript.isPropertyDeclaration(declaration));
+
+    return this.findSchemaInCalls((isHeld && declaration.initializer) || repository);
+  }
+
+  /** Reads `getRepository(MemberSchema)`, or a call on it such as `.extend({})`. */
+  private findSchemaInCalls(node: ts.Node): ts.Node | undefined {
+    const call = this.symbols.unwrap(node);
+
+    if (!typescript.isCallExpression(call)) {
+      return undefined;
+    }
+
+    const [argument] = call.arguments;
+
+    if (argument && this.getSchemaType(this.checker.getTypeAtLocation(argument))) {
+      return this.symbols.unwrap(argument);
+    }
+
+    return typescript.isPropertyAccessExpression(call.expression)
+      ? this.findSchemaInCalls(call.expression.expression)
       : undefined;
   }
 
