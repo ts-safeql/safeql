@@ -2,7 +2,7 @@
 "@ts-safeql/eslint-plugin": patch
 ---
 
-Report a value that can be `null` when it is written to a `NOT NULL` column. This also works with the insert and update helpers of Postgres.js and Kysely.
+Report a value that can be `null` when it is written to a `NOT NULL` column. This also works with `sql({ name })` in Postgres.js, and with `sql.val(name)` and nested `sql` fragments in Kysely.
 
 ```ts
 // name: string | null

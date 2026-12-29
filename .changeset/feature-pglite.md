@@ -2,7 +2,7 @@
 "@ts-safeql/plugin-pglite": minor
 ---
 
-New plugin: check queries without a PostgreSQL server. It applies your `.sql` or Kysely migrations to [PGlite](https://pglite.dev), which runs inside Node.js.
+New plugin: check queries without a PostgreSQL server. It applies your `.sql` or Kysely migrations to [PGlite](https://pglite.dev), which runs inside Node.js. For Kysely migrations, use `plugins: [pglite(), kysely()]`.
 
 ```js
 safeql.configs.connections({
