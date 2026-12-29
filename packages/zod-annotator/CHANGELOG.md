@@ -1,5 +1,12 @@
 # @ts-safeql/zod-annotator
 
+## 6.2.0
+
+### Patch Changes
+
+- Updated dependencies [66977a6]
+  - @ts-safeql/plugin-utils@6.2.0
+
 ## 6.1.0
 
 ### Patch Changes

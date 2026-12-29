@@ -1,5 +1,51 @@
 # @ts-safeql/plugin-kysely
 
+## 6.2.0
+
+### Minor Changes
+
+- 66977a6: Check builder chains that contain `sql` in projects that use `CamelCasePlugin`. Set `kysely({ builder: true, camelCase: true })`.
+
+  ```ts
+  // 🔴 Before: column "firstName" does not exist
+  // 🟢 After:  no error
+  db.selectFrom("person")
+    .select(["firstName", sql<string>`upper(first_name)`.as("loudName")])
+    .execute();
+  ```
+
+### Patch Changes
+
+- 66977a6: Fix false syntax errors for `sql` fragments in variables, helpers, `.set()` and `.values()`. The plugin now needs Kysely 0.28 or later.
+
+  ```ts
+  // 🔴 Before: syntax error at or near "trim"
+  // 🟢 After:  no error
+  db.updateTable("person")
+    .set({ name: sql`trim(${name})` })
+    .execute();
+  ```
+
+- 66977a6: Fix the types of arrays with `PostgresDialect`, so they match what `node-postgres` returns. An array of an enum is a `string`, and `numeric[]` is `number[]`. If you registered your own parser for one, set its type in `overrides.types`, such as `"_mood": "Mood[]"`.
+
+  ```ts
+  // 🔴 Before: { moods: ("sad" | "happy")[] }
+  // 🟢 After:  { moods: string }
+  sql`SELECT moods FROM review`;
+  ```
+
+- 66977a6: Accept a `string` for a `json` or `jsonb` column with `PostgresDialect`.
+
+  ```ts
+  // 🔴 Before: column "settings" is of type jsonb but expression is of type text
+  // 🟢 After:  no error
+  sql`UPDATE users SET settings = ${JSON.stringify(settings)}`;
+  ```
+
+- 66977a6: Apply an edited TypeScript migration without restarting the editor.
+- Updated dependencies [66977a6]
+  - @ts-safeql/plugin-utils@6.2.0
+
 ## 6.1.0
 
 ### Minor Changes
