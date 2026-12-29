@@ -46,6 +46,46 @@ const DATA_SOURCE = dedent`
   export const dataSource = new DataSource({ type: "postgres", entities: [MemberSchema, TeamSchema] });
 `;
 
+const EMPTY_DATA_SOURCE = dedent`
+  import { DataSource } from "typeorm";
+  import { env } from "./env";
+
+  export const dataSource = new DataSource({ type: "postgres", url: env.URL, entities: [] });
+`;
+
+const STRICT_ENV = dedent`
+  export const env = new Proxy({ URL: "postgres://localhost" }, {
+    get(target, name) {
+      if (name in target) {
+        return Reflect.get(target, name);
+      }
+
+      throw new ReferenceError("Env var not found: " + String(name));
+    },
+  });
+`;
+
+const CLUB = dedent`
+  import { EntitySchema } from "typeorm";
+  import { TeamSchema, type Team } from "./team";
+
+  export const ClubSchema = new EntitySchema<Team>({
+    ...TeamSchema.options,
+    name: "Club",
+    tableName: "clubs",
+  });
+`;
+
+const BUILT_TEAM = dedent`
+  const { EntitySchema } = require("typeorm");
+
+  exports.TeamSchema = new EntitySchema({
+    name: "Team",
+    tableName: "teams",
+    columns: { id: { type: "int", primary: true } },
+  });
+`;
+
 const SELECT_MEMBER =
   'SELECT "m"."id" AS "m_id", "m"."full_name" AS "m_full_name", "m"."team_id" AS "m_team_id" FROM "members" "m"';
 
@@ -92,21 +132,16 @@ describe("a query builder on an entity schema", () => {
     expect(query).toEqual({ sql });
   });
 
-  it("should use the schema that a query names when its type has another one", () => {
+  it.each([
+    ["a query", 'manager.createQueryBuilder(ClubSchema, "c")'],
+    ["a repository", 'manager.getRepository(ClubSchema).createQueryBuilder("c")'],
+    [
+      "a repository in a variable",
+      'const clubs = manager.getRepository(ClubSchema);\nclubs.createQueryBuilder("c")',
+    ],
+  ])("should use the schema that %s names when its type has another one", (_, code) => {
     // ARRANGE
-    writeFile(
-      "club.ts",
-      dedent`
-        import { EntitySchema } from "typeorm";
-        import { TeamSchema, type Team } from "./team";
-
-        export const ClubSchema = new EntitySchema<Team>({
-          ...TeamSchema.options,
-          name: "Club",
-          tableName: "clubs",
-        });
-      `,
-    );
+    writeFile("club.ts", CLUB);
     writeFile(
       "data-source.ts",
       DATA_SOURCE.replace("TeamSchema]", "TeamSchema, ClubSchema]").concat(
@@ -115,13 +150,60 @@ describe("a query builder on an entity schema", () => {
     );
 
     // ACT
-    const query = buildSql(dedent`
-      import { ClubSchema } from "${path.join(folder, "club")}";
-      manager.createQueryBuilder(ClubSchema, "c").getMany()
-    `);
+    const query = buildSql(
+      `import { ClubSchema } from "${path.join(folder, "club")}";\n${code}.getMany()`,
+    );
 
     // ASSERT
     expect(query).toEqual({ sql: 'SELECT "c"."id" AS "c_id" FROM "clubs" "c"' });
+  });
+
+  it("should build a query on the source of a schema that is listed as a built file", () => {
+    // ARRANGE
+    writeFile("data-source.ts", DATA_SOURCE.replace("./team", "./built-team"));
+    writeFile("built-team.js", BUILT_TEAM);
+
+    // ACT
+    const query = buildSql('manager.createQueryBuilder(TeamSchema, "t").getMany()');
+
+    // ASSERT
+    expect(query).toEqual({ sql: 'SELECT "t"."id" AS "t_id" FROM "teams" "t"' });
+  });
+
+  it("should count a schema with a named and a default export once", () => {
+    // ARRANGE
+    writeFile("team.ts", `${TEAM}\nexport default TeamSchema;`);
+
+    // ACT
+    const query = buildSql('teams.createQueryBuilder("t").getMany()');
+
+    // ASSERT
+    expect(query).toEqual({ sql: 'SELECT "t"."id" AS "t_id" FROM "teams" "t"' });
+  });
+
+  it("should build a query next to a schema with an unknown relation", () => {
+    // ARRANGE
+    writeFile("data-source.ts", DATA_SOURCE.replace("[MemberSchema, TeamSchema]", "[]"));
+    writeFile("member.ts", MEMBER.replace('target: "Team"', 'target: "Club"'));
+    buildSql('members.createQueryBuilder("m").getMany()');
+
+    // ACT
+    const query = buildSql('teams.createQueryBuilder("t").getMany()');
+
+    // ASSERT
+    expect(query).toEqual({ sql: 'SELECT "t"."id" AS "t_id" FROM "teams" "t"' });
+  });
+
+  it("should accept a file that exports settings which fail on an unknown name", () => {
+    // ARRANGE
+    writeFile("env.ts", STRICT_ENV);
+    writeFile("data-source.ts", EMPTY_DATA_SOURCE);
+
+    // ACT
+    const query = buildSql('teams.createQueryBuilder("t").getMany()');
+
+    // ASSERT
+    expect(query).toEqual({ sql: 'SELECT "t"."id" AS "t_id" FROM "teams" "t"' });
   });
 
   it("should build a query on a schema whose class is not exported", () => {

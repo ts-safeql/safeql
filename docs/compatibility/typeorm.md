@@ -105,7 +105,7 @@ export const MemberSchema = new EntitySchema<Member>({
 });
 ```
 
-If the schema has a `target` class, it can be in another file.
+If the schema has a `target` class and your data source lists it, it can be in another file.
 
 This needs TypeORM 0.3.7 or later. A chain is checked when all of it is written in one place. SafeQL leaves these alone:
 

@@ -75,7 +75,9 @@ export class QueryBuilderRuntime {
 
   findEntity(file: string, exportName: string): Entity | undefined {
     const exported = attempt(() => this.project.load(file)[exportName]);
-    const schema = this.listSchemas().find((each) => each === exported);
+    const schema = isSchema(exported)
+      ? this.listSchemas().find((each) => each === exported || this.isCopy(each, exported))
+      : undefined;
     const target = schema ? getTarget(schema) : exported;
     const entities = this.listEntities();
     const entity = entities.find((each) => each === target);
@@ -174,20 +176,27 @@ export class QueryBuilderRuntime {
       .every((entity) => this.isListed(entity));
   }
 
-  /** A query can import the source of an entity that is listed as a built file, or the other way around. */
   private isListed(entity: EntityClass): boolean {
-    if (this.listed.length === 0 || this.listed.map(getTarget).includes(entity)) {
-      return true;
+    return (
+      this.listed.length === 0 ||
+      this.listed.some((each) => getTarget(each) === entity || this.isCopy(each, entity))
+    );
+  }
+
+  /** A query can import the source of an entity that is listed as a built file, or the other way around. */
+  private isCopy(listed: Entity, entity: Entity): boolean {
+    if (getName(listed) !== getName(entity) || this.getTable(listed) !== this.getTable(entity)) {
+      return false;
     }
 
-    const { tables } = this.getStorage();
-    const built = new Set(this.project.listBuiltExports());
-    const getTable = (each: EntityClass) => tables.find(({ target }) => target === each)?.name;
+    const built = this.project.listBuiltExports();
+    return built.includes(listed) !== built.includes(entity);
+  }
 
-    return this.listed.filter(isEntityClass).some((each) => {
-      const isOtherFile = built.has(each) !== built.has(entity);
-      return isOtherFile && each.name === entity.name && getTable(each) === getTable(entity);
-    });
+  private getTable(entity: Entity): string | undefined {
+    return isSchema(entity)
+      ? entity.options.tableName
+      : this.getStorage().tables.find(({ target }) => target === entity)?.name;
   }
 
   private listEntities(): Entity[] {
@@ -356,7 +365,16 @@ function isEntityClass(value: unknown): value is EntityClass {
 }
 
 function isSchema(value: unknown): value is EntitySchema {
-  return Object(value)["@instanceof"] === Symbol.for("EntitySchema");
+  const key = "@instanceof";
+  return (
+    value instanceof Object &&
+    key in value &&
+    Reflect.get(value, key) === Symbol.for("EntitySchema")
+  );
+}
+
+function getName(entity: Entity): string {
+  return isSchema(entity) ? entity.options.name : entity.name;
 }
 
 /** Returns the class that a schema describes, if it has one. */

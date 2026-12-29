@@ -58,7 +58,7 @@ export class QueryBuilderReader {
       : undefined;
   }
 
-  private findOwner({ node, name }: MethodCall): { entity?: Entity } | undefined {
+  private findOwner({ node, receiver, name }: MethodCall): { entity?: Entity } | undefined {
     const owner = this.symbols.getSymbol(name)?.valueDeclaration?.parent;
     const ownerName = owner && typescript.isClassDeclaration(owner) ? owner.name?.text : undefined;
 
@@ -66,10 +66,31 @@ export class QueryBuilderReader {
       return ownerName && GENERAL_OWNERS.includes(ownerName) ? {} : undefined;
     }
 
+    const schema = this.findSchemaArgument(receiver);
+
+    if (schema) {
+      const entity = this.findNamedSchema(schema);
+      return entity && { entity };
+    }
+
     const builder = this.checker.getNonNullableType(this.checker.getTypeAtLocation(node));
     const type = this.checker.getTypeArguments(builder as ts.TypeReference).at(0);
     const entity = type && this.findEntity(type);
     return entity && { entity };
+  }
+
+  /** Returns the schema in `getRepository(MemberSchema)`, also when a variable holds the repository. */
+  private findSchemaArgument(node: ts.Expression): ts.Node | undefined {
+    const repository = this.symbols.unwrap(node);
+    const initializer = typescript.isIdentifier(repository)
+      ? this.symbols.findInitializer(repository)
+      : repository;
+    const call = initializer && this.symbols.unwrap(initializer);
+    const [argument] = call && typescript.isCallExpression(call) ? call.arguments : [];
+
+    return argument && this.getSchemaType(this.checker.getTypeAtLocation(argument))
+      ? this.symbols.unwrap(argument)
+      : undefined;
   }
 
   private findEntity(type: ts.Type): Entity | undefined {
@@ -99,13 +120,13 @@ export class QueryBuilderReader {
   /** Finds the only schema of the type in the file that declares the type. */
   private findSchema(type: ts.Type): Entity | undefined {
     const file = (type.aliasSymbol ?? type.getSymbol())?.declarations?.at(0)?.getSourceFile();
-    const schemas = file
-      ? this.listExports(file).filter((each) => {
-          return this.getSchemaType(this.checker.getTypeOfSymbol(each)) === type;
-        })
-      : [];
+    const exports = file ? this.listExports(file) : [];
+    const schemas = exports.filter((each) => {
+      return this.getSchemaType(this.checker.getTypeOfSymbol(each)) === type;
+    });
 
-    return file && schemas.length === 1 ? this.loadEntity(file, schemas[0]) : undefined;
+    const distinct = new Set(schemas.map((each) => this.symbols.resolveAliasedSymbol(each)));
+    return file && distinct.size === 1 ? this.loadEntity(file, schemas[0]) : undefined;
   }
 
   /** Finds the schema that the expression names, which can be another one than its type has. */
