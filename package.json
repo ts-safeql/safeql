@@ -9,7 +9,7 @@
   "scripts": {
     "build": "turbo run build",
     "typecheck": "turbo run typecheck",
-    "test": "turbo run test",
+    "test": "turbo run test --concurrency=2",
     "test:scripts": "tsc -p scripts && vitest run --root scripts",
     "lint": "turbo run lint",
     "lint!": "turbo run lint!",
