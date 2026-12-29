@@ -107,6 +107,8 @@ export const MemberSchema = new EntitySchema<Member>({
 
 If the schema has a `target` class and your data source lists it, it can be in another file.
 
+Give each schema its own type. When two schemas share one, SafeQL can check a `Repository<Member>` against the wrong table, for example in a class that gets the repository in its constructor.
+
 This needs TypeORM 0.3.7 or later. A chain is checked when all of it is written in one place. SafeQL leaves these alone:
 
 - A builder that is stored in a variable, for example to add a condition in an `if`.
