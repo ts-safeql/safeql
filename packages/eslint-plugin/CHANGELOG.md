@@ -1,5 +1,70 @@
 # @ts-safeql/eslint-plugin
 
+## 6.2.0
+
+### Minor Changes
+
+- 66977a6: Add types for more JSON that used to be `any`: columns with a [pg_jsonschema](https://github.com/supabase/pg_jsonschema) check, keys read with `->` or `->>`, objects merged with `||`, and JSON built from a function's rows. A plain `jsonb` column is still `any`. An annotation that differs from the schema is now reported; to keep your own type, set it in `overrides.columns`.
+
+  ```ts
+  // 🔴 Before: { name: any; id: string | null }
+  // 🟢 After:  { name: string; id: string }
+  sql`SELECT to_jsonb(m) -> 'name' AS name, to_jsonb(m) ->> 'id' AS id FROM member m`;
+  ```
+
+- 66977a6: Accept an absolute path in `migrationsDir`, so packages of a monorepo can share one folder. If yours starts with `/` but is relative to your package, remove the slash.
+
+  ```js
+  // 🔴 Before: read as a folder inside your package
+  // 🟢 After:  read as an absolute path
+  migrationsDir: path.join(import.meta.dirname, "packages/db/migrations"),
+  ```
+
+- 66977a6: Support `eslint --concurrency` with `migrationsDir`.
+
+### Patch Changes
+
+- 66977a6: Fix the type of an array of a domain. The `postgres` driver returns its elements as text. To get numbers, cast it: `ratings::int[]`.
+
+  ```ts
+  // CREATE DOMAIN rating AS int
+  // 🔴 Before: { ratings: number[] }
+  // 🟢 After:  { ratings: string[] }
+  sql`SELECT ratings FROM member`;
+  ```
+
+- 66977a6: Report a value that can be `null` when it is written to a `NOT NULL` column. This also works with `sql({ name })` in Postgres.js, and with `sql.val(name)` and nested `sql` fragments in Kysely.
+
+  ```ts
+  // name: string | null
+  // 🔴 Before: no error
+  // 🟢 After:  null value in column "name" of relation "member" violates not-null constraint
+  sql`INSERT INTO member (name) VALUES (${name})`;
+  ```
+
+- 66977a6: Remove `| null` from more results that are never null: comparisons, `IN (SELECT ...)`, `NOT (...)`, `RETURNING`, many built-in functions, your own SQL functions and PostgreSQL's system views. `eslint --fix` updates your annotations, unless `enforceType` is `"suggest"`.
+
+  ```ts
+  // 🔴 Before: { deleted_at: Date | null }
+  // 🟢 After:  { deleted_at: Date }
+  sql`UPDATE member SET deleted_at = now() WHERE id = ${id} RETURNING deleted_at`;
+  ```
+
+  Credits: @abrahamguo (#777, #778), @CarlAllenn (#781), @agustin18 (#790, #791)
+
+- 66977a6: Accept a `string` for a `uuid`, `bigint` or `numeric` column. With Prisma and Slonik, this is still an error. To accept only your own type, such as a branded id, set it in `overrides.types`.
+
+  ```ts
+  // id: string
+  // 🔴 Before: operator does not exist: uuid = text
+  // 🟢 After:  no error
+  sql`SELECT name FROM member WHERE public_id = ${id}`;
+  ```
+
+- 66977a6: Fix deeply nested subqueries slowing down the editor.
+- Updated dependencies [66977a6]
+  - @ts-safeql/plugin-utils@6.2.0
+
 ## 6.1.0
 
 ### Minor Changes

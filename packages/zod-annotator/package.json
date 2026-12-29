@@ -1,6 +1,6 @@
 {
   "name": "@ts-safeql/zod-annotator",
-  "version": "6.1.0",
+  "version": "6.2.0",
   "description": "Zod schema annotator for SafeQL plugins",
   "license": "MIT",
   "repository": {

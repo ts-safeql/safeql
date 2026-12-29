@@ -1,5 +1,16 @@
 # @ts-safeql/plugin-utils
 
+## 6.2.0
+
+### Minor Changes
+
+- 66977a6: Add to the plugin API:
+
+  - `resolveQuery` can return SQL that is passed as text.
+  - `transform`, returned from `onTarget`, says what a tag returns.
+  - `checksChoices` checks queries that choose between fragments.
+  - `createShadowDatabase` runs migrations in the plugin's own database.
+
 ## 6.1.0
 
 ### Minor Changes
