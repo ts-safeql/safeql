@@ -203,6 +203,11 @@ export class CheckSqlReporter {
     });
   }
 
+  private skipParentheses(node: TSESTree.Node | TSESTree.Token): TSESTree.Node | TSESTree.Token {
+    const next = this.context.sourceCode.getTokenAfter(node);
+    return next?.value === ")" ? this.skipParentheses(next) : node;
+  }
+
   private reportComparison(params: ComparisonFinding) {
     const { tag, baseNode, typeParameter, enforceType, comparison } = params;
 
@@ -217,7 +222,7 @@ export class CheckSqlReporter {
           suggestionId: "missingTypeAnnotations",
           data: { fix: comparison.fixText },
           fix: (fixer: RuleFixer) => {
-            return fixer.insertTextAfterRange(baseNode.range, `<${comparison.fixText}>`);
+            return fixer.insertTextAfter(this.skipParentheses(baseNode), `<${comparison.fixText}>`);
           },
           enforceType,
         });

@@ -44,7 +44,7 @@ export interface PluginTypeFacts {
   listDeclarations(node: TSESTree.Identifier): readonly TSESTree.Node[];
   /** Returns whether the identifier names a variable that can get another value, so its initializer proves nothing. */
   isReassignable(node: TSESTree.Identifier): boolean;
-  /** Returns the names of the node's type and apparent type that are declared in `moduleName`. */
+  /** Returns the names declared in `moduleName` of the node's type, its base types and its union or intersection members. */
   listTypeNamesFrom(node: TSESTree.Node, moduleName: string): readonly string[];
   getStaticValue(node: TSESTree.Node): StaticValue | Unresolved;
 }

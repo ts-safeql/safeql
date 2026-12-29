@@ -70,6 +70,20 @@ describe("postgres-js fragments held in a variable", () => {
           }
         `,
       ),
+      ...["db.one", "db.first({})"].map((tag) =>
+        accept(
+          `a filter in a variable that only the client's own tag ${tag} uses`,
+          dedent`
+            type Tag = (strings: TemplateStringsArray, ...values: unknown[]) => Promise<unknown>;
+            type Database = postgres.Sql & { one: Tag; first(options: object): Tag };
+
+            function find(db: Database, id: number) {
+              const filter = db\`WHERE id = \${id}\`;
+              return ${tag}\`SELECT id FROM member \${filter}\`;
+            }
+          `,
+        ),
+      ),
       accept(
         "columns that another file chooses",
         dedent`
@@ -131,6 +145,15 @@ describe("postgres-js fragments held in a variable", () => {
             const rows = await query;
             return sql<{ id: number }[]>\`SELECT id FROM member WHERE id = \${rows.length}\`;
           }
+        `,
+        { at: "missing_column", error: 'column "missing_column" does not exist' },
+      ),
+      report(
+        "a wrong query that another library's tag uses",
+        dedent`
+          declare function html(strings: TemplateStringsArray, ...values: unknown[]): string;
+          const query = sql<{ id: number }[]>\`SELECT missing_column FROM member\`;
+          html\`<ul>\${query.then((rows) => rows.length)}</ul>\`;
         `,
         { at: "missing_column", error: 'column "missing_column" does not exist' },
       ),
