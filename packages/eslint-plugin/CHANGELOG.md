@@ -1,5 +1,33 @@
 # @ts-safeql/eslint-plugin
 
+## 6.2.2
+
+### Patch Changes
+
+- ae2296f: A plugin can now have SafeQL check only the SQL of a function call, without asking for a type annotation. Return `skipTypeAnnotations: true` from `resolveQuery`:
+
+  ```ts
+  // 🔴 Before: Query is missing type annotation
+  // 🟢 After:  no error, and the SQL is still checked
+  db.run("all");
+  ```
+
+  A plugin's own `typeCheck` now also runs when the function is generic, in place of SafeQL's check.
+
+- 321b51f: The published files no longer have a hash in their names, so a `pnpm patch` can also fit the next release:
+
+  ```sh
+  # 🔴 Before: a new name when the code changes
+  dist/shared/eslint-plugin.CX-lprjy.mjs
+  # 🟢 After:  the same name
+  dist/shared/rules.mjs
+  ```
+
+- Updated dependencies [9dd878e]
+- Updated dependencies [ae2296f]
+- Updated dependencies [321b51f]
+  - @ts-safeql/plugin-utils@6.2.2
+
 ## 6.2.1
 
 ### Patch Changes
