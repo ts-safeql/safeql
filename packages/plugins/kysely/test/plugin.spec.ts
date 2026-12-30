@@ -667,12 +667,12 @@ db.selectFrom("person").select(sql\`\${sql.ref(col)}\`.as("x")).execute();`,
         errors: [{ messageId: "invalidQuery", line: 4, column: 91, endLine: 4, endColumn: 102 }],
       },
       {
-        name: "should report the call when the last of several fragments ends too early",
+        name: "should report the last method when the last of several fragments ends too early",
         options: withBuilderConnection(),
         code: toKyselyBuilderSource(
           `db.selectFrom("person").select(sql<string>\`upper(name)\`.as("a")).where(sql<SqlBool>\`id =\`).execute()`,
         ),
-        errors: [{ messageId: "invalidQuery", line: 4, column: 1, endLine: 4, endColumn: 101 }],
+        errors: [{ messageId: "invalidQuery", line: 4, column: 92, endLine: 4, endColumn: 99 }],
       },
       {
         name: "invalid function in embedded sql squiggles the function name",

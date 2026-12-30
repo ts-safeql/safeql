@@ -343,6 +343,15 @@ interface GetSourceLocationParams {
   readonly extendToWord: boolean;
 }
 
+/** Returns `execute` for `db.selectFrom("person").execute()`, and nothing for a call that isn't in a chain. */
+function findLastMethod(node: TSESTree.Node): TSESTree.Node | undefined {
+  return node.type === "CallExpression" &&
+    node.callee.type === "MemberExpression" &&
+    node.callee.object.type === "CallExpression"
+    ? node.callee.property
+    : undefined;
+}
+
 class QueryErrorLocator {
   constructor(private readonly sourceCode: Readonly<SourceCode>) {}
 
@@ -391,11 +400,17 @@ class QueryErrorLocator {
       }
     }
 
-    return this.getSourceLocation({
-      tag,
-      range: [sourceStart, sourceEnd],
-      extendToWord: matchingSourceMap === undefined,
-    });
+    const isWholeTag =
+      matchingSourceMap?.original.text.length === this.sourceCode.getText(tag).length;
+
+    return (
+      (isWholeTag && findLastMethod(tag)?.loc) ||
+      this.getSourceLocation({
+        tag,
+        range: [sourceStart, sourceEnd],
+        extendToWord: matchingSourceMap === undefined,
+      })
+    );
   }
 
   private extractErrorToken(message: string): string | undefined {

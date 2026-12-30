@@ -197,7 +197,7 @@ export type ResultTransform = string | ((statement: StatementKind) => string);
 
 export interface ResolvedQueryVersion {
   text: string;
-  /** Which code each part of the SQL comes from. SafeQL reports an error in any other part at the call. */
+  /** Which code each part of the SQL comes from. SafeQL reports an error in any other part at the call, or at the last method of a chain. */
   sourcemaps: QuerySourceMapEntry[];
   /** A name for each side of a choice that this version has. A version isn't reported when each of its sides works in another one. */
   choices?: readonly string[];
