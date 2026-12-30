@@ -328,6 +328,51 @@ main {
   line-height: 1.6;
 }
 
+.endpoint + p {
+  font-size: 16px;
+}
+
+.section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+
+.section-head h3 {
+  margin: 0;
+}
+
+.segmented {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--radius-control);
+  background: var(--muted);
+}
+
+.segment {
+  padding: 4px 11px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted-foreground);
+  font: 500 12px / 1 var(--mono);
+  cursor: pointer;
+  transition:
+    color 150ms,
+    background-color 150ms;
+}
+
+.segment:hover {
+  color: var(--foreground);
+}
+
+.segment[aria-pressed="true"] {
+  background: var(--background);
+  color: var(--foreground);
+}
+
 .endpoint {
   display: flex;
   align-items: center;

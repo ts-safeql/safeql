@@ -133,15 +133,18 @@
           </p>
         </section>
         <section>
-          <h3>Request</h3>
+          <div class="section-head">
+            <h3>Request</h3>
+            <div class="segmented" role="group" aria-label="Format">
+              <button type="button" class="segment" data-format="text">text</button>
+              <button type="button" class="segment" data-format="json">json</button>
+            </div>
+          </div>
           <pre class="snippet"><code id="api-curl"></code></pre>
         </section>
         <section>
           <h3>Response</h3>
           <pre class="snippet"><code id="api-response"></code></pre>
-          <p class="drawer-note">
-            Add <code>Accept: application/json</code> to get JSON instead.
-          </p>
         </section>
         <p class="drawer-note">Each request runs on its own empty database, and nothing is saved.</p>
         <nav class="drawer-links">

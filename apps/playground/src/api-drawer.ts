@@ -1,3 +1,5 @@
+export type ApiFormat = "text" | "json";
+
 export interface CurlToken {
   readonly text: string;
   readonly kind?: "command" | "flag" | "url" | "punctuation" | "key";
@@ -8,30 +10,72 @@ export function setupApiDrawer(trigger: HTMLElement): void {
   const curl = drawer.querySelector<HTMLElement>("#api-curl")!;
   const response = drawer.querySelector<HTMLElement>("#api-response")!;
   const close = drawer.querySelector<HTMLButtonElement>("[data-close-drawer]")!;
+  const segments = drawer.querySelectorAll<HTMLButtonElement>("[data-format]");
 
-  curl.replaceChildren(...curlTokens(location.origin).map(toNode));
-  response.textContent = exampleResponse(location.origin);
+  let format: ApiFormat = "text";
+
+  const render = () => {
+    curl.replaceChildren(...curlTokens(location.origin, format).map(toNode));
+    response.textContent = exampleResponse(location.origin, format);
+    for (const segment of segments) {
+      segment.setAttribute("aria-pressed", String(segment.dataset.format === format));
+    }
+  };
+
+  for (const segment of segments) {
+    segment.addEventListener("click", () => {
+      format = segment.dataset.format as ApiFormat;
+      render();
+    });
+  }
+
+  render();
+  setupPresence(drawer, trigger, close);
+}
+
+function setupPresence(
+  drawer: HTMLDialogElement,
+  trigger: HTMLElement,
+  close: HTMLButtonElement,
+): void {
+  const hasApi = () => new URLSearchParams(location.search).has("api");
+  const show = () => drawer.open || drawer.showModal();
+  const hide = () => drawer.open && drawer.close();
+  const sync = () => (hasApi() ? show() : hide());
 
   trigger.addEventListener("click", (event) => {
     event.preventDefault();
-    drawer.showModal();
+    history.pushState({ api: true }, "", `${location.pathname}?api${location.hash}`);
+    show();
   });
 
-  close.addEventListener("click", () => drawer.close());
-
-  drawer.addEventListener("click", (event) => {
-    if (event.target === drawer) {
-      drawer.close();
+  const dismiss = () => {
+    if (history.state?.api) {
+      history.back();
+    } else {
+      history.replaceState(null, "", `${location.pathname}${location.hash}`);
+      hide();
     }
+  };
+
+  close.addEventListener("click", dismiss);
+  drawer.addEventListener("click", (event) => event.target === drawer && dismiss());
+  drawer.addEventListener("cancel", (event) => {
+    event.preventDefault();
+    dismiss();
   });
+  window.addEventListener("popstate", sync);
+
+  sync();
 }
 
-export function curlTokens(origin: string): CurlToken[] {
+export function curlTokens(origin: string, format: ApiFormat): CurlToken[] {
   return [
     { text: "curl", kind: "command" },
     { text: " " },
     { text: `${origin}/check`, kind: "url" },
     { text: " \\\n  " },
+    ...(format === "json" ? header("Accept: application/json") : []),
     { text: "--data-urlencode", kind: "flag" },
     { text: " " },
     ...field("schema", "schema.sql"),
@@ -42,7 +86,21 @@ export function curlTokens(origin: string): CurlToken[] {
   ];
 }
 
-export function exampleResponse(origin: string): string {
+export function exampleResponse(origin: string, format: ApiFormat): string {
+  if (format === "json") {
+    return [
+      "{",
+      '  "problems": [',
+      '    { "file": "code", "line": 1, "message": "Type annotation doesn\'t match…", "isFixed": true }',
+      "  ],",
+      '  "types": [],',
+      '  "fixedCode": "sql<{ name: string | null }>`SELECT name FROM person`;",',
+      '  "note": null,',
+      `  "link": "${origin}/#…"`,
+      "}",
+    ].join("\n");
+  }
+
   return [
     "1 problem",
     "",
@@ -59,6 +117,17 @@ export function exampleResponse(origin: string): string {
     "",
     `Open in the playground: ${origin}/#…`,
   ].join("\n");
+}
+
+function header(value: string): CurlToken[] {
+  return [
+    { text: "--header", kind: "flag" },
+    { text: " " },
+    { text: "'", kind: "punctuation" },
+    { text: value },
+    { text: "'", kind: "punctuation" },
+    { text: " \\\n  " },
+  ];
 }
 
 function field(name: string, file: string): CurlToken[] {
