@@ -167,6 +167,12 @@ describe("query()", () => {
         errors: [{ messageId: "invalidQuery", line: 9, column: 18, endLine: 9, endColumn: 27 }],
       },
       {
+        name: "should report a stray parenthesis where it is written",
+        options: withConnection(),
+        code: toSource('queryRunner.query("SELECT id FROM member WHERE id = 1)");'),
+        errors: [{ messageId: "invalidQuery", line: 8, column: 54, endLine: 8, endColumn: 55 }],
+      },
+      {
         name: "should report a constant that ends too early where it is used",
         options: withConnection(),
         code: toSource(dedent`
