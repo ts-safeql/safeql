@@ -62,9 +62,12 @@ h1 span {
   font-weight: 400;
 }
 
+#docs {
+  margin-left: auto;
+}
+
 #share {
   min-width: 104px;
-  margin-left: auto;
 }
 
 #share .icon {
@@ -73,6 +76,10 @@ h1 span {
 
 #share[data-copied] .icon {
   --icon: url("@phosphor-icons/core/regular/check.svg");
+}
+
+#github .icon {
+  --icon: url("@phosphor-icons/core/regular/github-logo.svg");
 }
 
 #theme .icon {
@@ -195,13 +202,21 @@ main {
   }
 
   h1 {
-    flex: 1 0 calc(100% - 40px);
+    flex: 1 0 calc(100% - 148px);
+    margin: 0;
+  }
+
+  #docs {
     margin: 0;
   }
 
   .select-box,
   #share {
     order: 1;
+  }
+
+  #share {
+    margin-left: auto;
   }
 
   main {
