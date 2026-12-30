@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>SafeQL Playground</title>
+    <link rel="icon" type="image/svg+xml" href="/src/logo.svg" />
+    <link rel="stylesheet" href="/src/style.css" />
+    <script type="module" src="/src/main.ts"></script>
+  </head>
+  <body>
+    <header>
+      <h1>SafeQL <span>Playground</span></h1>
+      <label>
+        Example
+        <select id="examples"></select>
+      </label>
+      <p id="status" role="status"></p>
+      <button id="share" type="button">Copy link</button>
+    </header>
+    <main>
+      <section aria-labelledby="schema-title">
+        <h2 id="schema-title">Schema</h2>
+        <div id="schema" class="editor"></div>
+      </section>
+      <section aria-labelledby="code-title">
+        <h2 id="code-title">Queries</h2>
+        <div id="code" class="editor"></div>
+      </section>
+      <section aria-labelledby="types-title">
+        <h2 id="types-title">Types from PostgreSQL</h2>
+        <ol id="types" class="list"></ol>
+      </section>
+      <section aria-labelledby="problems-title">
+        <h2 id="problems-title">Problems</h2>
+        <ol id="problems" class="list"></ol>
+      </section>
+    </main>
+  </body>
+</html>

@@ -1,0 +1,41 @@
+import { type CheckResult, PlaygroundChecker, type PlaygroundFiles } from "./checker/checker";
+
+export type CheckReply = Readonly<
+  | { files: PlaygroundFiles; result: CheckResult; time: number }
+  | { files: PlaygroundFiles; failure: string }
+>;
+
+const checker = new PlaygroundChecker();
+let latest: PlaygroundFiles | undefined;
+let isChecking = false;
+
+self.onmessage = ({ data }: MessageEvent<PlaygroundFiles>) => {
+  latest = data;
+
+  if (!isChecking) {
+    void checkLatest();
+  }
+};
+
+async function checkLatest(): Promise<void> {
+  isChecking = true;
+
+  while (latest) {
+    const files: PlaygroundFiles = latest;
+    latest = undefined;
+    self.postMessage(await checkFiles(files));
+  }
+
+  isChecking = false;
+}
+
+async function checkFiles(files: PlaygroundFiles): Promise<CheckReply> {
+  const started = performance.now();
+
+  try {
+    const result = await checker.check(files);
+    return { files, result, time: performance.now() - started };
+  } catch (error) {
+    return { files, failure: error instanceof Error ? error.message : String(error) };
+  }
+}

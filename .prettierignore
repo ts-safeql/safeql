@@ -1,3 +1,4 @@
+/apps/**/dist
 /demos/**/dist
 /packages/**/dist
 /packages/parser/src/generated

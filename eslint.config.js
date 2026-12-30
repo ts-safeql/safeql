@@ -19,7 +19,7 @@ export default defineConfig(
   },
   {
     name: "safeql/recommended",
-    files: ["packages/**/*.ts"],
+    files: ["packages/**/*.ts", "apps/**/*.ts"],
     extends: [eslint.configs.recommended, tseslint.configs.recommended],
   },
   {
