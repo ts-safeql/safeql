@@ -82,6 +82,17 @@ describe("the published package", () => {
     // ASSERT
     expect(exported).toEqual(["export { config as default };"]);
   });
+
+  it("should keep the names of its shared files, so that a patch of one also fits the next release", () => {
+    // ARRANGE
+    const sharedDir = path.join(import.meta.dirname, "..", "dist", "shared");
+
+    // ACT
+    const files = fs.readdirSync(sharedDir).filter((file) => !file.endsWith(".map"));
+
+    // ASSERT
+    expect(files.sort()).toEqual(["engine.mjs", "rules.mjs", "types.d.mts", "types.d.ts"]);
+  });
 });
 
 function readManifest(packageDir: string): Manifest {

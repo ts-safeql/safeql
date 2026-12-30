@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import path from "node:path";
 import { describeEsmPackage, SUPPORTED_NODE_RANGE } from "@ts-safeql/test-utils/package-entries";
 import { describe, expect, it } from "vitest";
@@ -41,5 +42,16 @@ describe("the published package", () => {
         "./testing": ["PluginTestDriver"],
       },
     });
+  });
+
+  it("should keep the names of its shared files, so that a patch of one also fits the next release", () => {
+    // ARRANGE
+    const sharedDir = path.join(import.meta.dirname, "..", "dist", "shared");
+
+    // ACT
+    const files = fs.readdirSync(sharedDir).filter((file) => !file.endsWith(".map"));
+
+    // ASSERT
+    expect(files.sort()).toEqual(["plugin-utils.mjs"]);
   });
 });
