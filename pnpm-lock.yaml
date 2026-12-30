@@ -121,6 +121,9 @@ importers:
       '@codemirror/autocomplete':
         specifier: ^6.20.4
         version: 6.20.4
+      '@codemirror/commands':
+        specifier: ^6.11.2
+        version: 6.11.2
       '@codemirror/lang-javascript':
         specifier: ^6.2.5
         version: 6.2.5

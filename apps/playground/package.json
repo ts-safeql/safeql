@@ -14,6 +14,7 @@
   },
   "devDependencies": {
     "@codemirror/autocomplete": "^6.20.4",
+    "@codemirror/commands": "^6.11.2",
     "@codemirror/lang-javascript": "^6.2.5",
     "@codemirror/lang-sql": "^6.10.0",
     "@codemirror/language": "^6.13.0",

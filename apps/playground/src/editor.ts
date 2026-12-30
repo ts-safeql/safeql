@@ -1,3 +1,4 @@
+import { indentLess } from "@codemirror/commands";
 import { HighlightStyle, syntaxHighlighting, syntaxTree } from "@codemirror/language";
 import { acceptCompletion, autocompletion } from "@codemirror/autocomplete";
 import { type Diagnostic, setDiagnostics } from "@codemirror/lint";
@@ -5,6 +6,7 @@ import type { Extension } from "@codemirror/state";
 import { tags } from "@lezer/highlight";
 import { keymap } from "@codemirror/view";
 import { basicSetup, EditorView } from "codemirror";
+import { indent } from "./indent";
 
 interface CodeEditorOptions {
   readonly parent: HTMLElement;
@@ -22,7 +24,10 @@ export class CodeEditor {
       extensions: [
         basicSetup,
         autocompletion({ icons: false }),
-        keymap.of([{ key: "Tab", run: acceptCompletion }]),
+        keymap.of([
+          { key: "Tab", run: acceptCompletion },
+          { key: "Tab", run: indent, shift: indentLess },
+        ]),
         language,
         theme,
         syntaxHighlighting(highlightStyle),
