@@ -7,15 +7,20 @@ export default defineBuildConfig([
     sourcemap: true,
     rollup: {
       inlineDependencies: true,
-      output: { chunkFileNames: "shared/[name].mjs" },
+      output: {
+        chunkFileNames: ({ moduleIds }) => {
+          const hasRules = moduleIds.some((id) => id.endsWith("/src/rules/index.ts"));
+          return hasRules ? "shared/rules.mjs" : "shared/engine.mjs";
+        },
+      },
     },
     hooks: {
       "rollup:dts:options": (_, options) => {
         options.plugins.push({
-          name: "name-shared-types-without-hash",
+          name: "name-shared-types",
           outputOptions: (output) => ({
             ...output,
-            chunkFileNames: `shared/${output.entryFileNames}`,
+            chunkFileNames: `shared/${output.entryFileNames}`.replace("[name]", "types"),
           }),
         });
 

@@ -9,5 +9,5 @@ The published files no longer have a hash in their names, so a `pnpm patch` can 
 # 🔴 Before: a new name when the code changes
 dist/shared/eslint-plugin.CX-lprjy.mjs
 # 🟢 After:  the same name
-dist/shared/index.mjs
+dist/shared/rules.mjs
 ```

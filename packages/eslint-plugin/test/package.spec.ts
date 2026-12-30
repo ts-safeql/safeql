@@ -83,15 +83,15 @@ describe("the published package", () => {
     expect(exported).toEqual(["export { config as default };"]);
   });
 
-  it("should ship files whose names have no hash, so that a patch of one also fits the next release", () => {
+  it("should keep the names of its shared files, so that a patch of one also fits the next release", () => {
     // ARRANGE
-    const distDir = path.join(import.meta.dirname, "..", "dist");
+    const sharedDir = path.join(import.meta.dirname, "..", "dist", "shared");
 
     // ACT
-    const files = fs.readdirSync(distDir, { recursive: true, encoding: "utf8" });
+    const files = fs.readdirSync(sharedDir).filter((file) => !file.endsWith(".map"));
 
     // ASSERT
-    expect(files.filter((file) => /\.[\w-]{8}\.(mjs|d\.m?ts)$/.test(file))).toEqual([]);
+    expect(files.sort()).toEqual(["engine.mjs", "rules.mjs", "types.d.mts", "types.d.ts"]);
   });
 });
 
