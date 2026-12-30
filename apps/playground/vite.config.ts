@@ -18,8 +18,20 @@ const browserFiles: Record<string, string> = {
   "plugin-utils/src/ts.ts": "typescript.ts",
   "plugins/kysely/src/migrate.ts": "migrate.ts",
   "plugins/typeorm/src/migrate.ts": "migrate.ts",
-  "plugins/typeorm/src/query-builders.ts": "query-builders.ts",
+  "plugins/typeorm/src/project-files.ts": "project-files.ts",
 };
+
+/** The modules of Node.js, or for it, that SafeQL imports, and what the browser gets instead. */
+const browserModules: Record<string, string> = {
+  fs: path.join(platformDir, "fs.ts"),
+  path: fileURLToPath(import.meta.resolve("path-browserify")),
+  tinyglobby: path.join(platformDir, "tinyglobby.ts"),
+};
+
+/** TypeORM leaves its PostgreSQL driver out of browser builds. */
+const POSTGRES_DRIVER = fileURLToPath(
+  import.meta.resolve("typeorm/browser/driver/postgres/PostgresDriver.js"),
+);
 
 export default defineConfig({
   plugins: [useBrowserFiles(), packageTypes(import.meta.dirname)],
@@ -62,8 +74,13 @@ function useBrowserFiles(): Plugin {
     name: "safeql-browser-files",
     enforce: "pre",
     async resolveId(source, importer) {
-      if (isBuiltForBrowser && /^(?:node:)?path$/.test(source)) {
-        return fileURLToPath(import.meta.resolve("path-browserify"));
+      if (isBuiltForBrowser && importer?.startsWith(packagesDir)) {
+        const replacement = browserModules[source.replace(/^node:/, "")];
+        if (replacement) return replacement;
+      }
+
+      if (isBuiltForBrowser && source.endsWith("/postgres/PostgresDriver")) {
+        return POSTGRES_DRIVER;
       }
 
       const resolved = await this.resolve(source, importer, { skipSelf: true });

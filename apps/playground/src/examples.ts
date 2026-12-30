@@ -257,4 +257,42 @@ await dataSource.query<{ id: number }[]>("SELECT id FROM person WHERE id = $1", 
 await dataSource.sql\`UPDATE person SET name = \${name} WHERE id = \${id} RETURNING id\`;
 `,
   },
+  {
+    group: "Libraries",
+    name: "TypeORM query builder",
+    schema,
+    code: `import { Column, DataSource, Entity, JoinColumn, ManyToOne, PrimaryGeneratedColumn } from "typeorm";
+
+@Entity()
+export class Team {
+  @PrimaryGeneratedColumn() id!: number;
+  @Column() name!: string;
+  @Column() slug!: string;
+}
+
+@Entity()
+export class Person {
+  @PrimaryGeneratedColumn() id!: number;
+  @Column() name!: string;
+  @ManyToOne(() => Team) @JoinColumn({ name: "team_id" }) team!: Team;
+}
+
+export const dataSource = new DataSource({ type: "postgres", entities: [Team, Person] });
+
+// TypeORM builds the SQL, and SafeQL checks it.
+export function findPeople(name: string) {
+  return dataSource
+    .getRepository(Person)
+    .createQueryBuilder("person")
+    .where("person.name = :name", { name })
+    .andWhere("person.role = 'admin'")
+    .getMany();
+}
+
+// The entity has a "slug" column, and the table doesn't.
+export function findTeams() {
+  return dataSource.getRepository(Team).createQueryBuilder("team").getMany();
+}
+`,
+  },
 ];

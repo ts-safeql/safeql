@@ -38,6 +38,7 @@ const libraries: Record<string, Library> = {
     types: () => import("virtual:package-types/typeorm"),
     plugin: {
       package: "@ts-safeql/plugin-typeorm",
+      config: { dataSource: "query.ts" },
       load: () => import("@ts-safeql/plugin-typeorm"),
     },
   },
