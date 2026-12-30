@@ -148,6 +148,11 @@ class QueryDraft {
   }
 }
 
+/** Maps SQL that isn't in the file to the code that holds it, up to the position after its last character. */
+export function mapWholeQuery(sql: string, original: Original): QuerySourceMapEntry {
+  return { original, generated: { start: 0, end: sql.length + 1, text: sql } };
+}
+
 function findSentCast(cast: string): string | undefined {
   return SENT_WITHOUT_TYPE.test(cast) ? undefined : cast;
 }

@@ -31,7 +31,7 @@ import type { TSESLint, TSESTree } from "@typescript-eslint/utils";
 import type { JSONSchema4 } from "@typescript-eslint/utils/json-schema";
 import { AnnotationResolver, UnresolvedTypeReference } from "../adapters/annotation-ts";
 import { TemplateQueryBuilder, type SourceQuery } from "../adapters/source-ts";
-import type { QueryVersion } from "../adapters/query-draft";
+import { mapWholeQuery, type QueryVersion } from "../adapters/query-draft";
 import { TextQueryBuilder } from "../adapters/text-query";
 import { TsTypeFactsResolver } from "../adapters/typefacts-ts";
 import { isInEditorEnv } from "../utils/is-in-editor";
@@ -472,8 +472,12 @@ class QuerySiteCollector {
     }
 
     if (query !== undefined) {
+      const text = this.context.sourceCode.getText(tag);
+      const original = { start: 0, end: text.length, text };
+
       const versions = [query, ...(query.otherVersions ?? [])].map((version) => {
-        const { text: sql, sourcemaps, choices } = version;
+        const { text: sql, sourcemaps: mapped = [], choices } = version;
+        const sourcemaps = [...mapped, mapWholeQuery(sql, original)];
         return { conditions: [], sql, params: [], sourcemaps, choices, sent: undefined };
       });
 

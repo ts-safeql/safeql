@@ -6,11 +6,13 @@ import type { StaticValue } from "./ast";
 export type { StaticValue };
 
 export type QuerySourceMapEntry = {
+  /** Where the part is in the code, counted from the start of the call. */
   original: {
     start: number;
     end: number;
     text: string;
   };
+  /** Where the part is in the SQL. */
   generated: {
     start: number;
     end: number;
@@ -195,6 +197,7 @@ export type ResultTransform = string | ((statement: StatementKind) => string);
 
 export interface ResolvedQueryVersion {
   text: string;
+  /** Which code each part of the SQL comes from. SafeQL reports an error in any other part at the call. */
   sourcemaps: QuerySourceMapEntry[];
   /** A name for each side of a choice that this version has. A version isn't reported when each of its sides works in another one. */
   choices?: readonly string[];

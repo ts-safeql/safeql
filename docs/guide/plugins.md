@@ -292,4 +292,6 @@ resolveQuery({ node }) {
 }
 ```
 
+SafeQL reports an error in the SQL at the call. To report it at a part of the call, such as an argument, add an entry to `sourcemaps`. `generated` is where that part is in the SQL, and `original` is where it is in the code. The positions in `original` count from the start of the call.
+
 To check the type yourself, return a `typeCheck` with `kind: "sql"`. SafeQL then calls it in place of its own check, with the row type as `output`.
