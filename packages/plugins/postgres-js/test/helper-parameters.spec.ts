@@ -42,6 +42,8 @@ describe("postgres-js helpers with a value that is only known at runtime", () =>
           type Person = { id: number; name: string };
           const insert = (people: Person[]) => sql\`INSERT INTO person \${sql(people)}\`;
           const insertTwo = (a: Person, b: Person) => sql\`INSERT INTO person \${sql([a, b])}\`;
+          const insertMixed = (a: Person, b: Person & { label: string }) =>
+            sql\`INSERT INTO person \${sql([a, b])}\`;
           const insertNames = (names: string[]) =>
             sql\`INSERT INTO person \${sql(names.map((name, id) => ({ id, name })))}\`;
         `,

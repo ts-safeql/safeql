@@ -169,10 +169,14 @@ export class PluginTypeFactsReader implements PluginTypeFacts {
   describeRow(node: TSESTree.Node): RowDescription | null {
     const type = this.getType(node);
     const isList = this.isArray(type) || this.isTuple(type);
-    const rows = isList ? this.checker.getTypeArguments(type) : [type];
-    const keys = this.listRowKeys(rows);
+    const [row] = isList ? this.checker.getTypeArguments(type) : [type];
 
-    return keys && { isList, keys, canBeText: rows.some(canBeText) };
+    if (row === undefined) {
+      return { isList, keys: [], canBeText: false };
+    }
+
+    const keys = this.listKeys(row);
+    return keys && { isList, keys, canBeText: canBeText(row) };
   }
 
   isImportedFrom({ node, moduleName, exportName }: IsImportedFromOptions): boolean {
@@ -229,18 +233,14 @@ export class PluginTypeFactsReader implements PluginTypeFacts {
     return value === UNRESOLVED ? { unresolved: true } : value;
   }
 
-  private listRowKeys(rows: readonly ts.Type[]): readonly string[] | null {
-    const keys = rows.map((row) => this.listKeys(row));
-    return keys.includes(null) ? null : [...new Set(keys.flatMap((names) => names ?? []))];
-  }
-
   private listKeys(type: ts.Type): readonly string[] | null {
     if (isPlainValue(type)) {
       return [];
     }
 
     if (type.isUnionOrIntersection()) {
-      return this.listRowKeys(type.types);
+      const keys = type.types.map((member) => this.listKeys(member));
+      return keys.includes(null) ? null : [...new Set(keys.flatMap((names) => names ?? []))];
     }
 
     const isRow =

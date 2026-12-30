@@ -29,7 +29,7 @@ export interface IsImportedFromOptions {
 
 /** What the type of an expression says about the rows or plain values it holds. */
 export interface RowDescription {
-  /** Whether the expression is an array. `keys` and `canBeText` are then about its elements. */
+  /** Whether the expression is an array. `keys` and `canBeText` are then about its first element. */
   isList: boolean;
   /** The keys a row has when the code runs. A plain value, such as a number or a `Date`, has none. */
   keys: readonly string[];
