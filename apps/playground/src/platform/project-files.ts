@@ -4,6 +4,7 @@ import * as entitySchemaTransformer from "typeorm/browser/entity-schema/EntitySc
 import * as entityMetadataBuilder from "typeorm/browser/metadata-builder/EntityMetadataBuilder.js";
 import { PlatformTools } from "typeorm/browser/platform/PlatformTools.js";
 import { readEditorFile } from "./editor-files";
+import { keepSetup } from "./project-setup";
 
 const packages: Record<string, unknown> = {
   typeorm,
@@ -25,7 +26,7 @@ export function findUp(): undefined {
   return undefined;
 }
 
-/** Runs the code of the editor, as SafeQL does with the entity files of a project. */
+/** Runs the entities and the data source of the editor, as SafeQL does with the entity files of a project. */
 export class ProjectFiles {
   private readonly loaded = new Map<string, Record<string, unknown>>();
 
@@ -60,7 +61,8 @@ export class ProjectFiles {
   }
 
   private run(file: string): Record<string, unknown> {
-    const { outputText } = ts.transpileModule(readEditorFile(file), { compilerOptions });
+    const code = keepSetup(readEditorFile(file));
+    const { outputText } = ts.transpileModule(code, { compilerOptions });
     const exports: Record<string, unknown> = {};
     const run = new Function("exports", "require", outputText);
     run(exports, (name: string) => this.loadPackage(name));

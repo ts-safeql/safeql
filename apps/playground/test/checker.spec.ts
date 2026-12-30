@@ -93,6 +93,38 @@ describe("PlaygroundChecker", () => {
     expect(after).toMatchObject({ messages: [] });
   });
 
+  it("should check queries outside of a function without running them", async () => {
+    // ARRANGE
+    const checker = new PlaygroundChecker();
+
+    const code = [
+      'import { Column, DataSource, Entity, PrimaryColumn, type Repository } from "typeorm";',
+      "const table = getTable();",
+      'function getTable() { return "person"; }',
+      "@Entity(table)",
+      "export class Member {",
+      "  @PrimaryColumn() id!: number;",
+      "  @Column() name!: string;",
+      "}",
+      'export const dataSource = new DataSource({ type: "postgres", entities: [Member] });',
+      "declare const members: Repository<Member>;",
+      'members.createQueryBuilder("m").where("m.age = 1").getMany();',
+      'const rows = await dataSource.createQueryBuilder(Member, "m").where("m.city = 1").getMany();',
+      "unknownName.toString();",
+    ].join("\n");
+
+    // ACT
+    const result = await checker.check({ schema, code });
+
+    // ASSERT
+    expect(result).toMatchObject({
+      messages: [
+        { line: 11, message: "Invalid Query: column m.age does not exist" },
+        { line: 12, message: "Invalid Query: column m.city does not exist" },
+      ],
+    });
+  });
+
   it("should list the tables and views of the schema with their columns", async () => {
     // ARRANGE
     const checker = new PlaygroundChecker();

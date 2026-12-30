@@ -261,7 +261,15 @@ await dataSource.sql\`UPDATE person SET name = \${name} WHERE id = \${id} RETURN
     group: "Libraries",
     name: "TypeORM query builder",
     schema,
-    code: `import { Column, DataSource, Entity, JoinColumn, ManyToOne, PrimaryGeneratedColumn } from "typeorm";
+    code: `import {
+  Brackets,
+  Column,
+  DataSource,
+  Entity,
+  JoinColumn,
+  ManyToOne,
+  PrimaryGeneratedColumn,
+} from "typeorm";
 
 @Entity()
 export class Team {
@@ -286,6 +294,20 @@ export function findPeople(name: string) {
     .createQueryBuilder("person")
     .where("person.name = :name", { name })
     .andWhere("person.role = 'admin'")
+    .getMany();
+}
+
+// SafeQL reads the conditions in brackets too.
+export function searchPeople(text: string) {
+  return dataSource
+    .getRepository(Person)
+    .createQueryBuilder("person")
+    .where("person.team IS NOT NULL")
+    .andWhere(
+      new Brackets((qb) => {
+        qb.where("person.name = :text", { text }).orWhere("person.nickname = :text", { text });
+      }),
+    )
     .getMany();
 }
 
