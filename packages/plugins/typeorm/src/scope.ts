@@ -3,7 +3,8 @@ import type * as ts from "typescript";
 
 /** What the names in a function stand for. */
 export type Scope = {
-  builder?: ts.Symbol;
+  /** The query builder that TypeORM gives to a condition function, and the parameter that holds it. */
+  builder?: { parameter: ts.Symbol; value: unknown };
   /** The argument for each parameter, or `undefined` when it is left out. */
   args: ReadonlyMap<ts.Symbol, Scoped | undefined>;
   /** The functions and constants that led here, to stop at one that uses itself. */
