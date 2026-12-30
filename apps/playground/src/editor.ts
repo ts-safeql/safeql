@@ -1,7 +1,9 @@
 import { HighlightStyle, syntaxHighlighting, syntaxTree } from "@codemirror/language";
+import { acceptCompletion, autocompletion } from "@codemirror/autocomplete";
 import { type Diagnostic, setDiagnostics } from "@codemirror/lint";
 import type { Extension } from "@codemirror/state";
 import { tags } from "@lezer/highlight";
+import { keymap } from "@codemirror/view";
 import { basicSetup, EditorView } from "codemirror";
 
 interface CodeEditorOptions {
@@ -19,6 +21,8 @@ export class CodeEditor {
       parent,
       extensions: [
         basicSetup,
+        autocompletion({ icons: false }),
+        keymap.of([{ key: "Tab", run: acceptCompletion }]),
         language,
         theme,
         syntaxHighlighting(highlightStyle),
@@ -97,10 +101,24 @@ const theme = EditorView.theme({
     color: "var(--foreground)",
     boxShadow: "var(--shadow-float)",
   },
-  ".cm-tooltip-autocomplete > ul > li[aria-selected]": {
-    backgroundColor: "var(--muted)",
+  ".cm-tooltip.cm-tooltip-autocomplete > ul": {
+    maxHeight: "240px",
+    padding: "6px",
+    fontFamily: "var(--mono)",
+  },
+  ".cm-tooltip.cm-tooltip-autocomplete > ul > li": {
+    display: "flex",
+    justifyContent: "space-between",
+    gap: "24px",
+    padding: "3px 10px",
+    borderRadius: "var(--radius-control)",
+  },
+  ".cm-tooltip.cm-tooltip-autocomplete > ul > li[aria-selected]": {
+    backgroundColor: "var(--control-hover)",
     color: "var(--foreground)",
   },
+  ".cm-completionMatchedText": { color: "var(--brand)", textDecoration: "none" },
+  ".cm-completionDetail": { color: "var(--subtle)", fontStyle: "normal" },
   ".cm-diagnostic": {
     padding: "10px 14px",
     borderLeft: "none",

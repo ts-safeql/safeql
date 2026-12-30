@@ -42,6 +42,41 @@ describe("PlaygroundChecker", () => {
     expect(result).toMatchObject({ types: [{ line: 1, type: "{ id: string }" }] });
   });
 
+  it("should list the tables and views of the schema with their columns", async () => {
+    // ARRANGE
+    const checker = new PlaygroundChecker();
+
+    const schema = `
+      CREATE SCHEMA app;
+      CREATE TABLE app.team (id int PRIMARY KEY, "Size" varchar(3));
+      CREATE TABLE person (team_id int REFERENCES app.team (id));
+      CREATE VIEW big_team AS SELECT id FROM app.team;
+    `;
+
+    // ACT
+    const result = await checker.check({ schema, code: "" });
+
+    // ASSERT
+    expect(result).toMatchObject({
+      tables: [
+        {
+          name: "app.team",
+          sql: "app.team",
+          columns: [
+            { name: "id", sql: "id", type: "integer" },
+            { name: "Size", sql: '"Size"', type: "character varying(3)" },
+          ],
+          foreignKeys: [],
+        },
+        {
+          name: "person",
+          foreignKeys: [{ columns: ["team_id"], table: "app.team", targetColumns: ["id"] }],
+        },
+        { name: "big_team", sql: "big_team", columns: [{ name: "id" }] },
+      ],
+    });
+  });
+
   it("should say where the schema is wrong, and work again once it is fixed", async () => {
     // ARRANGE
     const checker = new PlaygroundChecker();

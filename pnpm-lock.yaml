@@ -118,6 +118,9 @@ importers:
 
   apps/playground:
     devDependencies:
+      '@codemirror/autocomplete':
+        specifier: ^6.20.4
+        version: 6.20.4
       '@codemirror/lang-javascript':
         specifier: ^6.2.5
         version: 6.2.5
@@ -145,6 +148,9 @@ importers:
       '@fontsource-variable/geist-mono':
         specifier: ^5.3.1
         version: 5.3.1
+      '@lezer/common':
+        specifier: ^1.5.7
+        version: 1.5.7
       '@lezer/highlight':
         specifier: ^1.2.3
         version: 1.2.5

@@ -7,6 +7,7 @@ import { runQueries } from "../../../../packages/eslint-plugin/src/workers/run-q
 import type { WorkerRequest } from "../../../../packages/eslint-plugin/src/workers/check-sql.messages";
 import { type LintResult, SafeQLLinter } from "./linter";
 import { PGliteConnection } from "./pglite-connection";
+import { type DatabaseTable, listTables } from "./tables";
 
 export interface PlaygroundFiles {
   readonly schema: string;
@@ -19,11 +20,13 @@ export interface SchemaError {
 }
 
 export type CheckResult =
-  ({ readonly kind: "checked" } & LintResult) | ({ readonly kind: "schema-error" } & SchemaError);
+  | ({ readonly kind: "checked"; readonly tables: readonly DatabaseTable[] } & LintResult)
+  | ({ readonly kind: "schema-error" } & SchemaError);
 
 interface OpenDatabase {
   readonly schema: string;
   readonly host: PostgresDatabaseHost;
+  readonly tables: readonly DatabaseTable[];
 }
 
 export class PlaygroundChecker {
@@ -34,18 +37,20 @@ export class PlaygroundChecker {
   private database: OpenDatabase | undefined;
 
   async check({ schema, code }: PlaygroundFiles): Promise<CheckResult> {
+    let tables: readonly DatabaseTable[];
+
     try {
-      await this.openDatabase(schema);
+      ({ tables } = await this.openDatabase(schema));
     } catch (error) {
       return { kind: "schema-error", ...toSchemaError(schema, error) };
     }
 
-    return { kind: "checked", ...(await this.linter.lint(code)) };
+    return { kind: "checked", tables, ...(await this.linter.lint(code)) };
   }
 
-  private async openDatabase(schema: string): Promise<void> {
+  private async openDatabase(schema: string): Promise<OpenDatabase> {
     if (this.database?.schema === schema) {
-      return;
+      return this.database;
     }
 
     await this.database?.host.close();
@@ -62,7 +67,9 @@ export class PlaygroundChecker {
       throw error;
     }
 
-    this.database = { schema, host: new PostgresDatabaseHost({ key: "playground", sql }) };
+    const host = new PostgresDatabaseHost({ key: "playground", sql });
+    this.database = { schema, host, tables: await listTables(database) };
+    return this.database;
   }
 
   private async answerRequest(request: WorkerRequest) {

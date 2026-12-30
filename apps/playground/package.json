@@ -13,6 +13,7 @@
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {
+    "@codemirror/autocomplete": "^6.20.4",
     "@codemirror/lang-javascript": "^6.2.5",
     "@codemirror/lang-sql": "^6.10.0",
     "@codemirror/language": "^6.13.0",
@@ -22,6 +23,7 @@
     "@electric-sql/pglite": "^0.6.2",
     "@fontsource-variable/geist": "^5.3.1",
     "@fontsource-variable/geist-mono": "^5.3.1",
+    "@lezer/common": "^1.5.7",
     "@lezer/highlight": "^1.2.3",
     "@phosphor-icons/core": "^2.1.1",
     "@ts-safeql/engine": "workspace:*",

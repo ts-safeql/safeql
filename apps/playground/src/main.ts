@@ -1,10 +1,10 @@
-import { javascript } from "@codemirror/lang-javascript";
 import { PostgreSQL, sql } from "@codemirror/lang-sql";
 import type { CheckResult, PlaygroundFiles } from "./checker/checker";
 import type { CheckReply } from "./checker.worker";
 import { CodeEditor } from "./editor";
 import { examples } from "./examples";
 import { createShareLink, readShareLink } from "./share-link";
+import { SqlSuggestions } from "./sql-suggestions";
 import { toggleTheme } from "./theme";
 
 type Problems = Extract<CheckResult, { kind: "checked" }>["messages"];
@@ -18,6 +18,7 @@ const status = findElement("#status");
 const exampleList = findElement<HTMLSelectElement>("#examples");
 const share = findElement<HTMLButtonElement>("#share");
 const shareLabel = findElement("#share span");
+const suggestions = new SqlSuggestions();
 let typing: ReturnType<typeof setTimeout> | undefined;
 
 const schemaEditor = new CodeEditor({
@@ -30,7 +31,7 @@ const schemaEditor = new CodeEditor({
 const codeEditor = new CodeEditor({
   parent: findElement("#code"),
   label: "Queries",
-  language: javascript({ typescript: true }),
+  language: suggestions.extension,
   onChange: checkSoon,
 });
 
@@ -104,7 +105,8 @@ function showReply(reply: CheckReply): void {
     return;
   }
 
-  const { messages, types } = result;
+  const { messages, tables, types } = result;
+  suggestions.useTables(tables);
   schemaEditor.showDiagnostics([]);
   codeEditor.showDiagnostics(messages.map(toDiagnostic));
   showList("#problems", messages.map(createProblem), "No problems found.");
