@@ -150,6 +150,14 @@ describe("query()", () => {
         errors: [{ messageId: "invalidQuery", line: 8, column: 27, endLine: 8, endColumn: 31 }],
       },
       {
+        name: "should report an unknown column right after an escape",
+        options: withConnection(),
+        code: [toSource(""), String.raw`queryRunner.query("SELECT id,\nnope FROM member");`].join(
+          "\n",
+        ),
+        errors: [{ messageId: "invalidQuery", line: 7, column: 32, endLine: 7, endColumn: 36 }],
+      },
+      {
         name: "should report a query held in a constant where it is used",
         options: withConnection(),
         code: toSource(dedent`
@@ -157,6 +165,15 @@ describe("query()", () => {
           dataSource.query(listNopes);
         `),
         errors: [{ messageId: "invalidQuery", line: 9, column: 18, endLine: 9, endColumn: 27 }],
+      },
+      {
+        name: "should report a constant that ends too early where it is used",
+        options: withConnection(),
+        code: toSource(dedent`
+          const unfinished = "SELECT id FROM";
+          dataSource.query(unfinished);
+        `),
+        errors: [{ messageId: "invalidQuery", line: 9, column: 18, endLine: 9, endColumn: 28 }],
       },
       {
         name: "should report a value whose type its column does not take",

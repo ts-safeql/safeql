@@ -1,11 +1,18 @@
-import { definePlugin } from "@ts-safeql/plugin-utils";
+import { definePlugin, type QuerySourceMapEntry } from "@ts-safeql/plugin-utils";
 
-type Config = { error?: string; text?: string; skipTypeAnnotations?: boolean };
+type Config = {
+  error?: string;
+  text?: string;
+  sourcemaps?: QuerySourceMapEntry[];
+  skipTypeAnnotations?: boolean;
+};
 
 export default definePlugin({
   name: "call-query-dry-plugin",
   package: "./src/rules/ts-fixture/call-query-plugin.ts",
-  setup({ error, text = "SELECT 1 AS one", skipTypeAnnotations }: Config = {}) {
+  setup(config: Config = {}) {
+    const { error, text = "SELECT 1 AS one", sourcemaps = [], skipTypeAnnotations } = config;
+
     return {
       queryNodeKinds: [
         {
@@ -22,7 +29,7 @@ export default definePlugin({
           throw new Error(error);
         }
 
-        return { kind: "sql", text, sourcemaps: [], skipTypeAnnotations };
+        return { kind: "sql", text, sourcemaps, skipTypeAnnotations };
       },
     };
   },

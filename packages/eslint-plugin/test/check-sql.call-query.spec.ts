@@ -1,6 +1,7 @@
 import { normalizeIndent } from "@ts-safeql/shared";
 import dedent from "dedent";
 import path from "path";
+import type { QuerySourceMapEntry } from "@ts-safeql/plugin-utils";
 import {
   checkSqlRule,
   ruleTester,
@@ -523,6 +524,121 @@ describe("check-sql", () => {
     ],
   });
 
+  ruleTester.run("call whose SQL is not in the file", checkSqlRule, {
+    valid: [],
+    invalid: [
+      {
+        name: "should report the call when it ends the file",
+        options: buildUnmappedOptions({ text: "SELECT id FROM member WHERE team = 1" }),
+        code: dedent`
+          declare const db: { run(table: string): unknown };
+
+          db.run("member")
+        `,
+        errors: [{ messageId: "invalidQuery", line: 3, column: 1, endLine: 3, endColumn: 17 }],
+      },
+      {
+        name: "should report each call, and not the code after it",
+        options: buildUnmappedOptions({ text: "SELECT id FROM member WHERE team = 1" }),
+        code: dedent`
+          declare const db: { run(table: string): unknown };
+
+          db.run("member");
+          db.run(
+            "member",
+          );
+
+          export const pageSize = 100;
+          export const defaultSorting = "name";
+        `,
+        errors: [
+          { messageId: "invalidQuery", line: 3, column: 1, endLine: 3, endColumn: 17 },
+          { messageId: "invalidQuery", line: 4, column: 1, endLine: 6, endColumn: 2 },
+        ],
+      },
+      {
+        name: "should report the call when the SQL ends too early",
+        options: buildUnmappedOptions({ text: "SELECT id FROM" }),
+        code: dedent`
+          declare const db: { run(table: string): unknown };
+
+          db.run("member");
+        `,
+        errors: [{ messageId: "invalidQuery", line: 3, column: 1, endLine: 3, endColumn: 17 }],
+      },
+      {
+        name: "should not report a part of a word in the call",
+        options: buildUnmappedOptions({ text: "SELECT id FROM member WHERE rate = 1" }),
+        code: dedent`
+          declare const db: { iterate(table: string): unknown };
+
+          db.iterate("member");
+        `,
+        errors: [{ messageId: "invalidQuery", line: 3, column: 1, endLine: 3, endColumn: 21 }],
+      },
+    ],
+  });
+
+  ruleTester.run("call with a source map for a part of its SQL", checkSqlRule, {
+    valid: [],
+    invalid: [
+      {
+        name: "should report the mapped part when the error is in it",
+        options: buildUnmappedOptions({
+          text: "SELECT id FROM teams WHERE id = 1",
+          sourcemaps: [
+            {
+              generated: { start: 15, end: 20, text: "teams" },
+              original: { start: 7, end: 14, text: '"teams"' },
+            },
+          ],
+        }),
+        code: dedent`
+          declare const db: { run(table: string): unknown };
+
+          db.run("teams");
+        `,
+        errors: [{ messageId: "invalidQuery", line: 3, column: 9, endLine: 3, endColumn: 14 }],
+      },
+      {
+        name: "should report the call when the error is before the mapped part",
+        options: buildUnmappedOptions({
+          text: "SELECT id = 'a'::text FROM member",
+          sourcemaps: [
+            {
+              generated: { start: 27, end: 33, text: "member" },
+              original: { start: 7, end: 15, text: '"member"' },
+            },
+          ],
+        }),
+        code: dedent`
+          declare const db: { run(table: string): unknown };
+
+          db.run("member");
+        `,
+        errors: [{ messageId: "invalidQuery", line: 3, column: 1, endLine: 3, endColumn: 17 }],
+      },
+      {
+        name: "should report the call when the error is after the mapped part",
+        options: buildUnmappedOptions({
+          text: "SELECT id FROM member WHERE id = 'a'::text",
+          sourcemaps: [
+            {
+              generated: { start: 15, end: 21, text: "member" },
+              original: { start: 7, end: 15, text: '"member"' },
+            },
+          ],
+        }),
+        code: dedent`
+          declare const db: { run(table: string): unknown };
+
+          db.run("member");
+        `,
+        errors: [{ messageId: "invalidQuery", line: 3, column: 1, endLine: 3, endColumn: 17 }],
+      },
+    ],
+  });
+
   ruleTester.run("call expression plugin written for the removed result kind", checkSqlRule, {
     valid: [],
     invalid: [
@@ -576,4 +692,14 @@ function buildOptions(overrides?: Partial<Parameters<typeof withConnection>[0]>)
     plugins: [callQueryPlugin],
     ...overrides,
   });
+}
+
+interface UnmappedQuery {
+  readonly text: string;
+  readonly sourcemaps?: readonly QuerySourceMapEntry[];
+}
+
+function buildUnmappedOptions(query: UnmappedQuery) {
+  const config = { ...query, skipTypeAnnotations: true };
+  return buildOptions({ plugins: [{ ...callQueryPlugin, config }] });
 }

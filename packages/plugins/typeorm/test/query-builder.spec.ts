@@ -344,6 +344,18 @@ describe("query builder", () => {
         errors: [{ messageId: "invalidQuery", line: 29 }],
       },
       {
+        name: "should report the call when its last condition ends too early",
+        options: withConnection(),
+        code: toSource('members.createQueryBuilder("m").where("m.id =").getMany()'),
+        errors: [{ messageId: "invalidQuery", line: 28, column: 1, endLine: 28, endColumn: 58 }],
+      },
+      {
+        name: "should report an unknown alias where it is used, not in the name of the repository",
+        options: withConnection(),
+        code: toSource('members.createQueryBuilder("member").where("m.id = 1").getMany();'),
+        errors: [{ messageId: "invalidQuery", line: 28, column: 45, endLine: 28, endColumn: 46 }],
+      },
+      {
         name: "should report a table that is only named in the SQL",
         options: withConnection(),
         code: dedent`

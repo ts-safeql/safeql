@@ -1,7 +1,7 @@
 import type { QuerySourceMapEntry } from "@ts-safeql/engine";
 import type { TextQuery } from "@ts-safeql/plugin-utils";
 import type { TSESLint, TSESTree } from "@typescript-eslint/utils";
-import { VersionDraft, type Original } from "./query-draft";
+import { mapWholeQuery, VersionDraft, type Original } from "./query-draft";
 import type { SourceQuery } from "./source-ts";
 import { SqlTextScanner, type SqlTextPart } from "./sql-text";
 import type { Parameter, TsTypeFactsResolver } from "./typefacts-ts";
@@ -95,7 +95,11 @@ export class TextQueryBuilder {
       sourcemaps: version.sourcemaps.map((entry, at) => ({ ...entry, generated: sentSpans[at] })),
     };
 
-    const versions = [parameters.length === 0 ? version : { ...version, sent }];
+    const sourcemaps = isWrittenHere
+      ? version.sourcemaps
+      : [...version.sourcemaps, mapWholeQuery(version.sql, this.getOriginal(query.node.range))];
+
+    const versions = [{ ...version, sourcemaps, sent: parameters.length === 0 ? undefined : sent }];
     return { kind: "query", versions, hasEveryVersion: true };
   }
 

@@ -316,6 +316,19 @@ const ERROR_TOKEN_PATTERNS: RegExp[] = [
   /function ([\w.]+)\(/,
 ];
 
+interface IsInsideWordParams {
+  readonly text: string;
+  readonly word: string;
+  readonly index: number;
+}
+
+/** Returns whether the match is only a part of a longer word. An escape, such as `\n`, is not a part of the word after it. */
+function isInsideWord({ text, word, index }: IsInsideWordParams): boolean {
+  const before = text.slice(Math.max(index - 2, 0), index);
+  const after = text.slice(index + word.length);
+  return (/^\w/.test(word) && /(?<!\\)\w$/.test(before)) || (/\w$/.test(word) && /^\w/.test(after));
+}
+
 interface FindNearestMatchIndexParams {
   readonly text: string;
   readonly searchText: string;
@@ -419,6 +432,10 @@ class QueryErrorLocator {
       currentIndex !== -1;
       currentIndex = text.indexOf(searchText, currentIndex + 1)
     ) {
+      if (isInsideWord({ text, word: searchText, index: currentIndex })) {
+        continue;
+      }
+
       if (
         closestIndex === undefined ||
         Math.abs(currentIndex - position) < Math.abs(closestIndex - position)
