@@ -1,36 +1,19 @@
 import type { PlaygroundFiles } from "./checker/checker";
-import type { ApiReply } from "./checker.worker";
 
-type RunApiRequest = (files: PlaygroundFiles, json: boolean) => Promise<ApiReply>;
+export interface CurlToken {
+  readonly text: string;
+  readonly kind?: "command" | "flag" | "url" | "punctuation" | "key";
+}
 
-export function setupApiDrawer(
-  trigger: HTMLElement,
-  readFiles: () => PlaygroundFiles,
-  runApiRequest: RunApiRequest,
-): void {
-  const drawer = find<HTMLDialogElement>("#api-drawer");
-  const schema = find<HTMLTextAreaElement>("#api-schema");
-  const code = find<HTMLTextAreaElement>("#api-code");
-  const send = find<HTMLButtonElement>("#api-send");
-  const response = find("#api-response");
-  const status = find("#api-status");
-  const body = find("#api-body");
-  const curl = find("#api-curl");
-  const copy = find<HTMLButtonElement>("#api-copy");
+export function setupApiDrawer(trigger: HTMLElement, readFiles: () => PlaygroundFiles): void {
+  const drawer = document.querySelector<HTMLDialogElement>("#api-drawer")!;
+  const curl = drawer.querySelector<HTMLElement>("#api-curl")!;
+  const copy = drawer.querySelector<HTMLButtonElement>("#api-copy")!;
   const close = drawer.querySelector<HTMLButtonElement>("[data-close-drawer]")!;
-
-  const readRequest = (): PlaygroundFiles => ({ schema: schema.value, code: code.value });
-  const isJson = () => drawer.querySelector<HTMLInputElement>("[value=json]")!.checked;
-
-  const showCurl = () => (curl.textContent = buildCurl(readRequest(), location.origin, isJson()));
 
   trigger.addEventListener("click", (event) => {
     event.preventDefault();
-    const files = readFiles();
-    schema.value = files.schema;
-    code.value = files.code;
-    response.hidden = true;
-    showCurl();
+    curl.replaceChildren(...curlTokens(readFiles(), location.origin).map(toNode));
     drawer.showModal();
   });
 
@@ -42,22 +25,6 @@ export function setupApiDrawer(
     }
   });
 
-  drawer.addEventListener("input", showCurl);
-
-  send.addEventListener("click", async () => {
-    send.disabled = true;
-    send.textContent = "Sending…";
-
-    const reply = await runApiRequest(readRequest(), isJson());
-
-    status.textContent = String(reply.status);
-    status.dataset.ok = String(reply.status < 400);
-    body.textContent = reply.body;
-    response.hidden = false;
-    send.disabled = false;
-    send.textContent = "Send";
-  });
-
   copy.addEventListener("click", async () => {
     await navigator.clipboard.writeText(curl.textContent ?? "");
     copy.textContent = "Copied";
@@ -65,19 +32,40 @@ export function setupApiDrawer(
   });
 }
 
-export function buildCurl({ schema, code }: PlaygroundFiles, origin: string, json: boolean): string {
+export function curlTokens({ schema, code }: PlaygroundFiles, origin: string): CurlToken[] {
   return [
-    `curl ${origin}/check \\`,
-    ...(json ? [`  -H ${quote("Accept: application/json")} \\`] : []),
-    `  --data-urlencode ${quote(`schema=${schema}`)} \\`,
-    `  --data-urlencode ${quote(`code=${code}`)}`,
-  ].join("\n");
+    { text: "curl", kind: "command" },
+    { text: " " },
+    { text: `${origin}/check`, kind: "url" },
+    { text: " \\\n  " },
+    { text: "--data-urlencode", kind: "flag" },
+    { text: " " },
+    ...field("schema", schema),
+    { text: " \\\n  " },
+    { text: "--data-urlencode", kind: "flag" },
+    { text: " " },
+    ...field("code", code),
+  ];
 }
 
-function quote(value: string): string {
-  return `'${value.replaceAll("'", "'\\''")}'`;
+function field(name: string, value: string): CurlToken[] {
+  const escaped = value.replaceAll("'", "'\\''");
+  return [
+    { text: "'", kind: "punctuation" },
+    { text: name, kind: "key" },
+    { text: "=", kind: "punctuation" },
+    { text: escaped },
+    { text: "'", kind: "punctuation" },
+  ];
 }
 
-function find<T extends HTMLElement = HTMLElement>(selector: string): T {
-  return document.querySelector<T>(selector)!;
+function toNode({ text, kind }: CurlToken): Node {
+  if (!kind) {
+    return document.createTextNode(text);
+  }
+
+  const span = document.createElement("span");
+  span.className = `tok-${kind}`;
+  span.textContent = text;
+  return span;
 }

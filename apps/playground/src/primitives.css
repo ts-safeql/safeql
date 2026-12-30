@@ -48,21 +48,6 @@
   color: var(--foreground);
 }
 
-.button[data-variant="primary"] {
-  border-color: transparent;
-  background: var(--brand);
-  color: #fff;
-}
-
-.button[data-variant="primary"]:hover {
-  background: color-mix(in oklab, var(--brand) 90%, #000);
-}
-
-.button:disabled {
-  opacity: 0.6;
-  pointer-events: none;
-}
-
 .button[data-size="icon"] {
   width: 32px;
   padding: 0;
