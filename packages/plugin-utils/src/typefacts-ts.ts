@@ -26,6 +26,44 @@ type NodeMaps = {
   tsNodeToESTreeNodeMap: TypedServices["tsNodeToESTreeNodeMap"];
 };
 
+const EXPRESSION_TYPES: Record<TSESTree.Expression["type"], true> = {
+  ArrayExpression: true,
+  ArrayPattern: true,
+  ArrowFunctionExpression: true,
+  AssignmentExpression: true,
+  AwaitExpression: true,
+  BinaryExpression: true,
+  CallExpression: true,
+  ChainExpression: true,
+  ClassExpression: true,
+  ConditionalExpression: true,
+  FunctionExpression: true,
+  Identifier: true,
+  ImportExpression: true,
+  JSXElement: true,
+  JSXFragment: true,
+  Literal: true,
+  LogicalExpression: true,
+  MemberExpression: true,
+  MetaProperty: true,
+  NewExpression: true,
+  ObjectExpression: true,
+  ObjectPattern: true,
+  SequenceExpression: true,
+  Super: true,
+  TaggedTemplateExpression: true,
+  TemplateLiteral: true,
+  ThisExpression: true,
+  TSAsExpression: true,
+  TSInstantiationExpression: true,
+  TSNonNullExpression: true,
+  TSSatisfiesExpression: true,
+  TSTypeAssertion: true,
+  UnaryExpression: true,
+  UpdateExpression: true,
+  YieldExpression: true,
+};
+
 /** Builds the contexts a host passes to a plugin's `onTarget`, `onExpression` and `resolveQuery`. */
 export class PluginContextBuilder {
   readonly types: PluginTypeFactsReader;
@@ -122,7 +160,8 @@ export class PluginTypeFactsReader implements PluginTypeFacts {
   }
 
   findExpression(node: ts.Node): TSESTree.Expression | null {
-    return TS.isExpression(node) ? this.nodes.findEsTreeNode<TSESTree.Expression>(node) : null;
+    const found = this.nodes.findEsTreeNode(node);
+    return found !== null && isExpression(found) ? found : null;
   }
 
   getTypeText(node: TSESTree.Node): string {
@@ -313,6 +352,10 @@ export class PluginTypeFactsReader implements PluginTypeFacts {
   }
 }
 
+function isExpression(node: TSESTree.Node): node is TSESTree.Expression {
+  return node.type in EXPRESSION_TYPES;
+}
+
 function isHiddenFromKeys({ escapedName, declarations = [] }: ts.Symbol): boolean {
   const isPrivateOrSymbol = /^__[#@]/.test(String(escapedName));
 
@@ -402,12 +445,12 @@ class ProgramNodeLocator {
     return (owner ?? this.services).esTreeNodeToTSNodeMap.get(node);
   }
 
-  findEsTreeNode<T extends TSESTree.Node>(node: ts.Node): T | null {
+  findEsTreeNode(node: ts.Node): TSESTree.Node | null {
     const maps = this.services.tsNodeToESTreeNodeMap.has(node)
       ? this.services
       : this.loadNodeMaps(node.getSourceFile());
 
-    return maps?.tsNodeToESTreeNodeMap.has(node) ? maps.tsNodeToESTreeNodeMap.get<T>(node) : null;
+    return maps?.tsNodeToESTreeNodeMap.has(node) ? maps.tsNodeToESTreeNodeMap.get(node) : null;
   }
 
   private loadNodeMaps(sourceFile: ts.SourceFile): NodeMaps | null {
