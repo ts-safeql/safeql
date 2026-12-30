@@ -1,7 +1,9 @@
+import type { MarkedText } from "./condition-marks";
+
 type Answer = { condition: string; isTrue: boolean };
 
 /** The SQL, and the sides of `isNamed ? a : b` that it has. */
-export type QueryVersion = { text: string; choices: string[] };
+export type QueryVersion = MarkedText & { choices: string[] };
 
 const MAX_VERSIONS = 64;
 
@@ -11,22 +13,23 @@ export class QueryVersions {
   private readonly sides = new Set<string>();
 
   /** Returns every SQL that the query can have, or `undefined` when one isn't known or there are too many. */
-  list(read: () => string | undefined): QueryVersion[] | undefined {
-    const choicesByText = new Map<string, string[]>();
+  list(read: () => MarkedText | undefined): QueryVersion[] | undefined {
+    const versions = new Map<string, QueryVersion>();
     this.answers = [];
 
     for (let count = 0; count < MAX_VERSIONS; count++) {
       this.sides.clear();
-      const text = read();
+      const query = read();
 
-      if (text === undefined) {
+      if (query === undefined) {
         return undefined;
       }
 
-      choicesByText.set(text, [...(choicesByText.get(text) ?? []), ...this.sides]);
+      const known = versions.get(query.text) ?? { ...query, choices: [] };
+      versions.set(query.text, { ...known, choices: [...known.choices, ...this.sides] });
 
       if (!this.goToNext()) {
-        return [...choicesByText].map(([text, choices]) => ({ text, choices }));
+        return [...versions.values()];
       }
     }
 

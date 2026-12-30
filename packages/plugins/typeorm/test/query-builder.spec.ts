@@ -265,6 +265,40 @@ describe("query builder", () => {
         errors: [{ messageId: "invalidQuery" as const }],
       })),
       {
+        name: "should report an error at the condition that has it",
+        options: withConnection(),
+        code: toSource(dedent`
+          members
+            .createQueryBuilder("m")
+            .leftJoin("m.team", "t", "t.id = 'one'")
+            .where("m.firstName = :name", { name })
+            .getMany();
+          members
+            .createQueryBuilder("m")
+            .where("m.firstName = :name", { name })
+            .andWhere("m.visits = 'two'")
+            .getMany();
+          members
+            .createQueryBuilder("m")
+            .where((qb) => {
+              return "m.id IN " + qb.subQuery().select("t.id").from(Team, "t").where("t.id = 'three'").getQuery();
+            })
+            .getMany();
+          members
+            .createQueryBuilder("m")
+            .select("m.firstName", "name")
+            .groupBy("m.firstName")
+            .having(isNamed ? "count(*) = 'four'" : "count(*) = 4")
+            .getRawMany();
+        `),
+        errors: [
+          { messageId: "invalidQuery", line: 30, column: 26, endLine: 30, endColumn: 40 },
+          { messageId: "invalidQuery", line: 36, column: 11, endLine: 36, endColumn: 29 },
+          { messageId: "invalidQuery", line: 41, column: 74, endLine: 41, endColumn: 90 },
+          { messageId: "invalidQuery", line: 48, column: 9, endLine: 48, endColumn: 55 },
+        ],
+      },
+      {
         name: "should report a wrong condition next to values that are only known when the code runs",
         options: withConnection(),
         code: toSource(dedent`
