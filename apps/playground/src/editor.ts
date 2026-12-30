@@ -6,6 +6,7 @@ import type { Extension } from "@codemirror/state";
 import { tags } from "@lezer/highlight";
 import { keymap } from "@codemirror/view";
 import { basicSetup, EditorView } from "codemirror";
+import type { Fix } from "./fixes";
 import { indent } from "./indent";
 
 interface CodeEditorOptions {
@@ -53,8 +54,10 @@ export class CodeEditor {
     this.view.dispatch(setDiagnostics(this.view.state, diagnostics));
   }
 
-  replace(from: number, to: number, insert: string): void {
-    this.view.dispatch({ changes: { from, to, insert } });
+  applyFixes(fixes: readonly Fix[]): void {
+    this.view.dispatch({
+      changes: fixes.map(({ range: [from, to], text }) => ({ from, to, insert: text })),
+    });
   }
 
   goToLine(number: number): void {

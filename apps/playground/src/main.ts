@@ -3,6 +3,7 @@ import type { CheckResult, PlaygroundFiles } from "./checker/checker";
 import type { CheckReply } from "./checker.worker";
 import { CodeEditor } from "./editor";
 import { examples } from "./examples";
+import { selectFixes } from "./fixes";
 import { createShareLink, readShareLink } from "./share-link";
 import { SqlSuggestions } from "./sql-suggestions";
 import { toggleTheme } from "./theme";
@@ -20,6 +21,8 @@ const share = findElement<HTMLButtonElement>("#share");
 const shareLabel = findElement("#share span");
 const suggestions = new SqlSuggestions();
 let typing: ReturnType<typeof setTimeout> | undefined;
+let problems: Problems | undefined;
+let isFixWanted = false;
 
 const schemaEditor = new CodeEditor({
   parent: findElement("#schema"),
@@ -50,6 +53,13 @@ share.addEventListener("click", async () => {
 });
 
 findElement("#theme").addEventListener("click", toggleTheme);
+
+window.addEventListener("keydown", (event) => {
+  if ((event.metaKey || event.ctrlKey) && event.key === "s") {
+    event.preventDefault();
+    fixAll();
+  }
+});
 
 window.addEventListener("hashchange", openSharedFiles);
 
@@ -87,6 +97,8 @@ function readFiles(): PlaygroundFiles {
 }
 
 function checkSoon(): void {
+  problems = undefined;
+  isFixWanted = false;
   showStatus("checking", "Checking…");
   clearTimeout(typing);
   typing = setTimeout(() => worker.postMessage(readFiles()), TYPING_PAUSE_MS);
@@ -106,6 +118,7 @@ function showReply(reply: CheckReply): void {
   }
 
   const { messages, tables, types } = result;
+  problems = messages;
   suggestions.useTables(tables);
   schemaEditor.showDiagnostics([]);
   codeEditor.showDiagnostics(messages.map(toDiagnostic));
@@ -119,6 +132,10 @@ function showReply(reply: CheckReply): void {
 
   const count = messages.length === 1 ? "1 problem" : `${messages.length} problems`;
   showStatus(messages.length > 0 ? "problems" : "clean", `${count}, ${Math.round(time)} ms`);
+
+  if (isFixWanted) {
+    fixAll();
+  }
 }
 
 function showSchemaError(error: Extract<CheckResult, { kind: "schema-error" }>): void {
@@ -151,9 +168,15 @@ function toDiagnostic(problem: Problem) {
   };
 }
 
-function applyFix({ fix }: Problem): void {
-  if (fix) {
-    codeEditor.replace(...fix.range, fix.text);
+function applyFix(problem: Problem): void {
+  codeEditor.applyFixes(selectFixes([problem]));
+}
+
+function fixAll(): void {
+  isFixWanted = !problems;
+
+  if (problems) {
+    codeEditor.applyFixes(selectFixes(problems));
   }
 }
 
