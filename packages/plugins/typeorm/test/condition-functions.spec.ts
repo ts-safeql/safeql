@@ -89,6 +89,14 @@ describe("condition functions", () => {
           let condition = () => "m.age = 1";
           condition = () => "m.visits = 1";
           members.createQueryBuilder("m").where(condition).getMany();
+          class Members {
+            private condition = () => "m.age = 1";
+
+            list() {
+              this.condition = () => "m.visits = 1";
+              return members.createQueryBuilder("m").where(this.condition).getMany();
+            }
+          }
           function list(condition: () => string) {
             return members.createQueryBuilder("m").where(condition).getMany();
           }

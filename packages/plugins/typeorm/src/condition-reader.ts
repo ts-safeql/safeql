@@ -161,10 +161,14 @@ function isConst(node: ts.VariableDeclarationList | ts.VariableDeclaration): boo
   return (typescript.getCombinedNodeFlags(node) & typescript.NodeFlags.Const) !== 0;
 }
 
-/** Returns the value of a `const`, or of a field of a class. */
+function isReadonly(node: ts.PropertyDeclaration): boolean {
+  return (typescript.getCombinedModifierFlags(node) & typescript.ModifierFlags.Readonly) !== 0;
+}
+
+/** Returns the value of a `const`, or of a `readonly` field of a class. */
 function findConstantValue(declaration: ts.Declaration): ts.Expression | undefined {
   const isKnown =
-    typescript.isPropertyDeclaration(declaration) ||
+    (typescript.isPropertyDeclaration(declaration) && isReadonly(declaration)) ||
     (typescript.isVariableDeclaration(declaration) && isConst(declaration));
 
   return isKnown ? declaration.initializer : undefined;
