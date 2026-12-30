@@ -1,4 +1,3 @@
-import { createRequire } from "module";
 import path from "path";
 import type {
   MigrateContext,
@@ -7,6 +6,7 @@ import type {
   ShadowDatabaseContext,
 } from "./index";
 import type { Sql } from "postgres";
+import { isLocalPath, loadModule } from "./load-module";
 
 export type ResolvedConnection = {
   pluginName: string;
@@ -120,29 +120,11 @@ export class PluginManager {
     const cached = this.pluginCache.get(key);
     if (cached) return cached;
 
-    const mod = this.loadModuleSync(descriptor.package, projectDir);
+    const mod = loadModule(descriptor.package, projectDir);
 
     const plugin = this.extractPlugin(descriptor, mod);
     this.pluginCache.set(key, plugin);
     return plugin;
-  }
-
-  private loadModuleSync(packageName: string, projectDir: string): unknown {
-    const projectRequire = createRequire(path.resolve(projectDir, "package.json"));
-
-    try {
-      if (isLocalPath(packageName)) {
-        const pluginPath = path.resolve(projectDir, packageName);
-        const tsx = createRequire(import.meta.url)(`tsx/cjs/api`);
-        return tsx.require(pluginPath, import.meta.url);
-      }
-
-      return projectRequire(packageName);
-    } catch (cause) {
-      throw new Error(`SafeQL plugin "${packageName}" could not be loaded. Is it installed?`, {
-        cause,
-      });
-    }
   }
 
   private extractPlugin(descriptor: PluginDescriptor, mod: unknown): SafeQLPlugin {
@@ -207,10 +189,6 @@ function stableStringify(value: unknown): string {
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([k, v]) => `${JSON.stringify(k)}:${stableStringify(v)}`);
   return `{${entries.join(",")}}`;
-}
-
-function isLocalPath(packageName: string): boolean {
-  return packageName.startsWith(".") || path.isAbsolute(packageName);
 }
 
 function getResolvedPackageKey(packageName: string, projectDir: string): string {
