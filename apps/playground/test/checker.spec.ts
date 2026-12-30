@@ -67,6 +67,32 @@ describe("PlaygroundChecker", () => {
     expect(result).toMatchObject({ types: [{ line: 1, type: "{ id: string }" }] });
   });
 
+  it("should check with the new TypeORM entity after it changes", async () => {
+    // ARRANGE
+    const checker = new PlaygroundChecker();
+
+    const code = [
+      'import { Column, DataSource, Entity, PrimaryColumn } from "typeorm";',
+      "@Entity()",
+      "export class Person {",
+      "  @PrimaryColumn() id!: number;",
+      "  @Column() email!: string;",
+      "}",
+      'export const dataSource = new DataSource({ type: "postgres", entities: [Person] });',
+      'export const find = () => dataSource.createQueryBuilder(Person, "person").getMany();',
+    ].join("\n");
+
+    // ACT
+    const before = await checker.check({ schema, code });
+    const after = await checker.check({ schema, code: code.replace("email", "bio") });
+
+    // ASSERT
+    expect(before).toMatchObject({
+      messages: [{ message: "Invalid Query: column person.email does not exist" }],
+    });
+    expect(after).toMatchObject({ messages: [] });
+  });
+
   it("should list the tables and views of the schema with their columns", async () => {
     // ARRANGE
     const checker = new PlaygroundChecker();
