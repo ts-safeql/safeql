@@ -120,7 +120,7 @@ const joinedAfter = (date: Date) => (qb: SelectQueryBuilder<Member>) => {
 members.createQueryBuilder("m").where(joinedAfter(date)).getMany();
 ```
 
-SafeQL reads such a function when its SQL is written in it, without an `if`. A class field that holds one has to be `readonly`.
+SafeQL reads such a function when it only has constants, calls on `qb`, and a `return` of its SQL. The SQL is a string or a template, and can use a helper that returns one, such as `${isActive("m")}`. A class field that holds a function has to be `readonly`.
 
 SafeQL also checks a function that you add to a query from elsewhere, such as a parameter:
 
