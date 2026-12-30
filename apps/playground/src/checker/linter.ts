@@ -28,6 +28,8 @@ export type AnswerRequests = (
 export interface QueryType {
   readonly line: number;
   readonly type: string;
+  /** Whether the code has this type, or one that is as good. */
+  readonly isAccepted: boolean;
 }
 
 export interface LintResult {
@@ -74,7 +76,8 @@ export class SafeQLLinter {
 
     const types = calls.flatMap(({ line, ...call }) => {
       const type = this.findType({ code, call: { line, ...call }, messages, answers });
-      return type ? [{ line, type }] : [];
+      const isAccepted = !messages.some(({ fix }) => fix && isInAnnotation(fix.range[0], call));
+      return type ? [{ line, type, isAccepted }] : [];
     });
 
     const missingNames = listMissingNames(program, QUERY_FILE);
@@ -117,6 +120,10 @@ export class SafeQLLinter {
 
     return this.linter.verify(code, config, QUERY_FILE);
   }
+}
+
+function isInAnnotation(offset: number, { end, annotationEnd }: Omit<SqlCall, "line">): boolean {
+  return offset >= end && offset <= annotationEnd;
 }
 
 function comparePlaces(left: Linter.LintMessage, right: Linter.LintMessage): number {

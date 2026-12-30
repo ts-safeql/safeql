@@ -25,7 +25,6 @@
         </select>
         <i class="icon" aria-hidden="true"></i>
       </span>
-      <p id="status" class="status" role="status"></p>
       <button id="share" class="button" type="button">
         <i class="icon" aria-hidden="true"></i>
         <span>Copy link</span>
@@ -43,39 +42,38 @@
       </button>
     </header>
     <main class="card">
-      <section class="panel" aria-labelledby="schema-title">
-        <h2 id="schema-title">Schema</h2>
-        <div id="schema" class="editor"></div>
-      </section>
       <section class="panel" aria-labelledby="code-title">
         <h2 id="code-title">Queries</h2>
         <div id="code" class="editor"></div>
       </section>
-      <section class="panel" aria-labelledby="types-title">
-        <h2 id="types-title">Types from PostgreSQL</h2>
-        <ol id="types" class="list"></ol>
+      <section class="panel" aria-labelledby="results-title">
+        <div class="panel-header">
+          <h2 id="results-title">Results</h2>
+          <p id="status" class="status" role="status"></p>
+        </div>
+        <ol id="results" class="list"></ol>
       </section>
-      <section class="panel" aria-labelledby="problems-title">
-        <h2 id="problems-title">Problems</h2>
-        <ol id="problems" class="list"></ol>
+      <section class="panel" aria-labelledby="schema-title">
+        <h2 id="schema-title">Schema</h2>
+        <div id="schema" class="editor"></div>
       </section>
       <div
-        id="columns"
+        id="code-width"
         class="splitter"
         role="separator"
         tabindex="0"
-        aria-label="Width of the left side"
+        aria-label="Width of the queries"
         aria-orientation="vertical"
-        aria-valuenow="40"
+        aria-valuenow="60"
       ></div>
       <div
-        id="rows"
+        id="results-height"
         class="splitter"
         role="separator"
         tabindex="0"
-        aria-label="Height of the editors"
+        aria-label="Height of the results"
         aria-orientation="horizontal"
-        aria-valuenow="60"
+        aria-valuenow="50"
       ></div>
     </main>
   </body>

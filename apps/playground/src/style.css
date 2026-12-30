@@ -62,12 +62,9 @@ h1 span {
   font-weight: 400;
 }
 
-#status {
-  margin: 0 8px 0 auto;
-}
-
 #share {
   min-width: 104px;
+  margin-left: auto;
 }
 
 #share .icon {
@@ -89,34 +86,30 @@ h1 span {
 main {
   display: grid;
   grid-template:
-    "schema . code" var(--rows, 60%)
-    ". . ." 1px
-    "types . problems" minmax(0, 1fr) / var(--columns, 40%) 1px minmax(0, 1fr);
+    "code . results" var(--results-height, 50%)
+    "code . ." 1px
+    "code . schema" minmax(0, 1fr) / var(--code-width, 60%) 1px minmax(0, 1fr);
   margin: 0 8px 8px;
 }
 
-#columns {
+#code-width {
   grid-area: 1 / 2 / -1 / 3;
 }
 
-#rows {
-  grid-area: 2 / 1 / 3 / -1;
-}
-
-.panel:has(#schema) {
-  grid-area: schema;
+#results-height {
+  grid-area: 2 / 3 / 3 / 4;
 }
 
 .panel:has(#code) {
   grid-area: code;
 }
 
-.panel:has(#types) {
-  grid-area: types;
+.panel:has(#results) {
+  grid-area: results;
 }
 
-.panel:has(#problems) {
-  grid-area: problems;
+.panel:has(#schema) {
+  grid-area: schema;
 }
 
 .editor,
@@ -135,7 +128,7 @@ main {
 
 .list li:not(.empty) {
   display: grid;
-  grid-template-columns: 56px minmax(0, 1fr) auto;
+  grid-template-columns: 72px minmax(0, 1fr) auto;
   gap: 4px 8px;
   align-items: start;
   padding: 6px 8px;
@@ -154,6 +147,9 @@ main {
 }
 
 .list .line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   padding: 0;
   border: 0;
   border-radius: 4px;
@@ -162,6 +158,25 @@ main {
   font: var(--label-size) / 22px var(--sans);
   text-align: left;
   cursor: pointer;
+}
+
+.list .line::before {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  background: var(--state);
+  mask: var(--icon) center / contain no-repeat;
+  content: "";
+}
+
+.list li {
+  --icon: url("@phosphor-icons/core/regular/x-circle.svg");
+  --state: var(--error);
+}
+
+.list li[data-accepted] {
+  --icon: url("@phosphor-icons/core/regular/check-circle.svg");
+  --state: var(--good);
 }
 
 .list .line:hover {
@@ -187,12 +202,6 @@ main {
   .select-box,
   #share {
     order: 1;
-  }
-
-  #status {
-    flex-basis: 100%;
-    order: 2;
-    margin: 0;
   }
 
   main {

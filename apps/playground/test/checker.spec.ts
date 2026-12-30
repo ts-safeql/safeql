@@ -22,9 +22,9 @@ describe("PlaygroundChecker", () => {
     expect(result).toMatchObject({
       messages: [{ line: 2 }, { line: 3 }, { line: 4 }],
       types: [
-        { line: 1, type: "{ id: number }" },
-        { line: 2, type: "{ bio: string | null }" },
-        { line: 3, type: "{ name: string }" },
+        { line: 1, type: "{ id: number }", isAccepted: true },
+        { line: 2, type: "{ bio: string | null }", isAccepted: false },
+        { line: 3, type: "{ name: string }", isAccepted: false },
       ],
     });
   });

@@ -135,13 +135,15 @@ function showReply(reply: CheckReply): void {
   suggestions.useTables(tables);
   schemaEditor.showDiagnostics([]);
   codeEditor.showDiagnostics(messages.map(toDiagnostic));
-  showList("#problems", messages.map(createProblem), "No problems found.");
 
-  showList(
-    "#types",
-    types.map(({ line, type }) => createItem(codeEditor, line, type)),
-    "No types to show.",
-  );
+  const results = [
+    ...messages.map((problem) => ({ line: problem.line, item: createProblem(problem) })),
+    ...types
+      .filter(({ isAccepted }) => isAccepted)
+      .map(({ line, type }) => ({ line, item: createAccepted(line, type) })),
+  ];
+
+  showResults(results.toSorted((a, b) => a.line - b.line).map(({ item }) => item));
 
   const count = messages.length === 1 ? "1 problem" : `${messages.length} problems`;
   showStatus(messages.length > 0 ? "problems" : "clean", `${count}, ${Math.round(time)} ms`);
@@ -154,8 +156,7 @@ function showReply(reply: CheckReply): void {
 function showFailure(message: string): void {
   schemaEditor.showDiagnostics([]);
   codeEditor.showDiagnostics([]);
-  showList("#problems", [createMessage(message)], "");
-  showList("#types", [], "No types to show.");
+  showResults([createMessage(message)]);
   showStatus("problems", "SafeQL failed");
 }
 
@@ -164,16 +165,15 @@ function showSchemaError(error: Extract<CheckResult, { kind: "schema-error" }>):
 
   if (position === null) {
     schemaEditor.showDiagnostics([]);
-    showList("#problems", [createMessage(message)], "");
+    showResults([createMessage(message)]);
   } else {
     const line = schemaEditor.read().slice(0, position).split("\n").length;
     const to = schemaEditor.findWordEnd(position);
     schemaEditor.showDiagnostics([{ from: position, to, severity: "error", message }]);
-    showList("#problems", [createItem(schemaEditor, line, message)], "");
+    showResults([createItem(schemaEditor, line, message)]);
   }
 
   codeEditor.showDiagnostics([]);
-  showList("#types", [], "Fix the schema to see the types.");
   showStatus("problems", "The schema has an error");
 }
 
@@ -223,6 +223,12 @@ function createProblem(problem: Problem): HTMLLIElement {
   return item;
 }
 
+function createAccepted(line: number, type: string): HTMLLIElement {
+  const item = createItem(codeEditor, line, type);
+  item.toggleAttribute("data-accepted", true);
+  return item;
+}
+
 function createItem(editor: CodeEditor, line: number, text: string): HTMLLIElement {
   const item = createMessage(text);
   const place = createButton(`Line ${line}`, () => editor.goToLine(line));
@@ -263,11 +269,11 @@ function createButton(text: string, onClick: () => void): HTMLButtonElement {
   return button;
 }
 
-function showList(selector: string, items: readonly HTMLLIElement[], whenEmpty: string): void {
+function showResults(items: readonly HTMLLIElement[]): void {
   const empty = document.createElement("li");
   empty.className = "empty";
-  empty.textContent = whenEmpty;
-  findElement(selector).replaceChildren(...(items.length > 0 ? items : [empty]));
+  empty.textContent = "No problems found.";
+  findElement("#results").replaceChildren(...(items.length > 0 ? items : [empty]));
 }
 
 function showStatus(state: Status, text: string): void {

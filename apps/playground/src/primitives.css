@@ -273,12 +273,20 @@
   min-width: 0;
 }
 
-.panel h2 {
+.panel > h2,
+.panel-header {
   display: flex;
   align-items: center;
   min-height: 40px;
   padding: 0 16px;
   border-bottom: 1px solid var(--border);
+}
+
+.panel-header {
+  justify-content: space-between;
+}
+
+.panel h2 {
   font-size: var(--label-size);
   letter-spacing: -0.01em;
 }

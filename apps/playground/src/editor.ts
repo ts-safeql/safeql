@@ -79,7 +79,10 @@ export class CodeEditor {
 
   goToLine(number: number): void {
     const { from } = this.view.state.doc.line(number);
-    this.view.dispatch({ selection: { anchor: from }, scrollIntoView: true });
+    this.view.dispatch({
+      selection: { anchor: from },
+      effects: EditorView.scrollIntoView(from, { y: "center" }),
+    });
     this.view.focus();
   }
 
