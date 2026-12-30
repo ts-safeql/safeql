@@ -10,6 +10,7 @@ export interface QueryVersion {
   readonly params: QueryUnit["params"];
   readonly sourcemaps: QueryUnit["sourcemaps"];
   readonly sent: QueryUnit["sent"];
+  readonly choices?: readonly string[];
 }
 
 export type Original = QuerySourceMapEntry["original"];

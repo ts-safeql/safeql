@@ -9,7 +9,7 @@ import {
   PLACEHOLDER,
   type QueryBuilderRuntime,
 } from "./query-builder-runtime";
-import { QueryVersions } from "./query-versions";
+import { type QueryVersion, QueryVersions } from "./query-versions";
 import { EMPTY_SCOPE, type Scope, ScopeResolver } from "./scope";
 import { SqlReader } from "./sql-reader";
 
@@ -68,12 +68,12 @@ export class QueryBuilderReader {
   }
 
   /** Returns every SQL that the query can have, or `undefined` when one of them isn't known. */
-  listQueries(chain: MethodCall[]): string[] | undefined {
+  listQueries(chain: MethodCall[]): QueryVersion[] | undefined {
     return this.versions.list(() => this.readQuery(chain));
   }
 
   /** Reads a condition function that is added to a query from elsewhere, as queries with only that condition. */
-  listConditions(call: MethodCall): string[] | undefined {
+  listConditions(call: MethodCall): QueryVersion[] | undefined {
     return this.versions.list(() => this.readCondition(call));
   }
 

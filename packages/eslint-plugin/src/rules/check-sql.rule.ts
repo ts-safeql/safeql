@@ -474,8 +474,9 @@ class QuerySiteCollector {
     }
 
     if (query !== undefined) {
-      const versions = [query, ...(query.otherVersions ?? [])].map(({ text: sql, sourcemaps }) => {
-        return { conditions: [], sql, params: [], sourcemaps, sent: undefined };
+      const versions = [query, ...(query.otherVersions ?? [])].map((version) => {
+        const { text: sql, sourcemaps, choices } = version;
+        return { conditions: [], sql, params: [], sourcemaps, choices, sent: undefined };
       });
 
       return { kind: "query", versions, hasEveryVersion: true };
@@ -826,15 +827,20 @@ class QueryOutcomeChecker {
     const { tag, facts, versions } = site;
 
     const failed = outcomes.flatMap((outcome, index) => {
-      const { conditions, sourcemaps } = versions[index];
+      const { conditions, sourcemaps, choices } = versions[index];
       const [diagnostic] = outcome.kind === "diagnostics" ? outcome.diagnostics : [];
-      return diagnostic === undefined ? [] : [{ conditions, sourcemaps, diagnostic }];
+      return diagnostic === undefined ? [] : [{ conditions, sourcemaps, choices, diagnostic }];
     });
 
-    const failures = failed.filter(({ diagnostic }) => !isOutsidePart(site, diagnostic));
+    const working = versions.filter((_, index) => outcomes[index].kind === "ok");
+    const workingChoices = new Set(working.flatMap(({ choices }) => choices ?? []));
+
+    const failures = failed.filter(({ diagnostic, choices }) => {
+      const canWork = choices?.length && choices.every((choice) => workingChoices.has(choice));
+      return !canWork && !isOutsidePart(site, diagnostic);
+    });
 
     if (failures.length > 0) {
-      const working = versions.filter((_, index) => outcomes[index].kind === "ok");
       const accepted = working.map(({ conditions }) => conditions);
       return [{ kind: "diagnostics", tag, failures, accepted }];
     }

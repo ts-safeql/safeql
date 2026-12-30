@@ -10,6 +10,7 @@ import { listCalls, type MethodCall } from "./builder-chain";
 import { findUp } from "./project-files";
 import { QueryBuilderReader } from "./query-builder-reader";
 import { CONDITION_METHODS, QueryBuilderRuntime } from "./query-builder-runtime";
+import type { QueryVersion } from "./query-versions";
 
 type CurrentReader = {
   checker: ts.TypeChecker;
@@ -46,23 +47,29 @@ export class QueryBuilders {
 
     const { checker, tsNode } = unstable_typescript;
     const isPart = CONDITION_METHODS.includes(getMethodName(tsNode));
-    const texts = isPart ? this.listConditions(tsNode, checker) : this.listQueries(tsNode, checker);
+    const versions = isPart
+      ? this.listConditions(tsNode, checker)
+      : this.listQueries(tsNode, checker);
 
-    if (texts === undefined) {
+    if (versions === undefined) {
       return undefined;
     }
 
     const source = tsNode.getText();
     const original = { start: 0, end: source.length, text: source };
 
-    const [version, ...otherVersions] = texts.map((text) => {
-      return { text, sourcemaps: [{ generated: { start: 0, end: text.length, text }, original }] };
+    const [version, ...otherVersions] = versions.map(({ text, choices }) => {
+      return {
+        text,
+        choices,
+        sourcemaps: [{ generated: { start: 0, end: text.length, text }, original }],
+      };
     });
 
     return { kind: "sql", ...version, otherVersions, isPart };
   }
 
-  private listQueries(node: ts.Node, checker: ts.TypeChecker): string[] | undefined {
+  private listQueries(node: ts.Node, checker: ts.TypeChecker): QueryVersion[] | undefined {
     const chain = listCalls(node, new ast.TypeScriptSymbolResolver(checker), startsQuery);
     const reader = chain && this.findReader(checker, node.getSourceFile().fileName);
 
@@ -74,7 +81,7 @@ export class QueryBuilders {
   }
 
   /** A package that only shares conditions can be without a data source, so that isn't an error here. */
-  private listConditions(node: ts.Node, checker: ts.TypeChecker): string[] | undefined {
+  private listConditions(node: ts.Node, checker: ts.TypeChecker): QueryVersion[] | undefined {
     const symbols = new ast.TypeScriptSymbolResolver(checker);
 
     if (listCalls(node, symbols, startsQuery) && this.isInWholeQuery(node)) {
