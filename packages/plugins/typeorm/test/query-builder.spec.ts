@@ -214,7 +214,7 @@ describe("query builder", () => {
         code: toSource(dedent`
           const nameOf = (isTeam: boolean) => (isTeam ? "team.name" : "m.firstName");
           const columnOf = (alias: string, column?: string) => (column ? \`\${alias}.\${column}\` : \`\${alias}.id\`);
-          const idOf = (kind: "team" | "member") => (kind === "team" ? "team.id" : "m.id");
+          const idOf = (kind: "team" | "member" | "guest") => (kind === "team" ? "team.id" : "m.id");
           const visitsOf = (alias: string, column?: string) => \`\${alias}.\${column !== undefined ? column : "visits"}\`;
           members.createQueryBuilder("m").where(\`\${nameOf(false)} = :name\`, { name }).getMany();
           members.createQueryBuilder("m").where(\`\${columnOf("m", "visits")} > \${columnOf("m")}\`).getMany();
@@ -228,6 +228,8 @@ describe("query builder", () => {
           members.createQueryBuilder("m").orderBy(sortOf({ isTeam: false })).getMany();
           const orderOf = ({ isTeam }: { isTeam: boolean }) => (isTeam ? "team.id" : "m.id");
           members.createQueryBuilder("m").orderBy(orderOf({ isTeam: false })).getMany();
+          members.createQueryBuilder("m").orderBy(givenOf(isNamed ? "id" : "visits")).getMany();
+          members.createQueryBuilder("m").where(\`\${idOf(isNamed ? "member" : "guest")} = 1\`).getMany();
           const firstOf = (names: string[]) => (names.length === 0 ? "team.id" : "m.id");
           members.createQueryBuilder("m").orderBy(firstOf([name])).getMany();
         `),
@@ -325,8 +327,12 @@ describe("query builder", () => {
             .andWhere(is.c ? "m.id > 3" : "m.id < 3").andWhere(is.d ? "m.id > 4" : "m.id < 4")
             .andWhere(is.e ? "m.id > 5" : "m.id < 5").andWhere(is.f ? "m.id > 6" : "m.id < 6")
             .setParameter("value", is.g ? 1 : 2).getMany();
+          const idOf = () => (is.a ? "m.id" : "m.visits");
+          members.createQueryBuilder("m").where("m.age = 1").andWhere(\`\${idOf()} > 1\`)
+            .andWhere(\`\${idOf()} > 2\`).andWhere(\`\${idOf()} > 3\`).andWhere(\`\${idOf()} > 4\`)
+            .andWhere(\`\${idOf()} > 5\`).andWhere(\`\${idOf()} > 6\`).andWhere(\`\${idOf()} > 7\`).getMany();
         `),
-        errors: [{ messageId: "invalidQuery" }],
+        errors: [{ messageId: "invalidQuery" }, { messageId: "invalidQuery" }],
       },
       {
         name: "should report a query next to an entity whose relation can't be found",

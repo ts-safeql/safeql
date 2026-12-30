@@ -45,6 +45,11 @@ export class ChoiceReader {
   private isTrue(condition: Scoped): boolean | undefined {
     const { node, scope } = this.params.scopes.resolve(condition) ?? condition;
 
+    if (typescript.isConditionalExpression(node)) {
+      const side = this.pickSide(node, scope);
+      return side && this.isTrue({ node: side, scope });
+    }
+
     if (
       typescript.isPrefixUnaryExpression(node) &&
       node.operator === typescript.SyntaxKind.ExclamationToken
@@ -88,37 +93,47 @@ export class ChoiceReader {
   }
 
   /** Tries both answers, unless the unknown part of the condition is about an argument that is written. */
-  private pick(condition: Scoped, unknown = condition): boolean | undefined {
-    if (this.hasWrittenArgument(unknown.node, unknown.scope)) {
+  private pick({ node, scope }: Scoped, unknown: Scoped = { node, scope }): boolean | undefined {
+    const isDecided = this.listLocalNames(unknown.node, unknown.scope).some((name) => {
+      return this.isWritten({ node: name, scope: unknown.scope });
+    });
+
+    if (isDecided) {
       return undefined;
     }
 
-    const { node, scope } = condition;
-    return this.params.versions.pick([node.getText(), ...scope.path.map(getPlace)].join());
+    const place = this.listLocalNames(node, scope).length > 0 ? scope.path.map(getPlace) : [];
+    return this.params.versions.pick([node.getText(), ...place].join());
   }
 
-  /** Returns whether an expression such as `name.length` is about an argument such as `"age"` or `{ isTeam }`. */
-  private hasWrittenArgument(node: ts.Node, scope: Scope): boolean {
+  /** Lists the names in an expression that a helper declares, such as its parameters. */
+  private listLocalNames(node: ts.Node, scope: Scope): ts.Identifier[] {
     if (typescript.isPropertyAccessExpression(node)) {
-      return this.hasWrittenArgument(node.expression, scope);
+      return this.listLocalNames(node.expression, scope);
     }
 
     if (!typescript.isIdentifier(node)) {
-      return Boolean(
-        typescript.forEachChild(node, (child) => this.hasWrittenArgument(child, scope)),
-      );
+      const names: ts.Identifier[] = [];
+      typescript.forEachChild(node, (child) => {
+        names.push(...this.listLocalNames(child, scope));
+      });
+      return names;
     }
 
     const declaration = this.params.scopes.findDeclaration(node);
-    const isLocal = scope.path.some((each) => declaration && isInside(declaration, each));
-    const argument = this.params.scopes.resolve({ node, scope });
+    return scope.path.some((each) => declaration && isInside(declaration, each)) ? [node] : [];
+  }
+
+  /** Returns whether the code has the argument itself, such as `"age"` or `{ isTeam: true }`. */
+  private isWritten(name: Scoped): boolean {
+    const argument = this.params.scopes.resolve(name)?.node;
 
     return (
-      isLocal &&
-      (argument === undefined ||
-        argument.node === node ||
-        isWritten(argument.node) ||
-        this.readValue(argument) !== ast.UNRESOLVED)
+      argument === undefined ||
+      argument === name.node ||
+      typescript.isObjectLiteralExpression(argument) ||
+      typescript.isArrayLiteralExpression(argument) ||
+      this.readValue(name) !== ast.UNRESOLVED
     );
   }
 
@@ -130,6 +145,11 @@ export class ChoiceReader {
       return undefined;
     }
 
+    if (typescript.isConditionalExpression(resolved.node)) {
+      const side = this.pickSide(resolved.node, resolved.scope);
+      return side ? this.readValue({ node: side, scope: resolved.scope }) : ast.UNRESOLVED;
+    }
+
     const type = this.params.checker.getTypeAtLocation(resolved.node);
     const isLiteral = type.isStringLiteral() || type.isNumberLiteral();
     return isLiteral ? type.value : this.params.symbols.getStaticValue(resolved.node);
@@ -138,10 +158,6 @@ export class ChoiceReader {
 
 function getPlace(node: ts.Node): string {
   return `${node.getSourceFile().fileName}:${node.getStart()}`;
-}
-
-function isWritten(node: ts.Node): boolean {
-  return typescript.isObjectLiteralExpression(node) || typescript.isArrayLiteralExpression(node);
 }
 
 function isInside(node: ts.Node, outer: ts.Node): boolean {
