@@ -1,7 +1,6 @@
 import { ast, typescript } from "@ts-safeql/plugin-utils";
 import type * as ts from "typescript";
 import type { MethodCall } from "./builder-chain";
-import { ConditionReader } from "./condition-reader";
 import {
   type BuilderCall,
   type Entity,
@@ -9,6 +8,7 @@ import {
   PLACEHOLDER,
   type QueryBuilderRuntime,
 } from "./query-builder-runtime";
+import { SqlReader } from "./sql-reader";
 
 type ArgumentUse = "sql" | "parameters" | "value";
 
@@ -42,14 +42,14 @@ const ENTITY_OWNERS = ["Repository", "BaseEntity"];
 /** Reads a chain such as `repository.createQueryBuilder("m").where(…).getMany()` and has TypeORM build it. */
 export class QueryBuilderReader {
   private readonly symbols: ast.TypeScriptSymbolResolver;
-  private readonly conditions: ConditionReader;
+  private readonly sql: SqlReader;
 
   constructor(
     private readonly checker: ts.TypeChecker,
     private readonly runtime: QueryBuilderRuntime,
   ) {
     this.symbols = new ast.TypeScriptSymbolResolver(checker);
-    this.conditions = new ConditionReader(this.symbols, runtime, (chain) => this.readCalls(chain));
+    this.sql = new SqlReader(this.symbols, runtime, (chain) => this.readCalls(chain));
   }
 
   readSql(chain: MethodCall[]): string | undefined {
@@ -281,10 +281,11 @@ export class QueryBuilderReader {
       return args === ast.UNRESOLVED ? args : this.runtime.callFunction(name, args);
     }
 
-    const condition = this.conditions.read(argument);
+    const sql = use === "sql" ? this.sql.readText(argument) : undefined;
+    const written = sql ?? this.sql.readFunction(argument);
 
-    if (condition) {
-      return condition;
+    if (written !== undefined) {
+      return written;
     }
 
     const type = this.checker.getTypeAtLocation(argument);
