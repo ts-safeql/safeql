@@ -197,14 +197,9 @@ function renderTables(bison: BisonOutput): string {
     return `export const ${name} = decode(${JSON.stringify(deflateRawSync(bytes, { level: 9 }).toString("base64"))});`;
   });
 
-  return `import { inflateRawSync } from "node:zlib";
+  return `import { decode } from "../decode";
 
 ${numbers.join("\n")}
-
-function decode(text: string): Int32Array {
-  const bytes = inflateRawSync(Buffer.from(text, "base64"));
-  return new Int32Array(bytes.buffer, bytes.byteOffset, bytes.byteLength / 4);
-}
 
 ${tables.join("\n")}
 `;
