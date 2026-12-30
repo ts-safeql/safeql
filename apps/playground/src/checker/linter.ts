@@ -10,6 +10,7 @@ import type {
 } from "../../../../packages/eslint-plugin/src/workers/check-sql.messages";
 import { setEditorFile } from "../platform/editor-files";
 import { buildConnection, loadLibraries } from "./libraries";
+import { listMissingNames } from "./missing-names";
 import { createProgramParser } from "./program-parser";
 import { TypeScriptProgramBuilder } from "./typescript-program";
 
@@ -76,7 +77,8 @@ export class SafeQLLinter {
       return type ? [{ line, type }] : [];
     });
 
-    return { messages, types };
+    const missingNames = listMissingNames(program, QUERY_FILE);
+    return { messages: [...missingNames, ...messages].toSorted(comparePlaces), types };
   }
 
   /** Reads the type that SafeQL writes. For an annotation it accepts, that is the type it writes when there is none. */
@@ -115,6 +117,10 @@ export class SafeQLLinter {
 
     return this.linter.verify(code, config, QUERY_FILE);
   }
+}
+
+function comparePlaces(left: Linter.LintMessage, right: Linter.LintMessage): number {
+  return left.line - right.line || left.column - right.column;
 }
 
 interface FindTypeParams {

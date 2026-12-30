@@ -85,6 +85,7 @@ worker.addEventListener("error", ({ message }) => {
   showFailure(`The checker stopped: ${message}. Reload the page to start it again.`);
 });
 
+exampleList.value = "0";
 openFiles(examples[0]);
 void openSharedFiles();
 
@@ -93,7 +94,9 @@ async function openSharedFiles(): Promise<void> {
 
   if (files) {
     openFiles(files);
-    exampleList.selectedIndex = -1;
+    const { schema, code } = files;
+    const index = examples.findIndex((each) => each.schema === schema && each.code === code);
+    exampleList.value = String(index);
   }
 }
 

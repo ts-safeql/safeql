@@ -110,7 +110,6 @@ describe("PlaygroundChecker", () => {
       "declare const members: Repository<Member>;",
       'members.createQueryBuilder("m").where("m.age = 1").getMany();',
       'const rows = await dataSource.createQueryBuilder(Member, "m").where("m.city = 1").getMany();',
-      "unknownName.toString();",
     ].join("\n");
 
     // ACT
@@ -121,6 +120,33 @@ describe("PlaygroundChecker", () => {
       messages: [
         { line: 11, message: "Invalid Query: column m.age does not exist" },
         { line: 12, message: "Invalid Query: column m.city does not exist" },
+      ],
+    });
+  });
+
+  it("should report a name that the code uses without defining it", async () => {
+    // ARRANGE
+    const checker = new PlaygroundChecker();
+
+    const code = [
+      'import type { DataSource } from "typeorm";',
+      "declare const dataSource: DataSource;",
+      'members.createQueryBuilder("m").where(new Brackets(() => {})).getMany();',
+      "declare const teams: Repository<{ id: number }>;",
+      'dataSource.query<{ id: string }[]>("SELECT id FROM person");',
+      "setTimeout(() => console.log(new URL('https://safeql.dev'), dataSource.nope), 1);",
+    ].join("\n");
+
+    // ACT
+    const result = await checker.check({ schema, code });
+
+    // ASSERT
+    expect(result).toMatchObject({
+      messages: [
+        { line: 3, column: 1, endColumn: 8, message: "Cannot find name 'members'." },
+        { line: 3, column: 43, endColumn: 51, message: "Cannot find name 'Brackets'." },
+        { line: 4, message: "Cannot find name 'Repository'." },
+        { line: 5 },
       ],
     });
   });
