@@ -1,5 +1,11 @@
 # @ts-safeql/plugin-postgres-js
 
+## 6.2.3
+
+### Patch Changes
+
+- @ts-safeql/plugin-utils@6.2.3
+
 ## 6.2.2
 
 ### Patch Changes

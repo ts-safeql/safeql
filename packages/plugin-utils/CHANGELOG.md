@@ -1,5 +1,9 @@
 # @ts-safeql/plugin-utils
 
+## 6.2.3
+
+No changes in this release.
+
 ## 6.2.2
 
 ### Patch Changes
