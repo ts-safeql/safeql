@@ -11,7 +11,7 @@ import {
   type QueryBuilderRuntime,
 } from "./query-builder-runtime";
 import { type QueryVersion, QueryVersions } from "./query-versions";
-import { EMPTY_SCOPE, type Scope, ScopeResolver } from "./scope";
+import { EMPTY_SCOPE, type Scope, type Scoped, ScopeResolver } from "./scope";
 import { SqlReader } from "./sql-reader";
 
 type ArgumentUse = "sql" | "parameters" | "value";
@@ -323,6 +323,12 @@ export class QueryBuilderReader {
       return known;
     }
 
+    const brackets = use === "sql" ? this.readBrackets({ node: argument, scope }) : undefined;
+
+    if (brackets) {
+      return brackets;
+    }
+
     if (typescript.isObjectLiteralExpression(argument)) {
       const hasEveryName = argument.properties
         .filter(typescript.isSpreadAssignment)
@@ -360,6 +366,20 @@ export class QueryBuilderReader {
     }
 
     return this.readType(type, use, scope);
+  }
+
+  private readBrackets(from: Scoped): unknown {
+    const { node, scope } = this.scopes.resolve(from) ?? from;
+
+    if (!typescript.isNewExpression(node)) {
+      return undefined;
+    }
+
+    const name = this.symbols.findExportName(this.symbols.getSymbol(node.expression), "typeorm");
+    const [added] = node.arguments ?? [];
+    const isBrackets = name === "Brackets" || name === "NotBrackets";
+    const addConditions = isBrackets && added && this.sql.readBrackets({ node: added, scope });
+    return addConditions && this.runtime.createBrackets(name, addConditions);
   }
 
   private readList(
