@@ -179,6 +179,13 @@ describe("condition functions", () => {
         code: toSource(dedent`
           const isAged = (column: string) => \`m.age = 1 AND \${column} = 1\`;
           const repeat = (sql: string): string => \`m.age = 1 AND \${repeat(sql)}\`;
+          const isTrimmed = (column: string) => {
+            column = column.trim();
+            return \`m.\${column} = 1\`;
+          };
+          const isInAny = (...tables: string[]) => \`EXISTS (SELECT 1 FROM \${tables} WHERE t.id = 1)\`;
+          members.createQueryBuilder("m").where(isTrimmed("age")).getMany();
+          members.createQueryBuilder("m").where(isInAny("teams other", "teams t")).getMany();
           members.createQueryBuilder("m").where(isAged(name)).getMany();
           members.createQueryBuilder("m").where(repeat("1 = 1")).getMany();
         `),
@@ -289,12 +296,18 @@ describe("condition functions", () => {
             return () => \`\${column} > 18\`;
           };
 
+          const isOver = (alias: string, age = 18) => \`\${alias}.age > \${age}\`;
+          const isSet = (alias = "m") => (column: string) => \`\${alias}.\${column} IS NOT NULL\`;
+
           query.andWhere((qb) => isAdult(qb.alias));
+          members.createQueryBuilder("m").where(isOver("m", 21)).getMany();
+          members.createQueryBuilder("m").where(isSet()("age")).getMany();
+          members.createQueryBuilder("m").leftJoin("m.team", "t", isAdult("t")).getMany();
           members.createQueryBuilder("m").where(isAdult("m")).getMany();
           members.createQueryBuilder("m").where(\`m.id = 1 AND \${isAdult("m")}\`).getMany();
           members.createQueryBuilder("m").where(isAdultIn("m")).getMany();
         `),
-        errors: Array.from({ length: 4 }, () => ({ messageId: "invalidQuery" as const })),
+        errors: Array.from({ length: 7 }, () => ({ messageId: "invalidQuery" as const })),
       },
       {
         name: "should report a function in a whole query once",

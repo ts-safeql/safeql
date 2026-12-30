@@ -281,7 +281,7 @@ export class QueryBuilderReader {
       return args === ast.UNRESOLVED ? args : this.runtime.callFunction(name, args);
     }
 
-    const sql = use === "sql" ? this.sql.readText(argument) : undefined;
+    const sql = use === "value" ? undefined : this.sql.readText(argument);
     const written = sql ?? this.sql.readFunction(argument);
 
     if (written !== undefined) {

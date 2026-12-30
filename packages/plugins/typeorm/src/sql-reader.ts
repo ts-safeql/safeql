@@ -108,7 +108,8 @@ export class SqlReader {
     const values = declaration.parameters.flatMap((parameter, index) => {
       const symbol = this.symbols.getSymbol(parameter.name);
       const argument = call.arguments.at(index) ?? parameter.initializer;
-      const value = argument && this.readSql(argument, scope);
+      const value =
+        argument && !parameter.dotDotDotToken ? this.readSql(argument, scope) : undefined;
       return symbol && value ? [[symbol, value] as const] : [];
     });
 
@@ -131,8 +132,8 @@ export class SqlReader {
     const expression = this.symbols.unwrap(node);
     const known = this.symbols.getStaticValue(expression);
 
-    if (typeof known === "string") {
-      return () => known;
+    if (typeof known === "string" || typeof known === "number") {
+      return () => String(known);
     }
 
     if (typescript.isTemplateExpression(expression)) {
