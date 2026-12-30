@@ -2,6 +2,7 @@ import {
   AnnotationComparer,
   type ComparableType,
   type CompareOptions,
+  type Diagnostic,
   type EngineOptions,
   formatAnnotation,
   RowTypeMerger,
@@ -747,6 +748,14 @@ function hasCallSelector(plugin: SafeQLPlugin, node: TSESTree.CallExpression): b
   return (plugin.queryNodeKinds ?? []).some((selector) => matchesQueryNodeSelector(node, selector));
 }
 
+/** PostgreSQL quotes the name of a column only when the query doesn't name its table. */
+const OUTSIDE_PART = /FROM-clause entry for table|^column "[^"]+" does not exist/;
+
+/** Returns whether a part of a query, such as a condition, reads something of a table that the rest can have. */
+function isOutsidePart({ query }: QuerySite, { message }: Diagnostic): boolean {
+  return query?.kind === "sql" && query.isPart === true && OUTSIDE_PART.test(message);
+}
+
 type GetComparableString = (target: ComparableType) => string;
 
 type CheckTargetTypesOptions = {
@@ -819,6 +828,10 @@ class QueryOutcomeChecker {
       const [diagnostic] = outcome.kind === "diagnostics" ? outcome.diagnostics : [];
       return diagnostic === undefined ? [] : [{ conditions, sourcemaps, diagnostic }];
     });
+
+    if (failures.some(({ diagnostic }) => isOutsidePart(site, diagnostic))) {
+      return [];
+    }
 
     if (failures.length > 0) {
       const working = versions.filter((_, index) => outcomes[index].kind === "ok");
