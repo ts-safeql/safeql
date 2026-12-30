@@ -1,6 +1,7 @@
 import { ast, typescript } from "@ts-safeql/plugin-utils";
 import type * as ts from "typescript";
 import type { MethodCall } from "./builder-chain";
+import { ChoiceReader } from "./choice-reader";
 import {
   type BuilderCall,
   type Entity,
@@ -8,6 +9,7 @@ import {
   PLACEHOLDER,
   type QueryBuilderRuntime,
 } from "./query-builder-runtime";
+import { type QueryVersion, QueryVersions } from "./query-versions";
 import { EMPTY_SCOPE, type Scope, ScopeResolver } from "./scope";
 import { SqlReader } from "./sql-reader";
 
@@ -44,21 +46,38 @@ const ENTITY_OWNERS = ["Repository", "BaseEntity"];
 export class QueryBuilderReader {
   private readonly symbols: ast.TypeScriptSymbolResolver;
   private readonly sql: SqlReader;
+  private readonly versions = new QueryVersions();
+  private readonly scopes: ScopeResolver;
+  private readonly choices: ChoiceReader;
 
   constructor(
     private readonly checker: ts.TypeChecker,
     private readonly runtime: QueryBuilderRuntime,
   ) {
     this.symbols = new ast.TypeScriptSymbolResolver(checker);
+    this.scopes = new ScopeResolver(this.symbols);
+    const { symbols, scopes, versions } = this;
+    this.choices = new ChoiceReader({ checker, symbols, scopes, versions });
     this.sql = new SqlReader({
-      symbols: this.symbols,
-      scopes: new ScopeResolver(this.symbols),
+      symbols,
+      choices: this.choices,
+      scopes,
       runtime,
       readCalls: (chain, scope) => this.readCalls(chain, scope),
     });
   }
 
-  readSql(chain: MethodCall[]): string | undefined {
+  /** Returns every SQL that the query can have, or `undefined` when one of them isn't known. */
+  listQueries(chain: MethodCall[]): QueryVersion[] | undefined {
+    return this.versions.list(() => this.readQuery(chain));
+  }
+
+  /** Reads a condition function that is added to a query from elsewhere, as queries with only that condition. */
+  listConditions(call: MethodCall): QueryVersion[] | undefined {
+    return this.versions.list(() => this.readCondition(call));
+  }
+
+  private readQuery(chain: MethodCall[]): string | undefined {
     const owner = this.findOwner(chain[0]);
     const isRawPage = chain.at(-1)?.name.text === "getRawAndEntities";
     const calls = this.readCalls(
@@ -69,8 +88,7 @@ export class QueryBuilderReader {
     return owner && calls && this.runtime.buildSql(owner.entity, calls);
   }
 
-  /** Reads a condition function that is added to a query from elsewhere, as a query with only that condition. */
-  readCondition(call: MethodCall): string | undefined {
+  private readCondition(call: MethodCall): string | undefined {
     const args = this.readCall(call, EMPTY_SCOPE)?.args;
 
     if (typeof args?.[0] !== "function") {
@@ -253,6 +271,22 @@ export class QueryBuilderReader {
 
   private readArgument(node: ts.Expression, use: ArgumentUse, scope: Scope): unknown {
     const argument = this.symbols.unwrap(node);
+    const type = this.checker.getTypeAtLocation(argument);
+    const canBeSql = use !== "value" || this.canBeSql(type);
+
+    const side =
+      typescript.isConditionalExpression(argument) && canBeSql
+        ? this.choices.pickSide(argument, scope)
+        : undefined;
+
+    if (side) {
+      return this.readArgument(side, use, scope);
+    }
+
+    if (use !== "value" && this.scopes.resolve({ node: argument, scope }) === undefined) {
+      return undefined;
+    }
+
     const known = this.symbols.getStaticValue(argument);
 
     const isLiteral =
@@ -270,9 +304,7 @@ export class QueryBuilderReader {
           return this.hasEveryName(this.checker.getTypeAtLocation(each.expression));
         });
 
-      return hasEveryName
-        ? this.readProperties(this.checker.getTypeAtLocation(argument), use, scope)
-        : ast.UNRESOLVED;
+      return hasEveryName ? this.readProperties(type, use, scope) : ast.UNRESOLVED;
     }
 
     if (typescript.isArrayLiteralExpression(argument)) {
@@ -290,13 +322,12 @@ export class QueryBuilderReader {
     }
 
     const sql = use === "value" ? undefined : this.sql.readText({ node: argument, scope });
-    const written = sql ?? this.sql.readFunction({ node: argument, scope });
+    const written =
+      sql ?? (canBeSql ? this.sql.readFunction({ node: argument, scope }) : undefined);
 
     if (written !== undefined) {
       return written;
     }
-
-    const type = this.checker.getTypeAtLocation(argument);
 
     if (this.getSchemaType(type)) {
       return this.findNamedSchema(argument) ?? ast.UNRESOLVED;
@@ -362,6 +393,17 @@ export class QueryBuilderReader {
     }
 
     return types.length === 1 ? this.readProperties(first, use, scope) : ast.UNRESOLVED;
+  }
+
+  /** Returns whether a value of the type can be a part of the SQL, such as `() => "now()"` or `MoreThan(18)`. */
+  private canBeSql(type: ts.Type): boolean {
+    const types = type.isUnion() ? type.types : [type];
+    return types.some((each) => {
+      return (
+        each.getCallSignatures().length > 0 ||
+        this.symbols.isSymbolImportedFrom(each.getSymbol(), "typeorm")
+      );
+    });
   }
 
   /** Returns whether the type names each property, unlike `Record<string, unknown>`. */

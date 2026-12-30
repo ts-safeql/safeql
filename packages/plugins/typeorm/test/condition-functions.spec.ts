@@ -37,7 +37,7 @@ const schema = dedent`
 
 const toSource = (code: string) => dedent`
   import { Brackets, type DeleteQueryBuilder, type Repository, type SelectQueryBuilder } from "typeorm";
-  import { isOlder } from "./conditions";
+  import { aliasOf, isOlder } from "./conditions";
   import { Member } from "./entity/member";
   import { Place } from "./entity/place";
   import { Team } from "./entity/team";
@@ -171,6 +171,10 @@ describe("condition functions", () => {
 
           const nth = (index: number) => \`\${index + 1}\`;
 
+          const isInTeams = (isAged: boolean) => (qb: SelectQueryBuilder<Member>) => {
+            const teams = qb.subQuery().select("t.id").from(Team, "t").where(isAged ? "t.age = 1" : "t.id = 1").getQuery();
+            return \`\${qb.alias}.team_id IN \${teams}\`;
+          };
           query.andWhere(inTeams("team_id", [1]));
           query.andWhere((qb) => {
             const isOwn = \`t.id = \${qb.alias}.team_id\`;
@@ -180,9 +184,17 @@ describe("condition functions", () => {
             const isOwnTeam = (alias: string) => () => \`t.id = \${alias}.team_id\`;
             return "EXISTS " + qb.subQuery().select("1").from(Team, "t").where(isOwnTeam(qb.alias)).getQuery();
           }).getMany();
+          query.andWhere(isInTeams(false));
           members.createQueryBuilder("m").orderBy(nth(1)).getMany();
           members.createQueryBuilder("m").where(isIn("m.id"), { ids: [1] }).getMany();
         `),
+      },
+      {
+        name: "should not mix up conditions with the same name in two files",
+        options: withConnection(),
+        code: toSource(
+          'members.createQueryBuilder(aliasOf()).where(isNamed ? "b.visits > 0" : "a.visits > 0").getMany();',
+        ),
       },
       {
         name: "should leave a helper whose SQL is only known when the code runs",
@@ -343,6 +355,25 @@ describe("condition functions", () => {
           }).getMany();
         `),
         errors: Array.from({ length: 13 }, () => ({ messageId: "invalidQuery" as const })),
+      },
+      {
+        name: "should report either side of a choice in a function",
+        options: withConnection(),
+        code: toSource(dedent`
+          const isAdult = (isReversed: boolean) => (qb: SelectQueryBuilder<Member>) => {
+            const exists = \`EXISTS (SELECT 1 FROM teams t WHERE t.id = \${qb.alias}.team_id AND t.age > 18)\`;
+            return isReversed ? \`NOT \${exists}\` : exists;
+          };
+          const isInTeams = (isAged: boolean) => (qb: SelectQueryBuilder<Member>) => {
+            const teams = qb.subQuery().select("t.id").from(Team, "t").where(isAged ? "t.age = 1" : "t.id = 1").getQuery();
+            return \`\${qb.alias}.team_id IN \${teams}\`;
+          };
+          query.andWhere(isAdult(isNamed));
+          query.andWhere(isInTeams(true));
+          query.andWhere(isNamed ? isAdult(true) : isAdult(false));
+          query.andWhere((qb) => (isNamed ? "team.id = 1" : \`\${qb.alias}.age > 18\`));
+        `),
+        errors: Array.from({ length: 4 }, () => ({ messageId: "invalidQuery" as const })),
       },
       {
         name: "should report a function in a whole query once",

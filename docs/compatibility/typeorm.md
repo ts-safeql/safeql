@@ -83,6 +83,16 @@ members.createQueryBuilder("m").select("COUNT(*)", "total").getRawOne<{ total: n
 // the query returns { total: string }
 ```
 
+When the SQL depends on a condition with `? :`, SafeQL checks both sides:
+
+```typescript
+members
+  .createQueryBuilder("m")
+  .where(isNew ? "m.visits = 1" : "m.age > 18")
+  .getMany();
+// column m.age does not exist
+```
+
 It also finds an entity column that your database doesn't have, an insert without a required column, and an upsert on columns that aren't unique.
 
 SafeQL loads the data source file and your entities, and has your own TypeORM build each query. It never connects with that data source, so your naming strategy, prefix and schema apply without more setup. Loading the file must not need a running service. If it reads environment variables, set them where you run ESLint.
@@ -120,7 +130,7 @@ const joinedAfter = (date: Date) => (qb: SelectQueryBuilder<Member>) => {
 members.createQueryBuilder("m").where(joinedAfter(date)).getMany();
 ```
 
-SafeQL reads such a function when it only has constants, calls on `qb`, and a `return` of its SQL. The SQL is a string or a template, and can use a helper that returns one, such as `${isActive("m")}`. A class field that holds a function has to be `readonly`.
+SafeQL reads such a function when it only has constants, calls on `qb`, and a `return` of its SQL. The SQL is a string or a template. It can use a helper that returns one, such as `${isActive("m")}`, and a `? :`. A class field that holds a function has to be `readonly`.
 
 SafeQL also checks a function that you add to a query from elsewhere, such as a parameter:
 
@@ -136,6 +146,9 @@ This needs TypeORM 0.3.7 or later. A chain is checked when all of it is written 
 
 - A builder that is stored in a variable, for example to add a condition in an `if`. Only the [condition functions](#checking-the-query-builder) you add to it are checked.
 - SQL that is only known when your code runs, such as `where(condition)`.
+- A query with more than 64 versions, because of its `? :` choices.
+- SQL from a helper when SafeQL can't work out which side its argument leads to, such as `name.includes(".") ? name : other`.
+- A mistake that needs a combination of `? :` choices, because the combination may never happen. SafeQL reports a side when it fails with every other choice.
 - The type of a value, such as a string for `:id` in `where("m.id = :id", { id: name })`. SafeQL checks the rest of the query.
 - A missing column in an insert whose row comes from a variable, such as `values(rows)`. SafeQL checks the rest of the query.
 - An entity from a built package that keeps its types in another folder than its code.

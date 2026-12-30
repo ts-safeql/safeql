@@ -182,10 +182,17 @@ export type StatementKind = "select" | "insert" | "update" | "delete" | "merge" 
 /** A target `transform`, such as `"{type}[]"`, or a function that picks one from the kind of statement the query runs. */
 export type ResultTransform = string | ((statement: StatementKind) => string);
 
-export interface ResolvedQuery {
-  kind: "sql";
+export interface ResolvedQueryVersion {
   text: string;
   sourcemaps: QuerySourceMapEntry[];
+  /** A name for each side of a choice that this version has. A version isn't reported when each of its sides works in another one. */
+  choices?: readonly string[];
+}
+
+export interface ResolvedQuery extends ResolvedQueryVersion {
+  kind: "sql";
+  /** What the query can be instead, such as for the other side of `isNamed ? a : b`. SafeQL checks each version. */
+  otherVersions?: readonly ResolvedQueryVersion[];
   /** Set it when the SQL is a part of a query, such as a condition. SafeQL then doesn't report a column of a table that the rest of the query can have. */
   isPart?: boolean;
   /** Returns one result per problem, or `undefined` when there are none. */

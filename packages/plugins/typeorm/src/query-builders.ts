@@ -10,6 +10,7 @@ import { listCalls, type MethodCall } from "./builder-chain";
 import { findUp } from "./project-files";
 import { QueryBuilderReader } from "./query-builder-reader";
 import { CONDITION_METHODS, QueryBuilderRuntime } from "./query-builder-runtime";
+import type { QueryVersion } from "./query-versions";
 
 type CurrentReader = {
   checker: ts.TypeChecker;
@@ -46,19 +47,29 @@ export class QueryBuilders {
 
     const { checker, tsNode } = unstable_typescript;
     const isPart = CONDITION_METHODS.includes(getMethodName(tsNode));
-    const sql = isPart ? this.readCondition(tsNode, checker) : this.readQuery(tsNode, checker);
+    const versions = isPart
+      ? this.listConditions(tsNode, checker)
+      : this.listQueries(tsNode, checker);
 
-    if (sql === undefined) {
+    if (versions === undefined) {
       return undefined;
     }
 
-    const text = tsNode.getText();
-    const generated = { start: 0, end: sql.length, text: sql };
-    const original = { start: 0, end: text.length, text };
-    return { kind: "sql", text: sql, sourcemaps: [{ generated, original }], isPart };
+    const source = tsNode.getText();
+    const original = { start: 0, end: source.length, text: source };
+
+    const [version, ...otherVersions] = versions.map(({ text, choices }) => {
+      return {
+        text,
+        choices,
+        sourcemaps: [{ generated: { start: 0, end: text.length, text }, original }],
+      };
+    });
+
+    return { kind: "sql", ...version, otherVersions, isPart };
   }
 
-  private readQuery(node: ts.Node, checker: ts.TypeChecker): string | undefined {
+  private listQueries(node: ts.Node, checker: ts.TypeChecker): QueryVersion[] | undefined {
     const chain = listCalls(node, new ast.TypeScriptSymbolResolver(checker), startsQuery);
     const reader = chain && this.findReader(checker, node.getSourceFile().fileName);
 
@@ -66,11 +77,11 @@ export class QueryBuilders {
       throw reader;
     }
 
-    return chain && reader?.readSql(chain);
+    return chain && reader?.listQueries(chain);
   }
 
   /** A package that only shares conditions can be without a data source, so that isn't an error here. */
-  private readCondition(node: ts.Node, checker: ts.TypeChecker): string | undefined {
+  private listConditions(node: ts.Node, checker: ts.TypeChecker): QueryVersion[] | undefined {
     const symbols = new ast.TypeScriptSymbolResolver(checker);
 
     if (listCalls(node, symbols, startsQuery) && this.isInWholeQuery(node)) {
@@ -79,7 +90,7 @@ export class QueryBuilders {
 
     const [call] = listCalls(node, symbols, () => true) ?? [];
     const reader = call && this.findReader(checker, node.getSourceFile().fileName);
-    return reader instanceof QueryBuilderReader ? reader.readCondition(call) : undefined;
+    return reader instanceof QueryBuilderReader ? reader.listConditions(call) : undefined;
   }
 
   /** Returns whether the chain goes on to a call that runs the query, where all of it is checked. */

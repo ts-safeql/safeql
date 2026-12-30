@@ -474,9 +474,12 @@ class QuerySiteCollector {
     }
 
     if (query !== undefined) {
-      const { text: sql, sourcemaps } = query;
-      const version = { conditions: [], sql, params: [], sourcemaps, sent: undefined };
-      return { kind: "query", versions: [version], hasEveryVersion: true };
+      const versions = [query, ...(query.otherVersions ?? [])].map((version) => {
+        const { text: sql, sourcemaps, choices } = version;
+        return { conditions: [], sql, params: [], sourcemaps, choices, sent: undefined };
+      });
+
+      return { kind: "query", versions, hasEveryVersion: true };
     }
 
     if (tag.type !== "TaggedTemplateExpression") {
@@ -823,32 +826,41 @@ class QueryOutcomeChecker {
   private checkOutcomes(site: QuerySite, outcomes: readonly QueryOutcome[]): CheckSqlFinding[] {
     const { tag, facts, versions } = site;
 
-    const failures = outcomes.flatMap((outcome, index) => {
-      const { conditions, sourcemaps } = versions[index];
+    const failed = outcomes.flatMap((outcome, index) => {
+      const { conditions, sourcemaps, choices } = versions[index];
       const [diagnostic] = outcome.kind === "diagnostics" ? outcome.diagnostics : [];
-      return diagnostic === undefined ? [] : [{ conditions, sourcemaps, diagnostic }];
+      return diagnostic === undefined ? [] : [{ conditions, sourcemaps, choices, diagnostic }];
     });
 
-    if (failures.some(({ diagnostic }) => isOutsidePart(site, diagnostic))) {
-      return [];
-    }
+    const working = versions.filter((_, index) => outcomes[index].kind === "ok");
+    const workingChoices = new Set(working.flatMap(({ choices }) => choices ?? []));
+
+    const failures = failed.filter(({ diagnostic, choices }) => {
+      const canWork = choices?.length && choices.every((choice) => workingChoices.has(choice));
+      return !canWork && !isOutsidePart(site, diagnostic);
+    });
 
     if (failures.length > 0) {
-      const working = versions.filter((_, index) => outcomes[index].kind === "ok");
       const accepted = working.map(({ conditions }) => conditions);
       return [{ kind: "diagnostics", tag, failures, accepted }];
     }
 
+    const known = outcomes.filter(({ kind }) => kind !== "diagnostics");
+
+    if (known.length === 0) {
+      return [];
+    }
+
     const { typeCheck, renameFields } = site.pluginCtx?.targetMatch || {};
 
-    const rows = outcomes.map((outcome) => {
+    const rows = known.map((outcome) => {
       const row = outcome.kind === "ok" ? outcome.output : null;
       return renameFields && row ? renameFields(toPluginTarget(row)) : row;
     });
 
     const comparer = new AnnotationComparer({
       ...toCompareOptions(site.connection),
-      transform: getPluginTransform(site, outcomes) ?? site.target.transform,
+      transform: getPluginTransform(site, known) ?? site.target.transform,
     });
 
     const getComparableString = (target: ComparableType) => comparer.toComparableText(target);
