@@ -348,6 +348,15 @@ main {
   letter-spacing: 0.04em;
 }
 
+.snippet {
+  margin: 0;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--muted);
+  overflow-x: auto;
+}
+
 .snippet code {
   display: block;
   font: 13px / 1.65 var(--mono);
