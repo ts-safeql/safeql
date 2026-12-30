@@ -30,7 +30,7 @@ export class ScopeResolver {
     const symbol = this.symbols.getSymbol(expression);
 
     if (expression.text === "undefined" || (symbol && scope.args.has(symbol))) {
-      const argument = this.findArgument(expression, scope);
+      const argument = symbol && scope.args.get(symbol);
       return argument && this.resolve(argument);
     }
 
@@ -42,9 +42,10 @@ export class ScopeResolver {
       : { node: expression, scope };
   }
 
-  findArgument(node: ts.Node, scope: Scope): Scoped | undefined {
+  /** Returns whether the node is a parameter whose argument is known. */
+  isParameter(node: ts.Node, scope: Scope): boolean {
     const symbol = typescript.isIdentifier(node) ? this.symbols.getSymbol(node) : undefined;
-    return symbol && scope.args.get(symbol);
+    return symbol !== undefined && scope.args.has(symbol);
   }
 
   findDeclaration(node: ts.Node): ts.Declaration | undefined {

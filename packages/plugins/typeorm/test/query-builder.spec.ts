@@ -222,6 +222,10 @@ describe("query builder", () => {
           const givenOf = (column?: string) => (column != null ? \`m.\${column}\` : "team.id");
           const isOver = (visits: number) => (visits > 1 ? "m.visits > 1" : "team.id > 1");
           members.createQueryBuilder("m").where(isOver(2)).orderBy(givenOf("visits")).getMany();
+          const pathOf = (name: string) => (name.includes(".") ? name : \`m.\${name}\`);
+          members.createQueryBuilder("m").where(\`\${pathOf("firstName")} = :name\`, { name }).getMany();
+          const sortOf = (options: { isTeam: boolean }) => (options.isTeam ? "team.id" : "m.id");
+          members.createQueryBuilder("m").orderBy(sortOf({ isTeam: false })).getMany();
         `),
       },
       {
@@ -287,13 +291,15 @@ describe("query builder", () => {
           members.createQueryBuilder("m").select(isNamed ? ["m.id"] : ["m.age"]).getMany();
           members.createQueryBuilder("m").where(isNamed ? { visits: 1 } : { id: 1 }).andWhere("m.age = 1").getMany();
           members.createQueryBuilder("m").where({ id: isNamed ? In([1]) : Raw("m.age") }).getMany();
+          members.createQueryBuilder("m")
+            .where(isNamed ? (name ? "m.age = 1" : "m.id = 1") : name ? "m.id = 2" : "m.id = 3").getMany();
           members.createQueryBuilder("m").where("m.age = 1").take(isNamed ? 10 : undefined).getMany();
           members.createQueryBuilder("m").where("m.age = 1").orderBy("m.id", isNamed ? "ASC" : undefined).getMany();
           const aliasOf = (isFirst: boolean) => (isFirst ? "a" : "b");
           members.createQueryBuilder(aliasOf(isNamed)).where(\`\${aliasOf(!isNamed)}.visits > 0\`).getMany();
           members.createQueryBuilder("m").where(isNamed ? "m.age = 1" : "m.id = 1").andWhere(name ? "m.id > 1" : "m.id > 2").getMany();
         `),
-        errors: Array.from({ length: 12 }, () => ({ messageId: "invalidQuery" as const })),
+        errors: Array.from({ length: 13 }, () => ({ messageId: "invalidQuery" as const })),
       },
       {
         name: "should report a query with 64 versions, not counting choices between values",
@@ -434,6 +440,19 @@ describe("query builder", () => {
         output: toSource(
           'members.createQueryBuilder("m").select("COUNT(*)", "total").getRawOne<{ total: string }>();',
         ),
+        errors: [{ messageId: "incorrectTypeAnnotations" }],
+      },
+      {
+        name: "should report the type of raw rows when some choices can't go together",
+        options: withConnection(),
+        code: toSource(dedent`
+          members.createQueryBuilder(name ? "a" : "b").where(name === "" ? "b.id > 1" : "a.id > 1")
+            .select("COUNT(*)", "total").getRawOne<{ total: number }>();
+        `),
+        output: toSource(dedent`
+          members.createQueryBuilder(name ? "a" : "b").where(name === "" ? "b.id > 1" : "a.id > 1")
+            .select("COUNT(*)", "total").getRawOne<{ total: string }>();
+        `),
         errors: [{ messageId: "incorrectTypeAnnotations" }],
       },
       {

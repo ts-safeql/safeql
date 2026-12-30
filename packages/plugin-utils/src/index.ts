@@ -185,7 +185,7 @@ export type ResultTransform = string | ((statement: StatementKind) => string);
 export interface ResolvedQueryVersion {
   text: string;
   sourcemaps: QuerySourceMapEntry[];
-  /** The choices that lead to this version, such as `isNamed is true`. A choice that works in another version isn't reported. */
+  /** A name for each side of a choice that this version has. A version isn't reported when each of its sides works in another one. */
   choices?: readonly string[];
 }
 

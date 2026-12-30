@@ -28,7 +28,9 @@ export class ChoiceReader {
   constructor(private readonly params: ChoiceReaderParams) {}
 
   pickSide(node: ts.ConditionalExpression, scope: Scope): ts.Expression {
-    return this.isTrue({ node: node.condition, scope }) ? node.whenTrue : node.whenFalse;
+    const side = this.isTrue({ node: node.condition, scope }) ? node.whenTrue : node.whenFalse;
+    this.params.versions.addSide(`${side.getSourceFile().fileName}:${side.getStart()}`);
+    return side;
   }
 
   private isTrue(condition: Scoped): boolean {
@@ -64,9 +66,26 @@ export class ChoiceReader {
 
     const value = this.readValue(condition);
 
-    return value === ast.UNRESOLVED
-      ? this.params.versions.pick(`${node.getSourceFile().fileName}: ${node.getText()}`)
-      : Boolean(value);
+    if (value !== ast.UNRESOLVED) {
+      return Boolean(value);
+    }
+
+    if (this.hasFixedArgument(node, scope)) {
+      this.params.versions.leave();
+    }
+
+    return this.params.versions.pick(`${node.getSourceFile().fileName}: ${node.getText()}`);
+  }
+
+  /** Returns whether a condition such as `name.includes(".")` is about an argument with a known value. */
+  private hasFixedArgument(node: ts.Node, scope: Scope): boolean {
+    if (!this.params.scopes.isParameter(node, scope)) {
+      return Boolean(typescript.forEachChild(node, (child) => this.hasFixedArgument(child, scope)));
+    }
+
+    const argument = this.params.scopes.resolve({ node, scope });
+    const isObject = argument && typescript.isObjectLiteralExpression(argument.node);
+    return isObject || this.readValue({ node, scope }) !== ast.UNRESOLVED;
   }
 
   /** Returns the value of an expression, such as `18`, `undefined` or a member of an enum, if it is known. */

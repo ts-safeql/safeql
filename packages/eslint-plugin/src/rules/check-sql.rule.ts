@@ -845,20 +845,22 @@ class QueryOutcomeChecker {
       return [{ kind: "diagnostics", tag, failures, accepted }];
     }
 
-    if (failed.length > 0) {
+    const known = outcomes.filter(({ kind }) => kind !== "diagnostics");
+
+    if (known.length === 0) {
       return [];
     }
 
     const { typeCheck, renameFields } = site.pluginCtx?.targetMatch || {};
 
-    const rows = outcomes.map((outcome) => {
+    const rows = known.map((outcome) => {
       const row = outcome.kind === "ok" ? outcome.output : null;
       return renameFields && row ? renameFields(toPluginTarget(row)) : row;
     });
 
     const comparer = new AnnotationComparer({
       ...toCompareOptions(site.connection),
-      transform: getPluginTransform(site, outcomes) ?? site.target.transform,
+      transform: getPluginTransform(site, known) ?? site.target.transform,
     });
 
     const getComparableString = (target: ComparableType) => comparer.toComparableText(target);
