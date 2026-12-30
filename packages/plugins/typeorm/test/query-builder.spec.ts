@@ -226,6 +226,10 @@ describe("query builder", () => {
           members.createQueryBuilder("m").where(\`\${pathOf("firstName")} = :name\`, { name }).getMany();
           const sortOf = (options: { isTeam: boolean }) => (options.isTeam ? "team.id" : "m.id");
           members.createQueryBuilder("m").orderBy(sortOf({ isTeam: false })).getMany();
+          const orderOf = ({ isTeam }: { isTeam: boolean }) => (isTeam ? "team.id" : "m.id");
+          members.createQueryBuilder("m").orderBy(orderOf({ isTeam: false })).getMany();
+          const firstOf = (names: string[]) => (names.length === 0 ? "team.id" : "m.id");
+          members.createQueryBuilder("m").orderBy(firstOf([name])).getMany();
         `),
       },
       {
@@ -295,11 +299,21 @@ describe("query builder", () => {
             .where(isNamed ? (name ? "m.age = 1" : "m.id = 1") : name ? "m.id = 2" : "m.id = 3").getMany();
           members.createQueryBuilder("m").where("m.age = 1").take(isNamed ? 10 : undefined).getMany();
           members.createQueryBuilder("m").where("m.age = 1").orderBy("m.id", isNamed ? "ASC" : undefined).getMany();
+          const directionOf = (column: string) => (name === column ? "DESC" : "ASC");
+          members.createQueryBuilder("m").where("m.age = 1").orderBy("m.id", directionOf("id")).getMany();
+          const columnOf = (options: { isAged: boolean }) => (options.isAged ? "m.age" : "m.id");
+          declare const options: { isAged: boolean };
+          members.createQueryBuilder("m").orderBy(columnOf(options)).getMany();
+          const limitOf = (name: string) => (name.length > 3 ? 10 : 20);
+          members.createQueryBuilder("m").where("m.age = 1").take(limitOf("team")).getMany();
+          const nameOf = (alias: string, isTeam: boolean) => \`\${alias}.\${isTeam ? "name" : "id"}\`;
+          members.createQueryBuilder("m").innerJoin("m.team", "t")
+            .where(\`\${nameOf("m", isNamed)} IS NOT NULL\`).orderBy(nameOf("t", true)).getMany();
           const aliasOf = (isFirst: boolean) => (isFirst ? "a" : "b");
           members.createQueryBuilder(aliasOf(isNamed)).where(\`\${aliasOf(!isNamed)}.visits > 0\`).getMany();
           members.createQueryBuilder("m").where(isNamed ? "m.age = 1" : "m.id = 1").andWhere(name ? "m.id > 1" : "m.id > 2").getMany();
         `),
-        errors: Array.from({ length: 13 }, () => ({ messageId: "invalidQuery" as const })),
+        errors: Array.from({ length: 17 }, () => ({ messageId: "invalidQuery" as const })),
       },
       {
         name: "should report a query with 64 versions, not counting choices between values",

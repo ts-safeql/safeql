@@ -88,7 +88,8 @@ export class SqlReader {
     }
 
     if (typescript.isConditionalExpression(node)) {
-      return this.findFunction({ node: this.params.choices.pickSide(node, scope), scope });
+      const side = this.params.choices.pickSide(node, scope);
+      return side && this.findFunction({ node: side, scope });
     }
 
     if (typescript.isCallExpression(node)) {
@@ -145,7 +146,8 @@ export class SqlReader {
     }
 
     if (typescript.isConditionalExpression(node)) {
-      return this.readValue({ node: this.params.choices.pickSide(node, scope), scope });
+      const side = this.params.choices.pickSide(node, scope);
+      return side && this.readValue({ node: side, scope });
     }
 
     if (typescript.isTemplateExpression(node)) {

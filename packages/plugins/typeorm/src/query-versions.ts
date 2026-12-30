@@ -9,19 +9,17 @@ const MAX_VERSIONS = 64;
 export class QueryVersions {
   private answers: Answer[] = [];
   private readonly sides = new Set<string>();
-  private isUnknown = false;
 
   /** Returns every SQL that the query can have, or `undefined` when one isn't known or there are too many. */
   list(read: () => string | undefined): QueryVersion[] | undefined {
     const choicesByText = new Map<string, string[]>();
     this.answers = [];
-    this.isUnknown = false;
 
     for (let count = 0; count < MAX_VERSIONS; count++) {
       this.sides.clear();
       const text = read();
 
-      if (text === undefined || this.isUnknown) {
+      if (text === undefined) {
         return undefined;
       }
 
@@ -37,11 +35,6 @@ export class QueryVersions {
 
   addSide(side: string): void {
     this.sides.add(side);
-  }
-
-  /** Leaves the query out, because the code has an answer that isn't known here. */
-  leave(): void {
-    this.isUnknown = true;
   }
 
   /** Returns whether the condition is true in this version. The same condition has one answer in a version. */

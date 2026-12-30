@@ -7,8 +7,8 @@ export type Scope = {
   builder?: { parameter: ts.Symbol; value: unknown };
   /** The argument for each parameter, or `undefined` when it is left out. */
   args: ReadonlyMap<ts.Symbol, Scoped | undefined>;
-  /** The functions and constants that led here, to stop at one that uses itself. */
-  path: readonly ts.Declaration[];
+  /** The calls, functions and constants that led here, to stop at one that uses itself. */
+  path: readonly ts.Node[];
 };
 
 export type Scoped = { node: ts.Node; scope: Scope };
@@ -42,12 +42,6 @@ export class ScopeResolver {
       : { node: expression, scope };
   }
 
-  /** Returns whether the node is a parameter whose argument is known. */
-  isParameter(node: ts.Node, scope: Scope): boolean {
-    const symbol = typescript.isIdentifier(node) ? this.symbols.getSymbol(node) : undefined;
-    return symbol !== undefined && scope.args.has(symbol);
-  }
-
   findDeclaration(node: ts.Node): ts.Declaration | undefined {
     const name = typescript.isPropertyAccessExpression(node) ? node.name : node;
     return this.symbols.resolveAliasedSymbol(this.symbols.getSymbol(name))?.valueDeclaration;
@@ -56,7 +50,7 @@ export class ScopeResolver {
   /** Returns the scope of the function's body in the call. An argument after a spread isn't known. */
   enter(called: ScopedFunction, call: Scoped & { node: ts.CallExpression }): Scope {
     const args = new Map(called.scope.args);
-    const path = [...call.scope.path, called.declaration];
+    const path = [...call.scope.path, call.node, called.declaration];
     const spread = call.node.arguments.findIndex(typescript.isSpreadElement);
     const known = called.declaration.parameters.slice(0, spread === -1 ? undefined : spread);
 

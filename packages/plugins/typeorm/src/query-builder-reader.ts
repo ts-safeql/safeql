@@ -274,8 +274,13 @@ export class QueryBuilderReader {
     const type = this.checker.getTypeAtLocation(argument);
     const canBeSql = use !== "value" || this.canBeSql(type);
 
-    if (typescript.isConditionalExpression(argument) && canBeSql) {
-      return this.readArgument(this.choices.pickSide(argument, scope), use, scope);
+    const side =
+      typescript.isConditionalExpression(argument) && canBeSql
+        ? this.choices.pickSide(argument, scope)
+        : undefined;
+
+    if (side) {
+      return this.readArgument(side, use, scope);
     }
 
     if (use !== "value" && this.scopes.resolve({ node: argument, scope }) === undefined) {
