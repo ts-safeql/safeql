@@ -206,7 +206,9 @@ export interface ResolvedQuery extends ResolvedQueryVersion {
   otherVersions?: readonly ResolvedQueryVersion[];
   /** Set it when the SQL is a part of a query, such as a condition. SafeQL then doesn't report a column of a table that the rest of the query can have. */
   isPart?: boolean;
-  /** Returns one result per problem, or `undefined` when there are none. */
+  /** Set it when the type argument of the call is not the type of the result. */
+  skipTypeAnnotations?: boolean;
+  /** Checks the type of the result in place of SafeQL. Returns one result per problem, or `undefined` when there are none. */
   typeCheck?: (
     ctx: ResolvedQueryTypeCheckContext,
   ) => readonly ResolvedQueryTypeCheckResult[] | undefined;

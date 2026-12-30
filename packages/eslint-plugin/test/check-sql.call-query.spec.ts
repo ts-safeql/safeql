@@ -35,6 +35,16 @@ const callLegacyTypeCheckPlugin = {
   config: {},
 };
 
+const callSkippedTypePlugin = {
+  ...callQueryPlugin,
+  config: { skipTypeAnnotations: true },
+};
+
+const callSkippedTypeCheckPlugin = {
+  ...callTypeCheckPlugin,
+  config: { skipTypeAnnotations: true },
+};
+
 describe("check-sql", () => {
   ruleTester.run("call expression plugin query", checkSqlRule, {
     valid: [
@@ -427,6 +437,88 @@ describe("check-sql", () => {
             data: { diff: "The query returns no columns, so it needs no type annotation." },
           },
         ],
+      },
+    ],
+  });
+
+  ruleTester.run("call whose type argument is not the row type", checkSqlRule, {
+    valid: [
+      {
+        name: "should accept the call when the plugin skips the type annotation",
+        options: buildOptions({ plugins: [callSkippedTypePlugin] }),
+        code: dedent`
+          declare const db: { run<Mode extends "first" | "all">(mode: Mode): unknown };
+
+          db.run("all");
+        `,
+      },
+      {
+        name: "should accept the call when the plugin accepts its type",
+        options: buildOptions({ plugins: [callTypeCheckPlugin] }),
+        code: dedent`
+          declare function sql<T>(strings: TemplateStringsArray): T;
+          declare const db: { run<T>(fragment: T): T };
+
+          db.run(sql<{ one: number }>\`1\`);
+        `,
+      },
+    ],
+    invalid: [
+      {
+        name: "should report invalid SQL when the plugin skips the type annotation",
+        options: buildOptions({
+          plugins: [
+            {
+              ...callQueryPlugin,
+              config: { skipTypeAnnotations: true, text: "SELECT missing_column" },
+            },
+          ],
+        }),
+        code: dedent`
+          declare const db: { run<Mode extends "first" | "all">(mode: Mode): unknown };
+
+          db.run("all");
+        `,
+        errors: [
+          {
+            messageId: "invalidQuery",
+            data: { error: 'column "missing_column" does not exist' },
+          },
+        ],
+      },
+      {
+        name: "should report what the plugin finds",
+        options: buildOptions({ plugins: [callTypeCheckPlugin] }),
+        code: dedent`
+          declare function sql<T>(strings: TemplateStringsArray): T;
+          declare const db: { run<T>(fragment: T): T };
+
+          db.run(sql<{ one: string }>\`1\`);
+        `,
+        output: dedent`
+          declare function sql<T>(strings: TemplateStringsArray): T;
+          declare const db: { run<T>(fragment: T): T };
+
+          db.run(sql<{ one: number }>\`1\`);
+        `,
+        errors: [{ messageId: "incorrectTypeAnnotations" }],
+      },
+      {
+        name: "should report what the plugin finds when it also skips the type annotation",
+        options: buildOptions({ plugins: [callSkippedTypeCheckPlugin] }),
+        code: dedent`
+          declare function sql<T>(strings: TemplateStringsArray): T;
+          declare const db: { run<T>(fragment: T): T };
+
+          db.run(sql<{ one: string }>\`1\`);
+        `,
+        output: dedent`
+          declare function sql<T>(strings: TemplateStringsArray): T;
+          declare const db: { run<T>(fragment: T): T };
+
+          db.run(sql<{ one: number }>\`1\`);
+        `,
+        errors: [{ messageId: "incorrectTypeAnnotations" }],
       },
     ],
   });

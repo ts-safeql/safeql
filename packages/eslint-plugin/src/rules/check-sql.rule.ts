@@ -268,12 +268,10 @@ class QuerySiteCollector {
       }
 
       if (query !== undefined) {
-        const skipTypeAnnotations = query.kind === "text" && query.skipTypeAnnotations;
-
         return this.collectSite({
           tag: node,
           resolved,
-          target: { ...ANY_TAG, skipTypeAnnotations },
+          target: { ...ANY_TAG, skipTypeAnnotations: query.skipTypeAnnotations },
           baseNode: node.callee,
           typeParameter: node.typeArguments,
           query,
@@ -775,7 +773,6 @@ type CheckAnnotationOptions = {
   output: ComparableType | null;
   comparer: AnnotationComparer;
   merger: RowTypeMerger;
-  getComparableString: GetComparableString;
 };
 
 type CheckCallTypesOptions = {
@@ -783,6 +780,7 @@ type CheckCallTypesOptions = {
   tag: TSESTree.CallExpression;
   facts: TsTypeFactsResolver;
   output: ComparableType | null;
+  typeCheck: NonNullable<ResolvedQuery["typeCheck"]>;
   getComparableString: GetComparableString;
 };
 
@@ -888,11 +886,18 @@ class QueryOutcomeChecker {
         : findings;
     }
 
+    const checkCall = site.query?.kind === "sql" ? site.query.typeCheck : undefined;
+
+    if (checkCall && facts && tag.type === "CallExpression") {
+      const options = { site, tag, facts, output, getComparableString };
+      return this.checkCallTypes({ ...options, typeCheck: checkCall });
+    }
+
     if (site.target.skipTypeAnnotations === true) {
       return [];
     }
 
-    return this.checkAnnotation({ site, output, comparer, merger, getComparableString });
+    return this.checkAnnotation({ site, output, comparer, merger });
   }
 
   private checkTargetTypes({
@@ -930,7 +935,6 @@ class QueryOutcomeChecker {
     output,
     comparer,
     merger,
-    getComparableString,
   }: CheckAnnotationOptions): CheckSqlFinding[] {
     const { tag, connection, facts, typeParameter } = site;
 
@@ -939,7 +943,7 @@ class QueryOutcomeChecker {
       facts &&
       !facts.canCalleeTakeTypeArgument(facts.createRef(tag))
     ) {
-      return this.checkCallTypes({ site, tag, facts, output, getComparableString });
+      return [];
     }
 
     const expected = this.resolveExpectedRowType(site, typeParameter?.params ?? []);
@@ -984,14 +988,13 @@ class QueryOutcomeChecker {
     tag,
     facts,
     output,
+    typeCheck,
     getComparableString,
   }: CheckCallTypesOptions): CheckSqlFinding[] {
     const { connection, annotations } = site;
     const comparer = new AnnotationComparer(toCompareOptions(connection));
 
-    const query = site.query?.kind === "sql" ? site.query : undefined;
-
-    const results = query?.typeCheck?.({
+    const results = typeCheck({
       terminal: tag,
       output: output === null ? null : toPluginTarget(output),
       types: facts.contexts.types,

@@ -271,3 +271,25 @@ onExpression({ node, context }) {
   return undefined;
 }
 ```
+
+### `resolveQuery`
+
+- **Type:** `(context: { node; types; project; … }) => ResolvedQuery | TextQuery | "skip"`
+- **Kind:** `sync`
+
+Called for each function call that `queryNodeKinds` picks. Returns the SQL the call runs, or `"skip"` when it runs none.
+
+SafeQL compares the call's type argument with the row type. When the type argument is something else, set `skipTypeAnnotations: true`. The SQL is still checked:
+
+```ts
+resolveQuery({ node }) {
+  return {
+    kind: "sql",
+    text: buildSql(node),
+    sourcemaps: [],
+    skipTypeAnnotations: true,
+  };
+}
+```
+
+To check the type yourself, return a `typeCheck` with `kind: "sql"`. SafeQL then calls it in place of its own check, with the row type as `output`.
