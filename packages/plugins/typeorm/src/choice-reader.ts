@@ -103,7 +103,8 @@ export class ChoiceReader {
     }
 
     const place = this.listLocalNames(node, scope).length > 0 ? scope.path.map(getPlace) : [];
-    return this.params.versions.pick([node.getText(), ...place].join());
+    const { fileName } = node.getSourceFile();
+    return this.params.versions.pick([fileName, node.getText(), ...place].join());
   }
 
   /** Lists the names in an expression that a helper declares, such as its parameters. */

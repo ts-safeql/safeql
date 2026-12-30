@@ -37,7 +37,7 @@ const schema = dedent`
 
 const toSource = (code: string) => dedent`
   import { Brackets, type DeleteQueryBuilder, type Repository, type SelectQueryBuilder } from "typeorm";
-  import { isOlder } from "./conditions";
+  import { aliasOf, isOlder } from "./conditions";
   import { Member } from "./entity/member";
   import { Place } from "./entity/place";
   import { Team } from "./entity/team";
@@ -188,6 +188,13 @@ describe("condition functions", () => {
           members.createQueryBuilder("m").orderBy(nth(1)).getMany();
           members.createQueryBuilder("m").where(isIn("m.id"), { ids: [1] }).getMany();
         `),
+      },
+      {
+        name: "should not mix up conditions with the same name in two files",
+        options: withConnection(),
+        code: toSource(
+          'members.createQueryBuilder(aliasOf()).where(isNamed ? "b.visits > 0" : "a.visits > 0").getMany();',
+        ),
       },
       {
         name: "should leave a helper whose SQL is only known when the code runs",
