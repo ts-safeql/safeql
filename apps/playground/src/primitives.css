@@ -205,14 +205,57 @@
   color: var(--good);
 }
 
-.panel {
-  display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
-  min-width: 0;
+.card {
   overflow: hidden;
   border: 1px solid var(--border);
   border-radius: var(--radius-panel);
   background: var(--background);
+}
+
+.splitter {
+  position: relative;
+  z-index: 1;
+  background: var(--border);
+  touch-action: none;
+}
+
+.splitter::after {
+  position: absolute;
+  inset: -4px;
+  background: var(--brand) content-box;
+  opacity: 0;
+  transition: opacity 150ms;
+  content: "";
+}
+
+.splitter[aria-orientation="vertical"] {
+  cursor: col-resize;
+}
+
+.splitter[aria-orientation="vertical"]::after {
+  padding-inline: 3px;
+}
+
+.splitter[aria-orientation="horizontal"] {
+  cursor: row-resize;
+}
+
+.splitter[aria-orientation="horizontal"]::after {
+  padding-block: 3px;
+}
+
+.splitter:focus-visible {
+  outline: none;
+}
+
+.splitter:is(:hover, :active, :focus-visible)::after {
+  opacity: 1;
+}
+
+.panel {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  min-width: 0;
 }
 
 .panel h2 {

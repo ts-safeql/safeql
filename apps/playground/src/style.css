@@ -88,9 +88,35 @@ h1 span {
 
 main {
   display: grid;
-  grid-template: minmax(0, 3fr) minmax(0, 2fr) / minmax(0, 2fr) minmax(0, 3fr);
-  gap: 8px;
-  padding: 0 8px 8px;
+  grid-template:
+    "schema . code" var(--rows, 60%)
+    ". . ." 1px
+    "types . problems" minmax(0, 1fr) / var(--columns, 40%) 1px minmax(0, 1fr);
+  margin: 0 8px 8px;
+}
+
+#columns {
+  grid-area: 1 / 2 / -1 / 3;
+}
+
+#rows {
+  grid-area: 2 / 1 / 3 / -1;
+}
+
+.panel:has(#schema) {
+  grid-area: schema;
+}
+
+.panel:has(#code) {
+  grid-area: code;
+}
+
+.panel:has(#types) {
+  grid-area: types;
+}
+
+.panel:has(#problems) {
+  grid-area: problems;
 }
 
 .editor,
@@ -170,7 +196,15 @@ main {
   }
 
   main {
-    grid-template: none / minmax(0, 1fr);
+    display: block;
+  }
+
+  .splitter {
+    display: none;
+  }
+
+  .panel + .panel {
+    border-top: 1px solid var(--border);
   }
 
   .editor {

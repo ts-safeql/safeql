@@ -40,7 +40,7 @@
         <i class="icon" aria-hidden="true"></i>
       </button>
     </header>
-    <main>
+    <main class="card">
       <section class="panel" aria-labelledby="schema-title">
         <h2 id="schema-title">Schema</h2>
         <div id="schema" class="editor"></div>
@@ -57,6 +57,24 @@
         <h2 id="problems-title">Problems</h2>
         <ol id="problems" class="list"></ol>
       </section>
+      <div
+        id="columns"
+        class="splitter"
+        role="separator"
+        tabindex="0"
+        aria-label="Width of the left side"
+        aria-orientation="vertical"
+        aria-valuenow="40"
+      ></div>
+      <div
+        id="rows"
+        class="splitter"
+        role="separator"
+        tabindex="0"
+        aria-label="Height of the editors"
+        aria-orientation="horizontal"
+        aria-valuenow="60"
+      ></div>
     </main>
   </body>
 </html>

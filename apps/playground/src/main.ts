@@ -5,6 +5,7 @@ import { CodeEditor } from "./editor";
 import { examples } from "./examples";
 import { selectFixes } from "./fixes";
 import { createShareLink, readShareLink } from "./share-link";
+import { Splitter } from "./splitter";
 import { SqlSuggestions } from "./sql-suggestions";
 import { toggleTheme } from "./theme";
 
@@ -51,6 +52,10 @@ share.addEventListener("click", async () => {
   showCopied(true);
   setTimeout(() => showCopied(false), 1500);
 });
+
+for (const splitter of document.querySelectorAll<HTMLElement>(".splitter")) {
+  new Splitter(splitter);
+}
 
 findElement("#theme").addEventListener("click", toggleTheme);
 
