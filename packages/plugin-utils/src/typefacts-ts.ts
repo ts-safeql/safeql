@@ -160,7 +160,7 @@ export class PluginTypeFactsReader implements PluginTypeFacts {
   }
 
   findExpression(node: ts.Node): TSESTree.Expression | null {
-    const found = this.nodes.findEsTreeNode(node);
+    const found = TS.isExpression(node) ? this.nodes.findEsTreeNode(node) : null;
     return found !== null && isExpression(found) ? found : null;
   }
 
