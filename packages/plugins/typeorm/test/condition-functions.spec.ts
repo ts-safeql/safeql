@@ -169,7 +169,10 @@ describe("condition functions", () => {
             return \`EXISTS (SELECT 1 FROM teams t WHERE \${isIn("t.id")} AND t.id = \${qb.alias}.\${id})\`;
           };
 
+          const nth = (index: number) => \`\${index + 1}\`;
+
           query.andWhere(inTeams("team_id", [1]));
+          members.createQueryBuilder("m").orderBy(nth(1)).getMany();
           members.createQueryBuilder("m").where(isIn("m.id"), { ids: [1] }).getMany();
         `),
       },

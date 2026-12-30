@@ -5,12 +5,14 @@ import type { BuilderCall, QueryBuilderRuntime } from "./query-builder-runtime";
 
 type SqlBuilder = (builder: unknown) => string;
 
+type ValueBuilder = (builder: unknown) => string | number;
+
 type FunctionBody = { steps: ts.Expression[]; result: ts.Expression };
 
 /** What the names in a function stand for. */
 type Scope = {
   builder?: ts.Symbol;
-  values: ReadonlyMap<ts.Symbol, SqlBuilder>;
+  values: ReadonlyMap<ts.Symbol, ValueBuilder>;
   functions: readonly ts.FunctionLikeDeclaration[];
 };
 
@@ -28,7 +30,7 @@ export class SqlReader {
 
   /** Returns the SQL of a string, a template, or a call such as `isActive("m")`, if it is known. */
   readText(node: ts.Node): string | undefined {
-    return this.readSql(node, EMPTY_SCOPE)?.(undefined);
+    return this.readValue(node, EMPTY_SCOPE)?.(undefined).toString();
   }
 
   /**
@@ -49,15 +51,15 @@ export class SqlReader {
       builder: parameter && this.symbols.getSymbol(parameter.name),
     };
     const steps = body.steps.map((step) => this.readChain(step, scope));
-    const toSql = this.readSql(body.result, scope);
+    const getSql = this.readValue(body.result, scope);
 
-    if (toSql === undefined || !steps.every((step) => step !== undefined)) {
+    if (getSql === undefined || !steps.every((step) => step !== undefined)) {
       return undefined;
     }
 
     return (queryBuilder) => {
       steps.forEach((step) => step(queryBuilder));
-      return toSql(queryBuilder);
+      return String(getSql(queryBuilder));
     };
   }
 
@@ -109,7 +111,7 @@ export class SqlReader {
       const symbol = this.symbols.getSymbol(parameter.name);
       const argument = call.arguments.at(index) ?? parameter.initializer;
       const value =
-        argument && !parameter.dotDotDotToken ? this.readSql(argument, scope) : undefined;
+        argument && !parameter.dotDotDotToken ? this.readValue(argument, scope) : undefined;
       return symbol && value ? [[symbol, value] as const] : [];
     });
 
@@ -128,21 +130,21 @@ export class SqlReader {
     return this.symbols.resolveAliasedSymbol(this.symbols.getSymbol(name))?.valueDeclaration;
   }
 
-  private readSql(node: ts.Node, scope: Scope): SqlBuilder | undefined {
+  private readValue(node: ts.Node, scope: Scope): ValueBuilder | undefined {
     const expression = this.symbols.unwrap(node);
     const known = this.symbols.getStaticValue(expression);
 
     if (typeof known === "string" || typeof known === "number") {
-      return () => String(known);
+      return () => known;
     }
 
     if (typescript.isTemplateExpression(expression)) {
-      const parts = expression.templateSpans.map((span) => this.readSql(span.expression, scope));
+      const parts = expression.templateSpans.map((span) => this.readValue(span.expression, scope));
       const texts = expression.templateSpans.map((span) => span.literal.text);
 
       return parts.every((part) => part !== undefined)
         ? (queryBuilder) => {
-            const rest = parts.map((part, index) => part(queryBuilder) + texts[index]);
+            const rest = parts.map((part, index) => `${part(queryBuilder)}${texts[index]}`);
             return expression.head.text + rest.join("");
           }
         : undefined;
@@ -152,9 +154,9 @@ export class SqlReader {
       typescript.isBinaryExpression(expression) &&
       expression.operatorToken.kind === typescript.SyntaxKind.PlusToken
     ) {
-      const left = this.readSql(expression.left, scope);
-      const right = this.readSql(expression.right, scope);
-      return left && right && ((queryBuilder) => left(queryBuilder) + right(queryBuilder));
+      const left = this.readValue(expression.left, scope);
+      const right = this.readValue(expression.right, scope);
+      return left && right && ((queryBuilder) => add(left(queryBuilder), right(queryBuilder)));
     }
 
     if (typescript.isPropertyAccessExpression(expression)) {
@@ -167,7 +169,7 @@ export class SqlReader {
       const symbol = this.symbols.getSymbol(expression);
       const declaration = this.findDeclaration(expression);
       const value = declaration && findConstantValue(declaration);
-      return (symbol && scope.values.get(symbol)) ?? (value && this.readSql(value, scope));
+      return (symbol && scope.values.get(symbol)) ?? (value && this.readValue(value, scope));
     }
 
     const query = this.readChain(expression, scope, "getQuery");
@@ -180,7 +182,7 @@ export class SqlReader {
       ? this.readCall(expression, scope)
       : undefined;
 
-    return called && this.readSql(called.result, called.scope);
+    return called && this.readValue(called.result, called.scope);
   }
 
   /** Reads calls on the builder that the function gets, such as `qb.setParameter("age", 18)`. */
@@ -198,6 +200,10 @@ export class SqlReader {
   private isBuilder(node: ts.Expression, { builder }: Scope): boolean {
     return builder !== undefined && this.symbols.getSymbol(node) === builder;
   }
+}
+
+function add(left: string | number, right: string | number): string | number {
+  return typeof left === "number" && typeof right === "number" ? left + right : `${left}${right}`;
 }
 
 /** Returns what a function runs and then returns, or `undefined` when it has a branch or a loop. */
