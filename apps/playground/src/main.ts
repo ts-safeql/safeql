@@ -1,7 +1,7 @@
 import { PostgreSQL, sql } from "@codemirror/lang-sql";
 import { setupApiDrawer } from "./api-drawer";
 import type { CheckResult, PlaygroundFiles } from "./checker/checker";
-import type { CheckReply } from "./checker.worker";
+import type { ApiReply, ApiRequest, CheckReply } from "./checker.worker";
 import { CodeEditor } from "./editor";
 import { type Example, examples } from "./examples";
 import { type Fix, selectFixes } from "./fixes";
@@ -65,7 +65,7 @@ for (const splitter of document.querySelectorAll<HTMLElement>(".splitter")) {
 
 findElement("#theme").addEventListener("click", toggleTheme);
 
-setupApiDrawer(findElement("#api"), readFiles);
+setupApiDrawer(findElement("#api"), readFiles, runApiRequest);
 
 window.addEventListener("keydown", (event) => {
   if ((event.metaKey || event.ctrlKey) && event.key === "s") {
@@ -76,7 +76,11 @@ window.addEventListener("keydown", (event) => {
 
 window.addEventListener("hashchange", openSharedFiles);
 
-worker.addEventListener("message", ({ data }: MessageEvent<CheckReply>) => {
+worker.addEventListener("message", ({ data }: MessageEvent<CheckReply | ApiReply>) => {
+  if ("requestId" in data) {
+    return;
+  }
+
   const { schema, code } = readFiles();
 
   if (data.files.schema === schema && data.files.code === code) {
@@ -110,6 +114,24 @@ function openFiles({ schema, code }: PlaygroundFiles): void {
 
 function readFiles(): PlaygroundFiles {
   return { schema: schemaEditor.read(), code: codeEditor.read() };
+}
+
+let lastRequestId = 0;
+
+function runApiRequest(files: PlaygroundFiles, json: boolean): Promise<ApiReply> {
+  const requestId = ++lastRequestId;
+
+  return new Promise((resolve) => {
+    const onMessage = ({ data }: MessageEvent<CheckReply | ApiReply>) => {
+      if ("requestId" in data && data.requestId === requestId) {
+        worker.removeEventListener("message", onMessage);
+        resolve(data);
+      }
+    };
+
+    worker.addEventListener("message", onMessage);
+    worker.postMessage({ requestId, files, json, origin: location.origin } satisfies ApiRequest);
+  });
 }
 
 function checkSoon(): void {

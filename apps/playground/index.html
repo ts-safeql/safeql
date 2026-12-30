@@ -122,18 +122,40 @@
         </button>
       </div>
       <div class="drawer-body">
-        <p>
-          Check this schema and file over HTTP, for scripts and agents. The answer has the problems,
-          the correct types and the code with its types fixed.
-        </p>
+        <div class="endpoint">
+          <span class="method">POST</span>
+          <code>/check</code>
+          <span class="endpoint-note">For scripts and agents</span>
+        </div>
+        <label class="field">
+          <span>schema</span>
+          <textarea id="api-schema" spellcheck="false" rows="4"></textarea>
+        </label>
+        <label class="field">
+          <span>code</span>
+          <textarea id="api-code" spellcheck="false" rows="4"></textarea>
+        </label>
+        <div class="api-controls">
+          <div class="segmented" role="radiogroup" aria-label="Response format">
+            <label><input type="radio" name="api-format" value="text" checked />Text</label>
+            <label><input type="radio" name="api-format" value="json" />JSON</label>
+          </div>
+          <button id="api-send" class="button" type="button" data-variant="primary">Send</button>
+        </div>
+        <section id="api-response" class="api-response" hidden>
+          <div class="api-response-head">
+            <span>Response</span>
+            <code id="api-status"></code>
+          </div>
+          <pre><code id="api-body"></code></pre>
+        </section>
         <figure class="snippet">
-          <button id="api-copy" class="button" type="button" data-size="small">Copy</button>
+          <div class="snippet-head">
+            <figcaption>curl</figcaption>
+            <button id="api-copy" class="button" type="button" data-size="small">Copy</button>
+          </div>
           <pre><code id="api-curl"></code></pre>
         </figure>
-        <p class="drawer-note">
-          Add <code>Accept: application/json</code> for JSON. A new database each time, so nothing is
-          kept.
-        </p>
         <nav class="drawer-links">
           <a href="https://safeql.dev/guide/playground-api.html" target="_blank" rel="noopener"
             >Full documentation</a

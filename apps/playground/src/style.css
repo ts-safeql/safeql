@@ -325,9 +325,160 @@ main {
   font: 12px var(--mono);
 }
 
+.endpoint {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.endpoint code {
+  padding: 0;
+  background: none;
+  font-size: 13px;
+}
+
+.method {
+  padding: 3px 7px;
+  border-radius: 5px;
+  background: var(--brand-soft);
+  color: var(--brand);
+  font: 600 11px / 1 var(--mono);
+  letter-spacing: 0.04em;
+}
+
+.endpoint-note {
+  margin-left: auto;
+  color: var(--subtle);
+  font-size: 12px;
+}
+
+.field {
+  display: grid;
+  gap: 6px;
+}
+
+.field > span {
+  color: var(--muted-foreground);
+  font: 500 12px var(--mono);
+}
+
+.field textarea {
+  resize: vertical;
+  min-height: 64px;
+  padding: 10px 12px;
+  border: 1px solid var(--input);
+  border-radius: var(--radius-control);
+  background: var(--background);
+  color: var(--foreground);
+  font: 12px / 1.6 var(--mono);
+  tab-size: 2;
+}
+
+.field textarea:focus-visible {
+  outline: 2px solid var(--brand-line);
+  outline-offset: -1px;
+}
+
+.api-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.segmented {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: var(--radius-control);
+  background: var(--control);
+}
+
+.segmented label {
+  padding: 5px 12px;
+  border-radius: 4px;
+  color: var(--muted-foreground);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.segmented label:has(:checked) {
+  background: var(--background);
+  color: var(--foreground);
+  box-shadow: var(--shadow-float);
+}
+
+.segmented input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.api-response {
+  display: grid;
+  gap: 8px;
+}
+
+.api-response-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted-foreground);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.api-response-head code {
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: var(--muted);
+  color: var(--muted-foreground);
+  font: 600 12px var(--mono);
+}
+
+.api-response-head code[data-ok="true"] {
+  background: color-mix(in oklab, var(--good) 14%, transparent);
+  color: var(--good);
+}
+
+.api-response-head code[data-ok="false"] {
+  background: color-mix(in oklab, var(--error) 14%, transparent);
+  color: var(--error);
+}
+
+.api-response pre {
+  max-height: 34dvh;
+  overflow: auto;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  background: var(--wash);
+}
+
+.api-response pre code {
+  padding: 0;
+  background: none;
+  color: var(--foreground);
+  font: 12px / 1.6 var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .snippet {
   position: relative;
   margin: 0;
+}
+
+.snippet-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+
+.snippet figcaption {
+  color: var(--muted-foreground);
+  font: 500 12px var(--mono);
 }
 
 .snippet pre {
@@ -348,12 +499,6 @@ main {
   font: 12px / 1.65 var(--mono);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-}
-
-.snippet #api-copy {
-  position: absolute;
-  top: 8px;
-  right: 8px;
 }
 
 .drawer-links {
