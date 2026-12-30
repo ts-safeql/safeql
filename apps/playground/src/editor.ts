@@ -2,11 +2,12 @@ import { indentLess } from "@codemirror/commands";
 import { HighlightStyle, syntaxHighlighting, syntaxTree } from "@codemirror/language";
 import { acceptCompletion, autocompletion } from "@codemirror/autocomplete";
 import { type Diagnostic, setDiagnostics } from "@codemirror/lint";
-import type { Extension } from "@codemirror/state";
+import { type Extension, Text } from "@codemirror/state";
 import { tags } from "@lezer/highlight";
 import { keymap } from "@codemirror/view";
 import { basicSetup, EditorView } from "codemirror";
 import type { Fix } from "./fixes";
+import { formatCode } from "./format";
 import { indent } from "./indent";
 
 interface CodeEditorOptions {
@@ -60,6 +61,22 @@ export class CodeEditor {
     });
   }
 
+  async applyFixesAndFormat(fixes: readonly Fix[]): Promise<void> {
+    const { state } = this.view;
+    const changes = state.changes(
+      fixes.map(({ range: [from, to], text }) => ({ from, to, insert: text })),
+    );
+    const cursor = changes.mapPos(state.selection.main.head, 1);
+    const formatted = await formatCode(changes.apply(state.doc).toString(), cursor);
+
+    if (this.view.state.doc.eq(state.doc) && !state.doc.eq(Text.of(formatted.text.split("\n")))) {
+      this.view.dispatch({
+        changes: { from: 0, to: state.doc.length, insert: formatted.text },
+        selection: { anchor: formatted.cursor },
+      });
+    }
+  }
+
   goToLine(number: number): void {
     const { from } = this.view.state.doc.line(number);
     this.view.dispatch({ selection: { anchor: from }, scrollIntoView: true });
@@ -84,7 +101,7 @@ const theme = EditorView.theme({
   ".cm-content": { padding: "8px 0", caretColor: "var(--foreground)" },
   ".cm-cursor": { borderLeftColor: "var(--foreground)" },
   ".cm-gutters": { backgroundColor: "var(--background)", border: "none", color: "var(--subtle)" },
-  ".cm-lineNumbers .cm-gutterElement": { padding: "0 4px 0 16px" },
+  ".cm-lineNumbers .cm-gutterElement": { minWidth: "calc(3ch + 12px)", padding: "0 4px 0 8px" },
   ".cm-activeLine": { backgroundColor: "transparent" },
   ".cm-activeLineGutter": { backgroundColor: "transparent", color: "var(--foreground)" },
   "&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground":

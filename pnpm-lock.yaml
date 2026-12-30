@@ -205,6 +205,9 @@ importers:
       fflate:
         specifier: ^0.8.2
         version: 0.8.4
+      prettier:
+        specifier: 'catalog:'
+        version: 3.9.10
       typescript:
         specifier: 'catalog:'
         version: 6.0.3

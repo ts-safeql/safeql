@@ -23,7 +23,7 @@ const shareLabel = findElement("#share span");
 const suggestions = new SqlSuggestions();
 let typing: ReturnType<typeof setTimeout> | undefined;
 let problems: Problems | undefined;
-let isFixWanted = false;
+let isSaveWanted = false;
 
 const schemaEditor = new CodeEditor({
   parent: findElement("#schema"),
@@ -62,7 +62,7 @@ findElement("#theme").addEventListener("click", toggleTheme);
 window.addEventListener("keydown", (event) => {
   if ((event.metaKey || event.ctrlKey) && event.key === "s") {
     event.preventDefault();
-    fixAll();
+    fixAndFormat();
   }
 });
 
@@ -103,7 +103,7 @@ function readFiles(): PlaygroundFiles {
 
 function checkSoon(): void {
   problems = undefined;
-  isFixWanted = false;
+  isSaveWanted = false;
   showStatus("checking", "Checking…");
   clearTimeout(typing);
   typing = setTimeout(() => worker.postMessage(readFiles()), TYPING_PAUSE_MS);
@@ -138,8 +138,8 @@ function showReply(reply: CheckReply): void {
   const count = messages.length === 1 ? "1 problem" : `${messages.length} problems`;
   showStatus(messages.length > 0 ? "problems" : "clean", `${count}, ${Math.round(time)} ms`);
 
-  if (isFixWanted) {
-    fixAll();
+  if (isSaveWanted) {
+    fixAndFormat();
   }
 }
 
@@ -177,11 +177,11 @@ function applyFix(problem: Problem): void {
   codeEditor.applyFixes(selectFixes([problem]));
 }
 
-function fixAll(): void {
-  isFixWanted = !problems;
+function fixAndFormat(): void {
+  isSaveWanted = !problems;
 
   if (problems) {
-    codeEditor.applyFixes(selectFixes(problems));
+    void codeEditor.applyFixesAndFormat(selectFixes(problems));
   }
 }
 

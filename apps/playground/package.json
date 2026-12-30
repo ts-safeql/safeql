@@ -42,6 +42,7 @@
     "dedent": "catalog:",
     "eslint": "catalog:",
     "fflate": "^0.8.2",
+    "prettier": "catalog:",
     "typescript": "catalog:",
     "vite": "catalog:",
     "vitest": "catalog:"
