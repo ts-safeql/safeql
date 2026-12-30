@@ -40,6 +40,13 @@ export class ConditionMarks {
       }
     }
 
-    return { text: text + sql.slice(readTo), conditions };
+    text += sql.slice(readTo);
+    return { text, conditions: conditions.map((each) => withEndOfQuery(each, text)) };
   }
+}
+
+/** PostgreSQL reports a condition that ends too early after the last character of the query. */
+function withEndOfQuery(condition: Condition, query: string): Condition {
+  const isLast = condition.end === query.length;
+  return isLast ? { ...condition, end: condition.end + 1 } : condition;
 }

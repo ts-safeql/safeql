@@ -1,8 +1,9 @@
 ---
 "@ts-safeql/plugin-typeorm": patch
+"@ts-safeql/eslint-plugin": patch
 ---
 
-An error in a condition of a TypeORM query builder is now underlined at that condition, instead of at the whole query:
+An error in a TypeORM query builder is now underlined where it is, instead of at the whole query:
 
 ```ts
 dataSource
@@ -16,4 +17,6 @@ dataSource
 // Invalid Query: invalid input value for enum role: "admin"
 ```
 
-This covers `where`, `having` and the conditions of joins. If you turned such an error off with an `eslint-disable-next-line` comment, move the comment to the line above the condition.
+An error that isn't in a condition, such as a column that the entity has and the table doesn't, is underlined at `getMany`. In a Kysely query, that is `execute`.
+
+If you turned such an error off with an `eslint-disable-next-line` comment, move the comment to the line above the new place.

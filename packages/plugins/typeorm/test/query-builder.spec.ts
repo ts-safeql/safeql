@@ -299,6 +299,21 @@ describe("query builder", () => {
         ],
       },
       {
+        name: "should report a column that only the entity has at the method that runs the query",
+        options: withConnection(),
+        code: toSource(dedent`
+          badges.createQueryBuilder("b").getMany();
+          dataSource
+            .getRepository(Badge)
+            .createQueryBuilder("b")
+            .getOne();
+        `),
+        errors: [
+          { messageId: "invalidQuery", line: 28, column: 32, endLine: 28, endColumn: 39 },
+          { messageId: "invalidQuery", line: 32, column: 2, endLine: 32, endColumn: 8 },
+        ],
+      },
+      {
         name: "should report a wrong condition next to values that are only known when the code runs",
         options: withConnection(),
         code: toSource(dedent`
@@ -378,10 +393,10 @@ describe("query builder", () => {
         errors: [{ messageId: "invalidQuery", line: 29 }],
       },
       {
-        name: "should report the call when its last condition ends too early",
+        name: "should report the last condition when it ends too early",
         options: withConnection(),
         code: toSource('members.createQueryBuilder("m").where("m.id =").getMany()'),
-        errors: [{ messageId: "invalidQuery", line: 28, column: 1, endLine: 28, endColumn: 58 }],
+        errors: [{ messageId: "invalidQuery", line: 28, column: 39, endLine: 28, endColumn: 47 }],
       },
       {
         name: "should report an unknown alias where it is used, not in the name of the repository",
