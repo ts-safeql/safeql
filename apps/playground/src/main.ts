@@ -120,13 +120,19 @@ function showReply(reply: CheckReply): void {
 }
 
 function showSchemaError(error: Extract<CheckResult, { kind: "schema-error" }>): void {
-  const at = error.position ?? 0;
-  const severity = "error" as const;
-  const line = schemaEditor.read().slice(0, at).split("\n").length;
+  const { message, position } = error;
 
-  schemaEditor.showDiagnostics([{ from: at, to: at + 1, severity, message: error.message }]);
+  if (position === null) {
+    schemaEditor.showDiagnostics([]);
+    showList("#problems", [createMessage(message)], "");
+  } else {
+    const line = schemaEditor.read().slice(0, position).split("\n").length;
+    const to = schemaEditor.findWordEnd(position);
+    schemaEditor.showDiagnostics([{ from: position, to, severity: "error", message }]);
+    showList("#problems", [createItem(schemaEditor, line, message)], "");
+  }
+
   codeEditor.showDiagnostics([]);
-  showList("#problems", [createItem(schemaEditor, line, error.message)], "");
   showList("#types", [], "Fix the schema to see the types.");
   showStatus("problems", "The schema has an error");
 }
@@ -168,12 +174,18 @@ function createProblem(problem: Problem): HTMLLIElement {
 }
 
 function createItem(editor: CodeEditor, line: number, text: string): HTMLLIElement {
-  const item = document.createElement("li");
+  const item = createMessage(text);
   const place = createButton(`Line ${line}`, () => editor.goToLine(line));
-  const content = document.createElement("pre");
   place.className = "line";
+  item.prepend(place);
+  return item;
+}
+
+function createMessage(text: string): HTMLLIElement {
+  const item = document.createElement("li");
+  const content = document.createElement("pre");
   content.append(...text.split(/^(?=[-+] )|(?<=^[-+] .*\n)/m).map(createText));
-  item.append(place, content);
+  item.append(content);
   return item;
 }
 

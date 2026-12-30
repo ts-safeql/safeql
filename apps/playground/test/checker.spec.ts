@@ -60,4 +60,16 @@ describe("PlaygroundChecker", () => {
 
     expect(fixed).toMatchObject({ kind: "checked", messages: [] });
   });
+
+  it("should say where the schema is wrong after an emoji", async () => {
+    // ARRANGE
+    const checker = new PlaygroundChecker();
+    const schema = "-- 🎉\nCREATE TABEL person (id int);";
+
+    // ACT
+    const result = await checker.check({ schema, code: "" });
+
+    // ASSERT
+    expect(result).toMatchObject({ position: schema.indexOf("TABEL") });
+  });
 });

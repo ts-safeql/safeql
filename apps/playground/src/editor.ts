@@ -1,4 +1,4 @@
-import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
+import { HighlightStyle, syntaxHighlighting, syntaxTree } from "@codemirror/language";
 import { type Diagnostic, setDiagnostics } from "@codemirror/lint";
 import type { Extension } from "@codemirror/state";
 import { tags } from "@lezer/highlight";
@@ -52,6 +52,11 @@ export class CodeEditor {
     const { from } = this.view.state.doc.line(number);
     this.view.dispatch({ selection: { anchor: from }, scrollIntoView: true });
     this.view.focus();
+  }
+
+  findWordEnd(from: number): number {
+    const word = syntaxTree(this.view.state).resolveInner(from, 1);
+    return word.from === from ? word.to : from;
   }
 
   toOffset(line: number, column: number): number {

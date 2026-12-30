@@ -123,6 +123,10 @@ main {
   tab-size: 2;
 }
 
+.list pre:only-child {
+  grid-column: 1 / -1;
+}
+
 .list .line {
   padding: 0;
   border: 0;

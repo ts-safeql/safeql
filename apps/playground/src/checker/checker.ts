@@ -37,7 +37,7 @@ export class PlaygroundChecker {
     try {
       await this.openDatabase(schema);
     } catch (error) {
-      return { kind: "schema-error", ...toSchemaError(error) };
+      return { kind: "schema-error", ...toSchemaError(schema, error) };
     }
 
     return { kind: "checked", ...(await this.linter.lint(code)) };
@@ -71,7 +71,12 @@ export class PlaygroundChecker {
   }
 }
 
-function toSchemaError(error: unknown): SchemaError {
+function toSchemaError(schema: string, error: unknown): SchemaError {
   const { message, position } = error as Error & { position?: string };
-  return { message, position: position === undefined ? null : Number(position) - 1 };
+  return { message, position: position === undefined ? null : toOffset(schema, Number(position)) };
+}
+
+/** PostgreSQL counts an emoji as one character, and JavaScript counts it as two. */
+function toOffset(schema: string, position: number): number {
+  return [...schema].slice(0, position - 1).join("").length;
 }
