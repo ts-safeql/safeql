@@ -474,9 +474,11 @@ class QuerySiteCollector {
     }
 
     if (query !== undefined) {
-      const { text: sql, sourcemaps } = query;
-      const version = { conditions: [], sql, params: [], sourcemaps, sent: undefined };
-      return { kind: "query", versions: [version], hasEveryVersion: true };
+      const versions = [query, ...(query.otherVersions ?? [])].map(({ text: sql, sourcemaps }) => {
+        return { conditions: [], sql, params: [], sourcemaps, sent: undefined };
+      });
+
+      return { kind: "query", versions, hasEveryVersion: true };
     }
 
     if (tag.type !== "TaggedTemplateExpression") {
@@ -823,20 +825,22 @@ class QueryOutcomeChecker {
   private checkOutcomes(site: QuerySite, outcomes: readonly QueryOutcome[]): CheckSqlFinding[] {
     const { tag, facts, versions } = site;
 
-    const failures = outcomes.flatMap((outcome, index) => {
+    const failed = outcomes.flatMap((outcome, index) => {
       const { conditions, sourcemaps } = versions[index];
       const [diagnostic] = outcome.kind === "diagnostics" ? outcome.diagnostics : [];
       return diagnostic === undefined ? [] : [{ conditions, sourcemaps, diagnostic }];
     });
 
-    if (failures.some(({ diagnostic }) => isOutsidePart(site, diagnostic))) {
-      return [];
-    }
+    const failures = failed.filter(({ diagnostic }) => !isOutsidePart(site, diagnostic));
 
     if (failures.length > 0) {
       const working = versions.filter((_, index) => outcomes[index].kind === "ok");
       const accepted = working.map(({ conditions }) => conditions);
       return [{ kind: "diagnostics", tag, failures, accepted }];
+    }
+
+    if (failed.length > 0) {
+      return [];
     }
 
     const { typeCheck, renameFields } = site.pluginCtx?.targetMatch || {};

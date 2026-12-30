@@ -2,6 +2,7 @@ import { ast, typescript } from "@ts-safeql/plugin-utils";
 import type * as ts from "typescript";
 import { listCalls, type MethodCall } from "./builder-chain";
 import type { BuilderCall, QueryBuilderRuntime } from "./query-builder-runtime";
+import type { QueryVersions } from "./query-versions";
 import {
   findConstantValue,
   isConst,
@@ -15,6 +16,7 @@ type SqlReaderParams = {
   symbols: ast.TypeScriptSymbolResolver;
   scopes: ScopeResolver;
   runtime: QueryBuilderRuntime;
+  versions: QueryVersions;
   readCalls: (chain: MethodCall[], scope: Scope) => BuilderCall[] | undefined;
 };
 
@@ -85,6 +87,10 @@ export class SqlReader {
       return { declaration: node, scope };
     }
 
+    if (typescript.isConditionalExpression(node)) {
+      return this.findFunction(this.pickSide(node, scope));
+    }
+
     if (typescript.isCallExpression(node)) {
       const result = this.readCall(node, scope);
       return result && this.findFunction(result);
@@ -124,6 +130,11 @@ export class SqlReader {
     return { node: body.result, scope: this.scopes.enter(called, { node: call, scope }) };
   }
 
+  private pickSide(node: ts.ConditionalExpression, scope: Scope): Scoped {
+    const isTrue = this.params.versions.isTrue({ node: node.condition, scope });
+    return { node: isTrue ? node.whenTrue : node.whenFalse, scope };
+  }
+
   private readValue(from: Scoped): string | number | undefined {
     const resolved = this.scopes.resolve(from);
 
@@ -136,6 +147,10 @@ export class SqlReader {
 
     if (typeof known === "string" || typeof known === "number") {
       return known;
+    }
+
+    if (typescript.isConditionalExpression(node)) {
+      return this.readValue(this.pickSide(node, scope));
     }
 
     if (typescript.isTemplateExpression(node)) {

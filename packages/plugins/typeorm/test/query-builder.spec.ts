@@ -177,7 +177,7 @@ describe("query builder", () => {
           members.createQueryBuilder("m").select(column, "value").getRawOne<{ value: string | number }>();
           members.createQueryBuilder("m").select("m.nickname", "nickname")
             .where(isNamed ? "m.nickname IS NOT NULL" : "m.visits > 0").getRawMany<{ nickname: string | null }>();
-          members.createQueryBuilder("m").orderBy(isNamed ? "m.missing" : "m.joinedAt").getMany();
+          members.createQueryBuilder("m").orderBy(isNamed ? "m.missing" : name).getMany();
           members.createQueryBuilder("m")
             .setFindOptions({ select: { id: true, firstName: isNamed } }).getRawMany<{ m_id: number }>();
           declare const teams: Repository<Team>;
@@ -190,6 +190,44 @@ describe("query builder", () => {
           function list<T extends object>(repository: Repository<T>) {
             return repository.createQueryBuilder("m").where("m.missing = 1").getMany();
           }
+        `),
+      },
+      {
+        name: "should accept both sides of a choice",
+        options: withConnection(),
+        code: toSource(dedent`
+          members.createQueryBuilder("m").where(isNamed ? "m.nickname IS NOT NULL" : "m.visits > 0").getMany();
+          members.createQueryBuilder(isNamed ? "a" : "b").where(isNamed ? "a.visits > 0" : "b.visits > 1").getMany();
+          members.createQueryBuilder("m").select(isNamed ? "m.nickname" : "m.visits", "value")
+            .getRawMany<{ value: string | number | null }>();
+          members.createQueryBuilder(isNamed ? "a" : "b").where(!isNamed ? "b.visits > 1" : "a.visits > 0").getMany();
+          members.createQueryBuilder(isNamed && name ? "a" : "b")
+            .where(isNamed ? (name ? "a.visits > 0" : "b.visits > 1") : "b.visits > 2").getMany();
+        `),
+      },
+      {
+        name: "should check only the side that a helper's arguments lead to",
+        options: withConnection(),
+        code: toSource(dedent`
+          const nameOf = (isTeam: boolean) => (isTeam ? "team.name" : "m.firstName");
+          const columnOf = (alias: string, column?: string) => (column ? \`\${alias}.\${column}\` : \`\${alias}.id\`);
+          const idOf = (kind: "team" | "member") => (kind === "team" ? "team.id" : "m.id");
+          const visitsOf = (alias: string, column?: string) => \`\${alias}.\${column !== undefined ? column : "visits"}\`;
+          members.createQueryBuilder("m").where(\`\${nameOf(false)} = :name\`, { name }).getMany();
+          members.createQueryBuilder("m").where(\`\${columnOf("m", "visits")} > \${columnOf("m")}\`).getMany();
+          members.createQueryBuilder("m").where(\`\${idOf("member")} = 1\`).orderBy(visitsOf("m")).getMany();
+        `),
+      },
+      {
+        name: "should leave a query with more than 64 versions",
+        options: withConnection(),
+        code: toSource(dedent`
+          declare const is: Record<"a" | "b" | "c" | "d" | "e" | "f" | "g", boolean>;
+          members.createQueryBuilder("m").where("m.age = 1")
+            .andWhere(is.a ? "m.id > 1" : "m.id < 1").andWhere(is.b ? "m.id > 2" : "m.id < 2")
+            .andWhere(is.c ? "m.id > 3" : "m.id < 3").andWhere(is.d ? "m.id > 4" : "m.id < 4")
+            .andWhere(is.e ? "m.id > 5" : "m.id < 5").andWhere(is.f ? "m.id > 6" : "m.id < 6")
+            .andWhere(is.g ? "m.id > 7" : "m.id < 7").getMany();
         `),
       },
     ],
@@ -231,6 +269,37 @@ describe("query builder", () => {
           members.createQueryBuilder("m").where("m.age = 1").orderBy("m.id", direction).getMany();
         `),
         errors: Array.from({ length: 11 }, () => ({ messageId: "invalidQuery" as const })),
+      },
+      {
+        name: "should report either side of a choice",
+        options: withConnection(),
+        code: toSource(dedent`
+          members.createQueryBuilder("m").where(isNamed ? "m.age = 1" : "m.visits = 1").getMany();
+          members.createQueryBuilder("m").where(isNamed ? "m.visits = 1" : "m.age = 1").getMany();
+          members.createQueryBuilder("m").where("m.id = 1").orderBy(isNamed ? "m.id" : \`m.\${name ? "visits" : "age"}\`).getMany();
+          members.createQueryBuilder("m").where(isNamed ? "m.age = 1" : "m.age = 2").getMany();
+          members.createQueryBuilder("m").select(isNamed ? ["m.id"] : ["m.age"]).getMany();
+          members.createQueryBuilder("m").where(isNamed ? { visits: 1 } : { id: 1 }).andWhere("m.age = 1").getMany();
+          members.createQueryBuilder("m").where({ id: isNamed ? In([1]) : Raw("m.age") }).getMany();
+          const aliasOf = (isFirst: boolean) => (isFirst ? "a" : "b");
+          members.createQueryBuilder(aliasOf(isNamed)).where(\`\${aliasOf(!isNamed)}.visits > 0\`).getMany();
+          const aliasFor = (name: string) => (name.startsWith("a") ? "a" : "b");
+          members.createQueryBuilder(aliasFor(name)).where(\`\${aliasFor(name.trim())}.visits > 0\`).getMany();
+        `),
+        errors: Array.from({ length: 11 }, () => ({ messageId: "invalidQuery" as const })),
+      },
+      {
+        name: "should report a query with 64 versions, not counting choices between values",
+        options: withConnection(),
+        code: toSource(dedent`
+          declare const is: Record<"a" | "b" | "c" | "d" | "e" | "f" | "g", boolean>;
+          members.createQueryBuilder("m").where("m.age = 1")
+            .andWhere(is.a ? "m.id > 1" : "m.id < 1").andWhere(is.b ? "m.id > 2" : "m.id < 2")
+            .andWhere(is.c ? "m.id > 3" : "m.id < 3").andWhere(is.d ? "m.id > 4" : "m.id < 4")
+            .andWhere(is.e ? "m.id > 5" : "m.id < 5").andWhere(is.f ? "m.id > 6" : "m.id < 6")
+            .setParameter("value", is.g ? 1 : 2).getMany();
+        `),
+        errors: [{ messageId: "invalidQuery" }],
       },
       {
         name: "should report a query next to an entity whose relation can't be found",

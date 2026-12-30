@@ -46,19 +46,23 @@ export class QueryBuilders {
 
     const { checker, tsNode } = unstable_typescript;
     const isPart = CONDITION_METHODS.includes(getMethodName(tsNode));
-    const sql = isPart ? this.readCondition(tsNode, checker) : this.readQuery(tsNode, checker);
+    const texts = isPart ? this.listConditions(tsNode, checker) : this.listQueries(tsNode, checker);
 
-    if (sql === undefined) {
+    if (texts === undefined) {
       return undefined;
     }
 
-    const text = tsNode.getText();
-    const generated = { start: 0, end: sql.length, text: sql };
-    const original = { start: 0, end: text.length, text };
-    return { kind: "sql", text: sql, sourcemaps: [{ generated, original }], isPart };
+    const source = tsNode.getText();
+    const original = { start: 0, end: source.length, text: source };
+
+    const [version, ...otherVersions] = texts.map((text) => {
+      return { text, sourcemaps: [{ generated: { start: 0, end: text.length, text }, original }] };
+    });
+
+    return { kind: "sql", ...version, otherVersions, isPart };
   }
 
-  private readQuery(node: ts.Node, checker: ts.TypeChecker): string | undefined {
+  private listQueries(node: ts.Node, checker: ts.TypeChecker): string[] | undefined {
     const chain = listCalls(node, new ast.TypeScriptSymbolResolver(checker), startsQuery);
     const reader = chain && this.findReader(checker, node.getSourceFile().fileName);
 
@@ -66,11 +70,11 @@ export class QueryBuilders {
       throw reader;
     }
 
-    return chain && reader?.readSql(chain);
+    return chain && reader?.listQueries(chain);
   }
 
   /** A package that only shares conditions can be without a data source, so that isn't an error here. */
-  private readCondition(node: ts.Node, checker: ts.TypeChecker): string | undefined {
+  private listConditions(node: ts.Node, checker: ts.TypeChecker): string[] | undefined {
     const symbols = new ast.TypeScriptSymbolResolver(checker);
 
     if (listCalls(node, symbols, startsQuery) && this.isInWholeQuery(node)) {
@@ -79,7 +83,7 @@ export class QueryBuilders {
 
     const [call] = listCalls(node, symbols, () => true) ?? [];
     const reader = call && this.findReader(checker, node.getSourceFile().fileName);
-    return reader instanceof QueryBuilderReader ? reader.readCondition(call) : undefined;
+    return reader instanceof QueryBuilderReader ? reader.listConditions(call) : undefined;
   }
 
   /** Returns whether the chain goes on to a call that runs the query, where all of it is checked. */
