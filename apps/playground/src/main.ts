@@ -2,8 +2,8 @@ import { PostgreSQL, sql } from "@codemirror/lang-sql";
 import type { CheckResult, PlaygroundFiles } from "./checker/checker";
 import type { CheckReply } from "./checker.worker";
 import { CodeEditor } from "./editor";
-import { examples } from "./examples";
-import { selectFixes } from "./fixes";
+import { type Example, examples } from "./examples";
+import { type Fix, selectFixes } from "./fixes";
 import { createShareLink, readShareLink } from "./share-link";
 import { Splitter } from "./splitter";
 import { SqlSuggestions } from "./sql-suggestions";
@@ -39,7 +39,12 @@ const codeEditor = new CodeEditor({
   onChange: checkSoon,
 });
 
-exampleList.append(...examples.map(({ name }, index) => new Option(name, String(index))));
+for (const [group, members] of Map.groupBy(examples, ({ group }) => group)) {
+  const list = document.createElement("optgroup");
+  list.label = group;
+  list.append(...members.map(createExample));
+  exampleList.append(list);
+}
 
 exampleList.addEventListener("change", () => {
   openFiles(examples[Number(exampleList.value)]);
@@ -77,7 +82,7 @@ worker.addEventListener("message", ({ data }: MessageEvent<CheckReply>) => {
 });
 
 worker.addEventListener("error", ({ message }) => {
-  showStatus("problems", `The checker stopped: ${message}. Reload the page to start it again.`);
+  showFailure(`The checker stopped: ${message}. Reload the page to start it again.`);
 });
 
 openFiles(examples[0]);
@@ -111,7 +116,7 @@ function checkSoon(): void {
 
 function showReply(reply: CheckReply): void {
   if ("failure" in reply) {
-    showStatus("problems", `SafeQL failed: ${reply.failure}`);
+    showFailure(reply.failure);
     return;
   }
 
@@ -132,7 +137,7 @@ function showReply(reply: CheckReply): void {
   showList(
     "#types",
     types.map(({ line, type }) => createItem(codeEditor, line, type)),
-    "No query returns rows.",
+    "No types to show.",
   );
 
   const count = messages.length === 1 ? "1 problem" : `${messages.length} problems`;
@@ -141,6 +146,14 @@ function showReply(reply: CheckReply): void {
   if (isSaveWanted) {
     fixAndFormat();
   }
+}
+
+function showFailure(message: string): void {
+  schemaEditor.showDiagnostics([]);
+  codeEditor.showDiagnostics([]);
+  showList("#problems", [createMessage(message)], "");
+  showList("#types", [], "No types to show.");
+  showStatus("problems", "SafeQL failed");
 }
 
 function showSchemaError(error: Extract<CheckResult, { kind: "schema-error" }>): void {
@@ -162,19 +175,23 @@ function showSchemaError(error: Extract<CheckResult, { kind: "schema-error" }>):
 }
 
 function toDiagnostic(problem: Problem) {
-  const { line, column, endLine = line, endColumn = column, message, fix } = problem;
+  const { line, column, endLine = line, endColumn = column, message } = problem;
 
   return {
     from: codeEditor.toOffset(line, column),
     to: codeEditor.toOffset(endLine, endColumn),
     severity: "error" as const,
     message,
-    actions: fix ? [{ name: "Apply fix", apply: () => applyFix(problem) }] : [],
+    actions: findFix(problem) ? [{ name: "Apply fix", apply: () => applyFix(problem) }] : [],
   };
 }
 
+function findFix({ fix, suggestions }: Problem): Fix | undefined {
+  return fix ?? suggestions?.at(0)?.fix;
+}
+
 function applyFix(problem: Problem): void {
-  codeEditor.applyFixes(selectFixes([problem]));
+  codeEditor.applyFixes(selectFixes([{ fix: findFix(problem) }]));
 }
 
 function fixAndFormat(): void {
@@ -193,7 +210,7 @@ function showCopied(copied: boolean): void {
 function createProblem(problem: Problem): HTMLLIElement {
   const item = createItem(codeEditor, problem.line, problem.message);
 
-  if (problem.fix) {
+  if (findFix(problem)) {
     const button = createButton("Apply fix", () => applyFix(problem));
     button.className = "button";
     button.dataset.size = "small";
@@ -229,6 +246,10 @@ function createText(text: string): Node {
   change.dataset.change = text[0];
   change.textContent = text.trimEnd();
   return change;
+}
+
+function createExample(example: Example): HTMLOptionElement {
+  return new Option(example.name, String(examples.indexOf(example)));
 }
 
 function createButton(text: string, onClick: () => void): HTMLButtonElement {

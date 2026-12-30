@@ -1,7 +1,10 @@
+import { fileURLToPath } from "node:url";
 import path from "node:path";
+import { packageTypes } from "./package-types";
 import type { Plugin } from "vite";
 import { defineConfig } from "vitest/config";
 
+const isBuiltForBrowser = process.env.VITEST === undefined;
 const packagesDir = path.resolve(import.meta.dirname, "../../packages");
 const platformDir = path.resolve(import.meta.dirname, "src/platform");
 
@@ -11,25 +14,36 @@ const SERVER_LIKE_PGLITE = "postgres://postgres:postgres@localhost:55419/postgre
 /** The files of SafeQL that only run in Node.js, and what the browser gets instead. */
 const browserFiles: Record<string, string> = {
   "parser/src/decode.ts": "decode.ts",
+  "plugin-utils/src/load-module.ts": "load-module.ts",
   "plugin-utils/src/ts.ts": "typescript.ts",
+  "plugins/kysely/src/migrate.ts": "migrate.ts",
+  "plugins/typeorm/src/migrate.ts": "migrate.ts",
+  "plugins/typeorm/src/query-builders.ts": "query-builders.ts",
 };
 
 export default defineConfig({
-  plugins: [useBrowserFiles()],
+  plugins: [useBrowserFiles(), packageTypes(import.meta.dirname)],
   resolve: {
     alias: {
       ...Object.fromEntries(
-        ["engine", "parser", "plugin-utils", "shared"].map((name) => [
+        ["engine", "parser", "plugin-utils", "shared", "zod-annotator"].map((name) => [
           `@ts-safeql/${name}`,
           path.join(packagesDir, name, "src/index.ts"),
+        ]),
+      ),
+      ...Object.fromEntries(
+        ["kysely", "postgres-js", "slonik", "typeorm"].map((name) => [
+          `@ts-safeql/plugin-${name}`,
+          path.join(packagesDir, "plugins", name, "src/index.ts"),
         ]),
       ),
       postgres: path.join(platformDir, "postgres.ts"),
     },
   },
   define: { "process.env": "{}" },
-  worker: { format: "es", plugins: () => [useBrowserFiles()] },
+  worker: { format: "es", plugins: () => [useBrowserFiles(), packageTypes(import.meta.dirname)] },
   test: {
+    testTimeout: 30_000,
     env: { SAFEQL_TEST_DATABASE_URL: SERVER_LIKE_PGLITE },
     server: { deps: { external: [/\/packages\/.*\/dist\//] } },
   },
@@ -48,6 +62,10 @@ function useBrowserFiles(): Plugin {
     name: "safeql-browser-files",
     enforce: "pre",
     async resolveId(source, importer) {
+      if (isBuiltForBrowser && /^(?:node:)?path$/.test(source)) {
+        return fileURLToPath(import.meta.resolve("path-browserify"));
+      }
+
       const resolved = await this.resolve(source, importer, { skipSelf: true });
       return resolved && replacements.get(resolved.id);
     },

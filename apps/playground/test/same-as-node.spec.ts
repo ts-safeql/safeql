@@ -6,14 +6,18 @@ import { ESLint, type Linter } from "eslint";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type CheckResult, PlaygroundChecker } from "../src/checker/checker";
-import { RULE_OPTIONS } from "../src/checker/linter";
+import { buildConnection } from "../src/checker/libraries";
 import { examples } from "../src/examples";
 
 const projectDir = path.resolve(import.meta.dirname, "node-project");
 const [{ schema }] = examples;
 
 const cases: Record<string, string> = {
-  ...Object.fromEntries(examples.map(({ name, code }) => [name, code])),
+  ...Object.fromEntries(
+    examples
+      .filter((example) => example.schema === schema)
+      .map(({ name, code }) => [`the example ${name}`, code]),
+  ),
   "an annotation that is a named type": dedent`
     type Person = { id: number; name: string; bio: string };
     interface Team { id: number; name: string }
@@ -62,6 +66,12 @@ const cases: Record<string, string> = {
       WHERE name = 'x
     \`;
   `,
+  "a library": dedent`
+    import { Kysely, sql } from "kysely";
+    declare const db: Kysely<{ person: { id: number; name: string } }>;
+    sql<{ id: string }>\`SELECT id FROM person\`.execute(db);
+    db.selectFrom("person").select(sql<string>\`upper(nmae)\`.as("shout")).execute();
+  `,
   "TypeScript with a syntax error": "sql<{ id: number>`SELECT id FROM person`;",
 };
 
@@ -89,7 +99,7 @@ describe("the playground and the plugin in Node.js", () => {
 
   async function lintInNode(code: string): Promise<Linter.LintMessage[]> {
     const databaseUrl = new TestDatabaseProvisioner().buildDatabaseUrl(database.name);
-    const connections = { ...RULE_OPTIONS.connections, databaseUrl };
+    const connections = buildConnection(code, databaseUrl);
 
     const config = {
       files: ["**/*.ts"],

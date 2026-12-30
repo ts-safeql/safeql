@@ -141,7 +141,22 @@
     }
   }
 
+  .select optgroup {
+    padding: 0;
+    color: var(--subtle);
+    font-size: 12px;
+    font-weight: 500;
+  }
+
+  .select optgroup + optgroup {
+    margin-top: 6px;
+    padding-top: 6px;
+    border-top: 1px solid var(--border);
+  }
+
   .select option {
+    color: var(--foreground);
+    font-size: var(--label-size);
     justify-content: space-between;
     gap: 24px;
     min-height: 32px;

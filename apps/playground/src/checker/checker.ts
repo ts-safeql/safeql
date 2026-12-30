@@ -6,6 +6,7 @@ import {
 import { runQueries } from "../../../../packages/eslint-plugin/src/workers/run-queries";
 import type { WorkerRequest } from "../../../../packages/eslint-plugin/src/workers/check-sql.messages";
 import { type LintResult, SafeQLLinter } from "./linter";
+import { addJsonSchemaExtension } from "./json-schema-extension";
 import { PGliteConnection } from "./pglite-connection";
 import { type DatabaseTable, listTables } from "./tables";
 
@@ -61,6 +62,7 @@ export class PlaygroundChecker {
     const sql = connection as PostgresDatabaseHostOptions["sql"];
 
     try {
+      await addJsonSchemaExtension(database);
       await database.exec(schema);
     } catch (error) {
       await database.close();

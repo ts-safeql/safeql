@@ -152,7 +152,11 @@ const typescriptWithSql = typescriptLanguage.configure({
   wrap: parseMixed((node, input) => {
     const tag = node.node.prevSibling;
 
-    if (node.name !== "TemplateString" || !tag || !/^sql\b/.test(input.read(tag.from, tag.to))) {
+    if (
+      node.name !== "TemplateString" ||
+      !tag ||
+      !/(?:^|\.)sql\b/.test(input.read(tag.from, tag.to))
+    ) {
       return null;
     }
 

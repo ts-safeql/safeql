@@ -29,6 +29,31 @@ describe("PlaygroundChecker", () => {
     });
   });
 
+  it("should give the types of queries that a library sends", async () => {
+    // ARRANGE
+    const checker = new PlaygroundChecker();
+
+    const code = [
+      'import type { DataSource } from "typeorm";',
+      "declare const dataSource: DataSource;",
+      'dataSource.query<{ id: number }[]>("SELECT id FROM person");',
+      'dataSource.query("SELECT bio FROM person");',
+      "dataSource.sql`SELECT name FROM person`;",
+    ].join("\n");
+
+    // ACT
+    const result = await checker.check({ schema, code });
+
+    // ASSERT
+    expect(result).toMatchObject({
+      types: [
+        { line: 3, type: "{ id: number }[]" },
+        { line: 4, type: "{ bio: string | null }[]" },
+        { line: 5, type: "{ name: string }[]" },
+      ],
+    });
+  });
+
   it("should check with the new schema after it changes", async () => {
     // ARRANGE
     const checker = new PlaygroundChecker();
@@ -75,6 +100,30 @@ describe("PlaygroundChecker", () => {
         { name: "big_team", sql: "big_team", columns: [{ name: "id" }] },
       ],
     });
+  });
+
+  it("should read the type of a JSON column from its JSON Schema", async () => {
+    // ARRANGE
+    const checker = new PlaygroundChecker();
+
+    const schema = `
+      CREATE EXTENSION pg_jsonschema;
+      CREATE TABLE person (
+        settings jsonb NOT NULL CHECK (
+          jsonb_matches_schema('{
+            "type": "object",
+            "properties": { "theme": { "type": "string" } },
+            "required": ["theme"]
+          }', settings)
+        )
+      );
+    `;
+
+    // ACT
+    const result = await checker.check({ schema, code: "sql`SELECT settings FROM person`;" });
+
+    // ASSERT
+    expect(result).toMatchObject({ types: [{ type: "{ settings: { theme: string } }" }] });
   });
 
   it("should say where the schema is wrong, and work again once it is fixed", async () => {

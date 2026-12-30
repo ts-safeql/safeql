@@ -4,20 +4,16 @@ import {
   createCheckSqlRule,
   type CheckSqlPlatform,
 } from "../../../../packages/eslint-plugin/src/rules/check-sql.rule";
-import type { RuleOptions } from "../../../../packages/eslint-plugin/src/rules/RuleOptions";
 import type {
   WorkerRequest,
   WorkerResponse,
 } from "../../../../packages/eslint-plugin/src/workers/check-sql.messages";
+import { buildConnection, loadLibraries } from "./libraries";
 import { createProgramParser } from "./program-parser";
 import { TypeScriptProgramBuilder } from "./typescript-program";
 
 const QUERY_FILE = "/query.ts";
-
-/** The connection is only a name here. The answers come from the database in the page. */
-export const RULE_OPTIONS = {
-  connections: { databaseUrl: "postgres://playground", targets: [{ tag: "sql" }] },
-} satisfies RuleOptions[0];
+const DATABASE_URL = "postgres://playground";
 
 export const SQL_TAG = `
   declare function sql<T = unknown>(text: TemplateStringsArray, ...values: unknown[]): Promise<T[]>;
@@ -37,7 +33,7 @@ export interface LintResult {
   readonly types: readonly QueryType[];
 }
 
-interface SqlTag {
+interface SqlCall {
   readonly line: number;
   readonly end: number;
   readonly annotationEnd: number;
@@ -56,6 +52,7 @@ export class SafeQLLinter {
   constructor(private readonly answerRequests: AnswerRequests) {}
 
   async lint(code: string): Promise<LintResult> {
+    this.programs.addPackageFiles(await loadLibraries(code));
     const program = this.programs.build(new Map([[QUERY_FILE, code]]));
     const asked: WorkerRequest[] = [];
 
@@ -70,10 +67,10 @@ export class SafeQLLinter {
 
     const answers = await this.answerRequests(asked);
     const messages = this.verify(code, program, () => answers);
-    const tags = listSqlTags(program.getSourceFile(QUERY_FILE)!);
+    const calls = listSqlCalls(program.getSourceFile(QUERY_FILE)!);
 
-    const types = tags.flatMap(({ line, ...tag }) => {
-      const type = this.findType({ code, tag: { line, ...tag }, messages, answers });
+    const types = calls.flatMap(({ line, ...call }) => {
+      const type = this.findType({ code, call: { line, ...call }, messages, answers });
       return type ? [{ line, type }] : [];
     });
 
@@ -82,21 +79,21 @@ export class SafeQLLinter {
 
   /** Reads the type that SafeQL writes. For an annotation it accepts, that is the type it writes when there is none. */
   private findType(params: FindTypeParams): string | undefined {
-    const { code, tag, messages, answers } = params;
-    const fix = messages.find((message) => message.fix?.range[0] === tag.end)?.fix;
+    const { code, call, messages, answers } = params;
+    const fix = messages.find((message) => message.fix?.range[0] === call.end)?.fix;
 
-    if (fix || tag.annotationEnd === tag.end) {
+    if (fix || call.annotationEnd === call.end) {
       return fix?.text.slice(1, -1);
     }
 
-    const annotation = code.slice(tag.end, tag.annotationEnd);
+    const annotation = code.slice(call.end, call.annotationEnd);
     const blank = annotation.replaceAll(/\S/g, " ");
-    const bare = code.slice(0, tag.end) + blank + code.slice(tag.annotationEnd);
+    const bare = code.slice(0, call.end) + blank + code.slice(call.annotationEnd);
     const program = this.programs.build(new Map([[QUERY_FILE, bare]]));
 
     return this.findType({
       code: bare,
-      tag: { ...tag, annotationEnd: tag.end },
+      call: { ...call, annotationEnd: call.end },
       messages: this.verify(bare, program, () => answers),
       answers,
     });
@@ -109,7 +106,9 @@ export class SafeQLLinter {
       files: ["**/*.ts"],
       languageOptions: { parser: createProgramParser(program) },
       plugins: { "@ts-safeql": { rules: { "check-sql": rule } } },
-      rules: { "@ts-safeql/check-sql": ["error", RULE_OPTIONS] },
+      rules: {
+        "@ts-safeql/check-sql": ["error", { connections: buildConnection(code, DATABASE_URL) }],
+      },
     } as unknown as Linter.Config;
 
     return this.linter.verify(code, config, QUERY_FILE);
@@ -118,7 +117,7 @@ export class SafeQLLinter {
 
 interface FindTypeParams {
   readonly code: string;
-  readonly tag: SqlTag;
+  readonly call: SqlCall;
   readonly messages: readonly Linter.LintMessage[];
   readonly answers: readonly WorkerResponse[];
 }
@@ -128,20 +127,37 @@ function createEmptyResponse({ units }: WorkerRequest): WorkerResponse {
   return { version: 2, kind: "outcomes", outcomes };
 }
 
-function listSqlTags(sourceFile: ts.SourceFile): SqlTag[] {
-  const tags: SqlTag[] = [];
+function listSqlCalls(sourceFile: ts.SourceFile): SqlCall[] {
+  const calls: SqlCall[] = [];
 
   const visit = (node: ts.Node) => {
-    if (ts.isTaggedTemplateExpression(node) && node.tag.getText() === "sql") {
-      const end = node.tag.getEnd();
+    const callee = findSqlCallee(node);
+
+    if (callee) {
+      const end = callee.getEnd();
       const { line } = sourceFile.getLineAndCharacterOfPosition(node.getStart());
-      const annotationEnd = node.typeArguments ? node.typeArguments.end + 1 : end;
-      tags.push({ line: line + 1, end, annotationEnd });
+      const { typeArguments } = callee.parent as ts.CallExpression | ts.TaggedTemplateExpression;
+      calls.push({
+        line: line + 1,
+        end,
+        annotationEnd: typeArguments ? typeArguments.end + 1 : end,
+      });
     }
 
     ts.forEachChild(node, visit);
   };
 
   visit(sourceFile);
-  return tags;
+  return calls;
+}
+
+/** Finds the `sql` of a tagged template, or the `query` of TypeORM's `dataSource.query(...)`. */
+function findSqlCallee(node: ts.Node): ts.Expression | undefined {
+  if (ts.isTaggedTemplateExpression(node)) {
+    return /(?:^|\.)sql$/.test(node.tag.getText()) ? node.tag : undefined;
+  }
+
+  return ts.isCallExpression(node) && /\.query$/.test(node.expression.getText())
+    ? node.expression
+    : undefined;
 }
