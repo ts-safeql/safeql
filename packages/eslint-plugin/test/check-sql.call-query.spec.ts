@@ -36,6 +36,11 @@ const callLegacyTypeCheckPlugin = {
   config: {},
 };
 
+const callWithoutSourceMapsPlugin = {
+  package: path.resolve(__dirname, "../src/rules/ts-fixture/call-without-source-maps-plugin.js"),
+  config: {},
+};
+
 const callSkippedTypePlugin = {
   ...callQueryPlugin,
   config: { skipTypeAnnotations: true },
@@ -525,7 +530,17 @@ describe("check-sql", () => {
   });
 
   ruleTester.run("call whose SQL is not in the file", checkSqlRule, {
-    valid: [],
+    valid: [
+      {
+        name: "should accept a plugin that returns no source maps",
+        options: buildOptions({ plugins: [callWithoutSourceMapsPlugin] }),
+        code: dedent`
+          declare const db: { run<T>(): Promise<T> };
+
+          db.run<{ one: number }>();
+        `,
+      },
+    ],
     invalid: [
       {
         name: "should report the call when it ends the file",

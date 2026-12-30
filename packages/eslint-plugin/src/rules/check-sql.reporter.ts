@@ -328,7 +328,7 @@ const STRING_ESCAPE = /\\(?:x..|u\{[^}]*\}|u....|.)/gs;
 function isInsideWord({ text, word, index }: IsInsideWordParams): boolean {
   const before = text.slice(0, index).replaceAll(STRING_ESCAPE, " ");
   const after = text.slice(index + word.length);
-  return (/^\w/.test(word) && /\w$/.test(before)) || (/\w$/.test(word) && /^\w/.test(after));
+  return /\w$/.test(before) || /^\w/.test(after);
 }
 
 interface FindNearestMatchIndexParams {
