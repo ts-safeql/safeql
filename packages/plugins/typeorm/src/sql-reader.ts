@@ -68,6 +68,26 @@ export class SqlReader {
     };
   }
 
+  /** Reads the function in `new Brackets((qb) => { … })`. The one it returns fails when a condition isn't known. */
+  readBrackets(from: Scoped): ((builder: unknown) => void) | undefined {
+    const added = this.findFunction(from);
+    const steps = added && listSteps(added.declaration);
+    const [first] = added?.declaration.parameters ?? [];
+    const parameter = first && this.symbols.getSymbol(first.name);
+
+    if (added === undefined || steps === undefined || parameter === undefined) {
+      return undefined;
+    }
+
+    return (value) => {
+      const scope = { ...added.scope, builder: { parameter, value } };
+
+      if (!steps.every((step) => this.runChain({ node: step, scope }) !== undefined)) {
+        throw new Error("The conditions in the brackets are only known when the code runs.");
+      }
+    };
+  }
+
   private readBody({ steps, result }: FunctionBody, scope: Scope): string | undefined {
     const isKnown = steps.every((node) => this.runChain({ node, scope }) !== undefined);
     return isKnown ? this.readText({ node: result, scope }) : undefined;
@@ -216,6 +236,22 @@ function findBody({ body }: ts.FunctionLikeDeclaration): FunctionBody | undefine
     steps.length === before.length
     ? { steps: steps.map(({ expression }) => expression), result: last.expression }
     : undefined;
+}
+
+/** Returns what a function runs, or `undefined` when it has a branch or a loop. */
+function listSteps({ body }: ts.FunctionLikeDeclaration): ts.Expression[] | undefined {
+  if (body === undefined || !typescript.isBlock(body)) {
+    return body && [body];
+  }
+
+  const statements = body.statements.filter((statement) => !isConstant(statement));
+  const steps = statements.flatMap((statement) => {
+    const isStep =
+      typescript.isExpressionStatement(statement) || typescript.isReturnStatement(statement);
+    return (isStep && statement.expression) || [];
+  });
+
+  return steps.length === statements.length ? steps : undefined;
 }
 
 function isConstant(statement: ts.Statement): boolean {

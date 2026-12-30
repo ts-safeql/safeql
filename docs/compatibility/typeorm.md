@@ -93,6 +93,20 @@ members
 // column m.age does not exist
 ```
 
+Conditions in brackets are checked too:
+
+```typescript
+members
+  .createQueryBuilder("m")
+  .where(
+    new Brackets((qb) => {
+      qb.where("m.visits = 1").orWhere("m.age > 18");
+    }),
+  )
+  .getMany();
+// column m.age does not exist
+```
+
 It also finds an entity column that your database doesn't have, an insert without a required column, and an upsert on columns that aren't unique.
 
 SafeQL loads the data source file and your entities, and has your own TypeORM build each query. It never connects with that data source, so your naming strategy, prefix and schema apply without more setup. Loading the file must not need a running service. If it reads environment variables, set them where you run ESLint.
@@ -152,7 +166,8 @@ This needs TypeORM 0.3.7 or later. A chain is checked when all of it is written 
 - The type of a value, such as a string for `:id` in `where("m.id = :id", { id: name })`. SafeQL checks the rest of the query.
 - A missing column in an insert whose row comes from a variable, such as `values(rows)`. SafeQL checks the rest of the query.
 - An entity from a built package that keeps its types in another folder than its code.
-- Conditions in `new Brackets((qb) => ...)`, and subqueries in a callback of another method than `where()`, such as `leftJoin()`.
+- Conditions in `new Brackets((qb) => ...)` that are added in an `if` or a loop.
+- Subqueries in a callback of another method than `where()`, such as `leftJoin()`.
 - `find()`, `save()` and the other repository methods.
 
 ## Building the database from your migrations

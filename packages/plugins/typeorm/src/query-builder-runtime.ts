@@ -1,7 +1,7 @@
 import fs from "fs";
 import path from "path";
 import { globSync } from "tinyglobby";
-import type { DataSource, EntityMetadata, EntitySchema, QueryRunner } from "typeorm";
+import type { Brackets, DataSource, EntityMetadata, EntitySchema, QueryRunner } from "typeorm";
 import type * as typeorm from "typeorm";
 import type { ColumnMetadata } from "typeorm/metadata/ColumnMetadata.js";
 import type { EmbeddedMetadata } from "typeorm/metadata/EmbeddedMetadata.js";
@@ -102,6 +102,12 @@ export class QueryBuilderRuntime {
 
   callFunction(name: string, args: unknown[]): unknown {
     return callMethod(this.loadTypeorm("typeorm"), name, args);
+  }
+
+  /** Creates `Brackets` or `NotBrackets`, which TypeORM fills with the conditions that `addConditions` adds. */
+  createBrackets(name: string, addConditions: (builder: unknown) => void): unknown {
+    const brackets = Reflect.get(this.loadTypeorm<object>("typeorm"), name) as typeof Brackets;
+    return new brackets(addConditions);
   }
 
   /** Returns the SQL that TypeORM sends first, or `undefined` when it can't build the query. */
