@@ -107,5 +107,40 @@
         aria-valuenow="50"
       ></div>
     </main>
+    <dialog id="api-drawer" class="drawer" aria-label="API">
+      <div class="drawer-header">
+        <h2>API</h2>
+        <button
+          class="button"
+          type="button"
+          data-variant="ghost"
+          data-size="icon"
+          data-close-drawer
+          aria-label="Close"
+        >
+          <i class="icon" aria-hidden="true"></i>
+        </button>
+      </div>
+      <div class="drawer-body">
+        <p>
+          Check this schema and file over HTTP, for scripts and agents. The answer has the problems,
+          the correct types and the code with its types fixed.
+        </p>
+        <figure class="snippet">
+          <button id="api-copy" class="button" type="button" data-size="small">Copy</button>
+          <pre><code id="api-curl"></code></pre>
+        </figure>
+        <p class="drawer-note">
+          Add <code>Accept: application/json</code> for JSON. A new database each time, so nothing is
+          kept.
+        </p>
+        <nav class="drawer-links">
+          <a href="https://safeql.dev/guide/playground-api.html" target="_blank" rel="noopener"
+            >Full documentation</a
+          >
+          <a id="api-llms" href="/llms.txt" target="_blank" rel="noopener">llms.txt</a>
+        </nav>
+      </div>
+    </dialog>
   </body>
 </html>

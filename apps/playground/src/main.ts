@@ -1,4 +1,5 @@
 import { PostgreSQL, sql } from "@codemirror/lang-sql";
+import { setupApiDrawer } from "./api-drawer";
 import type { CheckResult, PlaygroundFiles } from "./checker/checker";
 import type { CheckReply } from "./checker.worker";
 import { CodeEditor } from "./editor";
@@ -63,6 +64,8 @@ for (const splitter of document.querySelectorAll<HTMLElement>(".splitter")) {
 }
 
 findElement("#theme").addEventListener("click", toggleTheme);
+
+setupApiDrawer(findElement("#api"), readFiles);
 
 window.addEventListener("keydown", (event) => {
   if ((event.metaKey || event.ctrlKey) && event.key === "s") {

@@ -236,6 +236,143 @@ main {
   }
 }
 
+.drawer {
+  width: min(460px, 100vw);
+  max-width: 100vw;
+  height: 100dvh;
+  max-height: 100dvh;
+  margin: 0 0 0 auto;
+  padding: 0;
+  border: 0;
+  border-left: 1px solid var(--border);
+  background: var(--background);
+  color: var(--foreground);
+  translate: 100% 0;
+  transition:
+    translate 260ms var(--ease-out),
+    display 260ms allow-discrete,
+    overlay 260ms allow-discrete;
+}
+
+.drawer[open] {
+  translate: 0 0;
+}
+
+@starting-style {
+  .drawer[open] {
+    translate: 100% 0;
+  }
+}
+
+.drawer::backdrop {
+  background: rgb(0 0 0 / 0.36);
+  opacity: 0;
+  transition:
+    opacity 260ms,
+    display 260ms allow-discrete,
+    overlay 260ms allow-discrete;
+}
+
+.drawer[open]::backdrop {
+  opacity: 1;
+}
+
+@starting-style {
+  .drawer[open]::backdrop {
+    opacity: 0;
+  }
+}
+
+.drawer-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 56px;
+  padding: 12px 12px 12px 20px;
+  border-bottom: 1px solid var(--border);
+}
+
+.drawer-header h2 {
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+#api-drawer [data-close-drawer] .icon {
+  --icon: url("@phosphor-icons/core/regular/x.svg");
+}
+
+.drawer-body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  height: calc(100dvh - 57px);
+  padding: 20px;
+  overflow: auto;
+}
+
+.drawer-body p {
+  color: var(--muted-foreground);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.drawer-body code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--muted);
+  color: var(--foreground);
+  font: 12px var(--mono);
+}
+
+.snippet {
+  position: relative;
+  margin: 0;
+}
+
+.snippet pre {
+  max-height: 44dvh;
+  overflow: auto;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  background: var(--wash);
+}
+
+.snippet code {
+  display: block;
+  padding: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--foreground);
+  font: 12px / 1.65 var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.snippet #api-copy {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+}
+
+.drawer-links {
+  display: flex;
+  gap: 20px;
+  margin-top: auto;
+}
+
+.drawer-links a {
+  color: var(--brand);
+  font-size: 13px;
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.drawer-links a:hover {
+  text-decoration: underline;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   ::before,
