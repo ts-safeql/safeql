@@ -36,6 +36,8 @@ export interface PluginTypeFacts {
   listBaseTypeNames(node: TSESTree.Node): readonly string[];
   getArrayElementTypeText(node: TSESTree.Node): string | null;
   listTupleElementTypeTexts(node: TSESTree.Node): readonly string[] | null;
+  /** Returns the names of the values in a row of the node's type, or in each row when it is an array. A plain value has none. Returns `null` when the type does not name every one. Missing when SafeQL is older than the plugin. */
+  listRowKeys?(node: TSESTree.Node): readonly string[] | null;
   /** Returns whether the node names something imported from `moduleName` or declared in it. */
   isImportedFrom(options: IsImportedFromOptions): boolean;
   /** Returns the expression an identifier is bound to, following it across files of the program. */

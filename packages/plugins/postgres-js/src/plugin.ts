@@ -263,15 +263,12 @@ class PostgresExpressionSqlBuilder {
     });
   }
 
-  private buildDynamicHelperSQL(
-    call: TSESTree.CallExpression,
-    precedingSQL: string,
-  ): string | false | undefined {
+  private buildDynamicHelperSQL(call: TSESTree.CallExpression, precedingSQL: string) {
     const [firstArg, ...columnArgs] = call.arguments;
     const firstValue = this.values.getStaticValue(firstArg);
     const columnNames = this.findColumnNames(columnArgs);
 
-    if (columnNames === undefined) {
+    if (firstArg === undefined || columnNames === undefined) {
       return false;
     }
 
@@ -279,15 +276,41 @@ class PostgresExpressionSqlBuilder {
       return escapeIdentifiers([firstValue, ...columnNames]);
     }
 
-    if (firstValue === unresolvedValue) {
-      return undefined;
-    }
+    const helperKind = getLastPositionedHelperKeyword(precedingSQL);
 
-    return buildPositionedHelperSQL({
-      helperKind: getLastPositionedHelperKeyword(precedingSQL),
-      value: firstValue,
-      columnNames,
-    });
+    const build = (value: StaticValue | typeof unresolvedValue) => {
+      return value === unresolvedValue
+        ? undefined
+        : buildPositionedHelperSQL({ helperKind, value, columnNames });
+    };
+
+    return (
+      build(firstValue) ?? build(this.readTypedValue(firstArg, helperKind, columnNames)) ?? false
+    );
+  }
+
+  private readTypedValue(
+    node: TSESTree.Node,
+    helperKind: string | undefined,
+    columnNames: string[],
+  ): StaticValue | typeof unresolvedValue {
+    const keys = this.types.listRowKeys?.(node) ?? null;
+
+    switch (helperKind) {
+      case "insert":
+      case "update": {
+        const names = columnNames.length > 0 ? columnNames : (keys ?? []);
+        return names.length > 0
+          ? Object.fromEntries(names.map((name) => [name, runtimeValue]))
+          : unresolvedValue;
+      }
+      case "in": {
+        const isList = this.types.getArrayElementTypeText(node) !== null && keys?.length === 0;
+        return isList ? [runtimeValue] : unresolvedValue;
+      }
+      default:
+        return unresolvedValue;
+    }
   }
 
   private findColumnNames(nodes: readonly TSESTree.CallExpressionArgument[]): string[] | undefined {

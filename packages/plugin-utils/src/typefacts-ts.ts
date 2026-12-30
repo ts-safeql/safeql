@@ -165,6 +165,13 @@ export class PluginTypeFactsReader implements PluginTypeFacts {
     return this.checker.getTypeArguments(type).map((element) => this.getBoundTypeText(element));
   }
 
+  listRowKeys(node: TSESTree.Node): readonly string[] | null {
+    const type = this.getType(node);
+    const [row] = this.isArray(type) ? this.checker.getTypeArguments(type) : [type];
+
+    return this.listValueNames(row);
+  }
+
   isImportedFrom({ node, moduleName, exportName }: IsImportedFromOptions): boolean {
     const name = this.symbols.findExportName(this.findSymbol(node), moduleName);
     return name !== undefined && (exportName === undefined || name === exportName);
@@ -217,6 +224,35 @@ export class PluginTypeFactsReader implements PluginTypeFacts {
   getStaticValue(node: TSESTree.Node): StaticValue | Unresolved {
     const value = this.symbols.getStaticValue(this.nodes.getTsNode(node));
     return value === UNRESOLVED ? { unresolved: true } : value;
+  }
+
+  private listValueNames(type: ts.Type): readonly string[] | null {
+    if (type.isUnionOrIntersection()) {
+      const members = type.types.map((member) => this.listValueNames(member));
+      const isBrandedValue = type.isIntersection() && type.types.some(isPlainValue);
+
+      if (isBrandedValue) {
+        return [];
+      }
+
+      return members.includes(null) ? null : [...new Set(members.flatMap((names) => names ?? []))];
+    }
+
+    if (isPlainValue(type)) {
+      return [];
+    }
+
+    const isRow =
+      type.flags & TS.TypeFlags.Object && !this.checker.getIndexInfosOfType(type).length;
+
+    if (!isRow) {
+      return null;
+    }
+
+    return this.checker
+      .getPropertiesOfType(type)
+      .filter(({ flags }) => !(flags & (TS.SymbolFlags.Method | TS.SymbolFlags.Accessor)))
+      .map((property) => property.name);
   }
 
   private getBoundTypeText(type: ts.Type): string {
@@ -274,6 +310,13 @@ export class PluginTypeFactsReader implements PluginTypeFacts {
       ];
     });
   }
+}
+
+function isPlainValue(type: ts.Type): boolean {
+  const { StringLike, NumberLike, BigIntLike, BooleanLike, Null, Undefined } = TS.TypeFlags;
+  const plain = StringLike | NumberLike | BigIntLike | BooleanLike | Null | Undefined;
+
+  return Boolean(type.flags & plain);
 }
 
 function findVariableDeclaration(

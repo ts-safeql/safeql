@@ -1,0 +1,133 @@
+import { rules } from "@ts-safeql/eslint-plugin";
+import { createPluginRuleTester, usePluginTestDatabase } from "@ts-safeql/test-utils/rule-tester";
+import dedent from "dedent";
+import path from "path";
+import { describe } from "vitest";
+import { createQueryCases } from "./query-cases";
+
+const ruleTester = createPluginRuleTester(path.resolve(__dirname, "./ts-fixture"));
+
+describe("postgres-js helpers with a value that is only known at runtime", () => {
+  const { accept, report } = createQueryCases(
+    usePluginTestDatabase({
+      plugins: [{ package: "@ts-safeql/plugin-postgres-js", config: {} }],
+      schema: `
+        CREATE TABLE person (id INTEGER PRIMARY KEY, name TEXT NOT NULL, born DATE);
+      `,
+    }),
+  );
+
+  ruleTester.run("check-sql", rules["check-sql"], {
+    valid: [
+      accept(
+        "a row",
+        dedent`
+          type Person = { id: number; name: string };
+          const insert = (person: Person) => sql\`INSERT INTO person \${sql(person)}\`;
+          const rename = (person: Person) => sql\`UPDATE person SET \${sql(person)}\`;
+        `,
+      ),
+      accept(
+        "a row with the columns to write",
+        dedent`
+          type Person = { id: number; name: string; nickname: string };
+          const insert = (person: Person) => sql\`INSERT INTO person \${sql(person, "id", "name")}\`;
+          const rename = (person: Person) =>
+            sql\`UPDATE person SET \${sql(person, "name")} WHERE id = \${person.id}\`;
+        `,
+      ),
+      accept(
+        "an array of rows",
+        dedent`
+          type Person = { id: number; name: string };
+          const insert = (people: Person[]) => sql\`INSERT INTO person \${sql(people)}\`;
+          const insertTwo = (a: Person, b: Person) => sql\`INSERT INTO person \${sql([a, b])}\`;
+          const insertNames = (names: string[]) =>
+            sql\`INSERT INTO person \${sql(names.map((name, id) => ({ id, name })))}\`;
+        `,
+      ),
+      accept(
+        "a row with optional columns",
+        dedent`
+          type Person = { id: number; name: string; born?: Date };
+          const insert = (person: Person) => sql\`INSERT INTO person \${sql(person)}\`;
+          const update = (id: number, changes: Partial<Person>) =>
+            sql\`UPDATE person SET \${sql(changes)} WHERE id = \${id}\`;
+        `,
+      ),
+      accept(
+        "an instance of a class that has methods",
+        dedent`
+          class Person {
+            constructor(readonly id: number, readonly name: string) {}
+            greet() { return this.label; }
+            get label() { return this.name; }
+          }
+          const insert = (person: Person) => sql\`INSERT INTO person \${sql(person)}\`;
+        `,
+      ),
+      accept(
+        "a list of values",
+        dedent`
+          type PersonId = number & { readonly brand: "PersonId" };
+          const find = (ids: number[]) =>
+            sql<{ name: string }[]>\`SELECT name FROM person WHERE id IN \${sql(ids)}\`;
+          const findBranded = (ids: readonly PersonId[]) =>
+            sql<{ name: string }[]>\`SELECT name FROM person WHERE id IN \${sql(ids)}\`;
+          const findBorn = (dates: Date[]) =>
+            sql<{ name: string }[]>\`SELECT name FROM person WHERE born IN \${sql(dates)}\`;
+        `,
+      ),
+      accept(
+        "a row whose type does not have every column",
+        dedent`
+          const insertRecord = (row: Record<string, string>) =>
+            sql\`INSERT INTO person \${sql(row)}\`;
+          const insertAny = (row: any) => sql\`INSERT INTO person \${sql(row)}\`;
+          const insertGeneric = <T extends { id: number }>(row: T) =>
+            sql\`INSERT INTO person \${sql(row)}\`;
+        `,
+      ),
+      accept(
+        "a name of a table or column",
+        dedent`
+          const list = (table: string) => sql\`SELECT id FROM \${sql(table)}\`;
+          const sort = (column: "id" | "name") => sql\`SELECT id FROM person ORDER BY \${sql(column)}\`;
+          const pick = (columns: string[]) => sql\`SELECT \${sql(columns)} FROM person\`;
+          const insert = (table: string) => sql\`INSERT INTO \${sql(table)} (id) VALUES (1)\`;
+        `,
+      ),
+    ],
+    invalid: [
+      report(
+        "a row with a column that does not exist",
+        dedent`
+          type Person = { id: number; name: string; agee: number };
+          const insert = (person: Person) => sql\`INSERT INTO person \${sql(person)}\`;
+        `,
+        { error: 'column "agee" of relation "person" does not exist', at: "${sql(person)}" },
+      ),
+      report(
+        "a column to write that does not exist",
+        dedent`
+          type Person = { id: number; nam: string };
+          const update = (person: Person) => sql\`UPDATE person SET \${sql(person, "nam")}\`;
+        `,
+        { error: 'column "nam" of relation "person" does not exist', at: 'nam")' },
+      ),
+      report(
+        "another error in a query with a list of values",
+        dedent`
+          const find = (ids: number[]) => sql\`SELECT nam FROM person WHERE id IN \${sql(ids)}\`;
+        `,
+        {
+          error: dedent`
+            column "nam" does not exist
+            Hint: Perhaps you meant to reference the column "person.name".
+          `,
+          at: "nam FROM",
+        },
+      ),
+    ],
+  });
+});

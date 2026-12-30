@@ -65,6 +65,30 @@ describe("PluginTypeFactsReader", () => {
     expect(names).toEqual(["sql", "values", "name"]);
   });
 
+  it("should list the keys of a row only when its type names every one", () => {
+    // ARRANGE
+    const { types, target } = readTarget({
+      "main.ts": dedent`
+        class Member { id = 1; name?: string; save() {} get label() { return this.name; } }
+        type MemberId = number & { readonly brand: "MemberId" };
+        declare const member: Member;
+        declare const members: readonly Member[];
+        declare const either: { id: number } | { name: string };
+        declare const ids: MemberId[];
+        declare const record: Record<string, string>;
+        declare const partlyKnown: { id: number } & Record<string, string>;
+        declare const unknownRow: any;
+        export const target = [member, members, either, ids, record, partlyKnown, unknownRow];
+      `,
+    });
+
+    // ACT
+    const keys = listElements(target).map((node) => types.listRowKeys(node));
+
+    // ASSERT
+    expect(keys).toEqual([["id", "name"], ["id", "name"], ["id", "name"], [], null, null, null]);
+  });
+
   it("should follow an imported name to its value and declaration in another file", () => {
     // ARRANGE
     const { types, target } = readTarget({
