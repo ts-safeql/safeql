@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import path from "node:path";
 import { describeEsmPackage, SUPPORTED_NODE_RANGE } from "@ts-safeql/test-utils/package-entries";
 import { describe, expect, it } from "vitest";
@@ -41,5 +42,16 @@ describe("the published package", () => {
         "./testing": ["PluginTestDriver"],
       },
     });
+  });
+
+  it("should ship files whose names have no hash, so that a patch of one also fits the next release", () => {
+    // ARRANGE
+    const distDir = path.join(import.meta.dirname, "..", "dist");
+
+    // ACT
+    const files = fs.readdirSync(distDir, { recursive: true, encoding: "utf8" });
+
+    // ASSERT
+    expect(files.filter((file) => /\.[\w-]{8}\.(mjs|d\.m?ts)$/.test(file))).toEqual([]);
   });
 });

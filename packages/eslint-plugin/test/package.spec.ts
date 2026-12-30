@@ -82,6 +82,17 @@ describe("the published package", () => {
     // ASSERT
     expect(exported).toEqual(["export { config as default };"]);
   });
+
+  it("should ship files whose names have no hash, so that a patch of one also fits the next release", () => {
+    // ARRANGE
+    const distDir = path.join(import.meta.dirname, "..", "dist");
+
+    // ACT
+    const files = fs.readdirSync(distDir, { recursive: true, encoding: "utf8" });
+
+    // ASSERT
+    expect(files.filter((file) => /\.[\w-]{8}\.(mjs|d\.m?ts)$/.test(file))).toEqual([]);
+  });
 });
 
 function readManifest(packageDir: string): Manifest {
