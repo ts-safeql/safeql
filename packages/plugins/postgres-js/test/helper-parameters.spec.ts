@@ -105,7 +105,11 @@ describe("postgres-js helpers with a value that is only known at runtime", () =>
         "rows in VALUES and a row in SELECT, whose size or types are not known",
         dedent`
           const list = (ids: number[][]) => sql\`SELECT id FROM (VALUES \${sql(ids)}) AS x(id)\`;
-          const select = (row: { id: number }) => sql\`SELECT \${sql(row)}\`;
+          const listOne = (ids: number[]) => sql\`SELECT id FROM (VALUES \${sql(ids)}) AS x(id)\`;
+          const select = (row: { a: number }) => sql\`SELECT \${sql(row)}\`;
+          const selectMore = (row: { a: number }) =>
+            sql\`SELECT CAST(id AS TEXT), \${sql(row)} FROM person\`;
+          const update = (row: { a: number }) => sql\`UPDATE person SET id = 1 RETURNING \${sql(row)}\`;
         `,
       ),
     ],
@@ -115,8 +119,10 @@ describe("postgres-js helpers with a value that is only known at runtime", () =>
         dedent`
           type Person = { id: number; name: string; agee: number };
           const insert = (person: Person) => sql\`INSERT INTO person \${sql(person)}\`;
+          const insertTwo = (a: Person, b: Person) => sql\`INSERT INTO person \${sql([a, b])}\`;
         `,
         { error: 'column "agee" of relation "person" does not exist', at: "${sql(person)}" },
+        { error: 'column "agee" of relation "person" does not exist', at: "${sql([a, b])}" },
       ),
       report(
         "a column to write that does not exist",
@@ -140,20 +146,35 @@ describe("postgres-js helpers with a value that is only known at runtime", () =>
         },
       ),
       report(
-        "a list of numbers where PostgreSQL needs an array",
+        "a list of values where PostgreSQL needs an array",
         dedent`
           const find = (ids: number[]) =>
             sql\`SELECT id FROM person WHERE id = ANY(\${sql(ids)})\`;
+          const findBig = (bigIds: (bigint | null)[]) =>
+            sql\`SELECT id FROM person WHERE id = ANY(\${sql(bigIds)})\`;
+          const findTwo = () => sql\`SELECT id FROM person WHERE id = ANY(\${sql([1, 2])})\`;
         `,
         { error: describeUnknownType("Helper<number[], []>"), at: "sql(ids)})`" },
+        { error: describeUnknownType("Helper<(bigint | null)[], []>"), at: "sql(bigIds)})`" },
+        { error: describeUnknownType("Helper<[number, number], []>"), at: "sql([1, 2])})`" },
       ),
       report(
-        "an array of rows in an UPDATE, which takes one row",
+        "more than one row in an UPDATE, which takes one",
         dedent`
           type Person = { id: number; name: string };
           const update = (people: Person[]) => sql\`UPDATE person SET \${sql(people)}\`;
+          const updateTwo = (a: Person, b: Person) => sql\`UPDATE person SET \${sql([a, b])}\`;
         `,
         { error: describeUnknownType("Helper<Person[], []>"), at: "sql(people)}`" },
+        { error: describeUnknownType("Helper<[Person, Person], []>"), at: "sql([a, b])}`" },
+      ),
+      report(
+        "a row where PostgreSQL needs a condition",
+        dedent`
+          type Person = { id: number; name: string };
+          const find = (person: Person) => sql\`DELETE FROM person WHERE \${sql(person)}\`;
+        `,
+        { error: describeUnknownType("Helper<Person, []>"), at: "sql(person)}`" },
       ),
       report(
         "one value or whole rows in a list of values",

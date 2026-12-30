@@ -7,6 +7,7 @@ import type {
   PluginProjectFacts,
   PluginTypeFacts,
   ResolveQueryContext,
+  RowDescription,
   StaticValue,
   TargetContext,
   Unresolved,
@@ -165,11 +166,13 @@ export class PluginTypeFactsReader implements PluginTypeFacts {
     return this.checker.getTypeArguments(type).map((element) => this.getBoundTypeText(element));
   }
 
-  listRowKeys(node: TSESTree.Node): readonly string[] | null {
+  describeRow(node: TSESTree.Node): RowDescription | null {
     const type = this.getType(node);
-    const [row] = this.isArray(type) ? this.checker.getTypeArguments(type) : [type];
+    const isList = this.isArray(type) || this.isTuple(type);
+    const rows = isList ? this.checker.getTypeArguments(type) : [type];
+    const keys = this.listRowKeys(rows);
 
-    return this.listValueNames(row);
+    return keys && { isList, keys, canBeText: rows.some(canBeText) };
   }
 
   isImportedFrom({ node, moduleName, exportName }: IsImportedFromOptions): boolean {
@@ -226,20 +229,18 @@ export class PluginTypeFactsReader implements PluginTypeFacts {
     return value === UNRESOLVED ? { unresolved: true } : value;
   }
 
-  private listValueNames(type: ts.Type): readonly string[] | null {
-    if (type.isUnionOrIntersection()) {
-      const members = type.types.map((member) => this.listValueNames(member));
-      const isBrandedValue = type.isIntersection() && type.types.some(isPlainValue);
+  private listRowKeys(rows: readonly ts.Type[]): readonly string[] | null {
+    const keys = rows.map((row) => this.listKeys(row));
+    return keys.includes(null) ? null : [...new Set(keys.flatMap((names) => names ?? []))];
+  }
 
-      if (isBrandedValue) {
-        return [];
-      }
-
-      return members.includes(null) ? null : [...new Set(members.flatMap((names) => names ?? []))];
-    }
-
+  private listKeys(type: ts.Type): readonly string[] | null {
     if (isPlainValue(type)) {
       return [];
+    }
+
+    if (type.isUnionOrIntersection()) {
+      return this.listRowKeys(type.types);
     }
 
     const isRow =
@@ -251,13 +252,8 @@ export class PluginTypeFactsReader implements PluginTypeFacts {
 
     return this.checker
       .getPropertiesOfType(type)
-      .filter((property) => !isAccessorOrPrivate(property) && !this.isFunction(property))
+      .filter((property) => !isHiddenFromKeys(property))
       .map((property) => property.name);
-  }
-
-  private isFunction(property: ts.Symbol): boolean {
-    const type = this.checker.getNonNullableType(this.checker.getTypeOfSymbol(property));
-    return type.getCallSignatures().length > 0;
   }
 
   private getBoundTypeText(type: ts.Type): string {
@@ -317,16 +313,32 @@ export class PluginTypeFactsReader implements PluginTypeFacts {
   }
 }
 
-function isAccessorOrPrivate({ escapedName, declarations = [] }: ts.Symbol): boolean {
+function isHiddenFromKeys({ escapedName, declarations = [] }: ts.Symbol): boolean {
   const isPrivateOrSymbol = /^__[#@]/.test(String(escapedName));
-  return isPrivateOrSymbol || declarations.some((declaration) => TS.isAccessor(declaration));
+
+  return (
+    isPrivateOrSymbol ||
+    declarations.some((node) => {
+      return TS.isMethodDeclaration(node) || TS.isMethodSignature(node) || TS.isAccessor(node);
+    })
+  );
+}
+
+function canBeText(type: ts.Type): boolean {
+  return type.isUnionOrIntersection()
+    ? type.types.some(canBeText)
+    : Boolean(type.flags & TS.TypeFlags.StringLike);
 }
 
 function isPlainValue(type: ts.Type): boolean {
+  if (type.isIntersection()) {
+    return type.types.some(isPlainValue);
+  }
+
   const { StringLike, NumberLike, BigIntLike, BooleanLike, Null, Undefined } = TS.TypeFlags;
   const plain = StringLike | NumberLike | BigIntLike | BooleanLike | Null | Undefined;
 
-  return Boolean(type.flags & plain);
+  return Boolean(type.flags & plain) || type.symbol?.name === "Date";
 }
 
 function findVariableDeclaration(

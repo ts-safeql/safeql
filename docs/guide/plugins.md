@@ -241,7 +241,11 @@ interface PluginTypeFacts {
   listBaseTypeNames(node: TSESTree.Node): readonly string[];
   getArrayElementTypeText(node: TSESTree.Node): string | null;
   listTupleElementTypeTexts(node: TSESTree.Node): readonly string[] | null;
-  listRowKeys?(node: TSESTree.Node): readonly string[] | null;
+  describeRow?(node: TSESTree.Node): {
+    isList: boolean;
+    keys: readonly string[];
+    canBeText: boolean;
+  } | null;
   isImportedFrom(options: {
     node: TSESTree.Identifier;
     moduleName: string;

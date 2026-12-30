@@ -291,30 +291,29 @@ class PostgresExpressionSqlBuilder {
     helperKind: string | undefined,
     columnNames: string[],
   ): string | false | undefined {
-    const element = this.types.getArrayElementTypeText(node);
-    const keys = this.types.listRowKeys?.(node) ?? null;
-    const names = columnNames.length > 0 ? columnNames : [...(keys ?? [])];
+    const row = this.types.describeRow?.(node) ?? null;
+    const names = columnNames.length > 0 ? columnNames : [...(row?.keys ?? [])];
 
     if (helperKind === "insert" && names.length > 0) {
       return buildInsertHelperSQL(toRuntimeRow(names), names);
     }
 
-    if (helperKind === "update" && names.length > 0 && element === null) {
+    if (helperKind === "update" && names.length > 0 && !row?.isList) {
       return buildUpdateHelperSQL(toRuntimeRow(names), names);
     }
 
-    if (helperKind === "in" && keys?.length === 0 && element !== null) {
-      return buildPlaceholders(1);
-    }
-
-    if (keys === null || helperKind === "values") {
+    if (row === null) {
       return false;
     }
 
+    if (helperKind === "in" && row.isList && row.keys.length === 0) {
+      return buildPlaceholders(1);
+    }
+
     const isValid =
-      keys.length > 0
-        ? isSelectHelper(helperKind)
-        : (element ?? this.types.getTypeText(node)) !== "number";
+      row.canBeText ||
+      helperKind === "values" ||
+      (row.keys.length > 0 && isSelectHelper(helperKind));
 
     return isValid ? false : undefined;
   }

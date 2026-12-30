@@ -27,6 +27,15 @@ export interface IsImportedFromOptions {
   exportName?: string;
 }
 
+/** What the type of an expression says about the rows or plain values it holds. */
+export interface RowDescription {
+  /** Whether the expression is an array. `keys` and `canBeText` are then about its elements. */
+  isList: boolean;
+  /** The keys a row has when the code runs. A plain value, such as a number or a `Date`, has none. */
+  keys: readonly string[];
+  canBeText: boolean;
+}
+
 /** Answers a plugin's questions about types, the same way on every TypeScript version. */
 export interface PluginTypeFacts {
   getTypeText(node: TSESTree.Node): string;
@@ -36,8 +45,8 @@ export interface PluginTypeFacts {
   listBaseTypeNames(node: TSESTree.Node): readonly string[];
   getArrayElementTypeText(node: TSESTree.Node): string | null;
   listTupleElementTypeTexts(node: TSESTree.Node): readonly string[] | null;
-  /** Returns the names of the values in a row of the node's type, or in each row when it is an array. A plain value has none. Returns `null` when the type does not name every one. Missing when SafeQL is older than the plugin. */
-  listRowKeys?(node: TSESTree.Node): readonly string[] | null;
+  /** Returns `null` when the node's type does not name every key. Missing when SafeQL is older than the plugin. */
+  describeRow?(node: TSESTree.Node): RowDescription | null;
   /** Returns whether the node names something imported from `moduleName` or declared in it. */
   isImportedFrom(options: IsImportedFromOptions): boolean;
   /** Returns the expression an identifier is bound to, following it across files of the program. */

@@ -65,7 +65,7 @@ describe("PluginTypeFactsReader", () => {
     expect(names).toEqual(["sql", "values", "name"]);
   });
 
-  it("should list the keys of a row only when its type names every one", () => {
+  it("should describe a row by the keys it has when the code runs", () => {
     // ARRANGE
     const { types, target } = readTarget({
       "main.ts": dedent`
@@ -76,36 +76,67 @@ describe("PluginTypeFactsReader", () => {
           id = this.#cache;
           name?: string;
           save() {}
-          onSave?: () => void;
           get label() { return this.name; }
         }
-        type MemberId = number & { readonly brand: "MemberId" };
         declare const member: Member;
         declare const members: readonly Member[];
-        declare const either: { id: number } | { name: string };
-        declare const ids: MemberId[];
-        declare const record: Record<string, string>;
-        declare const partlyKnown: { id: number } & Record<string, string>;
         declare const withoutId: Omit<Member, "id">;
-        declare const unknownRow: any;
-        export const target = [member, members, withoutId, either, ids, record, partlyKnown, unknownRow];
+        declare const either: { id: number } | { onSave: () => void };
+        export const target = [member, members, withoutId, either];
       `,
     });
 
     // ACT
-    const keys = listElements(target).map((node) => types.listRowKeys(node));
+    const rows = listElements(target).map((node) => types.describeRow(node));
 
     // ASSERT
-    expect(keys).toEqual([
-      ["id", "name"],
-      ["id", "name"],
-      ["name"],
-      ["id", "name"],
-      [],
-      null,
-      null,
-      null,
+    expect(rows).toEqual([
+      { isList: false, keys: ["id", "name"], canBeText: false },
+      { isList: true, keys: ["id", "name"], canBeText: false },
+      { isList: false, keys: ["name"], canBeText: false },
+      { isList: false, keys: ["id", "onSave"], canBeText: false },
     ]);
+  });
+
+  it("should describe plain values as rows without keys", () => {
+    // ARRANGE
+    const { types, target } = readTarget({
+      "main.ts": dedent`
+        type MemberId = number & { readonly brand: "MemberId" };
+        declare const ids: (MemberId | null)[];
+        declare const pair: [bigint, Date];
+        declare const column: "id" | "name";
+        export const target = [ids, pair, column];
+      `,
+    });
+
+    // ACT
+    const rows = listElements(target).map((node) => types.describeRow(node));
+
+    // ASSERT
+    expect(rows).toEqual([
+      { isList: true, keys: [], canBeText: false },
+      { isList: true, keys: [], canBeText: false },
+      { isList: false, keys: [], canBeText: true },
+    ]);
+  });
+
+  it("should not describe a row whose type does not name every key", () => {
+    // ARRANGE
+    const { types, target } = readTarget({
+      "main.ts": dedent`
+        declare const record: Record<string, string>;
+        declare const partlyKnown: { id: number } & Record<string, string>;
+        declare const unknownRow: any;
+        export const target = [record, partlyKnown, unknownRow];
+      `,
+    });
+
+    // ACT
+    const rows = listElements(target).map((node) => types.describeRow(node));
+
+    // ASSERT
+    expect(rows).toEqual([null, null, null]);
   });
 
   it("should follow an imported name to its value and declaration in another file", () => {
