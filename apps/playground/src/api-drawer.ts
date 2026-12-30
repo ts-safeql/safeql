@@ -8,7 +8,6 @@ export interface CurlToken {
 export function setupApiDrawer(trigger: HTMLElement, readFiles: () => PlaygroundFiles): void {
   const drawer = document.querySelector<HTMLDialogElement>("#api-drawer")!;
   const curl = drawer.querySelector<HTMLElement>("#api-curl")!;
-  const copy = drawer.querySelector<HTMLButtonElement>("#api-copy")!;
   const close = drawer.querySelector<HTMLButtonElement>("[data-close-drawer]")!;
 
   trigger.addEventListener("click", (event) => {
@@ -23,12 +22,6 @@ export function setupApiDrawer(trigger: HTMLElement, readFiles: () => Playground
     if (event.target === drawer) {
       drawer.close();
     }
-  });
-
-  copy.addEventListener("click", async () => {
-    await navigator.clipboard.writeText(curl.textContent ?? "");
-    copy.textContent = "Copied";
-    setTimeout(() => (copy.textContent = "Copy"), 1500);
   });
 }
 

@@ -347,28 +347,7 @@ main {
 }
 
 .snippet {
-  position: relative;
   margin: 0;
-}
-
-.snippet-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 6px;
-}
-
-.snippet figcaption {
-  color: var(--muted-foreground);
-  font: 500 12px var(--mono);
-}
-
-.snippet pre {
-  max-height: 44dvh;
-  overflow: auto;
-  padding: 14px;
-  border-radius: var(--radius-control);
-  background: var(--wash);
 }
 
 .snippet code {
@@ -405,7 +384,6 @@ main {
 .drawer-links {
   display: flex;
   gap: 20px;
-  margin-top: auto;
 }
 
 .drawer-links a {
