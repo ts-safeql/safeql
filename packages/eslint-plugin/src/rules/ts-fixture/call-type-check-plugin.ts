@@ -3,13 +3,13 @@ import { definePlugin, type ResolvedQueryTypeCheckContext } from "@ts-safeql/plu
 export default definePlugin({
   name: "call-type-check-plugin",
   package: "./src/rules/ts-fixture/call-type-check-plugin.ts",
-  setup(config: { text?: string }) {
-    const text = config.text ?? "SELECT 1 AS one";
+  setup(config: { text?: string; skipTypeAnnotations?: boolean }) {
+    const { text = "SELECT 1 AS one", skipTypeAnnotations } = config;
 
     return {
       queryNodeKinds: [{ kind: "CallExpression", callee: { property: { nameIn: ["run"] } } }],
       resolveQuery() {
-        return { kind: "sql", text, sourcemaps: [], typeCheck: checkFragment };
+        return { kind: "sql", text, sourcemaps: [], skipTypeAnnotations, typeCheck: checkFragment };
       },
     };
   },
