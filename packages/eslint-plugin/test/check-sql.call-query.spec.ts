@@ -128,7 +128,7 @@ describe("check-sql", () => {
             messageId: "missingTypeAnnotations",
             suggestions: [
               {
-                messageId: "missingTypeAnnotations",
+                messageId: "addTypeAnnotation",
                 output: normalizeIndent`
                 declare const db: {
                   run<T>(): Promise<T>;

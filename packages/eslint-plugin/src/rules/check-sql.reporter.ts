@@ -1,4 +1,4 @@
-import { AnnotationDiffer, type Comparison, type Diagnostic } from "@ts-safeql/engine";
+import { AnnotationDiffer, type Comparison, type Diagnostic, printType } from "@ts-safeql/engine";
 import type { QuerySourceMapEntry, TypeCheckReport } from "@ts-safeql/plugin-utils";
 import type { TSESLint, TSESTree } from "@typescript-eslint/utils";
 import type { RuleFixer, SourceCode } from "@typescript-eslint/utils/ts-eslint";
@@ -9,7 +9,8 @@ export const messages = {
   typeInferenceFailed: "Type inference failed {{error}}",
   error: "{{error}}",
   invalidQuery: "Invalid Query: {{error}}",
-  missingTypeAnnotations: "Query is missing type annotation\n\tFix with: {{fix}}",
+  missingTypeAnnotations: "Query is missing type annotation. Fix with:\n\n  {{fix}}",
+  addTypeAnnotation: "Add the query's type",
   incorrectTypeAnnotations: "{{diff}}",
   replaceTypeAnnotation: "Replace the type annotation with the query's type",
   invalidTypeAnnotations: `Query has invalid type annotation (SafeQL does not support it. If you think it should, please open an issue)`,
@@ -219,8 +220,8 @@ export class CheckSqlReporter {
           node: tag,
           loc: baseNode.loc,
           messageId: "missingTypeAnnotations",
-          suggestionId: "missingTypeAnnotations",
-          data: { fix: comparison.fixText },
+          suggestionId: "addTypeAnnotation",
+          data: { fix: printType(comparison.fixText).replaceAll("\n", "\n  ") },
           fix: (fixer: RuleFixer) => {
             return fixer.insertTextAfter(this.skipParentheses(baseNode), `<${comparison.fixText}>`);
           },
