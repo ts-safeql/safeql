@@ -73,7 +73,11 @@ export function buildConnection(code: string, databaseUrl: string) {
   return plugins.length > 0 ? { databaseUrl, plugins } : { databaseUrl, targets: [{ tag: "sql" }] };
 }
 
-function listLibraries(code: string): Library[] {
+export function listLibraryNames(code: string): string[] {
   const names = new Set([...code.matchAll(IMPORTED_PACKAGE)].map(([, name]) => name));
-  return Object.entries(libraries).flatMap(([name, library]) => (names.has(name) ? [library] : []));
+  return Object.keys(libraries).filter((name) => names.has(name));
+}
+
+function listLibraries(code: string): Library[] {
+  return listLibraryNames(code).map((name) => libraries[name]);
 }
