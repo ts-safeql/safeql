@@ -52,12 +52,14 @@ export class ScopeResolver {
     return this.symbols.resolveAliasedSymbol(this.symbols.getSymbol(name))?.valueDeclaration;
   }
 
-  /** Returns the scope of the function's body when it is called with the arguments. */
+  /** Returns the scope of the function's body in the call. An argument after a spread isn't known. */
   enter(called: ScopedFunction, call: Scoped & { node: ts.CallExpression }): Scope {
     const args = new Map(called.scope.args);
     const path = [...call.scope.path, called.declaration];
+    const spread = call.node.arguments.findIndex(typescript.isSpreadElement);
+    const known = called.declaration.parameters.slice(0, spread === -1 ? undefined : spread);
 
-    called.declaration.parameters.forEach((parameter, index) => {
+    known.forEach((parameter, index) => {
       const symbol = this.symbols.getSymbol(parameter.name);
       const node = call.node.arguments.at(index);
       const argument = node && { node, scope: call.scope };

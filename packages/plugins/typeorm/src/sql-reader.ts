@@ -116,8 +116,7 @@ export class SqlReader {
       called === undefined ||
       body === undefined ||
       body.steps.length > 0 ||
-      scope.path.includes(called.declaration) ||
-      call.arguments.some(typescript.isSpreadElement)
+      scope.path.includes(called.declaration)
     ) {
       return undefined;
     }
