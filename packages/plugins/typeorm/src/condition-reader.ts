@@ -165,9 +165,14 @@ function isReadonly(node: ts.PropertyDeclaration): boolean {
   return (typescript.getCombinedModifierFlags(node) & typescript.ModifierFlags.Readonly) !== 0;
 }
 
-/** Returns the value of a `const`, or of a `readonly` field of a class. */
+/** Returns the value of a `const`, of a `readonly` field of a class, or of a property of an object. */
 function findConstantValue(declaration: ts.Declaration): ts.Expression | undefined {
+  if (typescript.isShorthandPropertyAssignment(declaration)) {
+    return declaration.name;
+  }
+
   const isKnown =
+    typescript.isPropertyAssignment(declaration) ||
     (typescript.isPropertyDeclaration(declaration) && isReadonly(declaration)) ||
     (typescript.isVariableDeclaration(declaration) && isConst(declaration));
 

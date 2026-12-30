@@ -11,6 +11,11 @@ const typeormPlugin = {
   config: { dataSource: "test/ts-fixture/data-source.ts" },
 };
 
+const membersPlugin = {
+  ...typeormPlugin,
+  config: { dataSource: "test/ts-fixture/members-data-source.ts" },
+};
+
 const schema = dedent`
   CREATE TABLE teams (id SERIAL PRIMARY KEY, name TEXT NOT NULL);
 
@@ -27,7 +32,9 @@ const schema = dedent`
 
 const toSource = (code: string) => dedent`
   import type { DeleteQueryBuilder, Repository, SelectQueryBuilder } from "typeorm";
+  import { isOlder } from "./conditions";
   import { Member } from "./entity/member";
+  import { Place } from "./entity/place";
   import { Team } from "./entity/team";
 
   declare const members: Repository<Member>;
@@ -40,6 +47,7 @@ const toSource = (code: string) => dedent`
 
 describe("condition functions", () => {
   const withConnection = usePluginTestDatabase({ plugins: [typeormPlugin], schema });
+  const withMembers = usePluginTestDatabase({ plugins: [membersPlugin], schema });
 
   ruleTester.run("check-sql", rules["check-sql"], {
     valid: [
@@ -102,6 +110,15 @@ describe("condition functions", () => {
           }
         `),
       },
+      {
+        name: "should leave a subquery on an entity that the data source doesn't list",
+        options: withMembers(),
+        code: toSource(dedent`
+          members.createQueryBuilder("m").where((qb) => {
+            return "m.id IN " + qb.subQuery().select("p.id").from(Place, "p").getQuery();
+          }).getMany();
+        `),
+      },
     ],
     invalid: [
       {
@@ -116,12 +133,12 @@ describe("condition functions", () => {
           const isAdult = (qb: SelectQueryBuilder<Member>) => \`\${qb.alias}.age > 18\`;
           members.createQueryBuilder("m").where(isAdult).getMany();
 
-          const isOlder = (age: number): ((qb: SelectQueryBuilder<Member>) => string) => (qb) => {
+          const isGrown = (age: number): ((qb: SelectQueryBuilder<Member>) => string) => (qb) => {
             const values = { age };
             qb.setParameters(values);
             return \`\${qb.alias}.age > :age\`;
           };
-          members.createQueryBuilder("m").where("m.id = 1").orWhere(isOlder(18)).getMany();
+          members.createQueryBuilder("m").where("m.id = 1").orWhere(isGrown(18)).getMany();
 
           function isYounger(age: number) {
             return function (qb: DeleteQueryBuilder<Member>) {
@@ -151,6 +168,21 @@ describe("condition functions", () => {
           }
         `),
         errors: Array.from({ length: 6 }, () => ({ messageId: "invalidQuery" as const })),
+      },
+      {
+        name: "should report a wrong column in a function that is imported or in an object",
+        options: withConnection(),
+        code: toSource(dedent`
+          members.createQueryBuilder("m").where(isOlder(18)).getMany();
+
+          const conditions = {
+            isOlder,
+            isAdult: (qb: SelectQueryBuilder<Member>) => \`\${qb.alias}.age > 18\`,
+          };
+          members.createQueryBuilder("m").where(conditions.isOlder(18)).getMany();
+          members.createQueryBuilder("m").where(conditions.isAdult).getMany();
+        `),
+        errors: Array.from({ length: 3 }, () => ({ messageId: "invalidQuery" as const })),
       },
       {
         name: "should report a wrong column in a subquery",
