@@ -75,6 +75,7 @@ export default defineConfig({
         text: "Advanced",
         items: [
           { text: "Plugin API", link: "/guide/plugins" },
+          { text: "Playground API", link: "/guide/playground-api" },
           { text: "Incremental adoption", link: "/advanced/incremental-adoption" },
         ],
       },
