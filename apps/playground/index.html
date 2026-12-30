@@ -109,7 +109,7 @@
     </main>
     <dialog id="api-drawer" class="drawer" aria-label="API">
       <div class="drawer-header">
-        <h2>API</h2>
+        <h2>API reference</h2>
         <button
           class="button"
           type="button"
@@ -122,18 +122,23 @@
         </button>
       </div>
       <div class="drawer-body">
-        <div class="endpoint">
-          <span class="method">POST</span>
-          <code>/check</code>
-        </div>
-        <p>
-          Check a schema and a file over HTTP. The answer has the problems, the correct types and the
-          code with its types fixed.
-        </p>
-        <pre class="snippet"><code id="api-curl"></code></pre>
+        <section>
+          <h3 class="endpoint">
+            <span class="method">POST</span>
+            <code>/check</code>
+          </h3>
+          <p>
+            Send your SQL schema and TypeScript file to SafeQL. The response includes diagnostics,
+            inferred types, and a copy of your code with corrected types.
+          </p>
+        </section>
+        <section>
+          <h3>Request</h3>
+          <pre class="snippet"><code id="api-curl"></code></pre>
+        </section>
         <p class="drawer-note">
-          Add <code>Accept: application/json</code> for JSON. A new database each time, so nothing is
-          kept.
+          Add <code>Accept: application/json</code> for a JSON response. Each request runs in a fresh
+          database. Nothing is saved.
         </p>
         <nav class="drawer-links">
           <a href="https://safeql.dev/guide/playground-api.html" target="_blank" rel="noopener"
