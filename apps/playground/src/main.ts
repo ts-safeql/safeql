@@ -65,7 +65,7 @@ for (const splitter of document.querySelectorAll<HTMLElement>(".splitter")) {
 
 findElement("#theme").addEventListener("click", toggleTheme);
 
-setupApiDrawer(findElement("#api"), readFiles);
+setupApiDrawer(findElement("#api"));
 
 window.addEventListener("keydown", (event) => {
   if ((event.metaKey || event.ctrlKey) && event.key === "s") {

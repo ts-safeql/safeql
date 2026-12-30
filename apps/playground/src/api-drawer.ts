@@ -1,18 +1,17 @@
-import type { PlaygroundFiles } from "./checker/checker";
-
 export interface CurlToken {
   readonly text: string;
   readonly kind?: "command" | "flag" | "url" | "punctuation" | "key";
 }
 
-export function setupApiDrawer(trigger: HTMLElement, readFiles: () => PlaygroundFiles): void {
+export function setupApiDrawer(trigger: HTMLElement): void {
   const drawer = document.querySelector<HTMLDialogElement>("#api-drawer")!;
   const curl = drawer.querySelector<HTMLElement>("#api-curl")!;
   const close = drawer.querySelector<HTMLButtonElement>("[data-close-drawer]")!;
 
+  curl.replaceChildren(...curlTokens(location.origin).map(toNode));
+
   trigger.addEventListener("click", (event) => {
     event.preventDefault();
-    curl.replaceChildren(...curlTokens(readFiles(), location.origin).map(toNode));
     drawer.showModal();
   });
 
@@ -25,7 +24,7 @@ export function setupApiDrawer(trigger: HTMLElement, readFiles: () => Playground
   });
 }
 
-export function curlTokens({ schema, code }: PlaygroundFiles, origin: string): CurlToken[] {
+export function curlTokens(origin: string): CurlToken[] {
   return [
     { text: "curl", kind: "command" },
     { text: " " },
@@ -33,22 +32,19 @@ export function curlTokens({ schema, code }: PlaygroundFiles, origin: string): C
     { text: " \\\n  " },
     { text: "--data-urlencode", kind: "flag" },
     { text: " " },
-    ...field("schema", schema),
+    ...field("schema", "schema.sql"),
     { text: " \\\n  " },
     { text: "--data-urlencode", kind: "flag" },
     { text: " " },
-    ...field("code", code),
+    ...field("code", "query.ts"),
   ];
 }
 
-function field(name: string, value: string): CurlToken[] {
-  const escaped = value.replaceAll("'", "'\\''");
+function field(name: string, file: string): CurlToken[] {
   return [
-    { text: "'", kind: "punctuation" },
     { text: name, kind: "key" },
-    { text: "=", kind: "punctuation" },
-    { text: escaped },
-    { text: "'", kind: "punctuation" },
+    { text: "@", kind: "punctuation" },
+    { text: file },
   ];
 }
 
