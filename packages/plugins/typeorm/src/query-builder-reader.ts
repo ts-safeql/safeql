@@ -2,6 +2,7 @@ import { ast, typescript } from "@ts-safeql/plugin-utils";
 import type * as ts from "typescript";
 import type { MethodCall } from "./builder-chain";
 import { ChoiceReader } from "./choice-reader";
+import { ConditionMarks, type MarkedText } from "./condition-marks";
 import {
   type BuilderCall,
   type Entity,
@@ -31,6 +32,24 @@ const VALUE_ARGUMENTS: Record<string, number> = {
   orWhereInIds: 0,
 };
 
+/** The position of the argument that is a condition. */
+const CONDITION_ARGUMENTS: Record<string, number> = {
+  where: 0,
+  andWhere: 0,
+  orWhere: 0,
+  having: 0,
+  andHaving: 0,
+  orHaving: 0,
+  innerJoin: 2,
+  leftJoin: 2,
+  innerJoinAndSelect: 2,
+  leftJoinAndSelect: 2,
+  innerJoinAndMapOne: 3,
+  innerJoinAndMapMany: 3,
+  leftJoinAndMapOne: 3,
+  leftJoinAndMapMany: 3,
+};
+
 const ROW_METHODS = ["values", "set", "update"];
 
 /** A page of raw rows needs two queries, of which the first reads only ids. */
@@ -47,6 +66,7 @@ export class QueryBuilderReader {
   private readonly symbols: ast.TypeScriptSymbolResolver;
   private readonly sql: SqlReader;
   private readonly versions = new QueryVersions();
+  private readonly marks = new ConditionMarks();
   private readonly scopes: ScopeResolver;
   private readonly choices: ChoiceReader;
 
@@ -69,12 +89,16 @@ export class QueryBuilderReader {
 
   /** Returns every SQL that the query can have, or `undefined` when one of them isn't known. */
   listQueries(chain: MethodCall[]): QueryVersion[] | undefined {
-    return this.versions.list(() => this.readQuery(chain));
+    return this.versions.list(() => this.readMarks(this.readQuery(chain)));
   }
 
   /** Reads a condition function that is added to a query from elsewhere, as queries with only that condition. */
   listConditions(call: MethodCall): QueryVersion[] | undefined {
-    return this.versions.list(() => this.readCondition(call));
+    return this.versions.list(() => this.readMarks(this.readCondition(call)));
+  }
+
+  private readMarks(sql: string | undefined): MarkedText | undefined {
+    return sql === undefined ? undefined : this.marks.read(sql);
   }
 
   private readQuery(chain: MethodCall[]): string | undefined {
@@ -243,7 +267,9 @@ export class QueryBuilderReader {
 
       const use = index === 0 && name.text !== "setParameters" ? "sql" : "parameters";
       const isValue = index === VALUE_ARGUMENTS[name.text];
-      return this.readArgument(arg, isValue ? "value" : use, scope);
+      const value = this.readArgument(arg, isValue ? "value" : use, scope);
+      const isCondition = index === CONDITION_ARGUMENTS[name.text] && typeof value === "string";
+      return isCondition && value ? this.marks.add(value, arg) : value;
     });
 
     const isUnknown = name.text === "setFindOptions" || values.includes(ast.UNRESOLVED);
