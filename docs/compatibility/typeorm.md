@@ -120,7 +120,7 @@ const joinedAfter = (date: Date) => (qb: SelectQueryBuilder<Member>) => {
 members.createQueryBuilder("m").where(joinedAfter(date)).getMany();
 ```
 
-SafeQL reads such a function when its SQL is written in it, without an `if`.
+SafeQL reads such a function when its SQL is written in it, without an `if`. A class field that holds one has to be `readonly`.
 
 This needs TypeORM 0.3.7 or later. A chain is checked when all of it is written in one place. SafeQL leaves these alone:
 
