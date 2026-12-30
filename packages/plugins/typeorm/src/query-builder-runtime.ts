@@ -17,7 +17,7 @@ export type BuilderCall = { name: string; args: unknown[] };
 
 export const EVERY_COLUMN = Symbol("a row with every column");
 export const PLACEHOLDER = 1;
-const CONDITION_METHODS = ["where", "andWhere", "orWhere"];
+export const CONDITION_METHODS = ["where", "andWhere", "orWhere"];
 const ENTITY_FILE = /(?<!\.d)\.[cm]?[jt]s$/;
 
 type ExpressionMap = { aliases: Alias[]; mainAlias?: Alias; valuesSet?: unknown };

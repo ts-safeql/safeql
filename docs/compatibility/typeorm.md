@@ -122,9 +122,19 @@ members.createQueryBuilder("m").where(joinedAfter(date)).getMany();
 
 SafeQL reads such a function when its SQL is written in it, without an `if`. A class field that holds one has to be `readonly`.
 
+SafeQL also checks a function that you add to a query from elsewhere, such as a parameter:
+
+```ts
+function onlyNew(query: SelectQueryBuilder<Member>) {
+  query.andWhere(joinedAfter(date));
+}
+```
+
+Here SafeQL doesn't know the rest of the query. Use `qb.alias` for the entity, as above. A function that reads a joined table, or a value that is set elsewhere, isn't checked.
+
 This needs TypeORM 0.3.7 or later. A chain is checked when all of it is written in one place. SafeQL leaves these alone:
 
-- A builder that is stored in a variable, for example to add a condition in an `if`.
+- A builder that is stored in a variable, for example to add a condition in an `if`. Only the [condition functions](#checking-the-query-builder) you add to it are checked.
 - SQL that is only known when your code runs, such as `where(condition)`.
 - The type of a value, such as a string for `:id` in `where("m.id = :id", { id: name })`. SafeQL checks the rest of the query.
 - A missing column in an insert whose row comes from a variable, such as `values(rows)`. SafeQL checks the rest of the query.

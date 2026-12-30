@@ -24,7 +24,7 @@ export default definePlugin({
   package: "@ts-safeql/plugin-typeorm",
   setup({ dataSource }: TypeormPluginConfig = {}) {
     const queryBuilders = dataSource === undefined ? undefined : new QueryBuilders(dataSource);
-    const methods = ["query", ...(queryBuilders ? QueryBuilders.TERMINALS : [])];
+    const methods = ["query", ...(queryBuilders ? QueryBuilders.METHODS : [])];
 
     return {
       connectionDefaults: { overrides: { types: NODE_POSTGRES_TYPES } },

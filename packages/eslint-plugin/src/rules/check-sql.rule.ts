@@ -2,6 +2,7 @@ import {
   AnnotationComparer,
   type ComparableType,
   type CompareOptions,
+  type Diagnostic,
   type EngineOptions,
   formatAnnotation,
   RowTypeMerger,
@@ -747,6 +748,15 @@ function hasCallSelector(plugin: SafeQLPlugin, node: TSESTree.CallExpression): b
   return (plugin.queryNodeKinds ?? []).some((selector) => matchesQueryNodeSelector(node, selector));
 }
 
+/** Returns whether a part of a query, such as a condition, reads a table that only the rest can have. */
+function isTableOutsidePart({ query }: QuerySite, { message }: Diagnostic): boolean {
+  return (
+    query?.kind === "sql" &&
+    query.isPart === true &&
+    message.includes("FROM-clause entry for table")
+  );
+}
+
 type GetComparableString = (target: ComparableType) => string;
 
 type CheckTargetTypesOptions = {
@@ -819,6 +829,10 @@ class QueryOutcomeChecker {
       const [diagnostic] = outcome.kind === "diagnostics" ? outcome.diagnostics : [];
       return diagnostic === undefined ? [] : [{ conditions, sourcemaps, diagnostic }];
     });
+
+    if (failures.some(({ diagnostic }) => isTableOutsidePart(site, diagnostic))) {
+      return [];
+    }
 
     if (failures.length > 0) {
       const working = versions.filter((_, index) => outcomes[index].kind === "ok");

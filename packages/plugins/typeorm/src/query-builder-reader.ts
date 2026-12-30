@@ -17,6 +17,9 @@ const SORT_ORDER = /^(ASC|DESC|NULLS FIRST|NULLS LAST)$/;
 /** The types of a built package are next to its code. */
 const DECLARATION_FILE = /\.d\.([cm]?)ts$/;
 
+/** TypeORM leaves `:id` in the SQL when it has no value, and `::int` and `'10:30'` are something else. */
+const UNSET_PARAMETER = /(?<!:):(\.{3})?[a-z_]/i;
+
 /** The position of the argument that TypeORM sends as a value. */
 const VALUE_ARGUMENTS: Record<string, number> = {
   setParameter: 1,
@@ -57,6 +60,33 @@ export class QueryBuilderReader {
     );
 
     return owner && calls && this.runtime.buildSql(owner.entity, calls);
+  }
+
+  /** Reads a condition function that is added to a query from elsewhere, as a query with only that condition. */
+  readCondition({ receiver, args }: MethodCall): string | undefined {
+    const [argument] = args;
+    const condition = argument && this.conditions.read(argument);
+
+    if (condition === undefined) {
+      return undefined;
+    }
+
+    const builder = this.checker.getNonNullableType(this.checker.getTypeAtLocation(receiver));
+    const isSelect =
+      this.symbols.findExportName(builder.getSymbol(), "typeorm") === "SelectQueryBuilder";
+    const type = isSelect && this.checker.getTypeArguments(builder as ts.TypeReference).at(0);
+    const entity = type ? this.findEntity(type) : undefined;
+
+    const sql =
+      entity &&
+      this.runtime.buildSql(entity, [
+        { name: "createQueryBuilder", args: ["entity"] },
+        { name: "select", args: ["1"] },
+        { name: "where", args: [condition] },
+        { name: "getRawMany", args: [] },
+      ]);
+
+    return sql === undefined || UNSET_PARAMETER.test(sql) ? undefined : sql;
   }
 
   private readCalls(chain: MethodCall[]): BuilderCall[] | undefined {

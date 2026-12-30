@@ -1,10 +1,15 @@
-import { ast, type ResolvedQuery, type ResolveQueryContext } from "@ts-safeql/plugin-utils";
+import {
+  ast,
+  typescript,
+  type ResolvedQuery,
+  type ResolveQueryContext,
+} from "@ts-safeql/plugin-utils";
 import path from "path";
 import type * as ts from "typescript";
-import { listCalls } from "./builder-chain";
+import { listCalls, type MethodCall } from "./builder-chain";
 import { findUp } from "./project-files";
 import { QueryBuilderReader } from "./query-builder-reader";
-import { QueryBuilderRuntime } from "./query-builder-runtime";
+import { CONDITION_METHODS, QueryBuilderRuntime } from "./query-builder-runtime";
 
 type CurrentReader = {
   checker: ts.TypeChecker;
@@ -14,7 +19,7 @@ type CurrentReader = {
 
 /** Checks the queries of TypeORM's query builder, against the entities and the settings of one data source. */
 export class QueryBuilders {
-  static readonly TERMINALS = [
+  private static readonly TERMINALS = [
     "getMany",
     "getManyAndCount",
     "getOne",
@@ -27,6 +32,8 @@ export class QueryBuilders {
     "execute",
   ];
 
+  static readonly METHODS = [...QueryBuilders.TERMINALS, ...CONDITION_METHODS];
+
   private static readonly runtimes = new Map<string, QueryBuilderRuntime>();
   private current: CurrentReader | undefined;
 
@@ -38,10 +45,8 @@ export class QueryBuilders {
     }
 
     const { checker, tsNode } = unstable_typescript;
-    const chain = listCalls(tsNode, new ast.TypeScriptSymbolResolver(checker), ({ name }) => {
-      return name.text === "createQueryBuilder";
-    });
-    const sql = chain && this.getReader(checker, tsNode.getSourceFile().fileName).readSql(chain);
+    const isPart = CONDITION_METHODS.includes(getMethodName(tsNode));
+    const sql = isPart ? this.readCondition(tsNode, checker) : this.readQuery(tsNode, checker);
 
     if (sql === undefined) {
       return undefined;
@@ -50,11 +55,49 @@ export class QueryBuilders {
     const text = tsNode.getText();
     const generated = { start: 0, end: sql.length, text: sql };
     const original = { start: 0, end: text.length, text };
-    return { kind: "sql", text: sql, sourcemaps: [{ generated, original }] };
+    return { kind: "sql", text: sql, sourcemaps: [{ generated, original }], isPart };
+  }
+
+  private readQuery(node: ts.Node, checker: ts.TypeChecker): string | undefined {
+    const chain = listCalls(node, new ast.TypeScriptSymbolResolver(checker), startsQuery);
+    const reader = chain && this.findReader(checker, node.getSourceFile().fileName);
+
+    if (reader instanceof Error) {
+      throw reader;
+    }
+
+    return chain && reader?.readSql(chain);
+  }
+
+  /** A package that only shares conditions can be without a data source, so that isn't an error here. */
+  private readCondition(node: ts.Node, checker: ts.TypeChecker): string | undefined {
+    const symbols = new ast.TypeScriptSymbolResolver(checker);
+
+    if (listCalls(node, symbols, startsQuery) && this.isInWholeQuery(node)) {
+      return undefined;
+    }
+
+    const [call] = listCalls(node, symbols, () => true) ?? [];
+    const reader = call && this.findReader(checker, node.getSourceFile().fileName);
+    return reader instanceof QueryBuilderReader ? reader.readCondition(call) : undefined;
+  }
+
+  /** Returns whether the chain goes on to a call that runs the query, where all of it is checked. */
+  private isInWholeQuery(node: ts.Node): boolean {
+    const access = node.parent;
+
+    if (!typescript.isPropertyAccessExpression(access) || access.expression !== node) {
+      return false;
+    }
+
+    return (
+      QueryBuilders.TERMINALS.includes(getMethodName(access.parent)) ||
+      this.isInWholeQuery(access.parent)
+    );
   }
 
   /** The type checker is a new one after each edit, which is when an entity can have changed too. */
-  private getReader(checker: ts.TypeChecker, fileName: string): QueryBuilderReader {
+  private findReader(checker: ts.TypeChecker, fileName: string): QueryBuilderReader | Error {
     const packageFile = findUp("package.json", path.dirname(fileName)) ?? fileName;
     const dataSource = path.resolve(path.dirname(packageFile), this.dataSource);
 
@@ -63,13 +106,7 @@ export class QueryBuilders {
       this.current = { checker, dataSource, reader };
     }
 
-    const { reader } = this.current;
-
-    if (reader instanceof Error) {
-      throw reader;
-    }
-
-    return reader;
+    return this.current.reader;
   }
 
   private createReader(checker: ts.TypeChecker, dataSource: string): QueryBuilderReader | Error {
@@ -94,4 +131,14 @@ export class QueryBuilders {
     runtimes.set(dataSource, runtime);
     return runtime;
   }
+}
+
+function startsQuery({ name }: MethodCall): boolean {
+  return name.text === "createQueryBuilder";
+}
+
+function getMethodName(node: ts.Node): string {
+  return typescript.isCallExpression(node) && typescript.isPropertyAccessExpression(node.expression)
+    ? node.expression.name.text
+    : "";
 }

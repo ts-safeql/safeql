@@ -16,6 +16,11 @@ const membersPlugin = {
   config: { dataSource: "test/ts-fixture/members-data-source.ts" },
 };
 
+const missingPlugin = {
+  ...typeormPlugin,
+  config: { dataSource: "test/ts-fixture/missing-data-source.ts" },
+};
+
 const schema = dedent`
   CREATE TABLE teams (id SERIAL PRIMARY KEY, name TEXT NOT NULL);
 
@@ -31,7 +36,7 @@ const schema = dedent`
 `;
 
 const toSource = (code: string) => dedent`
-  import type { DeleteQueryBuilder, Repository, SelectQueryBuilder } from "typeorm";
+  import { Brackets, type DeleteQueryBuilder, type Repository, type SelectQueryBuilder } from "typeorm";
   import { isOlder } from "./conditions";
   import { Member } from "./entity/member";
   import { Place } from "./entity/place";
@@ -41,6 +46,7 @@ const toSource = (code: string) => dedent`
   declare const name: string;
   declare const names: string[];
   declare const isNamed: boolean;
+  declare const query: SelectQueryBuilder<Member>;
 
   ${code}
 `;
@@ -48,6 +54,7 @@ const toSource = (code: string) => dedent`
 describe("condition functions", () => {
   const withConnection = usePluginTestDatabase({ plugins: [typeormPlugin], schema });
   const withMembers = usePluginTestDatabase({ plugins: [membersPlugin], schema });
+  const withoutDataSource = usePluginTestDatabase({ plugins: [missingPlugin], schema });
 
   ruleTester.run("check-sql", rules["check-sql"], {
     valid: [
@@ -118,6 +125,37 @@ describe("condition functions", () => {
             return "m.id IN " + qb.subQuery().select("p.id").from(Place, "p").getQuery();
           }).getMany();
         `),
+      },
+      {
+        name: "should accept a function that is added to a query from elsewhere",
+        options: withConnection(),
+        code: toSource(dedent`
+          const isNewer = (id: number) => (qb: SelectQueryBuilder<Member>) => {
+            qb.setParameters({ id });
+            return \`\${qb.alias}.id > :id AND \${qb.alias}.firstName IS NOT NULL\`;
+          };
+
+          query.andWhere(isNewer(1));
+          if (isNamed) query.where(isNewer(1)).orWhere(isNewer(2));
+        `),
+      },
+      {
+        name: "should leave a function that needs the rest of the query",
+        options: withConnection(),
+        code: toSource(dedent`
+          query.andWhere((qb) => \`\${qb.alias}.team_id = team.id AND team.age = 1\`);
+          query.andWhere((qb) => \`EXISTS (SELECT 1 FROM teams other WHERE other.id = teams.id)\`);
+          query.andWhere((qb) => \`\${qb.alias}.visits > :least\`);
+          function filter<T extends object>(query: SelectQueryBuilder<T>) {
+            query.andWhere((qb) => \`\${qb.alias}.age = 1\`);
+          }
+          query.andWhere(new Brackets((qb) => qb.where(() => "m.age = 1")));
+        `),
+      },
+      {
+        name: "should leave a function in a package without a data source",
+        options: withoutDataSource(),
+        code: toSource('query.andWhere(isOlder(18)).andWhere("member.age > 18");'),
       },
     ],
     invalid: [
@@ -191,6 +229,31 @@ describe("condition functions", () => {
           members.createQueryBuilder("m").where((qb) => {
             return \`m.team_id IN \${qb.subQuery().select("t.id").from(Team, "t").where("t.age = 1").getQuery()}\`;
           }).getMany();
+        `),
+        errors: [{ messageId: "invalidQuery" }],
+      },
+      {
+        name: "should report a function that is added to a query from elsewhere",
+        options: withConnection(),
+        code: toSource(dedent`
+          const isAdult = (qb: SelectQueryBuilder<Member>) => \`\${qb.alias}.age > 18\`;
+          query.where(isAdult);
+          query.innerJoin("member.team", "team").andWhere(isAdult).getMany();
+          query.orWhere(() => "EXISTS (SELECT 1 FROM team)");
+          const started = members.createQueryBuilder("m").where(isAdult);
+        `),
+        errors: [
+          { messageId: "invalidQuery", line: 14 },
+          { messageId: "invalidQuery", line: 15 },
+          { messageId: "invalidQuery", line: 16 },
+          { messageId: "invalidQuery", line: 17 },
+        ],
+      },
+      {
+        name: "should report a function in a whole query once",
+        options: withConnection(),
+        code: toSource(dedent`
+          members.createQueryBuilder("m").where((qb) => \`\${qb.alias}.age > 18\`).getMany();
         `),
         errors: [{ messageId: "invalidQuery" }],
       },
