@@ -94,7 +94,7 @@ describe("snapshot", () => {
 
     expect(snapshot.serverVersion).toBeGreaterThanOrEqual(130000);
     expect(snapshot.searchPath).toContain("public");
-    expect(snapshot.fingerprint).toMatch(/^[0-9a-f]{32}$/);
+    expect(snapshot.fingerprint).toMatch(/^[0-9a-f]{64}$/);
   });
 
   it("should read enum labels in sort order and domain base types", async () => {

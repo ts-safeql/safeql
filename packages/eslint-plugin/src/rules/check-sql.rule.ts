@@ -36,12 +36,10 @@ import { TextQueryBuilder } from "../adapters/text-query";
 import { TsTypeFactsResolver } from "../adapters/typefacts-ts";
 import { isInEditorEnv } from "../utils/is-in-editor";
 import { memoize } from "../utils/memoize";
-import { findNearestPackageJsonDir } from "../utils/node.utils";
 import {
   assertSameTypeScript,
   hasParserServicesWithTypeInformation,
 } from "../utils/parser-services";
-import { workers } from "../workers";
 import {
   ConnectionTarget,
   RuleOptionConnection,
@@ -61,32 +59,41 @@ import {
 } from "./check-sql.reporter";
 import z from "zod";
 
-const checkSql: TSESLint.RuleModule<RuleMessage, RuleOptions> = {
-  meta: {
-    fixable: "code",
-    hasSuggestions: true,
-    docs: {
-      description: "Ensure that sql queries have type annotations",
-      url: "https://github.com/ts-safeql/safeql",
+/** What the rule needs from the place it runs in, such as Node.js or a browser. */
+export interface CheckSqlPlatform {
+  /** Checks the queries of a file and returns when every answer is ready. */
+  checkQueries(requests: readonly WorkerRequest[]): readonly WorkerResponse[];
+  findProjectDir(filename: string): string;
+}
+
+export function createCheckSqlRule(
+  platform: CheckSqlPlatform,
+): TSESLint.RuleModule<RuleMessage, RuleOptions> {
+  return {
+    meta: {
+      fixable: "code",
+      hasSuggestions: true,
+      docs: {
+        description: "Ensure that sql queries have type annotations",
+        url: "https://github.com/ts-safeql/safeql",
+      },
+      messages: messages,
+      type: "problem",
+      schema: z.toJSONSchema(RuleOptions, { target: "draft-4" }) as JSONSchema4,
     },
-    messages: messages,
-    type: "problem",
-    schema: z.toJSONSchema(RuleOptions, { target: "draft-4" }) as JSONSchema4,
-  },
-  defaultOptions: [],
-  create(context) {
-    return checkSqlListener(context);
-  },
-};
+    defaultOptions: [],
+    create(context) {
+      return checkSqlListener(context, platform);
+    },
+  };
+}
 
-export default checkSql;
-
-function checkSqlListener(context: RuleContext): TSESLint.RuleListener {
+function checkSqlListener(context: RuleContext, platform: CheckSqlPlatform): TSESLint.RuleListener {
   if (!/\.(ts|tsx|mts|mtsx)$/.test(context.filename)) {
     return {};
   }
 
-  const collector = new QuerySiteCollector(context);
+  const collector = new QuerySiteCollector(context, platform);
   const outcomes = new QueryOutcomeChecker(context.sourceCode);
   const reporter = new CheckSqlReporter(context);
 
@@ -105,7 +112,7 @@ function checkSqlListener(context: RuleContext): TSESLint.RuleListener {
         return;
       }
 
-      const responses = workers.check(groups.map(({ request }) => request));
+      const responses = platform.checkQueries(groups.map(({ request }) => request));
       fatalError = outcomes.findFatalError(groups, responses) ?? fatalError;
       report(outcomes.check(groups, responses));
     },
@@ -191,10 +198,13 @@ class QuerySiteCollector {
   private readonly connections: readonly ResolvedConnection[];
   private readonly sites: QuerySite[] = [];
 
-  constructor(private readonly context: RuleContext) {
+  constructor(
+    private readonly context: RuleContext,
+    platform: CheckSqlPlatform,
+  ) {
     const projectDir = memoize({
       key: context.filename,
-      value: () => findNearestPackageJsonDir(context.filename),
+      value: () => platform.findProjectDir(context.filename),
     });
 
     const config = memoize({

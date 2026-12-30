@@ -1,6 +1,5 @@
 import { quoteStringLiteral, type ComparableType } from "@ts-safeql/engine";
 import type { TSESLint, TSESTree } from "@typescript-eslint/utils";
-import { isDeepStrictEqual } from "node:util";
 import type { TsTypeFactsResolver } from "./typefacts-ts";
 
 interface AnnotationResolverOptions {
@@ -90,7 +89,7 @@ export class AnnotationResolver {
       const field: Entry = [name, type, member.optional];
       const known = fields.get(name) ?? field;
 
-      if (!isDeepStrictEqual(known, field)) {
+      if (known !== field && JSON.stringify(known) !== JSON.stringify(field)) {
         return null;
       }
 

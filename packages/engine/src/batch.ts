@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import type {
   EngineOptions,
   HostReply,
@@ -10,6 +9,7 @@ import type {
 } from "./core/types";
 import { buildInternalError } from "./core/diagnostics";
 import type { Engine, ParsedUnit } from "./core/engine";
+import { hashValue } from "./hash";
 import { type RenderOptions, render } from "./render/render";
 import type { ResultCache, ResultCacheKey } from "./host/cache";
 import type { PostgresDatabaseHost } from "./host/host";
@@ -33,18 +33,21 @@ type ResolvedUnit = Readonly<{ outcome: UnitOutcome; unreadViews: readonly Oid[]
 export async function runBatch(params: RunBatchParams): Promise<readonly UnitOutcome[]> {
   const { engine, host, cache, units, options, renderOptions } = params;
   const snapshot = await host.getSnapshot();
-  const optionsHash = hash([options, renderOptions]);
+  const optionsHash = await hashValue([options, renderOptions]);
+
+  const paramsHashes = await Promise.all(
+    units.map(({ params, sent }) => hashValue([params, sent?.sql, sent?.params])),
+  );
+
   const outcomes: UnitOutcome[] = new Array(units.length);
   const pending: Pending[] = [];
 
   units.forEach((unit, index) => {
-    const { sql, params: facts, sent } = unit;
-
     const key: ResultCacheKey = {
       fingerprint: snapshot.fingerprint,
       optionsHash,
-      sql,
-      paramsHash: hash([facts, sent?.sql, sent?.params]),
+      sql: unit.sql,
+      paramsHash: paramsHashes[index],
     };
 
     const cached = cache.get(key);
@@ -144,10 +147,6 @@ function formatFailure(error: unknown): string {
 
 function isTransientError(reply: HostReply | undefined): boolean {
   return reply?.kind === "error" && reply.isTransient === true;
-}
-
-function hash(value: unknown): string {
-  return createHash("sha256").update(JSON.stringify(value)).digest("hex");
 }
 
 function pickUniqueById(requests: readonly HostRequest[]): HostRequest[] {

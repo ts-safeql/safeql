@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import type { Sql } from "postgres";
 import {
   FIRST_USER_OID,
@@ -16,6 +15,7 @@ import {
 } from "../core/catalog";
 import { quoteLiteral } from "../core/sql-text";
 import type { Oid, StatementKind } from "../core/types";
+import { hashValue } from "../hash";
 
 interface TypeRow {
   readonly oid: Oid;
@@ -180,8 +180,8 @@ type CatalogRows = [
 ];
 
 interface BuildSnapshotOptions {
+  readonly fingerprint: string;
   readonly server: ServerRow;
-  readonly version: CatalogVersion;
   readonly printed: PrintedParts;
   readonly parts: CatalogParts;
 }
@@ -222,11 +222,13 @@ export async function readCatalogWithVersion(sql: Sql): Promise<LoadedCatalog> {
   const printed = { viewDefinitions, generations, atomicBodies, argDefaults };
   const parts = rows.slice(8) as CatalogParts;
 
-  return { snapshot: buildSnapshot({ server, version, printed, parts }), version };
+  const fingerprint = await hashValue([version.checksum, server, printed, parts]);
+
+  return { snapshot: buildSnapshot({ fingerprint, server, printed, parts }), version };
 }
 
 function buildSnapshot(options: BuildSnapshotOptions): CatalogSnapshot {
-  const { server, version, printed, parts } = options;
+  const { fingerprint, server, printed, parts } = options;
   const [types, enumLabels, relationRows, inheritors, insteadOf, insertRules] = parts;
   const [, , , , , , columns, keyIndexes, foreignKeys, functions, operators, casts] = parts;
   const [, , , , , , , , , , , , hiddenSchemas, checks] = parts;
@@ -245,7 +247,7 @@ function buildSnapshot(options: BuildSnapshotOptions): CatalogSnapshot {
   });
 
   return {
-    fingerprint: hashRows([version.checksum, server, printed, parts]),
+    fingerprint,
     serverVersion: Number(server.serverVersion),
     searchPath: toSearchPath(server.searchPath),
     searchPathSetting: splitIdentifierList(server.searchPathSetting) ?? [],
@@ -352,10 +354,6 @@ function groupByOwner<Value>(values: readonly OwnedValue<Value>[]): Map<Oid, Val
 
 function toNumbers(vector: string): number[] {
   return vector === "" ? [] : vector.split(" ").map(Number);
-}
-
-function hashRows(rows: unknown): string {
-  return createHash("md5").update(JSON.stringify(rows)).digest("hex");
 }
 
 function toSearchPath(schemas: string | string[]): string[] {
