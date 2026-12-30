@@ -172,6 +172,14 @@ describe("condition functions", () => {
           const nth = (index: number) => \`\${index + 1}\`;
 
           query.andWhere(inTeams("team_id", [1]));
+          query.andWhere((qb) => {
+            const isOwn = \`t.id = \${qb.alias}.team_id\`;
+            return "EXISTS " + qb.subQuery().select("1").from(Team, "t").where(isOwn).getQuery();
+          });
+          members.createQueryBuilder("m").where((qb) => {
+            const isOwnTeam = (alias: string) => () => \`t.id = \${alias}.team_id\`;
+            return "EXISTS " + qb.subQuery().select("1").from(Team, "t").where(isOwnTeam(qb.alias)).getQuery();
+          }).getMany();
           members.createQueryBuilder("m").orderBy(nth(1)).getMany();
           members.createQueryBuilder("m").where(isIn("m.id"), { ids: [1] }).getMany();
         `),
@@ -186,11 +194,15 @@ describe("condition functions", () => {
             column = column.trim();
             return \`m.\${column} = 1\`;
           };
+          const isAgedIn = (_name: string, alias: string) => \`\${alias}.age = 1\`;
           const isInAny = (...tables: string[]) => \`EXISTS (SELECT 1 FROM \${tables} WHERE t.id = 1)\`;
           members.createQueryBuilder("m").where(isTrimmed("age")).getMany();
           members.createQueryBuilder("m").where(isInAny("teams other", "teams t")).getMany();
+          members.createQueryBuilder("m").where(isAgedIn(...(["m"] as const), "other")).getMany();
           members.createQueryBuilder("m").where(isAged(name)).getMany();
           members.createQueryBuilder("m").where(repeat("1 = 1")).getMany();
+          const own: string = \`m.age = 1 AND \${own}\`;
+          members.createQueryBuilder("m").where(own).getMany();
         `),
       },
     ],
@@ -301,6 +313,18 @@ describe("condition functions", () => {
 
           const isOver = (alias: string, age = 18) => \`\${alias}.age > \${age}\`;
           const isSet = (alias = "m") => (column: string) => \`\${alias}.\${column} IS NOT NULL\`;
+          const isOne = (alias: string, column = \`\${alias}.age\`) => \`\${column} = 1\`;
+          const isAny = (column: string, ...ids: number[]) => (qb: SelectQueryBuilder<Member>) => {
+            qb.setParameters({ ids });
+            return \`\${column} = ANY(:ids)\`;
+          };
+          const isInSelected = (column: string) => (qb: SelectQueryBuilder<Member>) => {
+            return "m.id IN " + qb.subQuery().select([column]).from(Team, "t").getQuery();
+          };
+          const isInTeams = (column: string) => (qb: SelectQueryBuilder<Member>) => {
+            return "m.team_id IN " + qb.subQuery().select("t.id").from(Team, "t").where(\`\${column} = 1\`).getQuery();
+          };
+          const isOwnTeam = (alias: string) => () => \`t.id = \${alias}.team_id AND t.age = 1\`;
 
           query.andWhere((qb) => isAdult(qb.alias));
           members.createQueryBuilder("m").where(isOver("m", 21)).getMany();
@@ -309,8 +333,16 @@ describe("condition functions", () => {
           members.createQueryBuilder("m").where(isAdult("m")).getMany();
           members.createQueryBuilder("m").where(\`m.id = 1 AND \${isAdult("m")}\`).getMany();
           members.createQueryBuilder("m").where(isAdultIn("m")).getMany();
+          members.createQueryBuilder("m").where(isOne("m")).getMany();
+          members.createQueryBuilder("m").where(isOne("m", undefined)).getMany();
+          members.createQueryBuilder("m").where(isAny("m.age", ...[1, 2])).getMany();
+          members.createQueryBuilder("m").where(isInSelected("age")).getMany();
+          members.createQueryBuilder("m").where(isInTeams("t.age")).getMany();
+          members.createQueryBuilder("m").where((qb) => {
+            return "EXISTS " + qb.subQuery().select("1").from(Team, "t").where(isOwnTeam(qb.alias)).getQuery();
+          }).getMany();
         `),
-        errors: Array.from({ length: 7 }, () => ({ messageId: "invalidQuery" as const })),
+        errors: Array.from({ length: 13 }, () => ({ messageId: "invalidQuery" as const })),
       },
       {
         name: "should report a function in a whole query once",
