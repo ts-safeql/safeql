@@ -2,7 +2,7 @@ export type ApiFormat = "text" | "json";
 
 export interface CurlToken {
   readonly text: string;
-  readonly kind?: "command" | "flag" | "url" | "punctuation" | "key";
+  readonly kind?: "command" | "flag" | "url" | "punctuation" | "key" | "string" | "number" | "literal";
 }
 
 export function setupApiDrawer(trigger: HTMLElement): void {
@@ -16,7 +16,11 @@ export function setupApiDrawer(trigger: HTMLElement): void {
 
   const render = () => {
     curl.replaceChildren(...curlTokens(location.origin, format).map(toNode));
-    response.textContent = exampleResponse(location.origin, format);
+    if (format === "json") {
+      response.replaceChildren(...jsonTokens(exampleJson(location.origin)).map(toNode));
+    } else {
+      response.textContent = exampleText(location.origin);
+    }
     for (const segment of segments) {
       segment.setAttribute("aria-pressed", String(segment.dataset.format === format));
     }
@@ -86,21 +90,23 @@ export function curlTokens(origin: string, format: ApiFormat): CurlToken[] {
   ];
 }
 
-export function exampleResponse(origin: string, format: ApiFormat): string {
-  if (format === "json") {
-    return [
-      "{",
-      '  "problems": [',
-      '    { "file": "code", "line": 1, "message": "Type annotation doesn\'t match…", "isFixed": true }',
-      "  ],",
-      '  "types": [],',
-      '  "fixedCode": "sql<{ name: string | null }>`SELECT name FROM person`;",',
-      '  "note": null,',
-      `  "link": "${origin}/#…"`,
-      "}",
-    ].join("\n");
-  }
+export function exampleJson(origin: string): string {
+  return JSON.stringify(
+    {
+      problems: [
+        { file: "code", line: 1, message: "Type annotation doesn't match…", isFixed: true },
+      ],
+      types: [],
+      fixedCode: "sql<{ name: string | null }>`SELECT name FROM person`;",
+      note: null,
+      link: `${origin}/#…`,
+    },
+    null,
+    2,
+  );
+}
 
+export function exampleText(origin: string): string {
   return [
     "1 problem",
     "",
@@ -117,6 +123,42 @@ export function exampleResponse(origin: string, format: ApiFormat): string {
     "",
     `Open in the playground: ${origin}/#…`,
   ].join("\n");
+}
+
+export function jsonTokens(json: string): CurlToken[] {
+  const tokens: CurlToken[] = [];
+  let i = 0;
+
+  while (i < json.length) {
+    const char = json[i];
+
+    if (/\s/.test(char)) {
+      const start = i;
+      while (i < json.length && /\s/.test(json[i])) i++;
+      tokens.push({ text: json.slice(start, i) });
+    } else if (char === '"') {
+      const start = i++;
+      while (i < json.length && json[i] !== '"') i += json[i] === "\\" ? 2 : 1;
+      i++;
+      const text = json.slice(start, i);
+      let after = i;
+      while (after < json.length && /\s/.test(json[after])) after++;
+      tokens.push({ text, kind: json[after] === ":" ? "key" : "string" });
+    } else if (char >= "0" && char <= "9") {
+      const start = i;
+      while (i < json.length && /[0-9.]/.test(json[i])) i++;
+      tokens.push({ text: json.slice(start, i), kind: "number" });
+    } else if (json.startsWith("true", i) || json.startsWith("false", i) || json.startsWith("null", i)) {
+      const word = json.startsWith("false", i) ? "false" : json.startsWith("true", i) ? "true" : "null";
+      tokens.push({ text: word, kind: "literal" });
+      i += word.length;
+    } else {
+      tokens.push({ text: char, kind: "punctuation" });
+      i++;
+    }
+  }
+
+  return tokens;
 }
 
 function header(value: string): CurlToken[] {

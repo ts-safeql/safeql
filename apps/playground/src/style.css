@@ -429,6 +429,18 @@ main {
   color: var(--subtle);
 }
 
+.snippet .tok-string {
+  color: var(--code-string);
+}
+
+.snippet .tok-number {
+  color: var(--code-number);
+}
+
+.snippet .tok-literal {
+  color: var(--code-keyword);
+}
+
 .drawer-note {
   font-size: var(--label-size);
 }
