@@ -8,10 +8,11 @@ export type MethodCall = {
   args: readonly ts.Expression[];
 };
 
-/** Lists the calls of a chain from `createQueryBuilder` on, or returns `undefined` for any other call. */
-export function listBuilderCalls(
+/** Lists the calls of a chain from the first one on, or returns `undefined` for any other call. */
+export function listCalls(
   node: ts.Node,
   symbols: ast.TypeScriptSymbolResolver,
+  isFirst: (call: MethodCall) => boolean,
 ): MethodCall[] | undefined {
   const call = symbols.unwrap(node);
 
@@ -31,10 +32,10 @@ export function listBuilderCalls(
 
   const methodCall = { node: call, receiver, name, args: call.arguments };
 
-  if (name.text === "createQueryBuilder") {
+  if (isFirst(methodCall)) {
     return [methodCall];
   }
 
-  const previous = listBuilderCalls(receiver, symbols);
+  const previous = listCalls(receiver, symbols, isFirst);
   return previous && [...previous, methodCall];
 }

@@ -1,6 +1,7 @@
 import { ast, typescript } from "@ts-safeql/plugin-utils";
 import type * as ts from "typescript";
 import type { MethodCall } from "./builder-chain";
+import { ConditionReader } from "./condition-reader";
 import {
   type BuilderCall,
   type Entity,
@@ -38,24 +39,29 @@ const ENTITY_OWNERS = ["Repository", "BaseEntity"];
 /** Reads a chain such as `repository.createQueryBuilder("m").where(…).getMany()` and has TypeORM build it. */
 export class QueryBuilderReader {
   private readonly symbols: ast.TypeScriptSymbolResolver;
+  private readonly conditions: ConditionReader;
 
   constructor(
     private readonly checker: ts.TypeChecker,
     private readonly runtime: QueryBuilderRuntime,
   ) {
     this.symbols = new ast.TypeScriptSymbolResolver(checker);
+    this.conditions = new ConditionReader(this.symbols, runtime, (chain) => this.readCalls(chain));
   }
 
   readSql(chain: MethodCall[]): string | undefined {
     const owner = this.findOwner(chain[0]);
     const isRawPage = chain.at(-1)?.name.text === "getRawAndEntities";
-    const calls = chain
-      .filter(({ name }) => !(isRawPage && PAGE_METHODS.includes(name.text)))
-      .map((call) => this.readCall(call));
+    const calls = this.readCalls(
+      chain.filter(({ name }) => !(isRawPage && PAGE_METHODS.includes(name.text))),
+    );
 
-    return owner && calls.every((call) => call !== undefined)
-      ? this.runtime.buildSql(owner.entity, calls)
-      : undefined;
+    return owner && calls && this.runtime.buildSql(owner.entity, calls);
+  }
+
+  private readCalls(chain: MethodCall[]): BuilderCall[] | undefined {
+    const calls = chain.map((call) => this.readCall(call));
+    return calls.every((call) => call !== undefined) ? calls : undefined;
   }
 
   private findOwner({ node, receiver, name }: MethodCall): { entity?: Entity } | undefined {
@@ -246,9 +252,10 @@ export class QueryBuilderReader {
       return args === ast.UNRESOLVED ? args : this.runtime.callFunction(name, args);
     }
 
-    if (typescript.isArrowFunction(argument)) {
-      const sql = this.symbols.getStaticValue(argument.body);
-      return typeof sql === "string" ? () => sql : ast.UNRESOLVED;
+    const condition = this.conditions.read(argument);
+
+    if (condition) {
+      return condition;
     }
 
     const type = this.checker.getTypeAtLocation(argument);

@@ -1,7 +1,7 @@
 import { ast, type ResolvedQuery, type ResolveQueryContext } from "@ts-safeql/plugin-utils";
 import path from "path";
 import type * as ts from "typescript";
-import { listBuilderCalls } from "./builder-chain";
+import { listCalls } from "./builder-chain";
 import { findUp } from "./project-files";
 import { QueryBuilderReader } from "./query-builder-reader";
 import { QueryBuilderRuntime } from "./query-builder-runtime";
@@ -38,7 +38,9 @@ export class QueryBuilders {
     }
 
     const { checker, tsNode } = unstable_typescript;
-    const chain = listBuilderCalls(tsNode, new ast.TypeScriptSymbolResolver(checker));
+    const chain = listCalls(tsNode, new ast.TypeScriptSymbolResolver(checker), ({ name }) => {
+      return name.text === "createQueryBuilder";
+    });
     const sql = chain && this.getReader(checker, tsNode.getSourceFile().fileName).readSql(chain);
 
     if (sql === undefined) {
