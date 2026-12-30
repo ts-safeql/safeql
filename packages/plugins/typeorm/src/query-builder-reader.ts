@@ -63,15 +63,14 @@ export class QueryBuilderReader {
   }
 
   /** Reads a condition function that is added to a query from elsewhere, as a query with only that condition. */
-  readCondition({ receiver, args }: MethodCall): string | undefined {
-    const [argument] = args;
-    const condition = argument && this.conditions.read(argument);
+  readCondition(call: MethodCall): string | undefined {
+    const args = this.readCall(call)?.args;
 
-    if (condition === undefined) {
+    if (typeof args?.[0] !== "function") {
       return undefined;
     }
 
-    const builder = this.checker.getNonNullableType(this.checker.getTypeAtLocation(receiver));
+    const builder = this.checker.getNonNullableType(this.checker.getTypeAtLocation(call.receiver));
     const isSelect =
       this.symbols.findExportName(builder.getSymbol(), "typeorm") === "SelectQueryBuilder";
     const type = isSelect && this.checker.getTypeArguments(builder as ts.TypeReference).at(0);
@@ -82,7 +81,7 @@ export class QueryBuilderReader {
       this.runtime.buildSql(entity, [
         { name: "createQueryBuilder", args: ["entity"] },
         { name: "select", args: ["1"] },
-        { name: "where", args: [condition] },
+        { name: "where", args },
         { name: "getRawMany", args: [] },
       ]);
 

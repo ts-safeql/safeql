@@ -748,13 +748,12 @@ function hasCallSelector(plugin: SafeQLPlugin, node: TSESTree.CallExpression): b
   return (plugin.queryNodeKinds ?? []).some((selector) => matchesQueryNodeSelector(node, selector));
 }
 
-/** Returns whether a part of a query, such as a condition, reads a table that only the rest can have. */
-function isTableOutsidePart({ query }: QuerySite, { message }: Diagnostic): boolean {
-  return (
-    query?.kind === "sql" &&
-    query.isPart === true &&
-    message.includes("FROM-clause entry for table")
-  );
+/** PostgreSQL quotes the name of a column only when the query doesn't name its table. */
+const OUTSIDE_PART = /FROM-clause entry for table|^column "[^"]+" does not exist/;
+
+/** Returns whether a part of a query, such as a condition, reads something of a table that the rest can have. */
+function isOutsidePart({ query }: QuerySite, { message }: Diagnostic): boolean {
+  return query?.kind === "sql" && query.isPart === true && OUTSIDE_PART.test(message);
 }
 
 type GetComparableString = (target: ComparableType) => string;
@@ -830,7 +829,7 @@ class QueryOutcomeChecker {
       return diagnostic === undefined ? [] : [{ conditions, sourcemaps, diagnostic }];
     });
 
-    if (failures.some(({ diagnostic }) => isTableOutsidePart(site, diagnostic))) {
+    if (failures.some(({ diagnostic }) => isOutsidePart(site, diagnostic))) {
       return [];
     }
 

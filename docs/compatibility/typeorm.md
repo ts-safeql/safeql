@@ -130,7 +130,7 @@ function onlyNew(query: SelectQueryBuilder<Member>) {
 }
 ```
 
-Here SafeQL doesn't know the rest of the query. Use `qb.alias` for the entity, as above. A function that reads a joined table, or a value that is set elsewhere, isn't checked.
+Here SafeQL doesn't know the rest of the query. Use `qb.alias` for the entity, as above. A function that reads a joined table, or a value that is set elsewhere, isn't checked. If it reads a `WITH` query that the rest adds, SafeQL reports a missing table.
 
 This needs TypeORM 0.3.7 or later. A chain is checked when all of it is written in one place. SafeQL leaves these alone:
 

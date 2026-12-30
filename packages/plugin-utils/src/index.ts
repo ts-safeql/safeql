@@ -186,7 +186,7 @@ export interface ResolvedQuery {
   kind: "sql";
   text: string;
   sourcemaps: QuerySourceMapEntry[];
-  /** Set it when the SQL is a part of a query, such as a condition. SafeQL then doesn't report a table that the rest of the query can have. */
+  /** Set it when the SQL is a part of a query, such as a condition. SafeQL then doesn't report a column of a table that the rest of the query can have. */
   isPart?: boolean;
   /** Returns one result per problem, or `undefined` when there are none. */
   typeCheck?: (

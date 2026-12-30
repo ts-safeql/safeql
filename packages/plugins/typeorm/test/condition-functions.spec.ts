@@ -145,7 +145,9 @@ describe("condition functions", () => {
         code: toSource(dedent`
           query.andWhere((qb) => \`\${qb.alias}.team_id = team.id AND team.age = 1\`);
           query.andWhere((qb) => \`EXISTS (SELECT 1 FROM teams other WHERE other.id = teams.id)\`);
+          query.andWhere(() => "name = 'a'");
           query.andWhere((qb) => \`\${qb.alias}.visits > :least\`);
+          query.andWhere((qb) => \`\${qb.alias}.visits IN (:...visits)\`);
           function filter<T extends object>(query: SelectQueryBuilder<T>) {
             query.andWhere((qb) => \`\${qb.alias}.age = 1\`);
           }
@@ -238,6 +240,8 @@ describe("condition functions", () => {
         code: toSource(dedent`
           const isAdult = (qb: SelectQueryBuilder<Member>) => \`\${qb.alias}.age > 18\`;
           query.where(isAdult);
+          query.andWhere((qb) => \`\${qb.alias}.age > '18'::int\`);
+          query.andWhere((qb) => \`\${qb.alias}.age > :age\`, { age: 18 });
           query.innerJoin("member.team", "team").andWhere(isAdult).getMany();
           query.orWhere(() => "EXISTS (SELECT 1 FROM team)");
           const started = members.createQueryBuilder("m").where(isAdult);
@@ -247,13 +251,15 @@ describe("condition functions", () => {
           { messageId: "invalidQuery", line: 15 },
           { messageId: "invalidQuery", line: 16 },
           { messageId: "invalidQuery", line: 17 },
+          { messageId: "invalidQuery", line: 18 },
+          { messageId: "invalidQuery", line: 19 },
         ],
       },
       {
         name: "should report a function in a whole query once",
         options: withConnection(),
         code: toSource(dedent`
-          members.createQueryBuilder("m").where((qb) => \`\${qb.alias}.age > 18\`).getMany();
+          members.createQueryBuilder("m").where((qb) => \`\${qb.alias}.age > 18\`).orderBy("m.id").getMany();
         `),
         errors: [{ messageId: "invalidQuery" }],
       },
