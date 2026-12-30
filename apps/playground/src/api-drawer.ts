@@ -6,9 +6,11 @@ export interface CurlToken {
 export function setupApiDrawer(trigger: HTMLElement): void {
   const drawer = document.querySelector<HTMLDialogElement>("#api-drawer")!;
   const curl = drawer.querySelector<HTMLElement>("#api-curl")!;
+  const response = drawer.querySelector<HTMLElement>("#api-response")!;
   const close = drawer.querySelector<HTMLButtonElement>("[data-close-drawer]")!;
 
   curl.replaceChildren(...curlTokens(location.origin).map(toNode));
+  response.textContent = exampleResponse(location.origin);
 
   trigger.addEventListener("click", (event) => {
     event.preventDefault();
@@ -38,6 +40,25 @@ export function curlTokens(origin: string): CurlToken[] {
     { text: " " },
     ...field("code", "query.ts"),
   ];
+}
+
+export function exampleResponse(origin: string): string {
+  return [
+    "1 problem",
+    "",
+    "Line 1 (fixed below): Type annotation doesn't match the query (- annotation, + query):",
+    "",
+    "  {",
+    "-   name: string;",
+    "+   name: string | null;",
+    "  }",
+    "",
+    "Fixed code",
+    "",
+    "sql<{ name: string | null }>`SELECT name FROM person`;",
+    "",
+    `Open in the playground: ${origin}/#…`,
+  ].join("\n");
 }
 
 function field(name: string, file: string): CurlToken[] {

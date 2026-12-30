@@ -379,6 +379,10 @@ main {
   font-size: var(--label-size);
 }
 
+.snippet + .drawer-note {
+  margin-top: 12px;
+}
+
 .drawer-note code {
   padding: 2px 5px;
   border-radius: var(--radius-control);

@@ -128,18 +128,22 @@
             <code>/check</code>
           </h3>
           <p>
-            Send your SQL schema and TypeScript file to SafeQL. The response includes diagnostics,
-            inferred types, and a copy of your code with corrected types.
+            Check a TypeScript file against a SQL schema. SafeQL replies with the problems it finds,
+            the types it infers, and a copy of your code with its type annotations fixed.
           </p>
         </section>
         <section>
           <h3>Request</h3>
           <pre class="snippet"><code id="api-curl"></code></pre>
         </section>
-        <p class="drawer-note">
-          Add <code>Accept: application/json</code> for a JSON response. Each request runs in a fresh
-          database. Nothing is saved.
-        </p>
+        <section>
+          <h3>Response</h3>
+          <pre class="snippet"><code id="api-response"></code></pre>
+          <p class="drawer-note">
+            Add <code>Accept: application/json</code> to get JSON instead.
+          </p>
+        </section>
+        <p class="drawer-note">Each request runs on its own empty database, and nothing is saved.</p>
         <nav class="drawer-links">
           <a href="https://safeql.dev/guide/playground-api.html" target="_blank" rel="noopener"
             >Full documentation</a
