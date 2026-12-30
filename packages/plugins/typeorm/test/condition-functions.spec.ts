@@ -1,0 +1,159 @@
+import { rules } from "@ts-safeql/eslint-plugin";
+import { createPluginRuleTester, usePluginTestDatabase } from "@ts-safeql/test-utils/rule-tester";
+import dedent from "dedent";
+import path from "path";
+import { describe } from "vitest";
+
+const ruleTester = createPluginRuleTester(path.resolve(__dirname, "./ts-fixture"));
+
+const typeormPlugin = {
+  package: path.resolve(__dirname, "../src/index.ts"),
+  config: { dataSource: "test/ts-fixture/data-source.ts" },
+};
+
+const schema = dedent`
+  CREATE TABLE teams (id SERIAL PRIMARY KEY, name TEXT NOT NULL);
+
+  CREATE TABLE members (
+    id INTEGER PRIMARY KEY GENERATED ALWAYS AS IDENTITY,
+    first_name TEXT NOT NULL,
+    nickname TEXT,
+    visits INTEGER NOT NULL DEFAULT 0,
+    joined_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    initial TEXT GENERATED ALWAYS AS (left(first_name, 1)) STORED,
+    team_id INTEGER NOT NULL REFERENCES teams (id)
+  );
+`;
+
+const toSource = (code: string) => dedent`
+  import type { DeleteQueryBuilder, Repository, SelectQueryBuilder } from "typeorm";
+  import { Member } from "./entity/member";
+  import { Team } from "./entity/team";
+
+  declare const members: Repository<Member>;
+  declare const name: string;
+  declare const names: string[];
+  declare const isNamed: boolean;
+
+  ${code}
+`;
+
+describe("condition functions", () => {
+  const withConnection = usePluginTestDatabase({ plugins: [typeormPlugin], schema });
+
+  ruleTester.run("check-sql", rules["check-sql"], {
+    valid: [
+      {
+        name: "should accept a function that sets its own values",
+        options: withConnection(),
+        code: toSource(dedent`
+          const toValues = (names: string[]) => ({ names, least: names.length });
+
+          const inTeams = (names: string[]) => (qb: SelectQueryBuilder<Member>) => {
+            qb.setParameters(toValues(names)).setParameter("most", 10);
+            return \`EXISTS (
+              SELECT 1 FROM teams t
+              WHERE t.id = \${qb.alias}.team_id AND t.name = ANY(:names)
+            ) AND \${qb.alias}.visits BETWEEN :least AND :most\`;
+          };
+
+          members.createQueryBuilder("m").where("m.id > :id", { id: 1 }).andWhere(inTeams(names)).getMany();
+          members.createQueryBuilder("other").where(inTeams(names)).getMany();
+        `),
+      },
+      {
+        name: "should accept a subquery",
+        options: withConnection(),
+        code: toSource(dedent`
+          members.createQueryBuilder("m").where((qb) => {
+            const teams = qb.subQuery().select("t.id").from(Team, "t").where("t.name = :name").getQuery();
+            return "m.team_id IN " + teams;
+          }).setParameter("name", name).getMany();
+        `),
+      },
+      {
+        name: "should leave a function whose SQL is only known when the code runs",
+        options: withConnection(),
+        code: toSource(dedent`
+          members.createQueryBuilder("m").where(() => \`m.age = \${name}\`).getMany();
+          members.createQueryBuilder("m").where((qb) => {
+            if (isNamed) {
+              qb.setParameter("age", 1);
+            }
+            return "m.age = :age";
+          }).getMany();
+          members.createQueryBuilder("m").where((qb) => {
+            qb.setParameters(JSON.parse(name));
+            return "m.age = :age";
+          }).getMany();
+          let condition = () => "m.age = 1";
+          condition = () => "m.visits = 1";
+          members.createQueryBuilder("m").where(condition).getMany();
+          function list(condition: () => string) {
+            return members.createQueryBuilder("m").where(condition).getMany();
+          }
+        `),
+      },
+    ],
+    invalid: [
+      {
+        name: "should report a wrong column in a function, wherever it is written",
+        options: withConnection(),
+        code: toSource(dedent`
+          members.createQueryBuilder("m").where((qb) => {
+            qb.setParameter("age", 18);
+            return "m.age = :age";
+          }).getMany();
+
+          const isAdult = (qb: SelectQueryBuilder<Member>) => \`\${qb.alias}.age > 18\`;
+          members.createQueryBuilder("m").where(isAdult).getMany();
+
+          const isOlder = (age: number): ((qb: SelectQueryBuilder<Member>) => string) => (qb) => {
+            const values = { age };
+            qb.setParameters(values);
+            return \`\${qb.alias}.age > :age\`;
+          };
+          members.createQueryBuilder("m").where("m.id = 1").orWhere(isOlder(18)).getMany();
+
+          function isYounger(age: number) {
+            return function (qb: DeleteQueryBuilder<Member>) {
+              qb.setParameter("age", age);
+              return "age < :age";
+            };
+          }
+          members.createQueryBuilder().delete().where(isYounger(18)).execute();
+
+          class Members {
+            list() {
+              return members.createQueryBuilder("m").where(this.hasAge(18)).getMany();
+            }
+
+            private readonly isOld = () => "m.age > 80";
+
+            listOld() {
+              return members.createQueryBuilder("m").where(this.isOld).getMany();
+            }
+
+            private hasAge(age: number) {
+              return (qb: SelectQueryBuilder<Member>) => {
+                qb.setParameters({ age });
+                return "m.age = :age";
+              };
+            }
+          }
+        `),
+        errors: Array.from({ length: 6 }, () => ({ messageId: "invalidQuery" as const })),
+      },
+      {
+        name: "should report a wrong column in a subquery",
+        options: withConnection(),
+        code: toSource(dedent`
+          members.createQueryBuilder("m").where((qb) => {
+            return \`m.team_id IN \${qb.subQuery().select("t.id").from(Team, "t").where("t.age = 1").getQuery()}\`;
+          }).getMany();
+        `),
+        errors: [{ messageId: "invalidQuery" }],
+      },
+    ],
+  });
+});

@@ -110,24 +110,35 @@ export class QueryBuilderRuntime {
     this.dataSource.createQueryRunner = () => this.createRecorder();
 
     attempt(() => {
-      let receiver: unknown = entity ? this.dataSource.getRepository(entity) : this.dataSource;
-
-      for (const { name, args } of calls) {
-        if (!this.hasOnlyListed(receiver)) {
-          return;
-        }
-
-        if (name === "execute") {
-          fillRows(receiver);
-        } else if (CONDITION_METHODS.includes(name)) {
-          fillObjects(args[0], getExpressionMap(receiver).mainAlias);
-        }
-
-        receiver = callMethod(sendAtOnce(receiver), name, args);
-      }
+      this.run(entity ? this.dataSource.getRepository(entity) : this.dataSource, calls);
     });
 
     return this.sent[0];
+  }
+
+  /** Makes the calls on a builder. Fails when one of them reads an entity that isn't listed. */
+  run(builder: unknown, calls: BuilderCall[]): unknown {
+    let receiver = builder;
+
+    for (const { name, args } of calls) {
+      if (!this.hasOnlyListed(receiver)) {
+        throw new Error("The query reads an entity of another data source.");
+      }
+
+      if (name === "execute") {
+        fillRows(receiver);
+      } else if (CONDITION_METHODS.includes(name)) {
+        fillObjects(args[0], getExpressionMap(receiver).mainAlias);
+      }
+
+      receiver = callMethod(sendAtOnce(receiver), name, args);
+    }
+
+    return receiver;
+  }
+
+  getAlias(builder: unknown): string {
+    return (builder as { alias: string }).alias;
   }
 
   private loadDataSource(): DataSource {

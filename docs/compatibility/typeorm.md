@@ -109,6 +109,19 @@ If the schema has a `target` class and your data source lists it, it can be in a
 
 Give each schema its own type. When two schemas share one, SafeQL can check a `Repository<Member>` against the wrong table, for example in a class that gets the repository in its constructor.
 
+A condition can also be a function that sets its own values, so you can share it between queries:
+
+```ts
+const joinedAfter = (date: Date) => (qb: SelectQueryBuilder<Member>) => {
+  qb.setParameters({ date });
+  return `${qb.alias}.joinedAt > :date`;
+};
+
+members.createQueryBuilder("m").where(joinedAfter(date)).getMany();
+```
+
+SafeQL reads such a function when its SQL is written in it, without an `if`.
+
 This needs TypeORM 0.3.7 or later. A chain is checked when all of it is written in one place. SafeQL leaves these alone:
 
 - A builder that is stored in a variable, for example to add a condition in an `if`.
@@ -116,7 +129,7 @@ This needs TypeORM 0.3.7 or later. A chain is checked when all of it is written 
 - The type of a value, such as a string for `:id` in `where("m.id = :id", { id: name })`. SafeQL checks the rest of the query.
 - A missing column in an insert whose row comes from a variable, such as `values(rows)`. SafeQL checks the rest of the query.
 - An entity from a built package that keeps its types in another folder than its code.
-- Conditions in a callback, such as `new Brackets((qb) => ...)`, and subqueries in a callback.
+- Conditions in `new Brackets((qb) => ...)`, and subqueries in a callback of another method than `where()`, such as `leftJoin()`.
 - `find()`, `save()` and the other repository methods.
 
 ## Building the database from your migrations
