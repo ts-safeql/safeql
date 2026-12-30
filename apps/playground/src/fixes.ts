@@ -17,3 +17,9 @@ export function selectFixes(problems: readonly { readonly fix?: Fix }[]): Fix[] 
 
   return selected;
 }
+
+export function applyFixes(code: string, fixes: readonly Fix[]): string {
+  return fixes.reduceRight((text, { range: [from, to], text: fixed }) => {
+    return text.slice(0, from) + fixed + text.slice(to);
+  }, code);
+}

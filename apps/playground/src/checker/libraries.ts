@@ -5,6 +5,7 @@ interface Library {
   readonly plugin?: {
     readonly package: string;
     readonly config?: Record<string, unknown>;
+    readonly configToRunCode?: Record<string, unknown>;
     readonly load: () => Promise<unknown>;
   };
 }
@@ -38,7 +39,7 @@ const libraries: Record<string, Library> = {
     types: () => import("virtual:package-types/typeorm"),
     plugin: {
       package: "@ts-safeql/plugin-typeorm",
-      config: { dataSource: "query.ts" },
+      configToRunCode: { dataSource: "query.ts" },
       load: () => import("@ts-safeql/plugin-typeorm"),
     },
   },
@@ -65,9 +66,11 @@ export async function loadLibraries(code: string): Promise<TypeFiles> {
 }
 
 /** Sets SafeQL up as a project with these libraries does. The URL is only a name in the page. */
-export function buildConnection(code: string, databaseUrl: string) {
+export function buildConnection(code: string, databaseUrl: string, { canRunCode = true } = {}) {
   const plugins = listLibraries(code).flatMap(({ plugin }) => {
-    return plugin ? [{ package: plugin.package, config: plugin.config }] : [];
+    if (!plugin) return [];
+    const config = { ...plugin.config, ...(canRunCode && plugin.configToRunCode) };
+    return [{ package: plugin.package, config }];
   });
 
   return plugins.length > 0 ? { databaseUrl, plugins } : { databaseUrl, targets: [{ tag: "sql" }] };

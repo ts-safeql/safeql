@@ -31,11 +31,19 @@ interface OpenDatabase {
 }
 
 export class PlaygroundChecker {
-  private readonly linter = new SafeQLLinter((requests) => {
-    return Promise.all(requests.map((request) => this.answerRequest(request)));
-  });
-
+  private readonly linter: SafeQLLinter;
   private database: OpenDatabase | undefined;
+  private emptyDatabase: Blob | undefined;
+
+  /** TypeORM's query builder can only be checked by running the entities in the code. */
+  constructor({ canRunCode = true } = {}) {
+    this.linter = new SafeQLLinter({
+      canRunCode,
+      answerRequests: (requests) => {
+        return Promise.all(requests.map((request) => this.answerRequest(request)));
+      },
+    });
+  }
 
   async check({ schema, code }: PlaygroundFiles): Promise<CheckResult> {
     let tables: readonly DatabaseTable[];
@@ -57,7 +65,7 @@ export class PlaygroundChecker {
     await this.database?.host.close();
     this.database = undefined;
 
-    const database = await PGlite.create();
+    const database = await this.createDatabase();
     const connection: unknown = new PGliteConnection(database);
     const sql = connection as PostgresDatabaseHostOptions["sql"];
 
@@ -72,6 +80,17 @@ export class PlaygroundChecker {
     const host = new PostgresDatabaseHost({ key: "playground", sql });
     this.database = { schema, host, tables: await listTables(database) };
     return this.database;
+  }
+
+  /** A copy of an empty database starts much faster than a new one. */
+  private async createDatabase(): Promise<PGlite> {
+    if (this.emptyDatabase) {
+      return PGlite.create({ loadDataDir: this.emptyDatabase });
+    }
+
+    const database = await PGlite.create();
+    this.emptyDatabase = await database.dumpDataDir("none");
+    return database;
   }
 
   private async answerRequest(request: WorkerRequest) {

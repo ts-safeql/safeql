@@ -1,9 +1,9 @@
 import type { PlaygroundFiles } from "./checker/checker";
 
-export async function createShareLink(files: PlaygroundFiles): Promise<string> {
+export async function createShareLink(files: PlaygroundFiles, page: string): Promise<string> {
   const text = new TextEncoder().encode(JSON.stringify(files));
   const bytes = await runThrough(text, new CompressionStream("deflate-raw"));
-  const url = new URL(location.href);
+  const url = new URL(page);
   url.hash = toBase64Url(bytes);
   return url.href;
 }

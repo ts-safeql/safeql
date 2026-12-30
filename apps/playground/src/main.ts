@@ -51,7 +51,7 @@ exampleList.addEventListener("change", () => {
 });
 
 share.addEventListener("click", async () => {
-  const link = await createShareLink(readFiles());
+  const link = await createShareLink(readFiles(), location.href);
   history.replaceState(null, "", link);
   await navigator.clipboard.writeText(link);
   showCopied(true);

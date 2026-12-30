@@ -1,16 +1,13 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { createShareLink, readShareLink } from "../src/share-link";
 
 const files = { schema: "CREATE TABLE person (name text);", code: "sql`SELECT 'é 😀'`;" };
+const page = "https://playground.test/?a=1#old";
 
 describe("share link", () => {
-  beforeEach(() => {
-    vi.stubGlobal("location", { href: "https://playground.test/?a=1#old" });
-  });
-
   it("should give back the files it was made from", async () => {
     // ACT
-    const link = await createShareLink(files);
+    const link = await createShareLink(files, page);
 
     // ASSERT
     expect(link).toMatch(/^https:\/\/playground\.test\/\?a=1#[\w-]+$/);
@@ -19,7 +16,7 @@ describe("share link", () => {
 
   it("should give nothing for a link without files, or one that was cut short", async () => {
     // ARRANGE
-    const link = await createShareLink(files);
+    const link = await createShareLink(files, page);
 
     // ACT
     const results = await Promise.all([

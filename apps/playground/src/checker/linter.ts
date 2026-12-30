@@ -21,9 +21,12 @@ export const SQL_TAG = `
   declare function sql<T = unknown>(text: TemplateStringsArray, ...values: unknown[]): Promise<T[]>;
 `;
 
-export type AnswerRequests = (
-  requests: readonly WorkerRequest[],
-) => Promise<readonly WorkerResponse[]>;
+export interface SafeQLLinterOptions {
+  readonly canRunCode: boolean;
+  readonly answerRequests: (
+    requests: readonly WorkerRequest[],
+  ) => Promise<readonly WorkerResponse[]>;
+}
 
 export interface QueryType {
   readonly line: number;
@@ -53,7 +56,7 @@ export class SafeQLLinter {
   private readonly programs = new TypeScriptProgramBuilder(new Map([["/globals.d.ts", SQL_TAG]]));
   private readonly linter = new Linter({ cwd: "/" });
 
-  constructor(private readonly answerRequests: AnswerRequests) {}
+  constructor(private readonly options: SafeQLLinterOptions) {}
 
   async lint(code: string): Promise<LintResult> {
     this.programs.addPackageFiles(await loadLibraries(code));
@@ -70,7 +73,7 @@ export class SafeQLLinter {
       return { messages: firstMessages, types: [] };
     }
 
-    const answers = await this.answerRequests(asked);
+    const answers = await this.options.answerRequests(asked);
     const messages = this.verify(code, program, () => answers);
     const calls = listSqlCalls(program.getSourceFile(QUERY_FILE)!);
 
@@ -108,14 +111,13 @@ export class SafeQLLinter {
 
   private verify(code: string, program: ts.Program, checkQueries: CheckQueries) {
     const rule = createCheckSqlRule({ checkQueries, findProjectDir: () => "/" });
+    const connections = buildConnection(code, DATABASE_URL, this.options);
 
     const config = {
       files: ["**/*.ts"],
       languageOptions: { parser: createProgramParser(program) },
       plugins: { "@ts-safeql": { rules: { "check-sql": rule } } },
-      rules: {
-        "@ts-safeql/check-sql": ["error", { connections: buildConnection(code, DATABASE_URL) }],
-      },
+      rules: { "@ts-safeql/check-sql": ["error", { connections }] },
     } as unknown as Linter.Config;
 
     return this.linter.verify(code, config, QUERY_FILE);
