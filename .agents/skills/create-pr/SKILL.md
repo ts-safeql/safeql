@@ -35,9 +35,9 @@ The changeset becomes the release note, so write it for someone who uses SafeQL.
 
 Greptile reviews every PR. The second review comes from diff-review when it runs on the PR, and from CodeRabbit when it doesn't, as on many contributor PRs. Merge only when both have reviewed the latest commit and left no open findings.
 
-- Push fixes in one batch per review round.
+- Push fixes in one batch per review round, because each push starts new reviews and not every push gets one.
 - CodeRabbit reviews each push. diff-review does too, up to ten times per PR, but it reviews a PR from a fork only once.
-- To get another diff-review, a maintainer presses "Review again" in its comment, or adds the `diff-review` label again.
+- To get another diff-review, a maintainer presses "Review again" in its comment.
 - Greptile reviews once, when the PR opens. Comment `@greptileai` to ask for another review.
 - Check each finding against the code. Fix what is real, with a test; decline the rest.
 - Reply only when the code can't speak for itself, such as when declining a finding. Write a few words as the author, and never thank or praise a bot. After a fix, resolve the thread.
