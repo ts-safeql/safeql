@@ -174,6 +174,21 @@ describe("PluginTypeFactsReader", () => {
     expect(found).toEqual([null, []]);
   });
 
+  it("should find the expression of a TypeScript node, and nothing for another kind of node", () => {
+    // ARRANGE
+    const { types, target } = readTarget({
+      "main.ts": `export const target = [1, ...[2], (id: number) => id];`,
+    });
+    const [value, spread, callback] = listElements(target).map((node) => types.getTsNode(node));
+    const parameters = TS.isArrowFunction(callback) ? callback.parameters : [];
+
+    // ACT
+    const found = [value, spread, ...parameters].map((node) => types.findExpression(node));
+
+    // ASSERT
+    expect(found).toEqual([expect.objectContaining({ type: "Literal" }), null, null]);
+  });
+
   it("should match the name a package exports and not the name a local file gives it", () => {
     // ARRANGE
     const { types, target } = readTarget({

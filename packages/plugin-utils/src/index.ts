@@ -70,8 +70,8 @@ export interface PluginProjectFacts {
 export interface UnstableTypeScriptAccess {
   readonly checker: ts.TypeChecker;
   readonly tsNode: ts.Node;
-  /** Returns the ESTree node of a TypeScript expression, or `null` when it has none. Missing when SafeQL is older than the plugin. */
-  findExpression?(tsNode: ts.Expression): TSESTree.Expression | null;
+  /** Returns the ESTree node of a TypeScript expression, or `null` when the node is not an expression or has none. Missing when SafeQL is older than the plugin. */
+  findExpression?(tsNode: ts.Node): TSESTree.Expression | null;
 }
 
 export interface ExpressionContext {

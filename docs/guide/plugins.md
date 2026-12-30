@@ -230,7 +230,7 @@ interface ExpressionContext {
   unstable_typescript: {
     checker: ts.TypeChecker;
     tsNode: ts.Node;
-    findExpression?(tsNode: ts.Expression): TSESTree.Expression | null;
+    findExpression?(tsNode: ts.Node): TSESTree.Expression | null;
   } | null;
 }
 
