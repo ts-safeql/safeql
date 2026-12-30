@@ -11,4 +11,4 @@ A plugin can now have SafeQL check only the SQL of a function call, without aski
 db.run("all");
 ```
 
-A plugin's own `typeCheck` now also runs when the function is generic.
+A plugin's own `typeCheck` now also runs when the function is generic, in place of SafeQL's check.
