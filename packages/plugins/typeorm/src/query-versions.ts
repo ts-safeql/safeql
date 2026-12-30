@@ -1,16 +1,25 @@
-import { ast, typescript } from "@ts-safeql/plugin-utils";
-import type * as ts from "typescript";
-import type { Scoped, ScopeResolver } from "./scope";
+import type { ast } from "@ts-safeql/plugin-utils";
+
+export type Value = ast.StaticValue | undefined;
 
 type Answer = { condition: string; isTrue: boolean };
+
+type Condition = {
+  /** The expression that the condition is about, such as `kind` in `kind === "a"`. */
+  subject: string;
+  test: string;
+  /** Every value that the subject can have, when its type names them. */
+  values?: Value[];
+  isMatch: (value: Value) => boolean;
+};
 
 const MAX_VERSIONS = 64;
 
 /** Reads a query once for each way its choices can turn out, such as both sides of `isNamed ? a : b`. */
 export class QueryVersions {
   private answers: Answer[] = [];
-
-  constructor(private readonly scopes: ScopeResolver) {}
+  /** The values that each subject can still have in this version. */
+  private readonly values = new Map<string, Value[]>();
 
   /** Returns every SQL that the query can have, or `undefined` when one isn't known or there are too many. */
   list(read: () => string | undefined): string[] | undefined {
@@ -18,6 +27,7 @@ export class QueryVersions {
     this.answers = [];
 
     for (let count = 0; count < MAX_VERSIONS; count++) {
+      this.values.clear();
       const text = read();
 
       if (text === undefined) {
@@ -34,71 +44,31 @@ export class QueryVersions {
     return undefined;
   }
 
-  /** Returns whether the condition is true in this version. It is both in turn when the code doesn't tell. */
-  isTrue(condition: Scoped): boolean {
-    const resolved = this.scopes.resolve(condition);
+  /** Returns the answer in this version, which fits the earlier answers about the same subject. */
+  answer({ subject, test, values, isMatch }: Condition): boolean {
+    const possible = this.values.get(subject) ?? values;
 
-    if (resolved === undefined) {
-      return false;
+    if (possible === undefined) {
+      return this.pick(`${subject} ${test}`);
     }
 
-    const { node, scope } = resolved;
+    const matching = possible.filter(isMatch);
+    const others = possible.filter((value) => !isMatch(value));
 
-    if (
-      typescript.isPrefixUnaryExpression(node) &&
-      node.operator === typescript.SyntaxKind.ExclamationToken
-    ) {
-      return !this.isTrue({ node: node.operand, scope });
+    if (matching.length === 0 || others.length === 0) {
+      return others.length === 0;
     }
 
-    if (typescript.isBinaryExpression(node)) {
-      const left = { node: node.left, scope };
-      const right = { node: node.right, scope };
-
-      switch (node.operatorToken.kind) {
-        case typescript.SyntaxKind.AmpersandAmpersandToken:
-          return this.isTrue(left) && this.isTrue(right);
-        case typescript.SyntaxKind.BarBarToken:
-          return this.isTrue(left) || this.isTrue(right);
-        case typescript.SyntaxKind.EqualsEqualsEqualsToken:
-          return this.isEqual(left, right);
-        case typescript.SyntaxKind.ExclamationEqualsEqualsToken:
-          return !this.isEqual(left, right);
-      }
-    }
-
-    const value = this.scopes.getValue(resolved);
-    return value === ast.UNRESOLVED ? this.pick(this.describe(resolved)) : Boolean(value);
+    const isTrue = this.pick(`${subject} ${test}`);
+    this.values.set(subject, isTrue ? matching : others);
+    return isTrue;
   }
 
-  private isEqual(left: Scoped, right: Scoped): boolean {
-    const values = [left, right].map((each) => this.scopes.getValue(each));
-
-    return values.includes(ast.UNRESOLVED)
-      ? this.pick(`${this.describe(left)} === ${this.describe(right)}`)
-      : values[0] === values[1];
+  /** Sets the value that a subject has in this version, for one whose type doesn't name its values. */
+  setValue(subject: string, value: Value): void {
+    this.values.set(subject, [value]);
   }
 
-  /** Returns the text of a condition and of the arguments in it, which differ between calls of a helper. */
-  private describe(from: Scoped): string {
-    const { node, scope } = this.scopes.resolve(from) ?? from;
-    const parts = [node.getSourceFile().fileName, node.getText()];
-
-    const visit = (child: ts.Node): void => {
-      const argument = this.scopes.findArgument(child, scope);
-
-      if (argument) {
-        parts.push(this.describe(argument));
-      } else {
-        typescript.forEachChild(child, visit);
-      }
-    };
-
-    visit(node);
-    return parts.join(" ");
-  }
-
-  /** Returns one answer for the same condition, wherever it is in the version. */
   private pick(condition: string): boolean {
     const known = this.answers.find((answer) => answer.condition === condition);
 

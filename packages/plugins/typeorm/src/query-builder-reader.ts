@@ -1,6 +1,7 @@
 import { ast, typescript } from "@ts-safeql/plugin-utils";
 import type * as ts from "typescript";
 import type { MethodCall } from "./builder-chain";
+import { ChoiceReader } from "./choice-reader";
 import {
   type BuilderCall,
   type Entity,
@@ -45,18 +46,21 @@ const ENTITY_OWNERS = ["Repository", "BaseEntity"];
 export class QueryBuilderReader {
   private readonly symbols: ast.TypeScriptSymbolResolver;
   private readonly sql: SqlReader;
-  private readonly versions: QueryVersions;
+  private readonly versions = new QueryVersions();
+  private readonly scopes: ScopeResolver;
+  private readonly choices: ChoiceReader;
 
   constructor(
     private readonly checker: ts.TypeChecker,
     private readonly runtime: QueryBuilderRuntime,
   ) {
     this.symbols = new ast.TypeScriptSymbolResolver(checker);
-    const scopes = new ScopeResolver(this.symbols);
-    this.versions = new QueryVersions(scopes);
+    this.scopes = new ScopeResolver(this.symbols);
+    const { symbols, scopes, versions } = this;
+    this.choices = new ChoiceReader({ checker, symbols, scopes, versions });
     this.sql = new SqlReader({
-      symbols: this.symbols,
-      versions: this.versions,
+      symbols,
+      choices: this.choices,
       scopes,
       runtime,
       readCalls: (chain, scope) => this.readCalls(chain, scope),
@@ -271,8 +275,11 @@ export class QueryBuilderReader {
     const canBeSql = use !== "value" || this.canBeSql(type);
 
     if (typescript.isConditionalExpression(argument) && canBeSql) {
-      const isTrue = this.versions.isTrue({ node: argument.condition, scope });
-      return this.readArgument(isTrue ? argument.whenTrue : argument.whenFalse, use, scope);
+      return this.readArgument(this.choices.pickSide(argument, scope), use, scope);
+    }
+
+    if (use !== "value" && this.scopes.resolve({ node: argument, scope }) === undefined) {
+      return undefined;
     }
 
     const known = this.symbols.getStaticValue(argument);

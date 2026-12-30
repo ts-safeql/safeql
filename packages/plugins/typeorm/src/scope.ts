@@ -42,12 +42,6 @@ export class ScopeResolver {
       : { node: expression, scope };
   }
 
-  /** Returns the value when it is written in the code, or `UNRESOLVED`. */
-  getValue(from: Scoped): ast.StaticValue | typeof ast.UNRESOLVED | undefined {
-    const resolved = this.resolve(from);
-    return resolved && this.symbols.getStaticValue(resolved.node);
-  }
-
   findArgument(node: ts.Node, scope: Scope): Scoped | undefined {
     const symbol = typescript.isIdentifier(node) ? this.symbols.getSymbol(node) : undefined;
     return symbol && scope.args.get(symbol);
