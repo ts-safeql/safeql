@@ -278,39 +278,45 @@ class PostgresExpressionSqlBuilder {
 
     const helperKind = getLastPositionedHelperKeyword(precedingSQL);
 
-    const build = (value: StaticValue | typeof unresolvedValue) => {
-      return value === unresolvedValue
+    const staticSQL =
+      firstValue === unresolvedValue
         ? undefined
-        : buildPositionedHelperSQL({ helperKind, value, columnNames });
-    };
+        : buildPositionedHelperSQL({ helperKind, value: firstValue, columnNames });
 
-    return (
-      build(firstValue) ?? build(this.readTypedValue(firstArg, helperKind, columnNames)) ?? false
-    );
+    return staticSQL ?? this.buildRuntimeHelperSQL(firstArg, helperKind, columnNames);
   }
 
-  private readTypedValue(
+  private buildRuntimeHelperSQL(
     node: TSESTree.Node,
     helperKind: string | undefined,
     columnNames: string[],
-  ): StaticValue | typeof unresolvedValue {
+  ): string | false | undefined {
+    const element = this.types.getArrayElementTypeText(node);
     const keys = this.types.listRowKeys?.(node) ?? null;
+    const names = columnNames.length > 0 ? columnNames : [...(keys ?? [])];
 
-    switch (helperKind) {
-      case "insert":
-      case "update": {
-        const names = columnNames.length > 0 ? columnNames : (keys ?? []);
-        return names.length > 0
-          ? Object.fromEntries(names.map((name) => [name, runtimeValue]))
-          : unresolvedValue;
-      }
-      case "in": {
-        const isList = this.types.getArrayElementTypeText(node) !== null && keys?.length === 0;
-        return isList ? [runtimeValue] : unresolvedValue;
-      }
-      default:
-        return unresolvedValue;
+    if (helperKind === "insert" && names.length > 0) {
+      return buildInsertHelperSQL(toRuntimeRow(names), names);
     }
+
+    if (helperKind === "update" && names.length > 0 && element === null) {
+      return buildUpdateHelperSQL(toRuntimeRow(names), names);
+    }
+
+    if (helperKind === "in" && keys?.length === 0 && element !== null) {
+      return buildPlaceholders(1);
+    }
+
+    if (keys === null || helperKind === "values") {
+      return false;
+    }
+
+    const isValid =
+      keys.length > 0
+        ? isSelectHelper(helperKind)
+        : (element ?? this.types.getTypeText(node)) !== "number";
+
+    return isValid ? false : undefined;
   }
 
   private findColumnNames(nodes: readonly TSESTree.CallExpressionArgument[]): string[] | undefined {
@@ -901,6 +907,14 @@ function getLastPositionedHelperKeyword(precedingSQL: string): string | undefine
 
 function buildPlaceholders(count: number): string {
   return `(${Array.from({ length: count }, () => "$N").join(", ")})`;
+}
+
+function isSelectHelper(helperKind: string | undefined): boolean {
+  return helperKind === "select" || helperKind === "as" || helperKind === "returning";
+}
+
+function toRuntimeRow(names: string[]): Record<string, StaticValue> {
+  return Object.fromEntries(names.map((name) => [name, runtimeValue]));
 }
 
 function isStringArray(value: unknown): value is string[] {

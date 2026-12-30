@@ -56,11 +56,12 @@ describe("postgres-js helpers with a value that is only known at runtime", () =>
         `,
       ),
       accept(
-        "an instance of a class that has methods",
+        "an instance of a class with more than its columns",
         dedent`
           class Person {
+            #greeting = "Hi";
             constructor(readonly id: number, readonly name: string) {}
-            greet() { return this.label; }
+            greet() { return this.#greeting + this.label; }
             get label() { return this.name; }
           }
           const insert = (person: Person) => sql\`INSERT INTO person \${sql(person)}\`;
@@ -93,8 +94,18 @@ describe("postgres-js helpers with a value that is only known at runtime", () =>
         dedent`
           const list = (table: string) => sql\`SELECT id FROM \${sql(table)}\`;
           const sort = (column: "id" | "name") => sql\`SELECT id FROM person ORDER BY \${sql(column)}\`;
+          const sortSome = (column: string) =>
+            sql\`SELECT id FROM person WHERE id IN (1, 2) ORDER BY \${sql(column)}\`;
           const pick = (columns: string[]) => sql\`SELECT \${sql(columns)} FROM person\`;
           const insert = (table: string) => sql\`INSERT INTO \${sql(table)} (id) VALUES (1)\`;
+          const update = (table: string) => sql\`UPDATE \${sql(table)} SET id = 1\`;
+        `,
+      ),
+      accept(
+        "rows in VALUES and a row in SELECT, whose size or types are not known",
+        dedent`
+          const list = (ids: number[][]) => sql\`SELECT id FROM (VALUES \${sql(ids)}) AS x(id)\`;
+          const select = (row: { id: number }) => sql\`SELECT \${sql(row)}\`;
         `,
       ),
     ],
@@ -128,6 +139,52 @@ describe("postgres-js helpers with a value that is only known at runtime", () =>
           at: "nam FROM",
         },
       ),
+      report(
+        "a list of numbers where PostgreSQL needs an array",
+        dedent`
+          const find = (ids: number[]) =>
+            sql\`SELECT id FROM person WHERE id = ANY(\${sql(ids)})\`;
+        `,
+        { error: describeUnknownType("Helper<number[], []>"), at: "sql(ids)})`" },
+      ),
+      report(
+        "an array of rows in an UPDATE, which takes one row",
+        dedent`
+          type Person = { id: number; name: string };
+          const update = (people: Person[]) => sql\`UPDATE person SET \${sql(people)}\`;
+        `,
+        { error: describeUnknownType("Helper<Person[], []>"), at: "sql(people)}`" },
+      ),
+      report(
+        "one value or whole rows in a list of values",
+        dedent`
+          type Person = { id: number; name: string };
+          const findOne = (id: number) => sql\`SELECT id FROM person WHERE id IN \${sql(id)}\`;
+          const findRows = (people: Person[]) => sql\`SELECT id FROM person WHERE id IN \${sql(people)}\`;
+        `,
+        { error: describeUnknownType("Helper<number, []>"), at: "sql(id)}`" },
+        { error: describeUnknownType("Helper<Person[], []>"), at: "sql(people)}`" },
+      ),
     ],
   });
 });
+
+function describeUnknownType(type: string) {
+  return dedent`
+    The type "${type}" has no corresponding PostgreSQL type.
+    Please add it manually using the "overrides.types" option:
+    \`\`\`ts
+    {
+      "connections": {
+        ...,
+        "overrides": {
+          "types": {
+            "PG TYPE (e.g. 'date')": "${type}"
+          }
+        }
+      }
+    }
+    \`\`\`
+    Read docs - https://safeql.dev/api/#connections-overrides-types-optional
+  `;
+}

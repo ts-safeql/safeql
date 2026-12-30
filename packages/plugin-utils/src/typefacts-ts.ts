@@ -251,8 +251,13 @@ export class PluginTypeFactsReader implements PluginTypeFacts {
 
     return this.checker
       .getPropertiesOfType(type)
-      .filter(({ flags }) => !(flags & (TS.SymbolFlags.Method | TS.SymbolFlags.Accessor)))
+      .filter((property) => !isAccessorOrPrivate(property) && !this.isFunction(property))
       .map((property) => property.name);
+  }
+
+  private isFunction(property: ts.Symbol): boolean {
+    const type = this.checker.getNonNullableType(this.checker.getTypeOfSymbol(property));
+    return type.getCallSignatures().length > 0;
   }
 
   private getBoundTypeText(type: ts.Type): string {
@@ -310,6 +315,11 @@ export class PluginTypeFactsReader implements PluginTypeFacts {
       ];
     });
   }
+}
+
+function isAccessorOrPrivate({ escapedName, declarations = [] }: ts.Symbol): boolean {
+  const isPrivateOrSymbol = /^__[#@]/.test(String(escapedName));
+  return isPrivateOrSymbol || declarations.some((declaration) => TS.isAccessor(declaration));
 }
 
 function isPlainValue(type: ts.Type): boolean {

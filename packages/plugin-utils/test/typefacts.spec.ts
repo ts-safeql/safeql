@@ -69,7 +69,16 @@ describe("PluginTypeFactsReader", () => {
     // ARRANGE
     const { types, target } = readTarget({
       "main.ts": dedent`
-        class Member { id = 1; name?: string; save() {} get label() { return this.name; } }
+        declare const brand: unique symbol;
+        class Member {
+          #cache = 1;
+          readonly [brand] = "Member";
+          id = this.#cache;
+          name?: string;
+          save() {}
+          onSave?: () => void;
+          get label() { return this.name; }
+        }
         type MemberId = number & { readonly brand: "MemberId" };
         declare const member: Member;
         declare const members: readonly Member[];
@@ -77,8 +86,9 @@ describe("PluginTypeFactsReader", () => {
         declare const ids: MemberId[];
         declare const record: Record<string, string>;
         declare const partlyKnown: { id: number } & Record<string, string>;
+        declare const withoutId: Omit<Member, "id">;
         declare const unknownRow: any;
-        export const target = [member, members, either, ids, record, partlyKnown, unknownRow];
+        export const target = [member, members, withoutId, either, ids, record, partlyKnown, unknownRow];
       `,
     });
 
@@ -86,7 +96,16 @@ describe("PluginTypeFactsReader", () => {
     const keys = listElements(target).map((node) => types.listRowKeys(node));
 
     // ASSERT
-    expect(keys).toEqual([["id", "name"], ["id", "name"], ["id", "name"], [], null, null, null]);
+    expect(keys).toEqual([
+      ["id", "name"],
+      ["id", "name"],
+      ["name"],
+      ["id", "name"],
+      [],
+      null,
+      null,
+      null,
+    ]);
   });
 
   it("should follow an imported name to its value and declaration in another file", () => {

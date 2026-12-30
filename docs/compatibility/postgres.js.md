@@ -76,7 +76,7 @@ Legend: `✅` supported, `⚠️` partial support, `❌` unsupported.
 
 Helper-position detection (`INSERT`, `UPDATE`, `IN`, `VALUES`, `SELECT`, etc.) mirrors postgres.js's own keyword resolution: the builder is chosen from the last matching keyword in the preceding SQL. This means the plugin reproduces postgres.js's runtime behavior, including its edge cases — for example a stray `AS` in `CAST(x AS date)` can influence which builder is selected, exactly as it would in postgres.js.
 
-When the row is only known at runtime, such as a function parameter, SafeQL takes the column names from its TypeScript type. It skips the query when the type doesn't have them all, as in `Record<string, string>`, and when a table or column name is only known at runtime:
+When the row is only known at runtime, such as a function parameter, SafeQL takes the column names from its TypeScript type. It skips the query when the type doesn't have them all, as in `Record<string, string>`, when a table or column name is only known at runtime, and for such rows in `VALUES ${sql(rows)}` and `SELECT ${sql(row)}`:
 
 ```typescript
 type User = { id: number; nam: string };
