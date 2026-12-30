@@ -1,0 +1,57 @@
+:root {
+  color-scheme: light;
+  --workspace: #f6f6f7;
+  --background: #ffffff;
+  --foreground: #23262c;
+  --wash: #f7f8fa;
+  --muted: #eceff3;
+  --muted-foreground: #59616e;
+  --subtle: #666d78;
+  --popover: #ffffff;
+  --border: #e7e9ee;
+  --input: #d6dae1;
+  --brand: #0a64d8;
+  --good: #14804a;
+  --error: #d6283a;
+  --code-comment: #6b717b;
+  --code-keyword: #c2255c;
+  --code-string: #157f3c;
+  --code-number: #0f7595;
+  --code-type: #9a2bb1;
+  --shadow-float: 0 1px 2px rgb(0 0 0 / 0.04), 0 8px 24px -6px rgb(0 0 0 / 0.12);
+
+  --brand-soft: color-mix(in oklab, var(--brand) 11%, transparent);
+  --control: color-mix(in oklab, var(--foreground) 5%, transparent);
+  --control-hover: color-mix(in oklab, var(--foreground) 9%, transparent);
+  --brand-line: color-mix(in oklab, var(--brand) 38%, transparent);
+  --sans: "Geist Variable", ui-sans-serif, system-ui, sans-serif;
+  --mono: "Geist Mono Variable", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --label-size: 13px;
+  --radius-control: 6px;
+  --radius-popover: 10px;
+  --radius-panel: 12px;
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --workspace: #101012;
+  --background: #161619;
+  --foreground: #e7e9ee;
+  --wash: #1c1c20;
+  --muted: #29292e;
+  --muted-foreground: #aeb5bf;
+  --subtle: #999faa;
+  --popover: #202329;
+  --border: #2e2e34;
+  --input: #3a4049;
+  --brand: #52a8ff;
+  --good: #4fc27a;
+  --error: #ff6166;
+  --code-comment: #8b919b;
+  --code-keyword: #ff7a9b;
+  --code-string: #5ecc71;
+  --code-number: #68cdf2;
+  --code-type: #dc82ee;
+  --shadow-float: 0 0 0 1px rgb(255 255 255 / 0.04), 0 12px 32px -8px rgb(0 0 0 / 0.7);
+}

@@ -60,48 +60,66 @@ export class CodeEditor {
   }
 }
 
-const theme = EditorView.theme(
-  {
-    "&": { backgroundColor: "var(--panel)", color: "var(--text)", fontSize: "13px" },
-    "&.cm-focused": { outline: "none" },
-    ".cm-scroller": { fontFamily: "var(--mono)", lineHeight: "1.6" },
-    ".cm-content": { caretColor: "var(--accent)" },
-    ".cm-cursor": { borderLeftColor: "var(--accent)" },
-    ".cm-gutters": {
-      backgroundColor: "var(--panel)",
-      border: "none",
-      color: "rgb(255 255 255 / 0.4)",
-    },
-    ".cm-activeLine, .cm-activeLineGutter": { backgroundColor: "rgb(255 255 255 / 0.03)" },
-    "&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground":
-      { backgroundColor: "rgb(124 152 192 / 0.3)" },
-    ".cm-tooltip": {
-      maxWidth: "min(560px, 90vw)",
-      border: "1px solid var(--line)",
-      backgroundColor: "var(--raised)",
-    },
-    ".cm-diagnostic": {
-      padding: "8px 12px",
-      borderLeft: "none",
-      fontFamily: "var(--mono)",
-      whiteSpace: "pre-wrap",
-    },
-    ".cm-diagnosticAction": {
-      display: "block",
-      minHeight: "28px",
-      margin: "8px 0 0",
-      borderRadius: "4px",
-      backgroundColor: "var(--accent)",
-      color: "var(--background)",
-    },
+const theme = EditorView.theme({
+  "&": { backgroundColor: "var(--background)", color: "var(--foreground)", fontSize: "13px" },
+  "&.cm-focused": { outline: "none" },
+  ".cm-scroller": { fontFamily: "var(--mono)", lineHeight: "22px", letterSpacing: "0" },
+  ".cm-content": { padding: "8px 0", caretColor: "var(--foreground)" },
+  ".cm-cursor": { borderLeftColor: "var(--foreground)" },
+  ".cm-gutters": { backgroundColor: "var(--background)", border: "none", color: "var(--subtle)" },
+  ".cm-lineNumbers .cm-gutterElement": { padding: "0 4px 0 16px" },
+  ".cm-activeLine": { backgroundColor: "transparent" },
+  ".cm-activeLineGutter": { backgroundColor: "transparent", color: "var(--foreground)" },
+  "&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground":
+    { backgroundColor: "color-mix(in oklab, var(--brand) 22%, transparent)" },
+  ".cm-selectionMatch, .cm-searchMatch": { backgroundColor: "var(--brand-soft)" },
+  "&.cm-focused .cm-matchingBracket": {
+    backgroundColor: "var(--brand-soft)",
+    outline: "1px solid var(--brand-line)",
   },
-  { dark: true },
-);
+  ".cm-foldPlaceholder": {
+    border: "none",
+    backgroundColor: "var(--muted)",
+    color: "var(--muted-foreground)",
+  },
+  ".cm-panels": { backgroundColor: "var(--wash)", color: "var(--foreground)" },
+  ".cm-tooltip": {
+    maxWidth: "min(560px, 90vw)",
+    overflow: "hidden",
+    border: "none",
+    borderRadius: "var(--radius-popover)",
+    backgroundColor: "var(--popover)",
+    color: "var(--foreground)",
+    boxShadow: "var(--shadow-float)",
+  },
+  ".cm-tooltip-autocomplete > ul > li[aria-selected]": {
+    backgroundColor: "var(--muted)",
+    color: "var(--foreground)",
+  },
+  ".cm-diagnostic": {
+    padding: "10px 14px",
+    borderLeft: "none",
+    fontFamily: "var(--mono)",
+    whiteSpace: "pre-wrap",
+  },
+  ".cm-diagnosticAction": {
+    display: "block",
+    height: "26px",
+    margin: "8px 0 0",
+    padding: "0 8px",
+    border: "1px solid var(--input)",
+    borderRadius: "var(--radius-control)",
+    backgroundColor: "var(--background)",
+    color: "var(--foreground)",
+    font: "500 var(--label-size) / 1 var(--sans)",
+    cursor: "pointer",
+  },
+});
 
 const highlightStyle = HighlightStyle.define([
-  { tag: tags.comment, color: "#85858d" },
-  { tag: [tags.keyword, tags.operatorKeyword], color: "#9bb2d6" },
-  { tag: [tags.string, tags.special(tags.string)], color: "#a9d1b5" },
-  { tag: [tags.number, tags.bool, tags.null], color: "#dcb98a" },
-  { tag: [tags.typeName, tags.standard(tags.name)], color: "#c9b3e6" },
+  { tag: tags.comment, color: "var(--code-comment)" },
+  { tag: [tags.keyword, tags.operatorKeyword], color: "var(--code-keyword)" },
+  { tag: [tags.string, tags.special(tags.string)], color: "var(--code-string)" },
+  { tag: [tags.number, tags.bool, tags.null], color: "var(--code-number)" },
+  { tag: [tags.typeName, tags.standard(tags.name)], color: "var(--code-type)" },
 ]);

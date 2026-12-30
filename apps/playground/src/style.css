@@ -1,17 +1,7 @@
-:root {
-  --background: #0a0a0b;
-  --panel: #0e0e10;
-  --raised: #161618;
-  --line: rgb(255 255 255 / 0.09);
-  --text: #ececed;
-  --muted: #9a9aa1;
-  --accent: #9bb2d6;
-  --error: #f0868a;
-  --good: #8fc7a4;
-  --sans: "Geist", ui-sans-serif, system-ui, sans-serif;
-  --mono: "Geist Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-  color-scheme: dark;
-}
+@import "@fontsource-variable/geist";
+@import "@fontsource-variable/geist-mono";
+@import "./tokens.css";
+@import "./primitives.css";
 
 * {
   box-sizing: border-box;
@@ -21,10 +11,14 @@ body {
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
   height: 100dvh;
+  min-width: 320px;
   margin: 0;
-  background: var(--background);
-  color: var(--text);
-  font: 14px/1.5 var(--sans);
+  background: var(--workspace);
+  color: var(--foreground);
+  font: 14px/20px var(--sans);
+  font-feature-settings: "ss01", "cv11", "cv09", "tnum";
+  letter-spacing: -0.006em;
+  -webkit-font-smoothing: antialiased;
 }
 
 h1,
@@ -35,84 +29,68 @@ pre {
   margin: 0;
 }
 
+:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+
+::selection {
+  background: var(--brand-soft);
+}
+
 header {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px 20px;
-  padding: 10px 16px;
-  border-bottom: 1px solid var(--line);
+  gap: 8px;
+  min-height: 56px;
+  padding: 12px 16px;
 }
 
 h1 {
-  font-size: 15px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-right: 16px;
+  font-size: 14px;
   font-weight: 600;
+  letter-spacing: -0.02em;
 }
 
-h1 span,
-label,
-#status {
-  color: var(--muted);
+h1 span {
+  color: var(--muted-foreground);
   font-weight: 400;
 }
 
 #status {
-  margin-left: auto;
-  font-variant-numeric: tabular-nums;
+  margin: 0 8px 0 auto;
 }
 
-#status[data-state="problems"] {
-  color: var(--error);
+#share {
+  min-width: 104px;
 }
 
-#status[data-state="clean"] {
-  color: var(--good);
+#share .icon {
+  --icon: url("@phosphor-icons/core/regular/link-simple.svg");
 }
 
-select,
-button {
-  min-height: 32px;
-  padding: 0 12px;
-  border: 1px solid var(--line);
-  border-radius: 4px;
-  background: var(--raised);
-  color: var(--text);
-  font: inherit;
-  cursor: pointer;
+#share[data-copied] .icon {
+  --icon: url("@phosphor-icons/core/regular/check.svg");
 }
 
-select {
-  margin-left: 6px;
+#theme .icon {
+  --icon: url("@phosphor-icons/core/regular/moon.svg");
 }
 
-button:hover,
-select:hover {
-  border-color: var(--accent);
-}
-
-:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
+[data-theme="dark"] #theme .icon {
+  --icon: url("@phosphor-icons/core/regular/sun.svg");
 }
 
 main {
   display: grid;
   grid-template: minmax(0, 3fr) minmax(0, 2fr) / minmax(0, 2fr) minmax(0, 3fr);
-  gap: 1px;
-  background: var(--line);
-}
-
-section {
-  display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
-  background: var(--panel);
-}
-
-h2 {
-  padding: 8px 16px;
-  color: var(--muted);
-  font-size: 12px;
-  font-weight: 500;
+  gap: 8px;
+  padding: 0 8px 8px;
 }
 
 .editor,
@@ -125,47 +103,66 @@ h2 {
 }
 
 .list {
-  padding: 0 16px 16px;
+  padding: 8px;
   list-style: none;
 }
 
-.list li {
+.list li:not(.empty) {
   display: grid;
   grid-template-columns: 56px minmax(0, 1fr) auto;
-  gap: 4px 12px;
+  gap: 4px 8px;
   align-items: start;
-  padding: 8px 0;
-  border-top: 1px solid var(--line);
-}
-
-.list li:only-child:not(:has(button)) {
-  display: block;
-  color: var(--muted);
+  padding: 6px 8px;
 }
 
 .list pre {
-  font: 13px/1.55 var(--mono);
+  font: 13px/22px var(--mono);
+  letter-spacing: 0;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   tab-size: 2;
 }
 
 .list .line {
-  min-height: 0;
   padding: 0;
   border: 0;
+  border-radius: 4px;
   background: none;
-  color: var(--accent);
+  color: var(--brand);
+  font: var(--label-size) / 22px var(--sans);
   text-align: left;
+  cursor: pointer;
 }
 
 .list .line:hover {
   text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 220ms;
 }
 
 @media (max-width: 760px) {
   body {
     height: auto;
+  }
+
+  h1 {
+    flex: 1 0 calc(100% - 40px);
+    margin: 0;
+  }
+
+  .select-box,
+  #share {
+    order: 1;
+  }
+
+  #status {
+    flex-basis: 100%;
+    order: 2;
+    margin: 0;
   }
 
   main {
@@ -174,5 +171,22 @@ h2 {
 
   .editor {
     max-height: 60dvh;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after,
+  ::picker(select) {
+    transition-duration: 0ms !important;
+    transition-delay: 0ms !important;
+  }
+
+  .status[data-state="checking"]::before,
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation: none !important;
   }
 }

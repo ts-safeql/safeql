@@ -5,6 +5,7 @@ import type { CheckReply } from "./checker.worker";
 import { CodeEditor } from "./editor";
 import { examples } from "./examples";
 import { createShareLink, readShareLink } from "./share-link";
+import { toggleTheme } from "./theme";
 
 type Problems = Extract<CheckResult, { kind: "checked" }>["messages"];
 type Problem = Problems[number];
@@ -16,6 +17,7 @@ const worker = new Worker(new URL("./checker.worker.ts", import.meta.url), { typ
 const status = findElement("#status");
 const exampleList = findElement<HTMLSelectElement>("#examples");
 const share = findElement<HTMLButtonElement>("#share");
+const shareLabel = findElement("#share span");
 let typing: ReturnType<typeof setTimeout> | undefined;
 
 const schemaEditor = new CodeEditor({
@@ -42,9 +44,11 @@ share.addEventListener("click", async () => {
   const link = await createShareLink(readFiles());
   history.replaceState(null, "", link);
   await navigator.clipboard.writeText(link);
-  share.textContent = "Copied";
-  setTimeout(() => (share.textContent = "Copy link"), 1500);
+  showCopied(true);
+  setTimeout(() => showCopied(false), 1500);
 });
+
+findElement("#theme").addEventListener("click", toggleTheme);
 
 window.addEventListener("hashchange", openSharedFiles);
 
@@ -145,11 +149,19 @@ function applyFix({ fix }: Problem): void {
   }
 }
 
+function showCopied(copied: boolean): void {
+  share.toggleAttribute("data-copied", copied);
+  shareLabel.textContent = copied ? "Copied" : "Copy link";
+}
+
 function createProblem(problem: Problem): HTMLLIElement {
   const item = createItem(codeEditor, problem.line, problem.message);
 
   if (problem.fix) {
-    item.append(createButton("Apply fix", () => applyFix(problem)));
+    const button = createButton("Apply fix", () => applyFix(problem));
+    button.className = "button";
+    button.dataset.size = "small";
+    item.append(button);
   }
 
   return item;
@@ -160,9 +172,21 @@ function createItem(editor: CodeEditor, line: number, text: string): HTMLLIEleme
   const place = createButton(`Line ${line}`, () => editor.goToLine(line));
   const content = document.createElement("pre");
   place.className = "line";
-  content.textContent = text;
+  content.append(...text.split(/^(?=[-+] )|(?<=^[-+] .*\n)/m).map(createText));
   item.append(place, content);
   return item;
+}
+
+function createText(text: string): Node {
+  if (!/^[-+] /.test(text)) {
+    return new Text(text);
+  }
+
+  const change = document.createElement("span");
+  change.className = "change";
+  change.dataset.change = text[0];
+  change.textContent = text.trimEnd();
+  return change;
 }
 
 function createButton(text: string, onClick: () => void): HTMLButtonElement {
@@ -175,6 +199,7 @@ function createButton(text: string, onClick: () => void): HTMLButtonElement {
 
 function showList(selector: string, items: readonly HTMLLIElement[], whenEmpty: string): void {
   const empty = document.createElement("li");
+  empty.className = "empty";
   empty.textContent = whenEmpty;
   findElement(selector).replaceChildren(...(items.length > 0 ? items : [empty]));
 }
