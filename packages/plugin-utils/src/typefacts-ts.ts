@@ -121,8 +121,8 @@ export class PluginTypeFactsReader implements PluginTypeFacts {
     return this.nodes.getTsNode(node);
   }
 
-  findExpression(node: ts.Expression): TSESTree.Expression | null {
-    return this.nodes.findEsTreeNode<TSESTree.Expression>(node);
+  findExpression(node: ts.Node): TSESTree.Expression | null {
+    return TS.isExpression(node) ? this.nodes.findEsTreeNode<TSESTree.Expression>(node) : null;
   }
 
   getTypeText(node: TSESTree.Node): string {
