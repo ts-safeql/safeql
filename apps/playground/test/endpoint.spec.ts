@@ -286,12 +286,27 @@ describe("Vercel build", () => {
     );
   });
 
-  it("should serve the guide at /llms.txt", async () => {
+  it("should have a page that shows the API and links to its guide", async () => {
+    // ARRANGE
+    const root = path.resolve(import.meta.dirname, "..");
+    const site = path.join(root, ".vercel/output/static");
+
     // ACT
-    const { routes } = await readJson("config.json");
+    childProcess.execSync("pnpm build:vercel", {
+      cwd: root,
+      env: { ...process.env, NODE_ENV: "production" },
+      stdio: "pipe",
+    });
 
     // ASSERT
-    expect(routes.at(-1)).toEqual({ src: "/llms\\.txt", dest: "/check" });
+    const html = await fs.readFile(path.join(site, "index.html"), "utf8");
+    const scriptFile = html.match(/<script [^>]*src="([^"]+)"/)![1];
+    const script = await fs.readFile(path.join(site, scriptFile), "utf8");
+    const guide = html.match(/<a href="([^"]+)"/)![1];
+    const { routes } = await readJson("config.json");
+    expect(script.includes("--data-urlencode")).toBe(true);
+    expect(guide).toMatch(new RegExp(`^${routes.at(-1).src}$`));
+    expect(routes.at(-1).dest).toBe("/check");
   });
 
   it("should send the headers of the page with every response", async () => {
