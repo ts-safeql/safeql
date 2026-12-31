@@ -314,6 +314,29 @@ describe("condition functions", () => {
         ],
       },
       {
+        name: "should report an error in a condition function at that condition",
+        options: withConnection(),
+        code: toSource(dedent`
+          members
+            .createQueryBuilder("m")
+            .where("m.firstName = :name", { name })
+            .andWhere((qb) => qb.alias + ".visits = 'one'")
+            .getMany();
+
+          const isInTeam = (qb: SelectQueryBuilder<Member>) => {
+            return "m.team_id IN " + qb.subQuery().select("t.id").from(Team, "t").where("t.id = 'two'").getQuery();
+          };
+          members.createQueryBuilder("m").where(isInTeam).getMany();
+
+          query.andWhere((qb) => qb.alias + ".visits = 'three'");
+        `),
+        errors: [
+          { messageId: "invalidQuery", line: 16, column: 11, endLine: 16, endColumn: 47 },
+          { messageId: "invalidQuery", line: 22, column: 39, endLine: 22, endColumn: 47 },
+          { messageId: "invalidQuery", line: 24, column: 16, endLine: 24, endColumn: 54 },
+        ],
+      },
+      {
         name: "should report a wrong column in SQL from a helper",
         options: withConnection(),
         code: toSource(dedent`

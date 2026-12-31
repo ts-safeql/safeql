@@ -56,8 +56,7 @@ export class QueryBuilders {
     }
 
     const [version, ...otherVersions] = versions.map(({ text, conditions, choices }) => {
-      const source = (isPart && getFirstArgument(tsNode)) || tsNode;
-      const query = { start: 0, end: text.length, text, node: source };
+      const query = { start: 0, end: text.length, text, node: tsNode };
 
       const sourcemaps = [...conditions, query]
         .filter(({ node }) => isInside(node, tsNode))
@@ -142,10 +141,6 @@ export class QueryBuilders {
     runtimes.set(dataSource, runtime);
     return runtime;
   }
-}
-
-function getFirstArgument(node: ts.Node): ts.Expression | undefined {
-  return typescript.isCallExpression(node) ? node.arguments.at(0) : undefined;
 }
 
 /** A condition can also come from a function that is somewhere else. */

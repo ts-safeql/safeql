@@ -268,12 +268,19 @@ export class QueryBuilderReader {
       const use = index === 0 && name.text !== "setParameters" ? "sql" : "parameters";
       const isValue = index === VALUE_ARGUMENTS[name.text];
       const value = this.readArgument(arg, isValue ? "value" : use, scope);
-      const isCondition = index === CONDITION_ARGUMENTS[name.text] && typeof value === "string";
-      return isCondition && value ? this.marks.add(value, arg) : value;
+      return index === CONDITION_ARGUMENTS[name.text] ? this.markCondition(value, arg) : value;
     });
 
     const isUnknown = name.text === "setFindOptions" || values.includes(ast.UNRESOLVED);
     return isUnknown ? undefined : { name: name.text, args: values };
+  }
+
+  private markCondition(condition: unknown, node: ts.Expression): unknown {
+    if (typeof condition === "function") {
+      return (builder: unknown) => this.markCondition(condition(builder), node);
+    }
+
+    return condition && typeof condition === "string" ? this.marks.add(condition, node) : condition;
   }
 
   /** Returns whether the argument is an entity or the name of a table, and not a row. */

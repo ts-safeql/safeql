@@ -399,6 +399,32 @@ describe("query builder", () => {
         errors: [{ messageId: "invalidQuery", line: 28, column: 39, endLine: 28, endColumn: 47 }],
       },
       {
+        name: "should report a condition that ends too early before the rest of the query",
+        options: withConnection(),
+        code: toSource(dedent`
+          members.createQueryBuilder("m").where("m.id =").andWhere("m.visits = 1").getMany();
+          members.createQueryBuilder("m").where("m.id =").limit(3).getMany();
+          members.createQueryBuilder("m").leftJoin("m.team", "t", "t.id =").where("m.id = 1").getMany();
+        `),
+        errors: [
+          { messageId: "invalidQuery", line: 28, column: 39, endLine: 28, endColumn: 47 },
+          { messageId: "invalidQuery", line: 29, column: 39, endLine: 29, endColumn: 47 },
+          { messageId: "invalidQuery", line: 30, column: 57, endLine: 30, endColumn: 65 },
+        ],
+      },
+      {
+        name: "should keep a comment that is in a value",
+        options: withConnection(),
+        code: toSource(dedent`
+          members
+            .createQueryBuilder("m")
+            .where("m.firstName = '/*safeql 999999*/ x'")
+            .andWhere("m.visits = '1 /*safeql*/2'")
+            .getMany();
+        `),
+        errors: [{ messageId: "invalidQuery", line: 31, column: 11, endLine: 31, endColumn: 39 }],
+      },
+      {
         name: "should report an unknown alias where it is used, not in the name of the repository",
         options: withConnection(),
         code: toSource('members.createQueryBuilder("member").where("m.id = 1").getMany();'),
