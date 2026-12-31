@@ -11,8 +11,11 @@ type SchemaError = Extract<CheckResult, { kind: "schema-error" }>;
 type Problems = Extract<CheckResult, { kind: "checked" }>["messages"];
 type Problem = Problems[number];
 
+type Status = "checking" | "clean" | "problems";
+
 interface PageResult {
   readonly status: string;
+  readonly isClean?: boolean;
   readonly types?: readonly HTMLLIElement[];
   readonly problems?: readonly HTMLLIElement[];
   readonly schemaMarks?: readonly Diagnostic[];
@@ -55,9 +58,9 @@ function showState(state: CheckState): void {
   fixable = [];
 
   if (state === "checking") {
-    showStatus("Checking…");
+    showStatus("checking", "Checking…");
   } else if (state === "stopped") {
-    showStatus("The checker stopped. Reload the page to start it again.");
+    showStatus("problems", "The checker stopped. Reload the page to start it again.");
   } else {
     showReply(state);
   }
@@ -77,6 +80,7 @@ function showReply(reply: CheckReply): void {
 
     showResult({
       status: `${count}, ${Math.round(reply.time)} ms`,
+      isClean: messages.length === 0,
       types: types.map(({ line, type }) => {
         return createItem(type, createLineButton(codeEditor, findLineStart(code, line)));
       }),
@@ -102,8 +106,15 @@ function showSchemaError({ message, position }: SchemaError): void {
 }
 
 function showResult(result: PageResult): void {
-  const { status, types = [], problems = [], schemaMarks = [], codeMarks = [] } = result;
-  showStatus(status);
+  const {
+    status,
+    isClean = false,
+    types = [],
+    problems = [],
+    schemaMarks = [],
+    codeMarks = [],
+  } = result;
+  showStatus(isClean ? "clean" : "problems", status);
   findElement("#types").replaceChildren(...types);
   findElement("#problems").replaceChildren(...problems);
   schemaEditor.showMarks(schemaMarks);
@@ -158,8 +169,10 @@ function createElement<Tag extends keyof HTMLElementTagNameMap>(tag: Tag, text =
   return element;
 }
 
-function showStatus(text: string): void {
-  findElement("#status").textContent = text;
+function showStatus(state: Status, text: string): void {
+  const status = findElement("#status");
+  status.dataset.state = state;
+  status.textContent = text;
 }
 
 function findElement<T extends HTMLElement = HTMLElement>(selector: string): T {

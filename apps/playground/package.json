@@ -15,9 +15,11 @@
   "devDependencies": {
     "@codemirror/lang-javascript": "^6.2.5",
     "@codemirror/lang-sql": "^6.10.0",
+    "@codemirror/language": "^6.13.1",
     "@codemirror/lint": "^6.9.8",
     "@codemirror/state": "^6.7.0",
     "@electric-sql/pglite": "^0.6.2",
+    "@lezer/highlight": "^1.2.5",
     "@ts-safeql/engine": "workspace:*",
     "@ts-safeql/eslint-plugin": "workspace:*",
     "@ts-safeql/parser": "workspace:*",

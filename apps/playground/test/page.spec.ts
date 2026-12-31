@@ -29,6 +29,10 @@ class PageTestDriver {
     return { schema: this.read("schema"), code: this.read("code") };
   }
 
+  get state(): string | undefined {
+    return document.querySelector<HTMLElement>("#status")!.dataset.state;
+  }
+
   get problems(): (string | null)[] {
     return [...document.querySelectorAll("#problems pre")].map((item) => item.textContent);
   }
@@ -117,6 +121,18 @@ describe("page", () => {
 
     // ASSERT
     expect(page.files).toEqual({ schema, code });
+  });
+
+  it.each([
+    ["no problem", "clean", schema, "sql<{ id: number }>`SELECT id FROM person`;"],
+    ["a problem in a query", "problems", schema, "sql`SELECT nope FROM person`;"],
+    ["a mistake in the schema", "problems", "CREATE TABEL person (id int);", ""],
+  ])("should show in the status that there is %s", async (_, state, schema, code) => {
+    // ACT
+    await page.check({ schema, code });
+
+    // ASSERT
+    expect(page.state).toBe(state);
   });
 
   it("should mark a problem in the code", async () => {
