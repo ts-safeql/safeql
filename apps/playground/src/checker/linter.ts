@@ -39,9 +39,14 @@ export interface LintResult {
 
 type CheckQueries = CheckSqlPlatform["checkQueries"];
 
+interface VerifyOptions {
+  readonly allowInlineConfig?: boolean;
+  readonly unannotated?: readonly ts.TaggedTemplateExpression[];
+}
+
 /**
- * Runs SafeQL's ESLint rule. ESLint can't wait for a promise, so the rule runs twice: the first
- * run only collects what to ask the database, and the second one reads the answers.
+ * Runs SafeQL's ESLint rule. ESLint can't wait for a promise, so the first run only collects what
+ * to ask the database. The next one reports the problems, and the last one reads the types.
  */
 export class SafeQLLinter {
   private readonly programs = new TypeScriptProgramBuilder(new Map([["/globals.d.ts", SQL_TAG]]));
@@ -63,9 +68,9 @@ export class SafeQLLinter {
     }
 
     const answers = await this.answerRequests(asked);
-    const messages = this.verify(code, program, () => answers);
+    const messages = this.verify(code, program, () => answers, { allowInlineConfig: true });
     const tags = listSqlTags(program.getSourceFile(QUERY_FILE)!);
-    const withoutAnnotations = this.verify(code, program, () => answers, tags);
+    const withoutAnnotations = this.verify(code, program, () => answers, { unannotated: tags });
 
     const types = tags.flatMap((tag) => {
       const { line } = ts.getLineAndCharacterOfPosition(tag.getSourceFile(), tag.getStart());
@@ -81,7 +86,7 @@ export class SafeQLLinter {
     code: string,
     program: ts.Program,
     checkQueries: CheckQueries,
-    unannotated: readonly ts.TaggedTemplateExpression[] = [],
+    { allowInlineConfig = false, unannotated = [] }: VerifyOptions = {},
   ) {
     const rule = createCheckSqlRule({ checkQueries, findProjectDir: () => "/" });
 
@@ -92,7 +97,6 @@ export class SafeQLLinter {
       rules: { "@ts-safeql/check-sql": ["error", RULE_OPTIONS] },
     } as unknown as Linter.Config;
 
-    const allowInlineConfig = unannotated.length === 0;
     return this.linter.verify(code, config, { filename: QUERY_FILE, allowInlineConfig });
   }
 }

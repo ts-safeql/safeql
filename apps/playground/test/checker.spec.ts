@@ -93,17 +93,20 @@ describe("PlaygroundChecker", () => {
     expect(result).toMatchObject({ kind: "checked", messages: [] });
   });
 
-  it("should give the type of a query whose errors are turned off", async () => {
-    // ARRANGE
-    const checker = new PlaygroundChecker();
-    const quiet = "/* eslint-disable */ sql<{ id: string }>`SELECT id FROM person`;";
+  it.each(["eslint-disable", 'eslint @ts-safeql/check-sql: "off"'])(
+    "should give the type of a query whose errors are turned off with %s",
+    async (comment) => {
+      // ARRANGE
+      const checker = new PlaygroundChecker();
+      const quiet = `/* ${comment} */ sql<{ id: string }>\`SELECT id FROM person\`;`;
 
-    // ACT
-    const result = await checker.check({ schema, code: quiet });
+      // ACT
+      const result = await checker.check({ schema, code: quiet });
 
-    // ASSERT
-    expect(result).toMatchObject({ messages: [], types: [{ type: "{ id: number }" }] });
-  });
+      // ASSERT
+      expect(result).toMatchObject({ messages: [], types: [{ type: "{ id: number }" }] });
+    },
+  );
 
   it("should say where the schema is wrong, and work again once it is fixed", async () => {
     // ARRANGE
