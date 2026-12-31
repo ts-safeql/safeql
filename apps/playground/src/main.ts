@@ -1,59 +1,43 @@
 import { javascript } from "@codemirror/lang-javascript";
 import { PostgreSQL, sql } from "@codemirror/lang-sql";
-import type { PlaygroundFiles } from "./checker/checker";
 import type { CheckReply } from "./checker.worker";
 import { CodeEditor } from "./editor";
 import { examples } from "./examples";
-
-const TYPING_PAUSE_MS = 150;
+import { type CheckState, LiveChecker } from "./live-checker";
 
 const worker = new Worker(new URL("./checker.worker.ts", import.meta.url), { type: "module" });
 const [firstExample] = examples;
-let typing: ReturnType<typeof setTimeout> | undefined;
-let hasStopped = false;
+const liveChecker = new LiveChecker(worker, showState);
 
 const schemaEditor = new CodeEditor({
   parent: findElement("#schema"),
   label: "Schema",
   language: sql({ dialect: PostgreSQL }),
-  onChange: checkSoon,
+  onChange: checkFiles,
 });
 
 const codeEditor = new CodeEditor({
   parent: findElement("#code"),
   label: "Queries",
   language: javascript({ typescript: true }),
-  onChange: checkSoon,
-});
-
-worker.addEventListener("message", ({ data }: MessageEvent<CheckReply>) => {
-  const { schema, code } = readFiles();
-
-  if (data.files.schema === schema && data.files.code === code) {
-    showReply(data);
-  }
-});
-
-worker.addEventListener("error", () => {
-  hasStopped = true;
-  showStatus("The checker stopped. Reload the page to start it again.");
+  onChange: checkFiles,
 });
 
 schemaEditor.write(firstExample.schema);
 codeEditor.write(firstExample.code);
 
-function readFiles(): PlaygroundFiles {
-  return { schema: schemaEditor.read(), code: codeEditor.read() };
+function checkFiles(): void {
+  liveChecker.check({ schema: schemaEditor.read(), code: codeEditor.read() });
 }
 
-function checkSoon(): void {
-  if (hasStopped) {
-    return;
+function showState(state: CheckState): void {
+  if (state === "checking") {
+    showStatus("Checking…");
+  } else if (state === "stopped") {
+    showStatus("The checker stopped. Reload the page to start it again.");
+  } else {
+    showReply(state);
   }
-
-  showStatus("Checking…");
-  clearTimeout(typing);
-  typing = setTimeout(() => worker.postMessage(readFiles()), TYPING_PAUSE_MS);
 }
 
 function showReply(reply: CheckReply): void {
