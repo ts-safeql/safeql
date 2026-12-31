@@ -44,10 +44,6 @@ interface VerifyOptions {
   readonly unannotated?: readonly ts.TaggedTemplateExpression[];
 }
 
-/**
- * Runs SafeQL's ESLint rule. ESLint can't wait for a promise, so the first run only collects what
- * to ask the database. The next one reports the problems, and the last one reads the types.
- */
 export class SafeQLLinter {
   private readonly programs = new TypeScriptProgramBuilder(new Map([["/globals.d.ts", SQL_TAG]]));
   private readonly linter = new Linter({ cwd: "/" });
@@ -56,21 +52,9 @@ export class SafeQLLinter {
 
   async lint(code: string): Promise<LintResult> {
     const program = this.programs.build(new Map([[QUERY_FILE, code]]));
-    const asked: WorkerRequest[] = [];
-
-    const firstMessages = this.verify(code, program, (requests) => {
-      asked.push(...requests);
-      return requests.map(createEmptyResponse);
-    });
-
-    if (firstMessages.some(({ fatal }) => fatal)) {
-      return { messages: firstMessages, types: [] };
-    }
-
-    const answers = await this.answerRequests(asked);
-    const messages = this.verify(code, program, () => answers, { allowInlineConfig: true });
     const tags = listSqlTags(program.getSourceFile(QUERY_FILE)!);
-    const withoutAnnotations = this.verify(code, program, () => answers, { unannotated: tags });
+    const messages = await this.runRule(code, program, { allowInlineConfig: true });
+    const withoutAnnotations = await this.runRule(code, program, { unannotated: tags });
 
     const types = tags.flatMap((tag) => {
       const { line } = ts.getLineAndCharacterOfPosition(tag.getSourceFile(), tag.getStart());
@@ -82,11 +66,24 @@ export class SafeQLLinter {
     return { messages, types };
   }
 
+  /** ESLint can't wait for a promise, so the first pass only collects what to ask the database. */
+  private async runRule(code: string, program: ts.Program, options: VerifyOptions) {
+    const asked: WorkerRequest[] = [];
+
+    this.verify(code, program, options, (requests) => {
+      asked.push(...requests);
+      return requests.map(createEmptyResponse);
+    });
+
+    const answers = await this.answerRequests(asked);
+    return this.verify(code, program, options, () => answers);
+  }
+
   private verify(
     code: string,
     program: ts.Program,
+    { allowInlineConfig = false, unannotated = [] }: VerifyOptions,
     checkQueries: CheckQueries,
-    { allowInlineConfig = false, unannotated = [] }: VerifyOptions = {},
   ) {
     const rule = createCheckSqlRule({ checkQueries, findProjectDir: () => "/" });
 

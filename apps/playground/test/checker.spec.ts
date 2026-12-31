@@ -107,6 +107,19 @@ describe("PlaygroundChecker", () => {
     },
   );
 
+  it("should check the tag that a comment sets", async () => {
+    // ARRANGE
+    const checker = new PlaygroundChecker();
+    const options = { connections: { databaseUrl: "postgres://db", targets: [{ tag: "db" }] } };
+    const comment = `/* eslint @ts-safeql/check-sql: ["error", ${JSON.stringify(options)}] */`;
+
+    // ACT
+    const result = await checker.check({ schema, code: `${comment} ${code.replace("sql", "db")}` });
+
+    // ASSERT
+    expect(result).toMatchObject({ kind: "checked", messages: [] });
+  });
+
   it("should say where the schema is wrong, and work again once it is fixed", async () => {
     // ARRANGE
     const checker = new PlaygroundChecker();
