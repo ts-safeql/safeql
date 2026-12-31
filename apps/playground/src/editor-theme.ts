@@ -28,7 +28,12 @@ const theme = EditorView.theme(
       backgroundColor: "var(--raised)",
     },
     ".cm-tooltip.cm-tooltip-autocomplete > ul": { fontFamily: "var(--mono)" },
-    ".cm-diagnostic": { padding: "8px 12px", fontFamily: "var(--mono)", whiteSpace: "pre-wrap" },
+    ".cm-diagnostic": {
+      padding: "8px 12px",
+      fontFamily: "var(--mono)",
+      whiteSpace: "pre-wrap",
+      overflowWrap: "anywhere",
+    },
     ".cm-diagnostic-error": { borderLeftColor: "var(--error)" },
     ".cm-diagnosticAction": {
       display: "block",
