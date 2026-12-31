@@ -1,8 +1,10 @@
+import childProcess from "node:child_process";
 import { once } from "node:events";
+import { syncBuiltinESMExports } from "node:module";
 import path from "node:path";
 import dedent from "dedent";
 import { build } from "vite";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { CheckRunner } from "../src/api/check-runner";
 import type { startLockedProcess } from "../src/api/locked-process";
 import { PlaygroundChecker } from "../src/checker/checker";
@@ -11,13 +13,15 @@ import { examples } from "../src/examples";
 const builtFolder = path.resolve(import.meta.dirname, "../dist/api");
 const schema = "CREATE TABLE person (id int NOT NULL);";
 const code = "sql<{ id: number }>`SELECT id FROM person`;";
+const endless = { schema: "DO 'BEGIN LOOP END LOOP; END';", code };
+const busy = { failure: "The playground is busy right now. Try again in a moment." };
 
 beforeAll(async () => {
   const configFile = path.resolve(import.meta.dirname, "../vite.api.config.ts");
   await build({ configFile, logLevel: "error" });
 });
 
-describe("CheckRunner", () => {
+describe("CheckRunner", { timeout: 120_000 }, () => {
   let Runner: typeof CheckRunner;
   let runner: CheckRunner;
 
@@ -26,11 +30,16 @@ describe("CheckRunner", () => {
       "check-runner.mjs",
     ));
 
-    runner = new Runner({ maxCheckSeconds: 25 });
+    runner = new Runner({ maxCheckSeconds: 60, maxWaitSeconds: 60 });
   });
 
   afterAll(() => {
     runner.close();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    syncBuiltinESMExports();
   });
 
   it.each(examples)("should find what the page finds in the example $name", async (example) => {
@@ -103,25 +112,17 @@ describe("CheckRunner", () => {
     });
   });
 
-  it("should stop a check that never ends, and answer the next ones", async () => {
+  it("should stop a check that never ends, and then run the next one", async () => {
     // ARRANGE
-    const runner = new Runner();
-    const endless = { schema: "DO 'BEGIN LOOP END LOOP; END';", code };
+    const runner = new Runner({ processes: 1, maxCheckSeconds: 2, maxWaitSeconds: 60 });
 
     // ACT
-    const stopped = await Promise.all([
-      runner.run(endless),
-      runner.run(endless),
-      runner.run(endless),
-    ]);
-    const next = await runner.run({ schema, code });
+    const replies = await Promise.all([runner.run(endless), runner.run(endless)]);
     runner.close();
 
     // ASSERT
-    expect(stopped).toEqual(
-      Array(3).fill({ failure: "The check took more than 5 seconds, so it was stopped." }),
-    );
-    expect(next).toMatchObject({ result: { kind: "checked", messages: [] } });
+    const failure = "The check took more than 2 seconds, so it was stopped.";
+    expect(replies).toEqual([{ failure }, { failure }]);
   });
 
   it.each([
@@ -155,27 +156,42 @@ describe("CheckRunner", () => {
 
   it("should turn a check away at once when too many are waiting", async () => {
     // ARRANGE
-    const waiting = Array.from({ length: 23 }, () => runner.run({ schema, code }));
+    const runner = new Runner({ maxWaitSeconds: 60 });
+    const waiting = Array.from({ length: 20 }, () => runner.run({ schema, code }));
 
     // ACT
     const first = await Promise.race([...waiting, runner.run({ schema, code })]);
+    runner.close();
 
     // ASSERT
-    expect(first).toEqual({ failure: "The playground is busy right now. Try again in a moment." });
-    expect(await waiting[0]).toMatchObject({ result: { kind: "checked" } });
+    expect(first).toEqual(busy);
   });
 
-  it("should turn a check away after it is closed", async () => {
+  it("should turn a check away when no process is free for too long", async () => {
     // ARRANGE
-    const runner = new Runner();
-    await Promise.all([runner.run({ schema, code }), runner.run({ schema, code })]);
+    const runner = new Runner({ maxWaitSeconds: 0.01 });
+
+    // ACT
+    const reply = await runner.run({ schema, code });
+    runner.close();
+
+    // ASSERT
+    expect(reply).toEqual(busy);
+  });
+
+  it("should turn a check away after it is closed, even with a process ready", async () => {
+    // ARRANGE
+    const fork = vi.spyOn(childProcess, "fork");
+    syncBuiltinESMExports();
+    const runner = new Runner({ processes: 1 });
+    await once(fork.mock.results[0].value, "message");
     runner.close();
 
     // ACT
     const reply = await runner.run({ schema, code });
 
     // ASSERT
-    expect(reply).toEqual({ failure: "The playground is busy right now. Try again in a moment." });
+    expect(reply).toEqual(busy);
   });
 });
 

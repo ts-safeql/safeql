@@ -8,29 +8,31 @@ export type CheckReply = { readonly result: CheckResult } | { readonly failure: 
 type TakeProcess = (child: ChildProcess | undefined) => void;
 
 const CHECK_PROCESS = path.join(import.meta.dirname, "check-process.mjs");
-const PROCESSES = 3;
 const MAX_WAITING = 20;
-const MAX_WAIT_SECONDS = 10;
 const RESTART_SECONDS = 1;
 
 export interface CheckRunnerOptions {
+  readonly processes?: number;
   readonly maxCheckSeconds?: number;
+  readonly maxWaitSeconds?: number;
 }
 
 /**
  * Checks files from strangers, each in a locked process that is used once. A few processes are kept
- * ready, so a check doesn't wait for one to start. Together they can use up to 4.5 GB of memory.
+ * ready, so a check doesn't wait for one to start. Three can use up to 4.5 GB of memory together.
+ * They start one after another, because that gives the first answer sooner on a small server.
  */
 export class CheckRunner {
   private readonly processes = new Set<ChildProcess>();
   private readonly waiting: TakeProcess[] = [];
   private ready: ChildProcess[] = [];
-  private readonly maxCheckSeconds: number;
+  private readonly options: Required<CheckRunnerOptions>;
+  private starting: ChildProcess | undefined;
   private isClosed = false;
 
-  constructor({ maxCheckSeconds = 5 }: CheckRunnerOptions = {}) {
-    this.maxCheckSeconds = maxCheckSeconds;
-    this.startProcesses();
+  constructor(options: CheckRunnerOptions = {}) {
+    this.options = { processes: 3, maxCheckSeconds: 5, maxWaitSeconds: 10, ...options };
+    this.startProcess();
   }
 
   async run(files: PlaygroundFiles): Promise<CheckReply> {
@@ -41,7 +43,7 @@ export class CheckRunner {
     }
 
     try {
-      return await sendFiles(child, files, this.maxCheckSeconds);
+      return await sendFiles(child, files, this.options.maxCheckSeconds);
     } finally {
       child.kill("SIGKILL");
     }
@@ -71,37 +73,39 @@ export class CheckRunner {
           this.waiting.splice(place, 1);
           take(undefined);
         }
-      }, MAX_WAIT_SECONDS * 1000).unref();
+      }, this.options.maxWaitSeconds * 1000).unref();
     });
-  }
-
-  private startProcesses(): void {
-    while (!this.isClosed && this.processes.size < PROCESSES) {
-      this.startProcess();
-    }
   }
 
   private startProcess(): void {
+    if (this.isClosed || this.starting || this.processes.size >= this.options.processes) {
+      return;
+    }
+
     const child = startLockedProcess(CHECK_PROCESS);
-    let restartSeconds = RESTART_SECONDS;
-
-    const replace = () => {
-      if (this.processes.delete(child)) {
-        child.kill("SIGKILL");
-        this.ready = this.ready.filter((each) => each !== child);
-        setTimeout(() => this.startProcesses(), restartSeconds * 1000);
-      }
-    };
-
+    this.starting = child;
     this.processes.add(child);
-    child.on("exit", replace);
-    child.on("error", replace);
+    child.on("exit", () => this.replace(child));
+    child.on("error", () => this.replace(child));
 
     child.once("message", () => {
-      restartSeconds = 0;
       const take = this.waiting.shift() ?? ((ready) => ready && this.ready.push(ready));
       take(child);
+      this.starting = undefined;
+      this.startProcess();
     });
+  }
+
+  private replace(child: ChildProcess): void {
+    if (!this.processes.delete(child)) {
+      return;
+    }
+
+    const isBroken = this.starting === child;
+    this.starting = isBroken ? undefined : this.starting;
+    this.ready = this.ready.filter((each) => each !== child);
+    child.kill("SIGKILL");
+    setTimeout(() => this.startProcess(), isBroken ? RESTART_SECONDS * 1000 : 0);
   }
 }
 
