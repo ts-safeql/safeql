@@ -881,6 +881,7 @@ const CHANGES = new Set(["||", "-", "#-"]);
 const READS = new Set(["->", "#>"]);
 const TEXT_READS = new Set(["->>", "#>>"]);
 const MISSING_KEY = buildNullable("json-key-can-be-missing");
+const FORBIDDEN_KEY: KeyRead = { shape: NULL_SHAPE, present: MISSING_KEY, filled: BUILT };
 const TO_JSON = new Set(["to_json", "to_jsonb", "row_to_json", "array_to_json"]);
 
 function findCastName(node: Node | undefined): string | undefined {
@@ -1147,14 +1148,15 @@ function readKey(read: KeyRead, step: Omit<ReadKeyOptions, "shape">): KeyRead | 
     .map((shape) => readMember({ ...step, shape }))
     .filter((each) => each !== null);
 
-  if (found.length === 0 || found.length < objects.length) {
+  if (found.length < objects.length) {
     return null;
   }
 
+  const shapes = found.filter((each) => each !== FORBIDDEN_KEY).map((each) => each.shape);
   const present = [read.present, resolveFilled(read), ...found.map((each) => each.present)];
 
   return {
-    shape: buildUnion(found.map((each) => each.shape)),
+    shape: shapes.length === 0 ? NULL_SHAPE : buildUnion(shapes),
     present: mergeNullabilities(present),
     filled: mergeNullabilities(found.map((each) => each.filled)),
   };
@@ -1165,10 +1167,14 @@ function readMember({ shape, key, fromPath }: ReadKeyOptions): KeyRead | null {
     return { shape: shape.element, present: MISSING_KEY, filled: shape.elements };
   }
 
-  const field = shape.kind === "object" && shape.fields.find((each) => each.key === key);
-
-  if (!field) {
+  if (shape.kind !== "object") {
     return null;
+  }
+
+  const field = shape.fields.find((each) => each.key === key);
+
+  if (field === undefined) {
+    return shape.open === false ? FORBIDDEN_KEY : null;
   }
 
   const present = field.optional ? MISSING_KEY : BUILT;

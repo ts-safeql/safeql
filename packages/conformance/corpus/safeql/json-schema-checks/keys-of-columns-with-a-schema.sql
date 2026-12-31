@@ -17,6 +17,35 @@ CREATE TABLE member (
   }', profile))
 );
 
+CREATE TABLE item (
+  id int PRIMARY KEY,
+  detail jsonb NOT NULL CHECK (jsonb_matches_schema('{
+    "type": "object",
+    "properties": {
+      "color": { "type": "string" },
+      "box": {
+        "type": "object",
+        "properties": { "width": { "type": "number" } },
+        "required": ["width"],
+        "additionalProperties": false
+      }
+    },
+    "required": ["color", "box"],
+    "additionalProperties": false
+  }', detail)),
+  price jsonb NOT NULL CHECK (jsonb_matches_schema('{
+    "type": "object",
+    "oneOf": [
+      { "properties": { "kind": { "const": "free" } }, "required": ["kind"], "additionalProperties": false },
+      { "properties": { "kind": { "const": "paid" }, "amount": { "type": "number" } }, "required": ["kind", "amount"], "additionalProperties": false }
+    ]
+  }', price))
+);
+
+INSERT INTO item VALUES
+  (1, '{"color": "red", "box": {"width": 2}}', '{"kind": "free"}'),
+  (2, '{"color": "blue", "box": {"width": 1.5}}', '{"kind": "paid", "amount": 9}');
+
 INSERT INTO member VALUES
   (1, '{"name": "Ann", "email": null, "role": "admin", "nick": "A"}'),
   (2, '{"name": "Bob", "email": "bob@example.com", "role": "guest", "age": 3}');
@@ -39,3 +68,24 @@ SELECT profile -> 'age' AS age, (profile ->> 'age')::int AS age_number FROM memb
 --# then it is any
 SELECT profile -> 'nick' AS nick, profile ->> 'nick' AS nick_text FROM member
 --> { nick: any; nick_text: string | null }
+
+--# when a key that the schema forbids is read
+--# then it is null, and ->> keeps the type of text
+SELECT detail -> 'colour' AS colour, detail ->> 'colour' AS colour_text FROM item
+--> { colour: null; colour_text: string | null }
+
+--# then a forbidden key of a nested object is null
+SELECT detail -> 'box' -> 'height' AS chained, detail #> '{box,height}' AS path FROM item
+--> { chained: null; path: null }
+
+--# then a key below a forbidden key is null
+SELECT detail -> 'bx' -> 'width' AS chained, detail #> '{bx,width}' AS path FROM item
+--> { chained: null; path: null }
+
+--# then a key that only some of the objects forbid can be null
+SELECT price -> 'amount' AS amount FROM item
+--> { amount: number | null }
+
+--# then a check in WHERE removes that null
+SELECT price -> 'amount' AS amount FROM item WHERE price -> 'amount' IS NOT NULL
+--> { amount: number }
