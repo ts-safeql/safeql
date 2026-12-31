@@ -157,6 +157,7 @@ function widenShape(shape: JsonShape): JsonShape {
     case "array":
     case "record":
     case "null":
+    case "missing":
     case "any":
       return shape;
   }
@@ -173,6 +174,7 @@ function unwrapShape(shape: JsonShape): JsonShape {
     case "object":
     case "record":
     case "null":
+    case "missing":
     case "any":
       return shape;
   }
