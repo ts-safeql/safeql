@@ -1,4 +1,4 @@
-import { formatKey, formatType } from "./type-format";
+import { formatKey, formatType, groupOperand } from "./type-format";
 import { parse, type Type } from "./type-parser";
 
 const WIDEST_LINE = 60;
@@ -25,14 +25,11 @@ function breakType(type: Type, indent: string): string {
 
       return ["{", ...fields, `${indent}}`].join("\n");
     }
-    case "array": {
-      const element = breakType(type.element, indent);
-      const isUnion = typeof type.element !== "string" && type.element.kind === "union";
-      return isUnion ? `(${element})[]` : `${element}[]`;
-    }
+    case "array":
+      return `${groupOperand(breakType(type.element, indent))}[]`;
     case "union":
-      return type.members.map((member) => breakType(member, indent)).join(" | ");
+      return type.members.map((member) => groupOperand(breakType(member, indent))).join(" | ");
     case "tuple":
-      return line;
+      return `[${type.elements.map((element) => breakType(element, indent)).join(", ")}]`;
   }
 }

@@ -62,4 +62,90 @@ describe("printType", () => {
       }[]
     `);
   });
+
+  it("should keep the parentheses of a long branded type in an array", () => {
+    // ARRANGE
+    const ids =
+      "(string & { readonly __brand: 'OrganizationMemberId'; readonly __type?: string })[]";
+
+    // ACT
+    const printed = printType(`{ id: number; member_ids: ${ids} }`);
+
+    // ASSERT
+    expect(printed).toBe(dedent`
+      {
+        id: number;
+        member_ids: ${ids};
+      }
+    `);
+  });
+
+  it("should keep the parentheses of a function in a long union", () => {
+    // ACT
+    const printed = printType(
+      "(() => string) | { id: number; name: string; bio: string | null; joined_at: Date }",
+    );
+
+    // ASSERT
+    expect(printed).toBe(dedent`
+      (() => string) | {
+        id: number;
+        name: string;
+        bio: string | null;
+        joined_at: Date;
+      }
+    `);
+  });
+
+  it("should keep the parentheses of a long union in an array", () => {
+    // ACT
+    const printed = printType(
+      "({ id: number; name: string; bio: string | null; joined_at: Date } | null)[]",
+    );
+
+    // ASSERT
+    expect(printed).toBe(dedent`
+      ({
+        id: number;
+        name: string;
+        bio: string | null;
+        joined_at: Date;
+      } | null)[]
+    `);
+  });
+
+  it("should give each column of a long row in a tuple its own line", () => {
+    // ACT
+    const printed = printType(
+      "[{ id: number; name: string; bio: string | null; joined_at: Date }[], number]",
+    );
+
+    // ASSERT
+    expect(printed).toBe(dedent`
+      [{
+        id: number;
+        name: string;
+        bio: string | null;
+        joined_at: Date;
+      }[], number]
+    `);
+  });
+
+  it("should keep the line breaks in a column name escaped", () => {
+    // ACT
+    const printed = printType(
+      String.raw`{ id: number; 'first\nfield': string; 'second\r\nfield': string | null }`,
+    );
+
+    // ASSERT
+    expect(printed).toBe(
+      [
+        "{",
+        "  id: number;",
+        String.raw`  'first\nfield': string;`,
+        String.raw`  'second\r\nfield': string | null;`,
+        "}",
+      ].join("\n"),
+    );
+  });
 });

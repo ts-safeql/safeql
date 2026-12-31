@@ -10,7 +10,8 @@ function formatEntry(key: string, field: Field): string {
 }
 
 export function formatKey(key: string, optional: boolean): string {
-  return `${quoteKey(key)}${optional ? "?" : ""}`;
+  const name = quoteKey(key).replaceAll("\n", "\\n").replaceAll("\r", "\\r");
+  return `${name}${optional ? "?" : ""}`;
 }
 
 export function formatType(type: Type): string {
@@ -33,7 +34,10 @@ export function formatType(type: Type): string {
 }
 
 export function formatOperand(type: Type): string {
-  const text = formatType(type);
+  return groupOperand(formatType(type));
+}
+
+export function groupOperand(text: string): string {
   return countOperands(text) === 1 ? text : `(${text})`;
 }
 
