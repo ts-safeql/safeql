@@ -1,6 +1,6 @@
 import type { PGlite } from "@electric-sql/pglite";
 
-const CONTROL = "default_version = '0.3.4'\nrelocatable = false\n";
+const CONTROL = "default_version = '0.3.4'\nrelocatable = false\ntrusted = true\n";
 
 const SCRIPT = `
   CREATE FUNCTION json_matches_schema(schema json, instance json) RETURNS bool

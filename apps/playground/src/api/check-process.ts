@@ -1,3 +1,4 @@
+import dgram from "node:dgram";
 import { Socket } from "node:net";
 import { PlaygroundChecker, type PlaygroundFiles } from "../checker/checker";
 import type { CheckReply } from "./check-runner";
@@ -14,6 +15,7 @@ const refuseNetwork = () => {
 
 globalThis.fetch = refuseNetwork as typeof fetch;
 Socket.prototype.connect = refuseNetwork as typeof Socket.prototype.connect;
+dgram.createSocket = refuseNetwork as typeof dgram.createSocket;
 
 const checker = new PlaygroundChecker({ canRunCode: false });
 

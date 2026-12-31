@@ -93,6 +93,14 @@ describe("API", () => {
     expect(await response.text()).toMatch(/^1 problem\n/);
   });
 
+  it("should run the schema without the power to load a library", async () => {
+    // ACT
+    const response = await send({ schema: "LOAD 'evil.so';", code: "" });
+
+    // ASSERT
+    expect(await response.text()).toMatch(/not allowed|permission denied/i);
+  });
+
   it("should say which line of the schema is wrong", async () => {
     // ACT
     const response = await send({ schema: `${schema}\nCREATE TABEL team (id int);`, code: "" });

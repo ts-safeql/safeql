@@ -30,6 +30,18 @@ interface OpenDatabase {
   readonly tables: readonly DatabaseTable[];
 }
 
+/**
+ * Runs a stranger's schema as a role without superuser, so it can't LOAD a library, export a large
+ * object to a file, COPY to a program, or read a host file. The playground's fake pg_jsonschema is
+ * trusted, so a schema can still create it.
+ */
+const RESTRICT = `
+  CREATE ROLE author NOSUPERUSER;
+  GRANT CREATE, USAGE ON SCHEMA public TO author;
+  DO $$ BEGIN EXECUTE format('GRANT CREATE ON DATABASE %I TO author', current_database()); END $$;
+  SET ROLE author;
+`;
+
 export class PlaygroundChecker {
   private readonly linter: SafeQLLinter;
   private database: OpenDatabase | undefined;
@@ -71,6 +83,7 @@ export class PlaygroundChecker {
 
     try {
       await addJsonSchemaExtension(database);
+      await database.exec(RESTRICT);
       await database.exec(schema);
     } catch (error) {
       await database.close();
