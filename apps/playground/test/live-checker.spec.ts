@@ -59,6 +59,22 @@ describe("LiveChecker", () => {
     expect(driver.sent).toEqual([]);
   });
 
+  it("should wait for the end of the typing when a check finishes before it", () => {
+    // ARRANGE
+    const driver = new LiveCheckerTestDriver();
+    driver.typeAndPause(first);
+    driver.type(second);
+
+    // ACT
+    driver.reply(first);
+    const sentWhileTyping = [...driver.sent];
+    vi.runAllTimers();
+
+    // ASSERT
+    expect(sentWhileTyping).toEqual([first]);
+    expect(driver.sent).toEqual([first, second]);
+  });
+
   it("should skip to the latest text when more arrives during a check", () => {
     // ARRANGE
     const driver = new LiveCheckerTestDriver();

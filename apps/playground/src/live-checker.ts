@@ -28,11 +28,14 @@ export class LiveChecker {
     this.waiting = files;
     this.show("checking");
     clearTimeout(this.typing);
-    this.typing = setTimeout(() => this.sendWaiting(), TYPING_PAUSE_MS);
+    this.typing = setTimeout(() => {
+      this.typing = undefined;
+      this.sendWaiting();
+    }, TYPING_PAUSE_MS);
   }
 
   private sendWaiting(): void {
-    if (this.waiting && !this.isBusy) {
+    if (this.waiting && !this.typing && !this.isBusy) {
       this.isBusy = true;
       this.worker.postMessage(this.waiting);
       this.waiting = undefined;
