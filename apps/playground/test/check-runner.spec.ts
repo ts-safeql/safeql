@@ -1,0 +1,213 @@
+import { once } from "node:events";
+import path from "node:path";
+import dedent from "dedent";
+import { build } from "vite";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import type { CheckRunner } from "../src/api/check-runner";
+import type { startLockedProcess } from "../src/api/locked-process";
+import { PlaygroundChecker } from "../src/checker/checker";
+import { examples } from "../src/examples";
+
+const builtFolder = path.resolve(import.meta.dirname, "../dist/api");
+const schema = "CREATE TABLE person (id int NOT NULL);";
+const code = "sql<{ id: number }>`SELECT id FROM person`;";
+
+beforeAll(async () => {
+  const configFile = path.resolve(import.meta.dirname, "../vite.api.config.ts");
+  await build({ configFile, logLevel: "error" });
+});
+
+describe("CheckRunner", () => {
+  let runner: CheckRunner;
+
+  beforeAll(async () => {
+    const built = await importBuilt<{ CheckRunner: typeof CheckRunner }>("check-runner.mjs");
+    runner = new built.CheckRunner();
+  });
+
+  afterAll(() => {
+    runner.close();
+  });
+
+  it.each(examples)("should find what the page finds in the example $name", async (example) => {
+    // ACT
+    const reply = await runner.run(example);
+
+    // ASSERT
+    expect(reply).toEqual({ result: await new PlaygroundChecker().check(example) });
+  });
+
+  it.each([
+    "RESET SESSION AUTHORIZATION",
+    "SET SESSION AUTHORIZATION postgres",
+    "SET ROLE postgres",
+  ])("should keep the files of the server from a schema that runs %s", async (statement) => {
+    // ARRANGE
+    const readFile = (file: string) => dedent`
+        ${statement};
+        DO $$ BEGIN RAISE EXCEPTION '%', pg_read_file('${file}'); END $$;
+      `;
+
+    const serverFile = path.join(builtFolder, "check-process.mjs");
+
+    // ACT
+    const ownFile = await runner.run({ schema: readFile("PG_VERSION"), code });
+    const otherFile = await runner.run({ schema: readFile(serverFile), code });
+
+    // ASSERT
+    expect(ownFile).toMatchObject({ result: { kind: "schema-error", message: "19\n" } });
+    expect(otherFile).toMatchObject({
+      result: {
+        kind: "schema-error",
+        message: `could not open file "${serverFile}" for reading: No such file or directory`,
+      },
+    });
+  });
+
+  it("should give each check a process of its own", async () => {
+    // ARRANGE
+    const marked = {
+      schema: dedent`
+        DO $$ BEGIN
+          EXECUTE format('CREATE TYPE mark AS ENUM (%L)', gen_random_uuid());
+        END $$;
+        CREATE TABLE marked (mark mark NOT NULL);
+      `,
+      code: "sql`SELECT mark FROM marked`;",
+    };
+
+    // ACT
+    const marks: unknown[] = [];
+
+    for (let check = 0; check < 5; check++) {
+      const reply = await runner.run(marked);
+      marks.push("result" in reply && "types" in reply.result && reply.result.types[0].type);
+    }
+
+    // ASSERT
+    expect(marks).toEqual(Array(5).fill(expect.stringMatching(/^\{ mark: '[\w-]{36}' \}$/)));
+    expect(new Set(marks).size).toBe(5);
+  });
+
+  it("should check up to a hundred queries at once", async () => {
+    // ACT
+    const reply = await runner.run({ schema, code: `${code}\n`.repeat(101) });
+
+    // ASSERT
+    expect(reply).toEqual({
+      failure: "The playground checks up to 100 queries at once, and this has 101.",
+    });
+  });
+
+  it("should stop a check that never ends, and answer the next ones", async () => {
+    // ARRANGE
+    const endless = { schema: "DO 'BEGIN LOOP END LOOP; END';", code };
+
+    // ACT
+    const stopped = await Promise.all([
+      runner.run(endless),
+      runner.run(endless),
+      runner.run(endless),
+    ]);
+    const next = await runner.run({ schema, code });
+
+    // ASSERT
+    expect(stopped).toEqual(
+      Array(3).fill({ failure: "The check took more than 5 seconds, so it was stopped." }),
+    );
+    expect(next).toMatchObject({ result: { kind: "checked", messages: [] } });
+  });
+
+  it.each([
+    [
+      "uses too much memory",
+      "SELECT repeat('x', 1000) FROM generate_series(1, 5000000);",
+      "The check stopped before it was done.",
+    ],
+    [
+      "gives a very long answer",
+      "DO $$ BEGIN RAISE EXCEPTION '%', repeat('x', 1000000); END $$;",
+      "The check found too much to show.",
+    ],
+  ])("should say so when a check %s", async (_, schema, failure) => {
+    // ACT
+    const reply = await runner.run({ schema, code });
+
+    // ASSERT
+    expect(reply).toEqual({ failure });
+  });
+
+  it("should turn a check away at once when too many are waiting", async () => {
+    // ARRANGE
+    const waiting = Array.from({ length: 23 }, () => runner.run({ schema, code }));
+
+    // ACT
+    const first = await Promise.race([...waiting, runner.run({ schema, code })]);
+
+    // ASSERT
+    expect(first).toEqual({ failure: "The playground is busy right now. Try again in a moment." });
+    expect(await waiting[0]).toMatchObject({ result: { kind: "checked" } });
+  });
+});
+
+describe("startLockedProcess", () => {
+  let start: typeof startLockedProcess;
+
+  beforeAll(async () => {
+    ({ startLockedProcess: start } = await importBuilt<{
+      startLockedProcess: typeof startLockedProcess;
+    }>("locked-process.mjs"));
+  });
+
+  it("should keep the code it runs from the network, other files, programs and the environment", async () => {
+    // ARRANGE
+    vi.stubEnv("SERVER_SECRET", "secret");
+
+    // ACT
+    const child = start(path.join(import.meta.dirname, "locked-process/probe.mjs"));
+    const [{ outcomes, env }] = await once(child, "message");
+    child.kill();
+
+    // ASSERT
+    const noText = "Code generation from strings disallowed for this context";
+    const noNetwork = "This process can't use the network";
+
+    expect(outcomes).toEqual({
+      "read a file outside its folder": "ERR_ACCESS_DENIED",
+      "write a file in its folder": "ERR_ACCESS_DENIED",
+      "start a program": "ERR_ACCESS_DENIED",
+      "start a worker": "ERR_ACCESS_DENIED",
+      "run text with eval": noText,
+      "run text with Function": noText,
+      "use a gigabyte of memory": "WebAssembly.Memory(): could not allocate memory",
+      "fetch a page": noNetwork,
+      "send an HTTP request": noNetwork,
+      "open a connection": noNetwork,
+      "listen for connections": noNetwork,
+      "send a UDP message": noNetwork,
+      "listen for UDP messages": noNetwork,
+      "look up a host": noNetwork,
+      "look up a host with a promise": noNetwork,
+      "ask a DNS server": noNetwork,
+      "ask a DNS server with a promise": noNetwork,
+    });
+    expect(env).not.toHaveProperty("SERVER_SECRET");
+  });
+
+  it("should end a check process soon after the server is gone", async () => {
+    // ARRANGE
+    const child = start(path.join(builtFolder, "check-process.mjs"));
+    await once(child, "message");
+
+    // ACT
+    child.disconnect();
+    const exit = once(child, "exit", { signal: AbortSignal.timeout(2000) });
+
+    // ASSERT
+    await expect(exit).resolves.toEqual([0, null]);
+  });
+});
+
+function importBuilt<T>(file: string): Promise<T> {
+  return import(/* @vite-ignore */ path.join(builtFolder, file));
+}

@@ -97,12 +97,13 @@ export class SafeQLLinter {
     { allowInlineConfig = false, unannotated = [] }: VerifyOptions,
     checkQueries: CheckQueries,
   ) {
-    const rule = createCheckSqlRule({ checkQueries, findProjectDir: () => "/" });
+    const { meta, ...rule } = createCheckSqlRule({ checkQueries, findProjectDir: () => "/" });
+    const schema = this.options.isRestricted ? false : meta.schema;
 
     const config = {
       files: ["**/*.ts"],
       languageOptions: { parser: createProgramParser(program, unannotated) },
-      plugins: { "@ts-safeql": { rules: { "check-sql": rule } } },
+      plugins: { "@ts-safeql": { rules: { "check-sql": { ...rule, meta: { ...meta, schema } } } } },
       rules: { "@ts-safeql/check-sql": ["error", RULE_OPTIONS] },
     } as unknown as Linter.Config;
 
