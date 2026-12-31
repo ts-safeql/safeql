@@ -55,14 +55,18 @@ async function readFiles(request: Request): Promise<PlaygroundFiles | null> {
   const isJson = request.headers.get("content-type")?.includes("application/json");
 
   try {
-    const { schema, code } = isJson
-      ? await request.json()
-      : Object.fromEntries(await request.formData());
-
-    return typeof schema === "string" && typeof code === "string" ? { schema, code } : null;
+    const fields = isJson ? await request.json() : Object.fromEntries(await request.formData());
+    const schema = await readText(fields.schema);
+    const code = await readText(fields.code);
+    return schema === null || code === null ? null : { schema, code };
   } catch {
     return null;
   }
+}
+
+async function readText(field: unknown): Promise<string | null> {
+  const text = field instanceof File ? await field.text() : field;
+  return typeof text === "string" ? text.replace(/^\uFEFF/, "") : null;
 }
 
 function createText(text: string, { status, headers }: ResponseInit = {}): Response {

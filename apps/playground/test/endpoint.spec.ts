@@ -7,6 +7,7 @@ import { build } from "vite";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { CheckRunner } from "../src/api/check-runner";
 import { createEndpoint, type Endpoint } from "../src/api/endpoint";
+import type { PlaygroundFiles } from "../src/checker/checker";
 import { readShareLink } from "../src/share-link";
 import host from "../vercel.json" with { type: "json" };
 
@@ -133,6 +134,38 @@ describe("endpoint", { timeout: 120_000 }, () => {
       fixedCode: "sql<{ name: string | null }>`SELECT name FROM person`;",
       link: expect.stringContaining("https://playground.test/#"),
     });
+  });
+
+  it.each([
+    ["form fields", (files: PlaygroundFiles) => new URLSearchParams({ ...files }), form],
+    ["JSON", (files: PlaygroundFiles) => JSON.stringify(files), json],
+  ])("should check files with a byte order mark in %s", async (_, createBody, type) => {
+    // ARRANGE
+    const body = createBody({
+      schema: `\uFEFF${schema}`,
+      code: "\uFEFFsql`SELECT xyz FROM person`;",
+    });
+
+    // ACT
+    const response = await answer(post(body, { "content-type": type }));
+
+    // ASSERT
+    expect(await response.text()).toMatch(
+      /^1 problem\n\nLine 1: Invalid Query: column "xyz" does not exist\n/,
+    );
+  });
+
+  it("should check uploaded files", async () => {
+    // ARRANGE
+    const body = new FormData();
+    body.append("schema", new File([schema], "schema.sql"));
+    body.append("code", new File([code], "query.ts"));
+
+    // ACT
+    const response = await answer(post(body));
+
+    // ASSERT
+    expect(await response.text()).toMatch(/^No problems found\n\nTypes from PostgreSQL\n/);
   });
 
   it("should check files with up to 200,000 characters", async () => {
