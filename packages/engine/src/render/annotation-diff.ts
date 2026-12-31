@@ -1,13 +1,5 @@
-import { quoteKey } from "./compare";
-import {
-  countOperands,
-  type Field,
-  type Fields,
-  matchFields,
-  matchTypes,
-  parse,
-  type Type,
-} from "./type-parser";
+import { formatField, formatKey, formatOperand, formatType } from "./type-format";
+import { type Field, type Fields, matchFields, matchTypes, parse, type Type } from "./type-parser";
 
 interface RenderParams {
   readonly annotation: string;
@@ -264,49 +256,4 @@ function isSameWrapper(before: Shape, after: Shape): boolean {
 function formatSuffix({ arrays, members }: Shape): string {
   const unions = members.map((member) => ` | ${formatOperand(member)}`);
   return `${"[]".repeat(arrays)}${unions.join("")}`;
-}
-
-function formatField(key: string, field: Field): string {
-  return `${formatEntry(key, field)};`;
-}
-
-function formatEntry(key: string, field: Field): string {
-  return `${formatKey(key, field.optional)}: ${formatType(field.type)}`;
-}
-
-function formatKey(key: string, optional: boolean): string {
-  return `${quoteKey(key)}${optional ? "?" : ""}`;
-}
-
-function formatType(type: Type): string {
-  if (typeof type === "string") {
-    return formatLeaf(type);
-  }
-
-  switch (type.kind) {
-    case "object": {
-      const fields = [...type.fields].map(([key, field]) => formatEntry(key, field));
-      return fields.length === 0 ? "{ }" : `{ ${fields.join("; ")} }`;
-    }
-    case "array":
-      return `${formatOperand(type.element)}[]`;
-    case "tuple":
-      return `[${type.elements.map(formatType).join(", ")}]`;
-    case "union":
-      return type.members.map(formatOperand).join(" | ");
-  }
-}
-
-function formatOperand(type: Type): string {
-  const text = formatType(type);
-  return countOperands(text) === 1 ? text : `(${text})`;
-}
-
-function formatLeaf(text: string): string {
-  if (!/^"(?:[^"\\]|\\.)*"$/.test(text)) {
-    return text;
-  }
-
-  const content = text.slice(1, -1).replaceAll('\\"', '"').replaceAll("'", "\\'");
-  return `'${content}'`;
 }

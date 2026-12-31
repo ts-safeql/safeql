@@ -31,7 +31,7 @@ describe("check-sql", () => {
             messageId: "missingTypeAnnotations",
             suggestions: [
               {
-                messageId: "missingTypeAnnotations",
+                messageId: "addTypeAnnotation",
                 output: "sql<{ id: number }>`select id from member`",
               },
             ],
@@ -51,6 +51,27 @@ describe("check-sql", () => {
                 output: "sql<{ id: number }>`select id from member`",
               },
             ],
+          },
+        ],
+      },
+      {
+        name: "missing type annotation with many columns should list one column per line",
+        options: withConnection(connections.withTag),
+        code: "sql`select 1 as first_number, 2 as second_number, 3 as third_number`",
+        output:
+          "sql<{ first_number: number; second_number: number; third_number: number }>`select 1 as first_number, 2 as second_number, 3 as third_number`",
+        errors: [
+          {
+            messageId: "missingTypeAnnotations",
+            data: {
+              fix: [
+                "{",
+                "    first_number: number;",
+                "    second_number: number;",
+                "    third_number: number;",
+                "  }",
+              ].join("\n"),
+            },
           },
         ],
       },

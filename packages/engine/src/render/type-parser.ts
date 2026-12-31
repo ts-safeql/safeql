@@ -5,11 +5,16 @@ export interface Field {
 
 export type Fields = Map<string, Field>;
 
+export interface TupleElement {
+  type: Type;
+  name: string | null;
+}
+
 export type Type =
   | string
   | { kind: "object"; fields: Fields }
   | { kind: "array"; element: Type }
-  | { kind: "tuple"; elements: Type[] }
+  | { kind: "tuple"; elements: TupleElement[] }
   | { kind: "union"; members: Type[] };
 
 type Shape = Extract<Type, { kind: "object" | "array" | "tuple" }>;
@@ -95,7 +100,7 @@ class TypeMatcher {
         first.kind === "tuple" &&
         second.kind === "tuple" &&
         first.elements.length === second.elements.length &&
-        first.elements.every((element, index) => this.isEqual(element, second.elements[index]))
+        first.elements.every(({ type }, index) => this.isEqual(type, second.elements[index].type))
       );
     }
 
@@ -456,12 +461,12 @@ class Parser {
   }
 
   private parseTuple(): Type {
-    const elements: Type[] = [];
+    const elements: TupleElement[] = [];
     this.assertToken("[");
 
     while (!this.readToken("]")) {
-      this.attempt(() => this.parseIdentifier() && (this.readToken(":") || null));
-      elements.push(this.parseUnion());
+      const name = this.attempt(() => this.parseElementName());
+      elements.push({ type: this.parseUnion(), name });
 
       if (this.token !== "]") {
         this.assertToken(",");
@@ -469,6 +474,11 @@ class Parser {
     }
 
     return { kind: "tuple", elements };
+  }
+
+  private parseElementName() {
+    const name = this.parseIdentifier();
+    return this.readToken(":") ? name : null;
   }
 
   private parseObject(): Type {
