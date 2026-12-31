@@ -2,6 +2,7 @@ import path from "node:path";
 import { normalizePath, type Plugin } from "vite";
 import { mergeConfig } from "vitest/config";
 import shared from "../../vitest.shared";
+import host from "./vercel.json" with { type: "json" };
 
 const packagesDir = path.resolve(import.meta.dirname, "../../packages");
 const platformDir = path.resolve(import.meta.dirname, "src/platform");
@@ -15,8 +16,11 @@ const browserFiles: Record<string, string> = {
   "plugin-utils/src/ts.ts": "typescript.ts",
 };
 
+const headers = Object.fromEntries(host.headers[0].headers.map(({ key, value }) => [key, value]));
+
 export default mergeConfig(shared, {
   plugins: [useBrowserFiles()],
+  server: { headers },
   resolve: {
     alias: {
       ...Object.fromEntries(
