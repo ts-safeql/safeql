@@ -17,9 +17,10 @@ type Waiter = (child: ChildProcess | undefined) => void;
 /**
  * Keeps a few checker processes warm and gives each request its own. A process runs a single check
  * and is then killed, so a stranger's SQL never shares a process with the next request, and a check
- * that crashes or runs out of memory takes nothing else down with it. A process can't write files
- * or start programs, and it is stopped when a check takes too long. Only a few requests wait for a
- * free process, and only for a while, so a burst can't pile up unboundedly.
+ * that crashes takes nothing else down with it. A process can't write files or start programs, and
+ * it is stopped when a check takes too long. The checks share the function's memory, so a run-away
+ * one can still exhaust it. Only a few requests wait for a free process, and only for a while, so a
+ * burst can't pile up unboundedly.
  */
 export class CheckRunner {
   private readonly ready: ChildProcess[] = [];

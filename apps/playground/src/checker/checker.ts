@@ -31,10 +31,12 @@ interface OpenDatabase {
 }
 
 /**
- * Runs a stranger's schema under a session identity without superuser, so it can't LOAD a library,
- * export a large object to a file, COPY to a program, or read a host file. It switches with SET
- * SESSION AUTHORIZATION, not SET ROLE, so the schema can't reset its way back to superuser. The
- * playground's fake pg_jsonschema is trusted, so a schema can still create it.
+ * Runs a stranger's schema as a non-superuser role. For a schema that doesn't ask for more this
+ * denies LOAD, COPY to a program, and reading host files. It is a first layer, not the boundary: a
+ * schema can switch back to superuser, because PGlite always authenticates as its bootstrap
+ * superuser. What contains a check is its sandbox — the locked-down process on the server, the
+ * page's content security policy in the browser. The fake pg_jsonschema is trusted, so a schema can
+ * still create it.
  */
 const RESTRICT = `
   CREATE ROLE author NOSUPERUSER;

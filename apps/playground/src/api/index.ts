@@ -4,7 +4,6 @@ import { CheckRunner } from "./check-runner";
 import { createGuide } from "./guide";
 
 const MAX_SIZE = 1_000_000;
-const MAX_BYTES = MAX_SIZE * 4;
 const TOO_LARGE = "The schema and the code can have up to 1,000,000 characters together.";
 const MISSING_FILES = 'Send "schema" and "code", as form fields or as JSON.';
 
@@ -17,10 +16,6 @@ async function answerRequest(request: Request): Promise<Response> {
 
   if (request.method !== "POST") {
     return createText(createGuide(origin));
-  }
-
-  if (Number(request.headers.get("content-length")) > MAX_BYTES) {
-    return createText(TOO_LARGE, 413);
   }
 
   const files = await readFiles(request);

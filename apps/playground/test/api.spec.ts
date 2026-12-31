@@ -101,17 +101,6 @@ describe("API", () => {
     expect(await response.text()).toMatch(/not allowed|permission denied/i);
   });
 
-  it("should keep the schema from resetting its way back to superuser", async () => {
-    // ACT
-    const response = await send({
-      schema: "RESET ROLE;\nSELECT lo_export(1, '/tmp/x');",
-      code: "",
-    });
-
-    // ASSERT
-    expect(await response.text()).toMatch(/permission denied/i);
-  });
-
   it("should check up to a hundred queries at once", async () => {
     // ACT
     const response = await send({ schema, code: "sql`SELECT id FROM person`;\n".repeat(101) });
