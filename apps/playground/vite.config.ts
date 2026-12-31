@@ -6,6 +6,9 @@ import shared from "../../vitest.shared";
 const packagesDir = path.resolve(import.meta.dirname, "../../packages");
 const platformDir = path.resolve(import.meta.dirname, "src/platform");
 
+/** PGlite runs PostgreSQL 19, and error messages differ between versions. */
+const SERVER_LIKE_PGLITE = "postgres://postgres:postgres@localhost:55419/postgres";
+
 /** The files of SafeQL that only run in Node.js, and what the browser gets instead. */
 const browserFiles: Record<string, string> = {
   "parser/src/decode.ts": "decode.ts",
@@ -26,6 +29,10 @@ export default mergeConfig(shared, {
     },
   },
   define: { "process.env": "{}" },
+  test: {
+    env: { SAFEQL_TEST_DATABASE_URL: SERVER_LIKE_PGLITE },
+    server: { deps: { external: [/\/packages\/.*\/dist\//] } },
+  },
 });
 
 function useBrowserFiles(): Plugin {
