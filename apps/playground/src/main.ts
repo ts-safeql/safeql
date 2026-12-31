@@ -10,6 +10,7 @@ const TYPING_PAUSE_MS = 150;
 const worker = new Worker(new URL("./checker.worker.ts", import.meta.url), { type: "module" });
 const [firstExample] = examples;
 let typing: ReturnType<typeof setTimeout> | undefined;
+let hasStopped = false;
 
 const schemaEditor = new CodeEditor({
   parent: findElement("#schema"),
@@ -33,8 +34,9 @@ worker.addEventListener("message", ({ data }: MessageEvent<CheckReply>) => {
   }
 });
 
-worker.addEventListener("error", ({ message }) => {
-  showStatus(`The checker stopped: ${message}. Reload the page to start it again.`);
+worker.addEventListener("error", () => {
+  hasStopped = true;
+  showStatus("The checker stopped. Reload the page to start it again.");
 });
 
 schemaEditor.write(firstExample.schema);
@@ -45,6 +47,10 @@ function readFiles(): PlaygroundFiles {
 }
 
 function checkSoon(): void {
+  if (hasStopped) {
+    return;
+  }
+
   showStatus("Checking…");
   clearTimeout(typing);
   typing = setTimeout(() => worker.postMessage(readFiles()), TYPING_PAUSE_MS);
