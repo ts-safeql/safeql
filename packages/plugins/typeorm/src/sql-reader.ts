@@ -253,8 +253,9 @@ function findBody({ body }: ts.FunctionLikeDeclaration): FunctionBody | undefine
     return body && { steps: [], result: body };
   }
 
-  const last = body.statements.at(-1);
-  const steps = listSteps(body.statements.slice(0, -1));
+  const statements = listReachable(body);
+  const last = statements.at(-1);
+  const steps = listSteps(statements.slice(0, -1));
 
   return steps && last && typescript.isReturnStatement(last) && last.expression
     ? { steps, result: last.expression }
@@ -263,7 +264,13 @@ function findBody({ body }: ts.FunctionLikeDeclaration): FunctionBody | undefine
 
 /** Returns what the function of `Brackets` runs, whose result isn't used. */
 function listBracketSteps({ body }: ts.FunctionLikeDeclaration): ts.Expression[] | undefined {
-  return body && typescript.isBlock(body) ? listSteps(body.statements) : body && [body];
+  return body && typescript.isBlock(body) ? listSteps(listReachable(body)) : body && [body];
+}
+
+/** Returns the statements up to the first `return`, because the ones after it never run. */
+function listReachable({ statements }: ts.Block): readonly ts.Statement[] {
+  const end = statements.findIndex(typescript.isReturnStatement);
+  return end === -1 ? statements : statements.slice(0, end + 1);
 }
 
 /** Returns what the statements run in order, or `undefined` when one is a branch or a loop. */

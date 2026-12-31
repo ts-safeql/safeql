@@ -178,6 +178,10 @@ describe("condition functions", () => {
             qb.where("m.age = 1");
             const reset = qb.where("m.id = 1");
           })).getMany();
+          members.createQueryBuilder("m").where(new Brackets((qb) => {
+            return qb.where("m.id = 1");
+            qb.orWhere("m.age = 1");
+          })).getMany();
         `),
       },
       {
