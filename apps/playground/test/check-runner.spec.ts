@@ -18,11 +18,15 @@ beforeAll(async () => {
 });
 
 describe("CheckRunner", () => {
+  let Runner: typeof CheckRunner;
   let runner: CheckRunner;
 
   beforeAll(async () => {
-    const built = await importBuilt<{ CheckRunner: typeof CheckRunner }>("check-runner.mjs");
-    runner = new built.CheckRunner();
+    ({ CheckRunner: Runner } = await importBuilt<{ CheckRunner: typeof CheckRunner }>(
+      "check-runner.mjs",
+    ));
+
+    runner = new Runner({ maxCheckSeconds: 25 });
   });
 
   afterAll(() => {
@@ -101,6 +105,7 @@ describe("CheckRunner", () => {
 
   it("should stop a check that never ends, and answer the next ones", async () => {
     // ARRANGE
+    const runner = new Runner();
     const endless = { schema: "DO 'BEGIN LOOP END LOOP; END';", code };
 
     // ACT
@@ -110,6 +115,7 @@ describe("CheckRunner", () => {
       runner.run(endless),
     ]);
     const next = await runner.run({ schema, code });
+    runner.close();
 
     // ASSERT
     expect(stopped).toEqual(
@@ -121,12 +127,22 @@ describe("CheckRunner", () => {
   it.each([
     [
       "uses too much memory",
-      "SELECT repeat('x', 1000) FROM generate_series(1, 5000000);",
+      "SELECT repeat('x', 100000) FROM generate_series(1, 10000);",
       "The check stopped before it was done.",
     ],
     [
       "gives a very long answer",
       "DO $$ BEGIN RAISE EXCEPTION '%', repeat('x', 1000000); END $$;",
+      "The check found too much to show.",
+    ],
+    [
+      "gives a very long error while SafeQL reads the schema",
+      dedent`
+        ALTER FUNCTION pg_catalog.pg_get_viewdef(oid) RENAME TO original;
+        CREATE FUNCTION pg_catalog.pg_get_viewdef(oid) RETURNS text LANGUAGE plpgsql
+          AS $$ BEGIN RAISE EXCEPTION '%', repeat('x', 1000000); END $$;
+        CREATE VIEW one AS SELECT 1;
+      `,
       "The check found too much to show.",
     ],
   ])("should say so when a check %s", async (_, schema, failure) => {
@@ -159,13 +175,13 @@ describe("startLockedProcess", () => {
     }>("locked-process.mjs"));
   });
 
-  it("should keep the code it runs from the network, other files, programs and the environment", async () => {
+  it("should keep the code it runs from the network, other files, programs, the environment and too much memory or time", async () => {
     // ARRANGE
     vi.stubEnv("SERVER_SECRET", "secret");
 
     // ACT
     const child = start(path.join(import.meta.dirname, "locked-process/probe.mjs"));
-    const [{ outcomes, env }] = await once(child, "message");
+    const [{ outcomes, env, cpuSeconds }] = await once(child, "message");
     child.kill();
 
     // ASSERT
@@ -180,6 +196,8 @@ describe("startLockedProcess", () => {
       "run text with eval": noText,
       "run text with Function": noText,
       "use a gigabyte of memory": "WebAssembly.Memory(): could not allocate memory",
+      "use two gigabytes in buffers":
+        process.platform === "linux" ? expect.stringMatching(/allocat/) : "allowed",
       "fetch a page": noNetwork,
       "send an HTTP request": noNetwork,
       "open a connection": noNetwork,
@@ -192,6 +210,7 @@ describe("startLockedProcess", () => {
       "ask a DNS server with a promise": noNetwork,
     });
     expect(env).not.toHaveProperty("SERVER_SECRET");
+    expect(cpuSeconds).toBe(20);
   });
 
   it("should end a check process soon after the server is gone", async () => {

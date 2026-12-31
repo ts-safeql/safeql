@@ -15,6 +15,7 @@ const attempts = {
   "run text with eval": () => globalThis.eval("1"),
   "run text with Function": () => new Function("return 1")(),
   "use a gigabyte of memory": () => new WebAssembly.Memory({ initial: 16_384 }),
+  "use two gigabytes in buffers": () => Array.from({ length: 20 }, () => Buffer.alloc(100_000_000)),
   "fetch a page": () => fetch("http://127.0.0.1").catch(({ cause }) => Promise.reject(cause)),
   "send an HTTP request": () => http.get("http://127.0.0.1"),
   "open a connection": () => net.connect(80, "127.0.0.1"),
@@ -43,4 +44,5 @@ for (const [name, attempt] of Object.entries(attempts)) {
   }
 }
 
-process.send({ outcomes, env: process.env });
+const { userLimits } = process.report.getReport();
+process.send({ outcomes, env: process.env, cpuSeconds: userLimits.cpu_time_seconds.hard });

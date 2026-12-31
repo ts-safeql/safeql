@@ -11,20 +11,25 @@ const CHECK_PROCESS = path.join(import.meta.dirname, "check-process.mjs");
 const PROCESSES = 3;
 const MAX_WAITING = 20;
 const MAX_WAIT_SECONDS = 10;
-const MAX_CHECK_SECONDS = 5;
 const RESTART_SECONDS = 1;
+
+export interface CheckRunnerOptions {
+  readonly maxCheckSeconds?: number;
+}
 
 /**
  * Checks files from strangers, each in a locked process that is used once. A few processes are kept
- * ready, so a check doesn't wait for one to start.
+ * ready, so a check doesn't wait for one to start. Together they can use up to 4.5 GB of memory.
  */
 export class CheckRunner {
   private readonly processes = new Set<ChildProcess>();
   private readonly waiting: TakeProcess[] = [];
   private ready: ChildProcess[] = [];
+  private readonly maxCheckSeconds: number;
   private isClosed = false;
 
-  constructor() {
+  constructor({ maxCheckSeconds = 5 }: CheckRunnerOptions = {}) {
+    this.maxCheckSeconds = maxCheckSeconds;
     this.startProcesses();
   }
 
@@ -36,7 +41,7 @@ export class CheckRunner {
     }
 
     try {
-      return await sendFiles(child, files);
+      return await sendFiles(child, files, this.maxCheckSeconds);
     } finally {
       child.kill("SIGKILL");
     }
@@ -99,14 +104,16 @@ export class CheckRunner {
   }
 }
 
-async function sendFiles(child: ChildProcess, files: PlaygroundFiles): Promise<CheckReply> {
+async function sendFiles(
+  child: ChildProcess,
+  files: PlaygroundFiles,
+  maxSeconds: number,
+): Promise<CheckReply> {
   const { promise, resolve } = Promise.withResolvers<CheckReply>();
 
   const timer = setTimeout(() => {
-    resolve({
-      failure: `The check took more than ${MAX_CHECK_SECONDS} seconds, so it was stopped.`,
-    });
-  }, MAX_CHECK_SECONDS * 1000);
+    resolve({ failure: `The check took more than ${maxSeconds} seconds, so it was stopped.` });
+  }, maxSeconds * 1000);
 
   child.once("message", (reply) => resolve(reply as CheckReply));
   child.once("exit", () => resolve({ failure: "The check stopped before it was done." }));

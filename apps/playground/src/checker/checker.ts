@@ -37,6 +37,7 @@ export interface PlaygroundCheckerOptions {
 export class PlaygroundChecker {
   private readonly linter: SafeQLLinter;
   private database: OpenDatabase | undefined;
+  private emptyDatabase: PGlite | undefined;
   private lastCheck: Promise<unknown> = Promise.resolve();
 
   constructor({ isRestricted = false }: PlaygroundCheckerOptions = {}) {
@@ -46,6 +47,11 @@ export class PlaygroundChecker {
         return Promise.all(requests.map((request) => this.answerRequest(request)));
       },
     });
+  }
+
+  /** Starts the database of the next schema, so that its check doesn't wait for it. */
+  async prepare(): Promise<void> {
+    this.emptyDatabase ??= await PGlite.create();
   }
 
   check(files: PlaygroundFiles): Promise<CheckResult> {
@@ -72,7 +78,8 @@ export class PlaygroundChecker {
     await this.database?.host.close();
     this.database = undefined;
 
-    const database = await PGlite.create();
+    const database = this.emptyDatabase ?? (await PGlite.create());
+    this.emptyDatabase = undefined;
     const connection: unknown = new PGliteConnection(database);
     const sql = connection as PostgresDatabaseHostOptions["sql"];
 

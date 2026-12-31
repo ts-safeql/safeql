@@ -7,16 +7,17 @@ const checker = new PlaygroundChecker({ isRestricted: true });
 process.on("disconnect", () => process.exit());
 
 process.on("message", async (files: PlaygroundFiles) => {
-  process.send!(await check(files));
+  const reply = await check(files);
+  const isTooLong = JSON.stringify(reply).length > MAX_REPLY_LENGTH;
+  process.send!(isTooLong ? { failure: "The check found too much to show." } : reply);
 });
 
-process.send!(await check({ schema: "", code: "sql`SELECT 1`" }));
+await checker.prepare();
+process.send!("ready");
 
 async function check(files: PlaygroundFiles): Promise<CheckReply> {
   try {
-    const reply = { result: await checker.check(files) };
-    const isTooLong = JSON.stringify(reply).length > MAX_REPLY_LENGTH;
-    return isTooLong ? { failure: "The check found too much to show." } : reply;
+    return { result: await checker.check(files) };
   } catch (error) {
     return { failure: error instanceof Error ? error.message : String(error) };
   }
