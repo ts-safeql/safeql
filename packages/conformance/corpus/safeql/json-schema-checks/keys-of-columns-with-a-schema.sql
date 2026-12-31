@@ -104,6 +104,10 @@ SELECT coalesce(detail -> 'colour', jsonb_build_object('fallback', 1)) AS value 
 SELECT coalesce(detail -> 'colour', detail -> 'size') AS value FROM item
 --> { value: null }
 
+--# then it is null in a VALUES list too
+SELECT v.value FROM item CROSS JOIN LATERAL (VALUES (detail -> 'colour')) AS v (value)
+--> { value: null }
+
 --# then a key that patternProperties can allow is any
 SELECT labels -> 'x_shelf' AS shelf FROM item
 --> { shelf: any }

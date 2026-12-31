@@ -202,6 +202,10 @@ class TypeRenderer {
   }
 
   private renderShape(shape: JsonShape): TsType {
+    if (shape.kind === "missing") {
+      return NULL_TYPE;
+    }
+
     const source = shape.kind === "union" ? null : this.findJsonSource(shape.from);
 
     if (source !== null) {
@@ -236,10 +240,6 @@ class TypeRenderer {
   }
 
   private renderMembers(members: readonly JsonShape[]): TsType {
-    if (members.length === 0) {
-      return NULL_TYPE;
-    }
-
     const types = members.map((member) => this.renderShape(member));
     const names = new Set(types.flatMap(listTypeNames));
 

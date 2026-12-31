@@ -134,6 +134,7 @@ function checkJson({ shape, json, path }: CheckJsonOptions): Verdict[] {
     case "leaf":
       return checkLeaf({ shape, json, path });
     case "null":
+    case "missing":
       return json === null ? [] : buildMistypedVerdict({ json, path, typed: "null" });
     case "literal":
       return json === shape.value
