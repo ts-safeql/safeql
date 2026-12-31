@@ -82,6 +82,17 @@ describe("API", () => {
     );
   });
 
+  it("should ignore inline ESLint config in the submitted code", async () => {
+    // ARRANGE
+    const code = '/* eslint @ts-safeql/check-sql: "off" */\nsql`SELECT xyz FROM person`;';
+
+    // ACT
+    const response = await send({ schema, code });
+
+    // ASSERT
+    expect(await response.text()).toMatch(/^1 problem\n/);
+  });
+
   it("should say which line of the schema is wrong", async () => {
     // ACT
     const response = await send({ schema: `${schema}\nCREATE TABEL team (id int);`, code: "" });

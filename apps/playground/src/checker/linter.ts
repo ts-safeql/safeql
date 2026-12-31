@@ -120,7 +120,7 @@ export class SafeQLLinter {
       rules: { "@ts-safeql/check-sql": ["error", { connections }] },
     } as unknown as Linter.Config;
 
-    return this.linter.verify(code, config, QUERY_FILE);
+    return this.linter.verify(code, config, { filename: QUERY_FILE, allowInlineConfig: false });
   }
 }
 
