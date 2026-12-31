@@ -1,0 +1,30 @@
+{
+  "name": "@ts-safeql/playground",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "scripts": {
+    "dev": "vite",
+    "test": "vitest",
+    "lint": "eslint src test",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.6.2",
+    "@ts-safeql/engine": "workspace:*",
+    "@ts-safeql/eslint-plugin": "workspace:*",
+    "@ts-safeql/parser": "workspace:*",
+    "@ts-safeql/plugin-utils": "workspace:*",
+    "@ts-safeql/shared": "workspace:*",
+    "@typescript-eslint/scope-manager": "^8.74.0",
+    "@typescript-eslint/typescript-estree": "catalog:",
+    "@typescript-eslint/utils": "catalog:",
+    "@typescript-eslint/visitor-keys": "^8.74.0",
+    "eslint": "catalog:",
+    "fflate": "^0.8.2",
+    "typescript": "catalog:",
+    "vite": "catalog:",
+    "vitest": "catalog:"
+  }
+}
