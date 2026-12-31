@@ -14,7 +14,7 @@ export class Splitter {
     this.initialSize = Number(element.ariaValueNow);
     element.ariaValueMin = String(SMALLEST);
     element.ariaValueMax = String(LARGEST);
-    this.resize(Number(localStorage.getItem(this.storageKey) ?? this.initialSize));
+    this.resize(Number(this.load() ?? this.initialSize));
 
     element.addEventListener("pointerdown", (event) => {
       event.preventDefault();
@@ -51,7 +51,20 @@ export class Splitter {
 
   private save(size: number): void {
     this.resize(size);
-    localStorage.setItem(this.storageKey, this.element.ariaValueNow!);
+
+    try {
+      localStorage.setItem(this.storageKey, this.element.ariaValueNow!);
+    } catch {
+      // A browser can block storage; the layout just won't be remembered.
+    }
+  }
+
+  private load(): string | null {
+    try {
+      return localStorage.getItem(this.storageKey);
+    } catch {
+      return null;
+    }
   }
 
   private resize(size: number): void {
