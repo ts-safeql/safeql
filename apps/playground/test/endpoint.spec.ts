@@ -286,6 +286,14 @@ describe("Vercel build", () => {
     );
   });
 
+  it("should serve the guide at /llms.txt", async () => {
+    // ACT
+    const { routes } = await readJson("config.json");
+
+    // ASSERT
+    expect(routes.at(-1)).toEqual({ src: "/llms\\.txt", dest: "/check" });
+  });
+
   it("should send the headers of the page with every response", async () => {
     // ACT
     const { routes } = await readJson("config.json");
@@ -293,7 +301,7 @@ describe("Vercel build", () => {
     // ASSERT
     const [{ key, value }] = host.headers[0].headers;
     expect(key).toBe("Content-Security-Policy");
-    expect(routes).toEqual([
+    expect(routes.slice(0, 2)).toEqual([
       { src: "/(.*)", headers: { [key]: value }, continue: true },
       { handle: "filesystem" },
     ]);

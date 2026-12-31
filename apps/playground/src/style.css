@@ -11,6 +11,9 @@
   --accent: #9bb2d6;
   --error: #f0868a;
   --good: #8fc7a4;
+  --string: #a9d1b5;
+  --number: #dcb98a;
+  --type: #c9b3e6;
   --sans: "Geist Variable", ui-sans-serif, system-ui, sans-serif;
   --mono: "Geist Mono Variable", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   color-scheme: dark;
@@ -32,6 +35,7 @@ body {
 
 h1,
 h2,
+h3,
 p,
 ol,
 pre {
@@ -145,6 +149,95 @@ li pre {
 
 li pre:first-child {
   grid-column: 1 / -1;
+}
+
+dialog {
+  width: min(560px, 100vw);
+  max-width: none;
+  height: 100dvh;
+  max-height: none;
+  margin: 0 0 0 auto;
+  padding: 16px;
+  border: none;
+  border-left: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--text);
+}
+
+dialog::backdrop {
+  background: rgb(0 0 0 / 0.5);
+}
+
+dialog form {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+dialog h2 {
+  padding: 0;
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 600;
+}
+
+dialog h3 {
+  margin: 20px 0 8px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+dialog p {
+  margin: 16px 0;
+}
+
+dialog a {
+  color: var(--accent);
+}
+
+dialog pre {
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--background);
+  font: 13px/20px var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+fieldset {
+  display: flex;
+  gap: 16px;
+  margin: 0;
+  padding: 0;
+  border: none;
+}
+
+legend {
+  float: left;
+  padding: 0;
+}
+
+.keyword {
+  color: var(--accent);
+}
+
+.flag {
+  color: var(--muted);
+}
+
+.key {
+  color: var(--type);
+}
+
+.string {
+  color: var(--string);
+}
+
+.url,
+.number {
+  color: var(--number);
 }
 
 @media (max-width: 760px) {
