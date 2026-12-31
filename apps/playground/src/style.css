@@ -196,6 +196,10 @@ dialog a {
   color: var(--accent);
 }
 
+dialog code {
+  font: 13px var(--mono);
+}
+
 dialog pre {
   padding: 12px;
   border: 1px solid var(--line);

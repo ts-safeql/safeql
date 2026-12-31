@@ -1,13 +1,8 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from "vitest";
 import html from "../index.html?raw";
-import { createAnswer, formatAnswer } from "../src/api/answer";
+import { type Answer, createAnswer, formatAnswer } from "../src/api/answer";
 import { PlaygroundChecker } from "../src/checker/checker";
-
-const files = {
-  schema: "CREATE TABLE person (id int NOT NULL, name text);",
-  code: "sql<{ name: string }>`SELECT name FROM person`;",
-};
 
 class IdleWorker extends EventTarget {
   postMessage(): void {}
@@ -45,6 +40,16 @@ class ApiDrawerTestDriver {
 
   get response(): string | null {
     return this.drawer.querySelector("#api-response")!.textContent;
+  }
+
+  async answerRequest(): Promise<Answer> {
+    const [schema, code] = ["schema", "code"].map((name) => {
+      return this.request!.match(new RegExp(`--data-urlencode '${name}=([^']+)'`))![1];
+    });
+
+    const result = await new PlaygroundChecker().check({ schema, code });
+    const answer = createAnswer({ schema, code }, result, location.origin);
+    return { ...answer, link: `${location.origin}/#…` };
   }
 
   open(): void {
@@ -98,35 +103,26 @@ describe("API drawer", () => {
 
   it("should show a request and the answer that the endpoint gives to it", async () => {
     // ARRANGE
-    const answer = createAnswer(files, await new PlaygroundChecker().check(files), location.origin);
-
-    // ACT
     const page = await ApiDrawerTestDriver.open("/?api");
 
+    // ACT
+    const answer = await page.answerRequest();
+
     // ASSERT
-    const link = `${location.origin}/#…`;
-    expect(page.request).toBe(
-      [
-        `curl ${location.origin}/check \\`,
-        "  --data-urlencode schema@schema.sql \\",
-        "  --data-urlencode code@query.ts",
-      ].join("\n"),
-    );
-    expect(page.response).toBe(formatAnswer({ ...answer, link }));
+    expect(page.request).toContain(`curl ${location.origin}/check`);
+    expect(page.response).toBe(formatAnswer(answer));
   });
 
   it("should show the request and the answer in JSON", async () => {
     // ARRANGE
-    const answer = createAnswer(files, await new PlaygroundChecker().check(files), location.origin);
     const page = await ApiDrawerTestDriver.open("/?api");
 
     // ACT
     page.choose("json");
 
     // ASSERT
-    const link = `${location.origin}/#…`;
     expect(page.request).toContain("--header 'Accept: application/json'");
-    expect(JSON.parse(page.response!)).toEqual({ ...answer, link });
+    expect(JSON.parse(page.response!)).toEqual(await page.answerRequest());
   });
 
   it("should go back to text", async () => {

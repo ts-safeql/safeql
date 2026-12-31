@@ -59,8 +59,8 @@ function createRequest(isJson: boolean): string {
   return [
     `curl ${location.origin}/check`,
     ...(isJson ? ["--header 'Accept: application/json'"] : []),
-    "--data-urlencode schema@schema.sql",
-    "--data-urlencode code@query.ts",
+    "--data-urlencode 'schema=CREATE TABLE person (id int NOT NULL, name text);'",
+    "--data-urlencode 'code=sql<{ name: string }>`SELECT name FROM person`;'",
   ].join(" \\\n  ");
 }
 
