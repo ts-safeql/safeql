@@ -197,6 +197,10 @@ function findFix({ fix, suggestions }: Problem): Fix | undefined {
 }
 
 function applyFix(problem: Problem): void {
+  if (!problems?.includes(problem)) {
+    return;
+  }
+
   codeEditor.applyFixes(selectFixes([{ fix: findFix(problem) }]));
 }
 
