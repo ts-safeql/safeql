@@ -48,7 +48,10 @@ export class PlaygroundChecker {
   private emptyDatabase: Blob | undefined;
 
   /** TypeORM's query builder can only be checked by running the entities in the code. */
-  constructor({ canRunCode = true, maxQueries }: { canRunCode?: boolean; maxQueries?: number } = {}) {
+  constructor({
+    canRunCode = true,
+    maxQueries,
+  }: { canRunCode?: boolean; maxQueries?: number } = {}) {
     this.linter = new SafeQLLinter({
       canRunCode,
       maxQueries,

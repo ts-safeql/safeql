@@ -2,7 +2,8 @@ export type ApiFormat = "text" | "json";
 
 export interface CurlToken {
   readonly text: string;
-  readonly kind?: "command" | "flag" | "url" | "punctuation" | "key" | "string" | "number" | "literal";
+  readonly kind?:
+    "command" | "flag" | "url" | "punctuation" | "key" | "string" | "number" | "literal";
 }
 
 export function setupApiDrawer(trigger: HTMLElement): void {
@@ -148,8 +149,16 @@ export function jsonTokens(json: string): CurlToken[] {
       const start = i;
       while (i < json.length && /[0-9.]/.test(json[i])) i++;
       tokens.push({ text: json.slice(start, i), kind: "number" });
-    } else if (json.startsWith("true", i) || json.startsWith("false", i) || json.startsWith("null", i)) {
-      const word = json.startsWith("false", i) ? "false" : json.startsWith("true", i) ? "true" : "null";
+    } else if (
+      json.startsWith("true", i) ||
+      json.startsWith("false", i) ||
+      json.startsWith("null", i)
+    ) {
+      const word = json.startsWith("false", i)
+        ? "false"
+        : json.startsWith("true", i)
+          ? "true"
+          : "null";
       tokens.push({ text: word, kind: "literal" });
       i += word.length;
     } else {
@@ -173,11 +182,7 @@ function header(value: string): CurlToken[] {
 }
 
 function field(name: string, file: string): CurlToken[] {
-  return [
-    { text: name, kind: "key" },
-    { text: "@", kind: "punctuation" },
-    { text: file },
-  ];
+  return [{ text: name, kind: "key" }, { text: "@", kind: "punctuation" }, { text: file }];
 }
 
 function toNode({ text, kind }: CurlToken): Node {

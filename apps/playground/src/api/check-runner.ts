@@ -85,7 +85,9 @@ export class CheckRunner {
       const onExit = () =>
         finish(
           child.signalCode === "SIGKILL"
-            ? { failure: `The check took more than ${TIME_LIMIT_SECONDS} seconds, so it was stopped.` }
+            ? {
+                failure: `The check took more than ${TIME_LIMIT_SECONDS} seconds, so it was stopped.`,
+              }
             : { failure: "The check stopped before it was done." },
         );
 

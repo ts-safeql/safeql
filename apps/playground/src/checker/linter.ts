@@ -78,7 +78,9 @@ export class SafeQLLinter {
     const queries = asked.reduce((total, { units }) => total + units.length, 0);
 
     if (maxQueries !== undefined && queries > maxQueries) {
-      throw new Error(`The playground checks up to ${maxQueries} queries at once, and this has ${queries}.`);
+      throw new Error(
+        `The playground checks up to ${maxQueries} queries at once, and this has ${queries}.`,
+      );
     }
 
     const answers = await this.options.answerRequests(asked);

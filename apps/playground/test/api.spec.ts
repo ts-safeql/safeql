@@ -138,7 +138,12 @@ describe("API", () => {
     // ASSERT
     expect(await response.json()).toEqual({
       problems: [
-        { file: "code", line: 1, message: expect.stringContaining("+   name: string | null"), isFixed: true },
+        {
+          file: "code",
+          line: 1,
+          message: expect.stringContaining("+   name: string | null"),
+          isFixed: true,
+        },
       ],
       types: [],
       fixedCode: "sql<{ name: string | null }>`SELECT name FROM person`;",
