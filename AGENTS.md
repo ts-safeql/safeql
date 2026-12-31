@@ -14,9 +14,9 @@ Build with `pnpm build`. It builds each package's dependencies first and produce
 
 ## Databases
 
-Tests use the Postgres servers in `compose.yaml`. `pnpm db:up` starts a test server on port 55432 and one server per supported version: PostgreSQL 16, 17 and 18 on ports 55416 to 55418. Those three are built from `docker/postgres`, which adds the pg_jsonschema extension.
+Tests use the Postgres servers in `compose.yaml`. `pnpm db:up` starts a test server on port 55432 and one server per supported version: PostgreSQL 16, 17 and 18 on ports 55416 to 55418. Those three are built from `docker/postgres`, which adds the pg_jsonschema extension. PostgreSQL 19 runs on port 55419, without that extension.
 
-Test suites connect through `SAFEQL_TEST_DATABASE_URL`, which defaults to the server on 55432. `TestDatabaseProvisioner` in `@ts-safeql/test-utils` creates a throwaway database there. The conformance suite reads `CONFORMANCE_DATABASE_URL` instead; see `packages/conformance/README.md`.
+Test suites connect through `SAFEQL_TEST_DATABASE_URL`, which defaults to the server on 55432. `TestDatabaseProvisioner` in `@ts-safeql/test-utils` creates a throwaway database there. The playground's tests always use PostgreSQL 19, the version of PGlite. The conformance suite reads `CONFORMANCE_DATABASE_URL` instead; see `packages/conformance/README.md`.
 
 ## Issues and PRs
 
