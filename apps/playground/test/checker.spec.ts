@@ -175,6 +175,30 @@ describe("PlaygroundChecker", () => {
     expect(fixed).toMatchObject({ kind: "checked", messages: [] });
   });
 
+  it("should say so when the schema breaks the database, and work again once it is fixed", async () => {
+    // ARRANGE
+    const checker = new PlaygroundChecker();
+
+    const endless = dedent`
+      CREATE FUNCTION count_up(n int) RETURNS int LANGUAGE plpgsql
+        AS 'BEGIN RETURN count_up(n + 1); END';
+      SELECT count_up(1);
+    `;
+
+    // ACT
+    const broken = await checker.check({ schema: endless, code });
+    const fixed = await checker.check({ schema, code });
+
+    // ASSERT
+    expect(broken).toEqual({
+      kind: "schema-error",
+      message: "The database stopped while it ran the schema.",
+      position: null,
+    });
+
+    expect(fixed).toMatchObject({ kind: "checked", messages: [] });
+  });
+
   describe("restricted", () => {
     it.each(["eslint-disable", 'eslint @ts-safeql/check-sql: "off"'])(
       "should report the errors of code with the comment %s",

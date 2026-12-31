@@ -164,6 +164,19 @@ describe("CheckRunner", () => {
     expect(first).toEqual({ failure: "The playground is busy right now. Try again in a moment." });
     expect(await waiting[0]).toMatchObject({ result: { kind: "checked" } });
   });
+
+  it("should turn a check away after it is closed", async () => {
+    // ARRANGE
+    const runner = new Runner();
+    await Promise.all([runner.run({ schema, code }), runner.run({ schema, code })]);
+    runner.close();
+
+    // ACT
+    const reply = await runner.run({ schema, code });
+
+    // ASSERT
+    expect(reply).toEqual({ failure: "The playground is busy right now. Try again in a moment." });
+  });
 });
 
 describe("startLockedProcess", () => {

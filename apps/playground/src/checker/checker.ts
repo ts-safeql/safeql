@@ -86,6 +86,7 @@ export class PlaygroundChecker {
     try {
       await database.exec(schema);
       await database.exec("COMMIT; RESET ALL");
+      await assertRunning(database);
     } catch (error) {
       await database.close();
       throw error;
@@ -97,6 +98,15 @@ export class PlaygroundChecker {
   private async answerRequest(request: WorkerRequest) {
     const outcomes = await runQueries(this.database!.host, request);
     return { version: 2, kind: "outcomes", outcomes } as const;
+  }
+}
+
+/** PGlite gives no error for a statement that breaks it. It only stops answering the next ones. */
+async function assertRunning(database: PGlite): Promise<void> {
+  const [answer] = await database.exec("SELECT 1").catch(() => []);
+
+  if (!answer?.rows.length) {
+    throw new Error("The database stopped while it ran the schema.");
   }
 }
 

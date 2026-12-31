@@ -49,6 +49,7 @@ export class CheckRunner {
 
   close(): void {
     this.isClosed = true;
+    this.ready = [];
     this.processes.forEach((child) => child.kill("SIGKILL"));
     this.waiting.splice(0).forEach((take) => take(undefined));
   }
