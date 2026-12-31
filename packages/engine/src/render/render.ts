@@ -202,6 +202,10 @@ class TypeRenderer {
   }
 
   private renderShape(shape: JsonShape): TsType {
+    if (shape.kind === "missing") {
+      return NULL_TYPE;
+    }
+
     const source = shape.kind === "union" ? null : this.findJsonSource(shape.from);
 
     if (source !== null) {
