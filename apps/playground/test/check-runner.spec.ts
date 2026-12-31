@@ -112,6 +112,18 @@ describe("CheckRunner", { timeout: 120_000 }, () => {
     });
   });
 
+  it("should keep the time limit when the option is undefined", async () => {
+    // ARRANGE
+    const runner = new Runner({ processes: 1, maxCheckSeconds: undefined, maxWaitSeconds: 60 });
+
+    // ACT
+    const reply = await runner.run({ schema, code });
+    runner.close();
+
+    // ASSERT
+    expect(reply).toMatchObject({ result: { kind: "checked", messages: [] } });
+  });
+
   it("should stop a check that never ends, and then run the next one", async () => {
     // ARRANGE
     const runner = new Runner({ processes: 1, maxCheckSeconds: 2, maxWaitSeconds: 60 });

@@ -30,8 +30,12 @@ export class CheckRunner {
   private starting: ChildProcess | undefined;
   private isClosed = false;
 
-  constructor(options: CheckRunnerOptions = {}) {
-    this.options = { processes: 3, maxCheckSeconds: 5, maxWaitSeconds: 10, ...options };
+  constructor({
+    processes = 3,
+    maxCheckSeconds = 5,
+    maxWaitSeconds = 10,
+  }: CheckRunnerOptions = {}) {
+    this.options = { processes, maxCheckSeconds, maxWaitSeconds };
     this.startProcess();
   }
 
