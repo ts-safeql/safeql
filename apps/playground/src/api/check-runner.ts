@@ -5,58 +5,93 @@ import type { CheckResult, PlaygroundFiles } from "../checker/checker";
 export type CheckReply = { readonly result: CheckResult } | { readonly failure: string };
 
 const TIME_LIMIT_SECONDS = 5;
+const POOL_SIZE = 3;
 const folder = fileURLToPath(new URL(".", import.meta.url));
 
 /**
- * Runs the checks in a process of their own, one at a time. The SQL comes from a stranger, so that
- * process can't write files or start programs, and it is stopped when a check takes too long.
+ * Keeps a few checker processes warm and gives each request its own. A process runs a single check
+ * and is then killed, so a stranger's SQL never shares a process with the next request, and a check
+ * that crashes or runs out of memory takes nothing else down with it. A process can't write files
+ * or start programs, and it is stopped when a check takes too long.
  */
 export class CheckRunner {
-  private process: ChildProcess | undefined;
-  private last: Promise<unknown> = Promise.resolve();
+  private readonly ready: ChildProcess[] = [];
+  private readonly waiters: ((child: ChildProcess) => void)[] = [];
+  private alive = 0;
 
-  run(files: PlaygroundFiles): Promise<CheckReply> {
-    const reply = this.last.then(() => this.check(files));
-    this.last = reply.catch(() => undefined);
-    return reply;
+  constructor() {
+    this.refill();
   }
 
-  private async check(files: PlaygroundFiles): Promise<CheckReply> {
-    const process = this.process?.connected ? this.process : await this.startProcess();
-    const timer = setTimeout(() => process.kill("SIGKILL"), TIME_LIMIT_SECONDS * 1000);
-    process.send(files);
-    const reply = await waitForReply<CheckReply>(process);
-    clearTimeout(timer);
-    if (reply) return reply;
+  async run(files: PlaygroundFiles): Promise<CheckReply> {
+    const child = await this.take();
 
-    return process.signalCode === "SIGKILL"
-      ? { failure: `The check took more than ${TIME_LIMIT_SECONDS} seconds, so it was stopped.` }
-      : { failure: "The check stopped before it was done." };
+    try {
+      return await this.check(child, files);
+    } finally {
+      child.kill("SIGKILL");
+    }
   }
 
-  private async startProcess(): Promise<ChildProcess> {
-    this.process = fork(`${folder}check-process.mjs`, {
+  private take(): Promise<ChildProcess> {
+    const ready = this.ready.shift();
+    return ready ? Promise.resolve(ready) : new Promise((resolve) => this.waiters.push(resolve));
+  }
+
+  private refill(): void {
+    while (this.alive < POOL_SIZE) {
+      this.alive++;
+      this.spawn();
+    }
+  }
+
+  private spawn(): void {
+    const child = fork(`${folder}check-process.mjs`, {
       env: {},
       execArgv: ["--permission", `--allow-fs-read=${folder}*`],
       stdio: ["ignore", "ignore", "ignore", "ipc"],
     });
 
-    if (!(await waitForReply(this.process))) {
-      throw new Error("The process of the checks didn't start");
-    }
-
-    return this.process;
+    child.once("exit", () => this.forget(child));
+    child.once("message", () => this.hand(child));
   }
-}
 
-function waitForReply<T>(process: ChildProcess): Promise<T | undefined> {
-  return new Promise((resolve) => {
-    const finish = (reply?: T) => {
-      process.removeAllListeners();
-      resolve(reply);
-    };
+  private hand(child: ChildProcess): void {
+    const waiter = this.waiters.shift();
+    if (waiter) waiter(child);
+    else this.ready.push(child);
+  }
 
-    process.once("message", (reply) => finish(reply as T));
-    process.once("exit", () => finish());
-  });
+  private forget(child: ChildProcess): void {
+    this.alive--;
+    const index = this.ready.indexOf(child);
+    if (index >= 0) this.ready.splice(index, 1);
+    this.refill();
+  }
+
+  private check(child: ChildProcess, files: PlaygroundFiles): Promise<CheckReply> {
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => child.kill("SIGKILL"), TIME_LIMIT_SECONDS * 1000);
+
+      const finish = (reply: CheckReply) => {
+        clearTimeout(timer);
+        child.off("message", onMessage);
+        child.off("exit", onExit);
+        resolve(reply);
+      };
+
+      const onMessage = (reply: unknown) => finish(reply as CheckReply);
+
+      const onExit = () =>
+        finish(
+          child.signalCode === "SIGKILL"
+            ? { failure: `The check took more than ${TIME_LIMIT_SECONDS} seconds, so it was stopped.` }
+            : { failure: "The check stopped before it was done." },
+        );
+
+      child.once("message", onMessage);
+      child.once("exit", onExit);
+      child.send(files);
+    });
+  }
 }

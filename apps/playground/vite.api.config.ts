@@ -15,6 +15,7 @@ const functionConfig = {
   handler: "index.mjs",
   launcherType: "Nodejs",
   maxDuration: 60,
+  memory: 1024,
 };
 
 const siteConfig = {
