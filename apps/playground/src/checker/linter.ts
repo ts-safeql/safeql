@@ -13,6 +13,7 @@ import { createProgramParser } from "./program-parser";
 import { TypeScriptProgramBuilder } from "./typescript-program";
 
 const QUERY_FILE = "/query.ts";
+const MAX_RESTRICTED_QUERIES = 100;
 
 /** The connection is only a name here. The answers come from the database in the page. */
 export const RULE_OPTIONS = {
@@ -37,6 +38,11 @@ export interface LintResult {
   readonly types: readonly QueryType[];
 }
 
+export interface SafeQLLinterOptions {
+  readonly isRestricted: boolean;
+  readonly answerRequests: AnswerRequests;
+}
+
 type CheckQueries = CheckSqlPlatform["checkQueries"];
 
 interface VerifyOptions {
@@ -48,12 +54,14 @@ export class SafeQLLinter {
   private readonly programs = new TypeScriptProgramBuilder(new Map([["/globals.d.ts", SQL_TAG]]));
   private readonly linter = new Linter({ cwd: "/" });
 
-  constructor(private readonly answerRequests: AnswerRequests) {}
+  constructor(private readonly options: SafeQLLinterOptions) {}
 
   async lint(code: string): Promise<LintResult> {
     const program = this.programs.build(new Map([[QUERY_FILE, code]]));
     const tags = listSqlTags(program.getSourceFile(QUERY_FILE)!);
-    const messages = await this.runRule(code, program, { allowInlineConfig: true });
+    const messages = await this.runRule(code, program, {
+      allowInlineConfig: !this.options.isRestricted,
+    });
     const withoutAnnotations = await this.runRule(code, program, { unannotated: tags });
 
     const types = tags.flatMap((tag) => {
@@ -75,7 +83,11 @@ export class SafeQLLinter {
       return requests.map(createEmptyResponse);
     });
 
-    const answers = await this.answerRequests(asked);
+    if (this.options.isRestricted) {
+      assertQueryLimit(asked);
+    }
+
+    const answers = await this.options.answerRequests(asked);
     return this.verify(code, program, options, () => answers);
   }
 
@@ -95,6 +107,16 @@ export class SafeQLLinter {
     } as unknown as Linter.Config;
 
     return this.linter.verify(code, config, { filename: QUERY_FILE, allowInlineConfig });
+  }
+}
+
+function assertQueryLimit(requests: readonly WorkerRequest[]): void {
+  const queries = requests.reduce((total, { units }) => total + units.length, 0);
+
+  if (queries > MAX_RESTRICTED_QUERIES) {
+    throw new Error(
+      `The playground checks up to ${MAX_RESTRICTED_QUERIES} queries at once, and this has ${queries}.`,
+    );
   }
 }
 
