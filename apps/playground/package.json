@@ -21,7 +21,6 @@
     "@typescript-eslint/typescript-estree": "catalog:",
     "@typescript-eslint/utils": "catalog:",
     "@typescript-eslint/visitor-keys": "^8.74.0",
-    "dedent": "catalog:",
     "eslint": "catalog:",
     "fflate": "^0.8.2",
     "typescript": "catalog:",

@@ -64,7 +64,7 @@ export class PlaygroundChecker {
 
     try {
       await database.exec(schema);
-      await database.exec("RESET ALL");
+      await database.exec("COMMIT; RESET ALL");
     } catch (error) {
       await database.close();
       throw error;

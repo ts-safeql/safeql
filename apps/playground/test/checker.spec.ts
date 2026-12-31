@@ -1,4 +1,3 @@
-import dedent from "dedent";
 import { describe, expect, it, vi } from "vitest";
 import { PlaygroundChecker } from "../src/checker/checker";
 import { TypeScriptProgramBuilder } from "../src/checker/typescript-program";
@@ -78,16 +77,16 @@ describe("PlaygroundChecker", () => {
     ]);
   });
 
-  it("should check with a schema from pg_dump, which empties search_path", async () => {
+  it.each([
+    ["empties search_path, as pg_dump does", "SELECT set_config('search_path', '', false);"],
+    ["leaves a transaction open", "BEGIN;"],
+  ])("should check with a schema that %s", async (_, start) => {
     // ARRANGE
     const checker = new PlaygroundChecker();
-    const dump = dedent`
-      SELECT pg_catalog.set_config('search_path', '', false);
-      CREATE TABLE public.person (id integer NOT NULL);
-    `;
+    const table = "CREATE TABLE public.person (id int NOT NULL);";
 
     // ACT
-    const result = await checker.check({ schema: dump, code });
+    const result = await checker.check({ schema: `${start} ${table}`, code });
 
     // ASSERT
     expect(result).toMatchObject({ kind: "checked", messages: [] });

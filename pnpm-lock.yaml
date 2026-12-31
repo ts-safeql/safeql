@@ -148,9 +148,6 @@ importers:
       '@typescript-eslint/visitor-keys':
         specifier: ^8.74.0
         version: 8.74.0
-      dedent:
-        specifier: 'catalog:'
-        version: 1.7.2
       eslint:
         specifier: 'catalog:'
         version: 10.16.0(jiti@2.7.0)
