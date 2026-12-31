@@ -191,52 +191,6 @@ describe("PlaygroundChecker", () => {
       },
     );
 
-    it("should run the schema without superuser rights", async () => {
-      // ARRANGE
-      const checker = new PlaygroundChecker({ isRestricted: true });
-
-      // ACT
-      const result = await checker.check({ schema: "SELECT pg_read_file('PG_VERSION');", code });
-
-      // ASSERT
-      expect(result).toEqual({
-        kind: "schema-error",
-        message: "permission denied for function pg_read_file",
-        position: null,
-      });
-    });
-
-    it("should check with a schema that creates each common kind of object", async () => {
-      // ARRANGE
-      const checker = new PlaygroundChecker({ isRestricted: true });
-
-      const schema = dedent`
-        CREATE SCHEMA shop;
-        CREATE TYPE shop.size AS ENUM ('small', 'large');
-        CREATE TABLE shop.shirt (id serial PRIMARY KEY, size shop.size NOT NULL);
-        CREATE VIEW shirt_size AS SELECT size FROM shop.shirt;
-        CREATE FUNCTION count_shirts() RETURNS int LANGUAGE sql
-          AS 'SELECT count(*)::int FROM shop.shirt';
-      `;
-
-      const code = dedent`
-        sql<{ id: number; size: "small" | "large" }>\`SELECT id, size FROM shop.shirt\`;
-        sql<{ size: "small" | "large" | null }>\`SELECT size FROM shirt_size\`;
-        sql<{ count: number | null }>\`SELECT count_shirts() AS count\`;
-      `;
-
-      // ACT
-      const result = await checker.check({ schema, code });
-      const onPage = await new PlaygroundChecker().check({ schema, code });
-
-      // ASSERT
-      expect(result).toMatchObject({
-        kind: "checked",
-        types: [{ line: 1 }, { line: 2 }, { line: 3 }],
-      });
-      expect(result).toEqual(onPage);
-    });
-
     it("should check up to a hundred queries at once", async () => {
       // ARRANGE
       const checker = new PlaygroundChecker({ isRestricted: true });

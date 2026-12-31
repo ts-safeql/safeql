@@ -28,27 +28,18 @@ interface OpenDatabase {
 
 export interface PlaygroundCheckerOptions {
   /**
-   * Limits what the schema and the code can do, for input from a stranger. This is one layer: a
-   * restricted check still has to run in a process that is locked down.
+   * For code from a stranger: ignores its ESLint comments and checks up to 100 queries. This doesn't
+   * limit the schema, which runs as a superuser. The process that runs the check has to contain it.
    */
   readonly isRestricted?: boolean;
 }
 
-const USE_AUTHOR_ROLE = `
-  CREATE ROLE author NOSUPERUSER;
-  GRANT CREATE ON DATABASE postgres TO author;
-  GRANT CREATE ON SCHEMA public TO author;
-  SET SESSION AUTHORIZATION author;
-`;
-
 export class PlaygroundChecker {
-  private readonly isRestricted: boolean;
   private readonly linter: SafeQLLinter;
   private database: OpenDatabase | undefined;
   private lastCheck: Promise<unknown> = Promise.resolve();
 
   constructor({ isRestricted = false }: PlaygroundCheckerOptions = {}) {
-    this.isRestricted = isRestricted;
     this.linter = new SafeQLLinter({
       isRestricted,
       answerRequests: (requests) => {
@@ -86,10 +77,6 @@ export class PlaygroundChecker {
     const sql = connection as PostgresDatabaseHostOptions["sql"];
 
     try {
-      if (this.isRestricted) {
-        await database.exec(USE_AUTHOR_ROLE);
-      }
-
       await database.exec(schema);
       await database.exec("COMMIT; RESET ALL");
     } catch (error) {
