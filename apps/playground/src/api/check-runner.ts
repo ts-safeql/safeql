@@ -5,18 +5,24 @@ import type { CheckResult, PlaygroundFiles } from "../checker/checker";
 export type CheckReply = { readonly result: CheckResult } | { readonly failure: string };
 
 const TIME_LIMIT_SECONDS = 5;
+const WAIT_LIMIT_SECONDS = 10;
 const POOL_SIZE = 3;
+const MAX_WAITING = 20;
+const BUSY = "The playground is busy right now. Try again in a moment.";
 const folder = fileURLToPath(new URL(".", import.meta.url));
+
+type Waiter = (child: ChildProcess | undefined) => void;
 
 /**
  * Keeps a few checker processes warm and gives each request its own. A process runs a single check
  * and is then killed, so a stranger's SQL never shares a process with the next request, and a check
  * that crashes or runs out of memory takes nothing else down with it. A process can't write files
- * or start programs, and it is stopped when a check takes too long.
+ * or start programs, and it is stopped when a check takes too long. Only a few requests wait for a
+ * free process, and only for a while, so a burst can't pile up unboundedly.
  */
 export class CheckRunner {
   private readonly ready: ChildProcess[] = [];
-  private readonly waiters: ((child: ChildProcess) => void)[] = [];
+  private readonly waiters: Waiter[] = [];
   private alive = 0;
 
   constructor() {
@@ -26,6 +32,10 @@ export class CheckRunner {
   async run(files: PlaygroundFiles): Promise<CheckReply> {
     const child = await this.take();
 
+    if (!child) {
+      return { failure: BUSY };
+    }
+
     try {
       return await this.check(child, files);
     } finally {
@@ -33,9 +43,28 @@ export class CheckRunner {
     }
   }
 
-  private take(): Promise<ChildProcess> {
+  private take(): Promise<ChildProcess | undefined> {
     const ready = this.ready.shift();
-    return ready ? Promise.resolve(ready) : new Promise((resolve) => this.waiters.push(resolve));
+
+    if (ready) {
+      return Promise.resolve(ready);
+    }
+
+    if (this.waiters.length >= MAX_WAITING) {
+      return Promise.resolve(undefined);
+    }
+
+    return new Promise((resolve) => {
+      const settle: Waiter = (child) => {
+        clearTimeout(timer);
+        const index = this.waiters.indexOf(settle);
+        if (index >= 0) this.waiters.splice(index, 1);
+        resolve(child);
+      };
+
+      const timer = setTimeout(() => settle(undefined), WAIT_LIMIT_SECONDS * 1000);
+      this.waiters.push(settle);
+    });
   }
 
   private refill(): void {
