@@ -19,6 +19,8 @@
     "@codemirror/lint": "^6.9.8",
     "@codemirror/state": "^6.7.0",
     "@electric-sql/pglite": "^0.6.2",
+    "@fontsource-variable/geist": "^5.3.1",
+    "@fontsource-variable/geist-mono": "^5.3.1",
     "@lezer/highlight": "^1.2.5",
     "@ts-safeql/engine": "workspace:*",
     "@ts-safeql/eslint-plugin": "workspace:*",
