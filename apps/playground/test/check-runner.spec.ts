@@ -10,15 +10,19 @@ import type { startLockedProcess } from "../src/api/locked-process";
 import { PlaygroundChecker } from "../src/checker/checker";
 import { examples } from "../src/examples";
 
-const builtFolder = path.resolve(import.meta.dirname, "../dist/api");
+const outDir = path.resolve(import.meta.dirname, "../dist/check-runner");
+const builtFolder = path.join(outDir, "functions/check.func");
 const schema = "CREATE TABLE person (id int NOT NULL);";
 const code = "sql<{ id: number }>`SELECT id FROM person`;";
 const endless = { schema: "DO 'BEGIN LOOP END LOOP; END';", code };
-const busy = { failure: "The playground is busy right now. Try again in a moment." };
+const busy = {
+  failure: "The playground is busy right now. Try again in a moment.",
+  isBusy: true,
+};
 
 beforeAll(async () => {
   const configFile = path.resolve(import.meta.dirname, "../vite.api.config.ts");
-  await build({ configFile, logLevel: "error" });
+  await build({ configFile, build: { outDir }, logLevel: "error" });
 });
 
 describe("CheckRunner", { timeout: 120_000 }, () => {

@@ -3,7 +3,8 @@ import path from "node:path";
 import type { CheckResult, PlaygroundFiles } from "../checker/checker";
 import { startLockedProcess } from "./locked-process";
 
-export type CheckReply = { readonly result: CheckResult } | { readonly failure: string };
+export type CheckReply =
+  { readonly result: CheckResult } | { readonly failure: string; readonly isBusy?: boolean };
 
 type TakeProcess = (child: ChildProcess | undefined) => void;
 
@@ -43,7 +44,10 @@ export class CheckRunner {
     const child = await this.takeProcess();
 
     if (!child) {
-      return { failure: "The playground is busy right now. Try again in a moment." };
+      return {
+        failure: "The playground is busy right now. Try again in a moment.",
+        isBusy: true,
+      };
     }
 
     try {
