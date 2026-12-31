@@ -37,6 +37,7 @@ export interface PlaygroundCheckerOptions {
 export class PlaygroundChecker {
   private readonly linter: SafeQLLinter;
   private database: OpenDatabase | undefined;
+  private emptyDatabase: PGlite | undefined;
   private lastCheck: Promise<unknown> = Promise.resolve();
 
   constructor({ isRestricted = false }: PlaygroundCheckerOptions = {}) {
@@ -46,6 +47,11 @@ export class PlaygroundChecker {
         return Promise.all(requests.map((request) => this.answerRequest(request)));
       },
     });
+  }
+
+  /** Starts the database of the next schema, so that its check doesn't wait for it. */
+  async prepare(): Promise<void> {
+    this.emptyDatabase ??= await PGlite.create();
   }
 
   check(files: PlaygroundFiles): Promise<CheckResult> {
@@ -72,13 +78,15 @@ export class PlaygroundChecker {
     await this.database?.host.close();
     this.database = undefined;
 
-    const database = await PGlite.create();
+    const database = this.emptyDatabase ?? (await PGlite.create());
+    this.emptyDatabase = undefined;
     const connection: unknown = new PGliteConnection(database);
     const sql = connection as PostgresDatabaseHostOptions["sql"];
 
     try {
       await database.exec(schema);
       await database.exec("COMMIT; RESET ALL");
+      await assertRunning(database);
     } catch (error) {
       await database.close();
       throw error;
@@ -90,6 +98,15 @@ export class PlaygroundChecker {
   private async answerRequest(request: WorkerRequest) {
     const outcomes = await runQueries(this.database!.host, request);
     return { version: 2, kind: "outcomes", outcomes } as const;
+  }
+}
+
+/** PGlite gives no error for a statement that breaks it. It only stops answering the next ones. */
+async function assertRunning(database: PGlite): Promise<void> {
+  const [answer] = await database.exec("SELECT 1").catch(() => []);
+
+  if (!answer?.rows.length) {
+    throw new Error("The database stopped while it ran the schema.");
   }
 }
 
