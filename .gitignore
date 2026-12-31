@@ -2,6 +2,7 @@ node_modules
 .turbo
 *.tsbuildinfo
 dist
+.vercel
 generated
 .env
 .env.local
