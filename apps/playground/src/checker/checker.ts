@@ -26,13 +26,36 @@ interface OpenDatabase {
   readonly host: PostgresDatabaseHost;
 }
 
-export class PlaygroundChecker {
-  private readonly linter = new SafeQLLinter((requests) => {
-    return Promise.all(requests.map((request) => this.answerRequest(request)));
-  });
+export interface PlaygroundCheckerOptions {
+  /**
+   * Limits what the schema and the code can do, for input from a stranger. This is one layer: a
+   * restricted check still has to run in a process that is locked down.
+   */
+  readonly isRestricted?: boolean;
+}
 
+const USE_AUTHOR_ROLE = `
+  CREATE ROLE author NOSUPERUSER;
+  GRANT CREATE ON DATABASE postgres TO author;
+  GRANT CREATE ON SCHEMA public TO author;
+  SET SESSION AUTHORIZATION author;
+`;
+
+export class PlaygroundChecker {
+  private readonly isRestricted: boolean;
+  private readonly linter: SafeQLLinter;
   private database: OpenDatabase | undefined;
   private lastCheck: Promise<unknown> = Promise.resolve();
+
+  constructor({ isRestricted = false }: PlaygroundCheckerOptions = {}) {
+    this.isRestricted = isRestricted;
+    this.linter = new SafeQLLinter({
+      isRestricted,
+      answerRequests: (requests) => {
+        return Promise.all(requests.map((request) => this.answerRequest(request)));
+      },
+    });
+  }
 
   check(files: PlaygroundFiles): Promise<CheckResult> {
     const result = this.lastCheck.then(() => this.checkFiles(files));
@@ -63,6 +86,10 @@ export class PlaygroundChecker {
     const sql = connection as PostgresDatabaseHostOptions["sql"];
 
     try {
+      if (this.isRestricted) {
+        await database.exec(USE_AUTHOR_ROLE);
+      }
+
       await database.exec(schema);
       await database.exec("COMMIT; RESET ALL");
     } catch (error) {
