@@ -6,6 +6,7 @@ export type CheckReply = { readonly result: CheckResult } | { readonly failure: 
 
 const TIME_LIMIT_SECONDS = 5;
 const WAIT_LIMIT_SECONDS = 10;
+const STARTUP_BACKOFF_MS = 1000;
 const POOL_SIZE = 3;
 const MAX_WAITING = 20;
 const BUSY = "The playground is busy right now. Try again in a moment.";
@@ -81,21 +82,31 @@ export class CheckRunner {
       stdio: ["ignore", "ignore", "ignore", "ipc"],
     });
 
-    child.once("exit", () => this.forget(child));
-    child.once("message", () => this.hand(child));
+    let started = false;
+    let gone = false;
+
+    const forget = () => {
+      if (gone) return;
+      gone = true;
+      this.alive--;
+      const index = this.ready.indexOf(child);
+      if (index >= 0) this.ready.splice(index, 1);
+      if (started) this.refill();
+      else setTimeout(() => this.refill(), STARTUP_BACKOFF_MS);
+    };
+
+    child.once("message", () => {
+      started = true;
+      this.hand(child);
+    });
+    child.once("error", forget);
+    child.once("exit", forget);
   }
 
   private hand(child: ChildProcess): void {
     const waiter = this.waiters.shift();
     if (waiter) waiter(child);
     else this.ready.push(child);
-  }
-
-  private forget(child: ChildProcess): void {
-    this.alive--;
-    const index = this.ready.indexOf(child);
-    if (index >= 0) this.ready.splice(index, 1);
-    this.refill();
   }
 
   private check(child: ChildProcess, files: PlaygroundFiles): Promise<CheckReply> {
