@@ -1,3 +1,4 @@
+import dedent from "dedent";
 import { describe, expect, it, vi } from "vitest";
 import { PlaygroundChecker } from "../src/checker/checker";
 import { TypeScriptProgramBuilder } from "../src/checker/typescript-program";
@@ -27,6 +28,30 @@ describe("PlaygroundChecker", () => {
         { line: 1, type: "{ id: number }" },
         { line: 2, type: "{ bio: string | null }" },
         { line: 3, type: "{ name: string }" },
+      ],
+    });
+  });
+
+  it("should give the type of a query after one that uses the row of another query", async () => {
+    // ARRANGE
+    const checker = new PlaygroundChecker();
+
+    const code = dedent`
+      const [person] = await sql<{ id: number }>\`SELECT id FROM person\`;
+      sql<{ name: string }>\`SELECT name FROM person WHERE id = \${person.id}\`;
+      sql<{ bio: string | null }>\`SELECT bio FROM person\`;
+    `;
+
+    // ACT
+    const result = await checker.check({ schema, code });
+
+    // ASSERT
+    expect(result).toMatchObject({
+      messages: [],
+      types: [
+        { line: 1, type: "{ id: number }" },
+        { line: 2, type: "{ name: string }" },
+        { line: 3, type: "{ bio: string | null }" },
       ],
     });
   });

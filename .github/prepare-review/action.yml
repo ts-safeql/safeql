@@ -1,5 +1,5 @@
 name: Prepare SafeQL
-description: Installs and builds the PR and starts the test database, while the review already reads the code.
+description: Installs and builds the PR and starts the test databases, while the review already reads the code.
 runs:
   using: composite
   steps:
@@ -19,7 +19,7 @@ runs:
     - run: |
         {
           set +e
-          docker compose up --detach --wait postgres &
+          docker compose up --detach --wait postgres pg19 &
           pnpm install --frozen-lockfile && wait $! && pnpm build --filter='./packages/**'
           echo "exit code $?" > ../context/prepared.txt
         } > ../context/prepare.log 2>&1 &
