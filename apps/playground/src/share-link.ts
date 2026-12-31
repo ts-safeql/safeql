@@ -1,6 +1,7 @@
 import { deflateSync, inflateSync, strFromU8, strToU8 } from "fflate";
 import type { PlaygroundFiles } from "./checker/checker";
 
+const MAX_LINK_LENGTH = 1_000_000;
 const MAX_TEXT_BYTES = 5_000_000;
 
 export function createShareLink({ schema, code }: PlaygroundFiles, page: string): string {
@@ -9,8 +10,12 @@ export function createShareLink({ schema, code }: PlaygroundFiles, page: string)
   return url.href;
 }
 
-/** Returns `null` when the link has no files, was cut short, or has too much text. */
+/** Returns `null` when the link has no files, was cut short, or is too big. */
 export function readShareLink(link: string): PlaygroundFiles | null {
+  if (link.length > MAX_LINK_LENGTH) {
+    return null;
+  }
+
   try {
     const bytes = fromBase64Url(new URL(link).hash.slice(1));
     const text = inflateSync(bytes, { out: new Uint8Array(MAX_TEXT_BYTES) });

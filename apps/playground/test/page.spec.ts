@@ -2,7 +2,7 @@
 import { URL } from "node:url";
 import { closeLintPanel, openLintPanel } from "@codemirror/lint";
 import { EditorView } from "codemirror";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import html from "../index.html?raw";
 import { PlaygroundChecker, type PlaygroundFiles } from "../src/checker/checker";
 import { examples } from "../src/examples";
@@ -90,6 +90,10 @@ class PageTestDriver {
     window.dispatchEvent(new Event("hashchange"));
   }
 
+  share(): void {
+    document.querySelector<HTMLButtonElement>("#share")!.click();
+  }
+
   click(name: string, index = 0): void {
     const buttons = [...document.querySelectorAll("button")];
     buttons.filter(({ textContent }) => textContent === name)[index].click();
@@ -125,6 +129,11 @@ describe("page", () => {
     page = await PageTestDriver.open(createShareLink(shared, location.href));
   });
 
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
   afterAll(() => {
     vi.unstubAllGlobals();
   });
@@ -146,10 +155,27 @@ describe("page", () => {
     expect(page.filesAtStart).toEqual(shared);
   });
 
+  it("should say that the link is copied for the full time after a second click", async () => {
+    // ARRANGE
+    vi.useFakeTimers();
+    vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+    page.share();
+    await vi.advanceTimersByTimeAsync(1500);
+    page.share();
+
+    // ACT
+    await vi.advanceTimersByTimeAsync(1500);
+    const labelInTime = page.shareLabel;
+    await vi.advanceTimersByTimeAsync(500);
+
+    // ASSERT
+    expect([labelInTime, page.shareLabel]).toEqual(["Copied", "Copy link"]);
+  });
+
   it("should copy a link that opens the same files", async () => {
     // ARRANGE
     await page.check(shared);
-    document.querySelector<HTMLButtonElement>("#share")!.click();
+    page.share();
     await vi.waitFor(() => expect(page.shareLabel).toBe("Copied"));
     const link = await navigator.clipboard.readText();
     await page.check({ schema: "", code: "" });
@@ -168,11 +194,24 @@ describe("page", () => {
     vi.spyOn(navigator.clipboard, "writeText").mockRejectedValueOnce(new Error("refused"));
 
     // ACT
-    document.querySelector<HTMLButtonElement>("#share")!.click();
+    page.share();
 
     // ASSERT
     await vi.waitFor(() => expect(page.shareLabel).toBe("Copy it from the address bar"));
     expect(location.href).toBe(createShareLink(shared, location.href));
+  });
+
+  it("should copy no link when there is too much text to open it again", async () => {
+    // ARRANGE
+    const writeText = vi.spyOn(navigator.clipboard, "writeText");
+    page.write("schema", `-- ${"a".repeat(5e6)}`);
+
+    // ACT
+    page.share();
+
+    // ASSERT
+    await vi.waitFor(() => expect(page.shareLabel).toBe("Too much text for a link"));
+    expect(writeText).not.toHaveBeenCalled();
   });
 
   it("should show that the files are from a link, and not from an example", () => {

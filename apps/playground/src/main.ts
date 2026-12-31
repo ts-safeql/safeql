@@ -23,13 +23,14 @@ interface PageResult {
   readonly codeMarks?: readonly Diagnostic[];
 }
 
-const COPIED_MS = 2000;
+const LABEL_MS = 2000;
 
 const worker = new Worker(new URL("./checker.worker.ts", import.meta.url), { type: "module" });
 const exampleList = findElement<HTMLSelectElement>("#examples");
 const shareButton = findElement("#share");
 const liveChecker = new LiveChecker(worker, showState);
 let fixable: Problems = [];
+let labelReset: ReturnType<typeof setTimeout> | undefined;
 
 const schemaEditor = new CodeEditor({
   parent: findElement("#schema"),
@@ -47,7 +48,7 @@ const codeEditor = new CodeEditor({
 
 exampleList.append(...examples.map(({ name }) => createElement("option", name)));
 exampleList.addEventListener("change", () => openExample(exampleList.value));
-shareButton.addEventListener("click", copyShareLink);
+shareButton.addEventListener("click", shareFiles);
 window.addEventListener("hashchange", openSharedFiles);
 
 openExample(examples[0].name);
@@ -67,18 +68,23 @@ function openSharedFiles(): void {
   }
 }
 
-async function copyShareLink(): Promise<void> {
+async function shareFiles(): Promise<void> {
   const link = createShareLink(readFiles(), location.href);
+  const label = readShareLink(link) ? await copyLink(link) : "Too much text for a link";
+  shareButton.textContent = label;
+  clearTimeout(labelReset);
+  labelReset = setTimeout(() => (shareButton.textContent = "Copy link"), LABEL_MS);
+}
+
+async function copyLink(link: string): Promise<string> {
   history.replaceState(null, "", link);
 
   try {
     await navigator.clipboard.writeText(link);
-    shareButton.textContent = "Copied";
+    return "Copied";
   } catch {
-    shareButton.textContent = "Copy it from the address bar";
+    return "Copy it from the address bar";
   }
-
-  setTimeout(() => (shareButton.textContent = "Copy link"), COPIED_MS);
 }
 
 function openFiles({ schema, code }: PlaygroundFiles): void {

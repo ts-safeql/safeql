@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import dedent from "dedent";
 import { describe, expect, it } from "vitest";
 import { createShareLink, readShareLink } from "../src/share-link";
@@ -12,6 +13,8 @@ const files = {
   `,
   code: "sql`SELECT name FROM person`;",
 };
+
+const textThatHardlyCompresses = randomBytes(2e6).toString("hex");
 
 describe("share link", () => {
   it("should give back the files it was made from", () => {
@@ -48,6 +51,7 @@ describe("share link", () => {
     ["was cut short", createShareLink(files, page).slice(0, -10)],
     ["has a hash of something else", `${page}#getting-started`],
     ["has a hash that isn't Base64", `${page}#%%%`],
+    ["is too long", createShareLink({ schema: textThatHardlyCompresses, code: "" }, page)],
     ["unpacks into too much text", createShareLink({ schema: "a".repeat(5e6), code: "" }, page)],
     ["has other data", createShareLink({ schema: 1, code: null } as never, page)],
   ])("should give nothing for a link that %s", (_, link) => {
