@@ -31,15 +31,16 @@ interface OpenDatabase {
 }
 
 /**
- * Runs a stranger's schema as a role without superuser, so it can't LOAD a library, export a large
- * object to a file, COPY to a program, or read a host file. The playground's fake pg_jsonschema is
- * trusted, so a schema can still create it.
+ * Runs a stranger's schema under a session identity without superuser, so it can't LOAD a library,
+ * export a large object to a file, COPY to a program, or read a host file. It switches with SET
+ * SESSION AUTHORIZATION, not SET ROLE, so the schema can't reset its way back to superuser. The
+ * playground's fake pg_jsonschema is trusted, so a schema can still create it.
  */
 const RESTRICT = `
   CREATE ROLE author NOSUPERUSER;
   GRANT CREATE, USAGE ON SCHEMA public TO author;
   DO $$ BEGIN EXECUTE format('GRANT CREATE ON DATABASE %I TO author', current_database()); END $$;
-  SET ROLE author;
+  SET SESSION AUTHORIZATION author;
 `;
 
 export class PlaygroundChecker {
