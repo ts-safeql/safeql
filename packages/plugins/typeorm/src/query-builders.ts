@@ -55,15 +55,14 @@ export class QueryBuilders {
       return undefined;
     }
 
-    const source = tsNode.getText();
-    const original = { start: 0, end: source.length, text: source };
+    const [version, ...otherVersions] = versions.map(({ text, conditions, choices }) => {
+      const query = { start: 0, end: text.length, text, node: tsNode };
 
-    const [version, ...otherVersions] = versions.map(({ text, choices }) => {
-      return {
-        text,
-        choices,
-        sourcemaps: [{ generated: { start: 0, end: text.length, text }, original }],
-      };
+      const sourcemaps = [...conditions, query]
+        .filter(({ node }) => isInside(node, tsNode))
+        .map(({ node, ...generated }) => ({ generated, original: getSpan(node, tsNode) }));
+
+      return { text, choices, sourcemaps };
     });
 
     return { kind: "sql", ...version, otherVersions, isPart };
@@ -142,6 +141,21 @@ export class QueryBuilders {
     runtimes.set(dataSource, runtime);
     return runtime;
   }
+}
+
+/** A condition can also come from a function that is somewhere else. */
+function isInside(node: ts.Node, call: ts.Node): boolean {
+  return (
+    node.getSourceFile() === call.getSourceFile() &&
+    node.getStart() >= call.getStart() &&
+    node.getEnd() <= call.getEnd()
+  );
+}
+
+function getSpan(node: ts.Node, call: ts.Node) {
+  const start = node.getStart() - call.getStart();
+  const text = node.getText();
+  return { start, end: start + text.length, text };
 }
 
 function startsQuery({ name }: MethodCall): boolean {

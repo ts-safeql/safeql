@@ -265,6 +265,55 @@ describe("query builder", () => {
         errors: [{ messageId: "invalidQuery" as const }],
       })),
       {
+        name: "should report an error at the condition that has it",
+        options: withConnection(),
+        code: toSource(dedent`
+          members
+            .createQueryBuilder("m")
+            .leftJoin("m.team", "t", "t.id = 'one'")
+            .where("m.firstName = :name", { name })
+            .getMany();
+          members
+            .createQueryBuilder("m")
+            .where("m.firstName = :name", { name })
+            .andWhere("m.visits = 'two'")
+            .getMany();
+          members
+            .createQueryBuilder("m")
+            .where((qb) => {
+              return "m.id IN " + qb.subQuery().select("t.id").from(Team, "t").where("t.id = 'three'").getQuery();
+            })
+            .getMany();
+          members
+            .createQueryBuilder("m")
+            .select("m.firstName", "name")
+            .groupBy("m.firstName")
+            .having(isNamed ? "count(*) = 'four'" : "count(*) = 4")
+            .getRawMany();
+        `),
+        errors: [
+          { messageId: "invalidQuery", line: 30, column: 26, endLine: 30, endColumn: 40 },
+          { messageId: "invalidQuery", line: 36, column: 11, endLine: 36, endColumn: 29 },
+          { messageId: "invalidQuery", line: 41, column: 74, endLine: 41, endColumn: 90 },
+          { messageId: "invalidQuery", line: 48, column: 9, endLine: 48, endColumn: 55 },
+        ],
+      },
+      {
+        name: "should report a column that only the entity has at the method that runs the query",
+        options: withConnection(),
+        code: toSource(dedent`
+          badges.createQueryBuilder("b").getMany();
+          dataSource
+            .getRepository(Badge)
+            .createQueryBuilder("b")
+            .getOne();
+        `),
+        errors: [
+          { messageId: "invalidQuery", line: 28, column: 32, endLine: 28, endColumn: 39 },
+          { messageId: "invalidQuery", line: 32, column: 2, endLine: 32, endColumn: 8 },
+        ],
+      },
+      {
         name: "should report a wrong condition next to values that are only known when the code runs",
         options: withConnection(),
         code: toSource(dedent`
@@ -344,10 +393,36 @@ describe("query builder", () => {
         errors: [{ messageId: "invalidQuery", line: 29 }],
       },
       {
-        name: "should report the call when its last condition ends too early",
+        name: "should report the last condition when it ends too early",
         options: withConnection(),
         code: toSource('members.createQueryBuilder("m").where("m.id =").getMany()'),
-        errors: [{ messageId: "invalidQuery", line: 28, column: 1, endLine: 28, endColumn: 58 }],
+        errors: [{ messageId: "invalidQuery", line: 28, column: 39, endLine: 28, endColumn: 47 }],
+      },
+      {
+        name: "should report a condition that ends too early before the rest of the query",
+        options: withConnection(),
+        code: toSource(dedent`
+          members.createQueryBuilder("m").where("m.id =").andWhere("m.visits = 1").getMany();
+          members.createQueryBuilder("m").where("m.id =").limit(3).getMany();
+          members.createQueryBuilder("m").leftJoin("m.team", "t", "t.id =").where("m.id = 1").getMany();
+        `),
+        errors: [
+          { messageId: "invalidQuery", line: 28, column: 39, endLine: 28, endColumn: 47 },
+          { messageId: "invalidQuery", line: 29, column: 39, endLine: 29, endColumn: 47 },
+          { messageId: "invalidQuery", line: 30, column: 57, endLine: 30, endColumn: 65 },
+        ],
+      },
+      {
+        name: "should keep a comment that is in a value",
+        options: withConnection(),
+        code: toSource(dedent`
+          members
+            .createQueryBuilder("m")
+            .where("m.firstName = '/*safeql 999999*/ x'")
+            .andWhere("m.visits = '1 /*safeql*/2'")
+            .getMany();
+        `),
+        errors: [{ messageId: "invalidQuery", line: 31, column: 11, endLine: 31, endColumn: 39 }],
       },
       {
         name: "should report an unknown alias where it is used, not in the name of the repository",
