@@ -204,8 +204,11 @@ class TypeTextFormatter {
       }
 
       case "tuple": {
-        const elements = target.value.map((element) => this.parseType(element));
-        return elements.every((element) => element !== null) ? { kind: "tuple", elements } : null;
+        const types = target.value.map((element) => this.parseType(element));
+
+        return types.every((type) => type !== null)
+          ? { kind: "tuple", elements: types.map((type) => ({ type, name: null })) }
+          : null;
       }
 
       case "union": {

@@ -131,6 +131,23 @@ describe("printType", () => {
     `);
   });
 
+  it("should keep the names of the parts of a long tuple", () => {
+    // ACT
+    const printed = printType(
+      "[rows: { id: number; name: string; bio: string | null; joined_at: Date }[], count: number]",
+    );
+
+    // ASSERT
+    expect(printed).toBe(dedent`
+      [rows: {
+        id: number;
+        name: string;
+        bio: string | null;
+        joined_at: Date;
+      }[], count: number]
+    `);
+  });
+
   it("should keep the line breaks in a column name escaped", () => {
     // ACT
     const printed = printType(

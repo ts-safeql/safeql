@@ -1,5 +1,5 @@
 import { quoteKey } from "./compare";
-import { countOperands, type Field, type Type } from "./type-parser";
+import { countOperands, type Field, type TupleElement, type Type } from "./type-parser";
 
 export function formatField(key: string, field: Field): string {
   return `${formatEntry(key, field)};`;
@@ -26,11 +26,20 @@ export function formatType(type: Type): string {
     }
     case "array":
       return `${formatOperand(type.element)}[]`;
-    case "tuple":
-      return `[${type.elements.map(formatType).join(", ")}]`;
+    case "tuple": {
+      const elements = type.elements.map((element) => {
+        return formatElement(element, formatType(element.type));
+      });
+
+      return `[${elements.join(", ")}]`;
+    }
     case "union":
       return type.members.map(formatOperand).join(" | ");
   }
+}
+
+export function formatElement({ name }: TupleElement, type: string): string {
+  return name === null ? type : `${name}: ${type}`;
 }
 
 export function formatOperand(type: Type): string {
