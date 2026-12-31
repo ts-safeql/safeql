@@ -2,12 +2,14 @@
 import { URL } from "node:url";
 import { closeLintPanel, openLintPanel } from "@codemirror/lint";
 import { EditorView } from "codemirror";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import html from "../index.html?raw";
 import { PlaygroundChecker, type PlaygroundFiles } from "../src/checker/checker";
 import { examples } from "../src/examples";
+import { createShareLink } from "../src/share-link";
 
 const schema = "CREATE TABLE person (id int NOT NULL, name text NOT NULL);";
+const shared = { schema, code: "sql`SELECT 'shared'`;" };
 
 class InProcessWorker extends EventTarget {
   private readonly checker = new PlaygroundChecker();
@@ -19,11 +21,14 @@ class InProcessWorker extends EventTarget {
 }
 
 class PageTestDriver {
-  static async open(): Promise<PageTestDriver> {
+  static async open(link: string): Promise<PageTestDriver> {
+    history.replaceState(null, "", link);
     document.body.innerHTML = html.split(/<\/?body>/)[1];
     await import("../src/main");
     return new PageTestDriver();
   }
+
+  readonly filesAtStart = this.files;
 
   get files(): PlaygroundFiles {
     return { schema: this.read("schema"), code: this.read("code") };
@@ -41,8 +46,16 @@ class PageTestDriver {
     return [...document.querySelectorAll(".cm-lintRange")].map((mark) => mark.textContent);
   }
 
+  get chosenExample(): string {
+    return document.querySelector<HTMLSelectElement>("#examples")!.value;
+  }
+
+  get shareLabel(): string | null {
+    return document.querySelector("#share")!.textContent;
+  }
+
   get buttons(): (string | null)[] {
-    return [...document.querySelectorAll("button")].map((button) => button.textContent);
+    return [...document.querySelectorAll("li button")].map((button) => button.textContent);
   }
 
   get selectedLine(): number {
@@ -70,6 +83,15 @@ class PageTestDriver {
     const list = document.querySelector<HTMLSelectElement>("#examples")!;
     list.selectedIndex = [...list.options].findIndex(({ text }) => text === name);
     list.dispatchEvent(new Event("change"));
+  }
+
+  openLink(link: string): void {
+    history.replaceState(null, "", link);
+    window.dispatchEvent(new Event("hashchange"));
+  }
+
+  share(): void {
+    document.querySelector<HTMLButtonElement>("#share")!.click();
   }
 
   click(name: string, index = 0): void {
@@ -104,7 +126,12 @@ describe("page", () => {
   beforeAll(async () => {
     vi.stubGlobal("Worker", InProcessWorker);
     vi.stubGlobal("URL", URL);
-    page = await PageTestDriver.open();
+    page = await PageTestDriver.open(createShareLink(shared, location.href));
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
   });
 
   afterAll(() => {
@@ -121,6 +148,93 @@ describe("page", () => {
 
     // ASSERT
     expect(page.files).toEqual({ schema, code });
+  });
+
+  it("should start with the files of a shared link", () => {
+    // ASSERT
+    expect(page.filesAtStart).toEqual(shared);
+  });
+
+  it("should say that the link is copied for the full time after a second click", async () => {
+    // ARRANGE
+    vi.useFakeTimers();
+    vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+    page.share();
+    await vi.advanceTimersByTimeAsync(1500);
+    page.share();
+
+    // ACT
+    await vi.advanceTimersByTimeAsync(1500);
+    const labelInTime = page.shareLabel;
+    await vi.advanceTimersByTimeAsync(500);
+
+    // ASSERT
+    expect([labelInTime, page.shareLabel]).toEqual(["Copied", "Copy link"]);
+  });
+
+  it("should copy a link that opens the same files", async () => {
+    // ARRANGE
+    await page.check(shared);
+    page.share();
+    await vi.waitFor(() => expect(page.shareLabel).toBe("Copied"));
+    const link = await navigator.clipboard.readText();
+    await page.check({ schema: "", code: "" });
+
+    // ACT
+    page.openLink(link);
+
+    // ASSERT
+    expect(page.files).toEqual(shared);
+  });
+
+  it("should leave the link in the address bar when the browser refuses to copy it", async () => {
+    // ARRANGE
+    await page.check(shared);
+    history.replaceState(null, "", location.pathname);
+    vi.spyOn(navigator.clipboard, "writeText").mockRejectedValueOnce(new Error("refused"));
+
+    // ACT
+    page.share();
+
+    // ASSERT
+    await vi.waitFor(() => expect(page.shareLabel).toBe("Copy it from the address bar"));
+    expect(location.href).toBe(createShareLink(shared, location.href));
+  });
+
+  it("should copy no link when there is too much text to open it again", async () => {
+    // ARRANGE
+    const writeText = vi.spyOn(navigator.clipboard, "writeText");
+    page.write("schema", `-- ${"a".repeat(5e6)}`);
+
+    // ACT
+    page.share();
+
+    // ASSERT
+    await vi.waitFor(() => expect(page.shareLabel).toBe("Too much text for a link"));
+    expect(writeText).not.toHaveBeenCalled();
+  });
+
+  it("should show that the files are from a link, and not from an example", () => {
+    // ARRANGE
+    page.chooseExample(examples[0].name);
+    const before = page.chosenExample;
+
+    // ACT
+    page.openLink(createShareLink(shared, location.href));
+
+    // ASSERT
+    expect([before, page.chosenExample]).toEqual([examples[0].name, "From a link"]);
+  });
+
+  it("should keep your files when a link is broken", async () => {
+    // ARRANGE
+    await page.check(shared);
+
+    // ACT
+    page.openLink(`${location.origin}/#broken`);
+
+    // ASSERT
+    expect(page.files).toEqual(shared);
   });
 
   it.each([

@@ -6,6 +6,7 @@ import type { CheckReply } from "./checker.worker";
 import { CodeEditor, findLineStart, findRange } from "./editor";
 import { examples } from "./examples";
 import { type CheckState, LiveChecker } from "./live-checker";
+import { createShareLink, readShareLink } from "./share-link";
 
 type SchemaError = Extract<CheckResult, { kind: "schema-error" }>;
 type Problems = Extract<CheckResult, { kind: "checked" }>["messages"];
@@ -22,10 +23,14 @@ interface PageResult {
   readonly codeMarks?: readonly Diagnostic[];
 }
 
+const LABEL_MS = 2000;
+
 const worker = new Worker(new URL("./checker.worker.ts", import.meta.url), { type: "module" });
 const exampleList = findElement<HTMLSelectElement>("#examples");
+const shareButton = findElement("#share");
 const liveChecker = new LiveChecker(worker, showState);
 let fixable: Problems = [];
+let labelReset: ReturnType<typeof setTimeout> | undefined;
 
 const schemaEditor = new CodeEditor({
   parent: findElement("#schema"),
@@ -42,16 +47,57 @@ const codeEditor = new CodeEditor({
 });
 
 exampleList.append(...examples.map(({ name }) => createElement("option", name)));
-exampleList.addEventListener("change", () => openFiles(examples[exampleList.selectedIndex]));
-openFiles(examples[0]);
+exampleList.addEventListener("change", () => openExample(exampleList.value));
+shareButton.addEventListener("click", shareFiles);
+window.addEventListener("hashchange", openSharedFiles);
+
+openExample(examples[0].name);
+openSharedFiles();
+
+function openExample(name: string): void {
+  exampleList.value = name;
+  openFiles(examples.find((example) => example.name === name)!);
+}
+
+function openSharedFiles(): void {
+  const files = readShareLink(location.href);
+
+  if (files) {
+    exampleList.selectedIndex = 0;
+    openFiles(files);
+  }
+}
+
+async function shareFiles(): Promise<void> {
+  const link = createShareLink(readFiles(), location.href);
+  const label = readShareLink(link) ? await copyLink(link) : "Too much text for a link";
+  shareButton.textContent = label;
+  clearTimeout(labelReset);
+  labelReset = setTimeout(() => (shareButton.textContent = "Copy link"), LABEL_MS);
+}
+
+async function copyLink(link: string): Promise<string> {
+  history.replaceState(null, "", link);
+
+  try {
+    await navigator.clipboard.writeText(link);
+    return "Copied";
+  } catch {
+    return "Copy it from the address bar";
+  }
+}
 
 function openFiles({ schema, code }: PlaygroundFiles): void {
   schemaEditor.write(schema);
   codeEditor.write(code);
 }
 
+function readFiles(): PlaygroundFiles {
+  return { schema: schemaEditor.read(), code: codeEditor.read() };
+}
+
 function checkFiles(): void {
-  liveChecker.check({ schema: schemaEditor.read(), code: codeEditor.read() });
+  liveChecker.check(readFiles());
 }
 
 function showState(state: CheckState): void {
