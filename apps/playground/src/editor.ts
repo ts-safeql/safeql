@@ -2,6 +2,7 @@ import { type Diagnostic, setDiagnostics } from "@codemirror/lint";
 import type { Extension } from "@codemirror/state";
 import { basicSetup, EditorView } from "codemirror";
 import type { Linter } from "eslint";
+import { editorTheme } from "./editor-theme";
 
 type Range = Pick<Diagnostic, "from" | "to">;
 
@@ -23,6 +24,7 @@ export class CodeEditor {
       extensions: [
         basicSetup,
         language,
+        editorTheme,
         EditorView.contentAttributes.of({ "aria-label": label }),
         EditorView.updateListener.of((update) => {
           if (update.docChanged) {
