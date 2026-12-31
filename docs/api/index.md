@@ -596,4 +596,4 @@ sql<{ profile: { name: string; age?: number } }>`SELECT profile FROM member`;
 - A key read with `->` or `#>` gets its type from the schema too. With `->>` or `#>>` it is a `string`, which is `| null` when the key can be missing or null.
 - A key outside `properties` is `null` when it is read with `->` or `#>` and the schema has `"additionalProperties": false` without `patternProperties`. Otherwise it is `any`.
 - Nested keys follow `fieldTransform`, like the keys of `jsonb_build_object`.
-- `overrides.columns` and `overrides.types` win over the schema.
+- `overrides.columns` and `overrides.types` win over the schema. A type override does not apply to a key the schema forbids, since that read is always `null`.
