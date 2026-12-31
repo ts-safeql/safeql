@@ -112,12 +112,13 @@ describe("PlaygroundChecker", () => {
     const checker = new PlaygroundChecker();
     const options = { connections: { databaseUrl: "postgres://db", targets: [{ tag: "db" }] } };
     const comment = `/* eslint @ts-safeql/check-sql: ["error", ${JSON.stringify(options)}] */`;
+    const wrong = "db<{ id: string }>`SELECT id FROM person`;";
 
     // ACT
-    const result = await checker.check({ schema, code: `${comment} ${code.replace("sql", "db")}` });
+    const result = await checker.check({ schema, code: `${comment} ${wrong}` });
 
     // ASSERT
-    expect(result).toMatchObject({ kind: "checked", messages: [] });
+    expect(result).toMatchObject({ messages: [{ messageId: "incorrectTypeAnnotations" }] });
   });
 
   it("should say where the schema is wrong, and work again once it is fixed", async () => {
