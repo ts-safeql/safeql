@@ -236,6 +236,10 @@ class TypeRenderer {
   }
 
   private renderMembers(members: readonly JsonShape[]): TsType {
+    if (members.length === 0) {
+      return NULL_TYPE;
+    }
+
     const types = members.map((member) => this.renderShape(member));
     const names = new Set(types.flatMap(listTypeNames));
 

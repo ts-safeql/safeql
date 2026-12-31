@@ -2,13 +2,6 @@
 "@ts-safeql/eslint-plugin": patch
 ---
 
-A misspelled key of a JSON column is now an error in your editor when the column's JSON Schema has `"additionalProperties": false`. SafeQL typed the key as `any`, so every annotation passed, although the value is always `null`:
+Reading a JSON key that the column's schema forbids is now typed `null` instead of `any`, so SafeQL catches reads it used to wave through.
 
-```ts
-// The schema of item.detail allows only the key "color".
-// 🔴 Before: no error
-// 🟢 After: color is null, not string
-sql<{ color: string }>`SELECT detail -> 'colour' AS color FROM item`;
-```
-
-This covers keys read with `->` and `#>`, also in nested objects.
+A misspelled key like `settings->'tehme'` (for `theme`) now reports a type mismatch instead of silently passing. This also surfaces a correctly spelled key that only some branches of a `oneOf` allow: it narrows from `any` to e.g. `number | null`, so an annotation that ignored the forbidding branch now fails.

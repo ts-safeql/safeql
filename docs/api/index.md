@@ -594,6 +594,6 @@ sql<{ profile: { name: string; age?: number } }>`SELECT profile FROM member`;
 - A constraint over two columns is not read. Neither are draft 4 schemas, nor constraints added with `NOT VALID`.
 - A definition that refers to itself is `any` where it repeats, and in a very large definition the definitions it refers to are `any`.
 - A key read with `->` or `#>` gets its type from the schema too. With `->>` or `#>>` it is a `string`, which is `| null` when the key can be missing or null.
-- A key outside `properties` is `null` when it is read with `->` or `#>` and the schema has `"additionalProperties": false`. Without it, the key is `any`.
+- A key outside `properties` is `null` when it is read with `->` or `#>` and the schema has `"additionalProperties": false` without `patternProperties`. Otherwise it is `any`.
 - Nested keys follow `fieldTransform`, like the keys of `jsonb_build_object`.
 - `overrides.columns` and `overrides.types` win over the schema.

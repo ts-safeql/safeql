@@ -39,12 +39,18 @@ CREATE TABLE item (
       { "properties": { "kind": { "const": "free" } }, "required": ["kind"], "additionalProperties": false },
       { "properties": { "kind": { "const": "paid" }, "amount": { "type": "number" } }, "required": ["kind", "amount"], "additionalProperties": false }
     ]
-  }', price))
+  }', price)),
+  labels jsonb NOT NULL CHECK (jsonb_matches_schema('{
+    "type": "object",
+    "properties": { "main": { "type": "string" } },
+    "patternProperties": { "^x_": { "type": "string" } },
+    "additionalProperties": false
+  }', labels))
 );
 
 INSERT INTO item VALUES
-  (1, '{"color": "red", "box": {"width": 2}}', '{"kind": "free"}'),
-  (2, '{"color": "blue", "box": {"width": 1.5}}', '{"kind": "paid", "amount": 9}');
+  (1, '{"color": "red", "box": {"width": 2}}', '{"kind": "free"}', '{"main": "new", "x_shelf": "top"}'),
+  (2, '{"color": "blue", "box": {"width": 1.5}}', '{"kind": "paid", "amount": 9}', '{}');
 
 INSERT INTO member VALUES
   (1, '{"name": "Ann", "email": null, "role": "admin", "nick": "A"}'),
@@ -89,3 +95,15 @@ SELECT price -> 'amount' AS amount FROM item
 --# then a check in WHERE removes that null
 SELECT price -> 'amount' AS amount FROM item WHERE price -> 'amount' IS NOT NULL
 --> { amount: number }
+
+--# then COALESCE takes only the type of its fallback
+SELECT coalesce(detail -> 'colour', jsonb_build_object('fallback', 1)) AS value FROM item
+--> { value: { fallback: number } }
+
+--# then COALESCE of two forbidden keys is null
+SELECT coalesce(detail -> 'colour', detail -> 'size') AS value FROM item
+--> { value: null }
+
+--# then a key that patternProperties can allow is any
+SELECT labels -> 'x_shelf' AS shelf FROM item
+--> { shelf: any }
