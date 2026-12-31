@@ -1,0 +1,10 @@
+{
+  "extends": "../../tsconfig.node.json",
+  "include": ["src/**/*", "test/**/*", "vite.config.ts"],
+  "compilerOptions": {
+    "rootDir": "../..",
+    "lib": ["ESNext", "DOM", "DOM.Iterable", "WebWorker"],
+    "types": ["node", "vite/client"],
+    "noEmit": true
+  }
+}

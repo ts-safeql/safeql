@@ -1,0 +1,45 @@
+import path from "node:path";
+import { normalizePath, type Plugin } from "vite";
+import { defineConfig } from "vitest/config";
+
+const packagesDir = path.resolve(import.meta.dirname, "../../packages");
+const platformDir = path.resolve(import.meta.dirname, "src/platform");
+
+/** The files of SafeQL that only run in Node.js, and what the browser gets instead. */
+const browserFiles: Record<string, string> = {
+  "parser/src/decode.ts": "decode.ts",
+  "plugin-utils/src/ts.ts": "typescript.ts",
+};
+
+export default defineConfig({
+  plugins: [useBrowserFiles()],
+  resolve: {
+    alias: {
+      ...Object.fromEntries(
+        ["engine", "parser", "plugin-utils", "shared"].map((name) => [
+          `@ts-safeql/${name}`,
+          path.join(packagesDir, name, "src/index.ts"),
+        ]),
+      ),
+      postgres: path.join(platformDir, "postgres.ts"),
+    },
+  },
+});
+
+function useBrowserFiles(): Plugin {
+  const replacements = new Map(
+    Object.entries(browserFiles).map(([file, replacement]) => [
+      normalizePath(path.join(packagesDir, file)),
+      normalizePath(path.join(platformDir, replacement)),
+    ]),
+  );
+
+  return {
+    name: "safeql-browser-files",
+    enforce: "pre",
+    async resolveId(source, importer) {
+      const resolved = await this.resolve(source, importer, { skipSelf: true });
+      return resolved && replacements.get(resolved.id);
+    },
+  };
+}
