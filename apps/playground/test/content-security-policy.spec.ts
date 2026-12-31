@@ -30,8 +30,14 @@ describe("content security policy", { timeout: 60_000 }, () => {
     expect(worker.headers.get("content-type")).toContain("javascript");
     for (const response of [html, worker]) {
       const policy = response.headers.get("content-security-policy");
-      expect(policy).toContain("default-src 'self'");
-      expect(policy).not.toMatch(/https?:|\*|connect-src/);
+      expect(policy?.split("; ")).toEqual([
+        "default-src 'self'",
+        "script-src 'self' 'unsafe-eval'",
+        "style-src 'self' 'unsafe-inline'",
+        "img-src 'self' data:",
+        "base-uri 'none'",
+        "form-action 'none'",
+      ]);
     }
   });
 });
