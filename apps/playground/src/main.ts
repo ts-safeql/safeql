@@ -12,7 +12,7 @@ import { toggleTheme } from "./theme";
 
 type Problems = Extract<CheckResult, { kind: "checked" }>["messages"];
 type Problem = Problems[number];
-type Status = "checking" | "problems" | "clean" | "held";
+type Status = "checking" | "problems" | "clean";
 
 const TYPING_PAUSE_MS = 150;
 
@@ -25,7 +25,6 @@ const suggestions = new SqlSuggestions();
 let typing: ReturnType<typeof setTimeout> | undefined;
 let problems: Problems | undefined;
 let isSaveWanted = false;
-let isHeld = false;
 
 const schemaEditor = new CodeEditor({
   parent: findElement("#schema"),
@@ -49,7 +48,6 @@ for (const [group, members] of Map.groupBy(examples, ({ group }) => group)) {
 }
 
 exampleList.addEventListener("change", () => {
-  isHeld = false;
   openFiles(examples[Number(exampleList.value)]);
 });
 
@@ -98,7 +96,6 @@ async function openSharedFiles(): Promise<void> {
   const files = await readShareLink(location.href);
 
   if (files) {
-    isHeld = true;
     openFiles(files);
     const { schema, code } = files;
     const index = examples.findIndex((each) => each.schema === schema && each.code === code);
@@ -118,27 +115,9 @@ function readFiles(): PlaygroundFiles {
 function checkSoon(): void {
   problems = undefined;
   isSaveWanted = false;
-  clearTimeout(typing);
-
-  if (isHeld) {
-    showHeld();
-    return;
-  }
-
   showStatus("checking", "Checking…");
+  clearTimeout(typing);
   typing = setTimeout(() => worker.postMessage(readFiles()), TYPING_PAUSE_MS);
-}
-
-function showHeld(): void {
-  schemaEditor.showDiagnostics([]);
-  codeEditor.showDiagnostics([]);
-  showResults([createRunPrompt()]);
-  showStatus("held", "Not run");
-}
-
-function run(): void {
-  isHeld = false;
-  checkSoon();
 }
 
 function showReply(reply: CheckReply): void {
@@ -271,26 +250,6 @@ function createMessage(text: string): HTMLLIElement {
   content.append(...text.split(/^(?=[-+] )|(?<=^[-+] .*\n)/m).map(createText));
   item.append(content);
   return item;
-}
-
-function createRunPrompt(): HTMLLIElement {
-  const item = document.createElement("li");
-  item.className = "empty prompt";
-  const text = document.createElement("p");
-  text.textContent =
-    "This schema and these queries came from a shared link, so they run only when you ask.";
-  const button = createButton("Run check", run);
-  button.className = "button";
-  button.prepend(createIcon());
-  item.append(text, button);
-  return item;
-}
-
-function createIcon(): HTMLElement {
-  const icon = document.createElement("i");
-  icon.className = "icon";
-  icon.setAttribute("aria-hidden", "true");
-  return icon;
 }
 
 function createText(text: string): Node {
