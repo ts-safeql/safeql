@@ -1,9 +1,11 @@
 import { type Diagnostic, setDiagnostics } from "@codemirror/lint";
-import type { Extension, Text } from "@codemirror/state";
+import type { Extension } from "@codemirror/state";
 import { basicSetup, EditorView } from "codemirror";
 import type { Linter } from "eslint";
 
 type Range = Pick<Diagnostic, "from" | "to">;
+
+const ESLINT_LINE_BREAK = /[\n\u2028\u2029]/;
 
 interface CodeEditorOptions {
   readonly parent: HTMLElement;
@@ -46,21 +48,29 @@ export class CodeEditor {
     this.view.dispatch({ changes: { from, to, insert } });
   }
 
-  goToLine(line: number): void {
-    const { doc } = this.view.state;
-    const { from } = doc.line(Math.min(line, doc.lines));
-    this.view.dispatch({ selection: { anchor: from }, scrollIntoView: true });
+  goTo(offset: number): void {
+    const anchor = Math.min(offset, this.view.state.doc.length);
+    this.view.dispatch({ selection: { anchor }, scrollIntoView: true });
     this.view.focus();
   }
 
-  findRange(problem: Linter.LintMessage): Range {
-    return findRange(this.view.state.doc, problem);
+  getLine(offset: number): number {
+    return this.view.state.doc.lineAt(offset).number;
   }
 }
 
-export function findRange(doc: Text, problem: Linter.LintMessage): Range {
+export function findRange(text: string, problem: Linter.LintMessage): Range {
   const { line, column, endLine = line, endColumn = column, fatal } = problem;
-  const firstColumn = fatal ? 0 : 1;
-  const toOffset = (line: number, column: number) => doc.line(line).from + column - firstColumn;
-  return { from: toOffset(line, column), to: toOffset(endLine, endColumn) };
+  const isParserError = fatal && problem.endColumn === undefined;
+  const firstColumn = isParserError ? 0 : 1;
+
+  return {
+    from: findLineStart(text, line) + column - firstColumn,
+    to: findLineStart(text, endLine) + endColumn - firstColumn,
+  };
+}
+
+export function findLineStart(text: string, line: number): number {
+  const linesBefore = text.split(ESLINT_LINE_BREAK).slice(0, line - 1);
+  return linesBefore.reduce((start, { length }) => start + length + 1, 0);
 }

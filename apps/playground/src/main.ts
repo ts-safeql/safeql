@@ -3,7 +3,7 @@ import { PostgreSQL, sql } from "@codemirror/lang-sql";
 import type { Diagnostic } from "@codemirror/lint";
 import type { CheckResult, PlaygroundFiles } from "./checker/checker";
 import type { CheckReply } from "./checker.worker";
-import { CodeEditor } from "./editor";
+import { CodeEditor, findLineStart, findRange } from "./editor";
 import { examples } from "./examples";
 import { type CheckState, LiveChecker } from "./live-checker";
 
@@ -71,13 +71,17 @@ function showReply(reply: CheckReply): void {
   } else {
     const { messages, types } = reply.result;
     const count = messages.length === 1 ? "1 problem" : `${messages.length} problems`;
+    const code = codeEditor.read();
+    const marks = messages.map((problem) => createMark(code, problem));
     fixable = messages;
 
     showResult({
       status: `${count}, ${Math.round(reply.time)} ms`,
-      types: types.map(({ line, type }) => createItem(type, createLineButton(codeEditor, line))),
-      problems: messages.map(createProblem),
-      codeMarks: messages.map(createMark),
+      types: types.map(({ line, type }) => {
+        return createItem(type, createLineButton(codeEditor, findLineStart(code, line)));
+      }),
+      problems: messages.map((problem, index) => createProblem(problem, marks[index].from)),
+      codeMarks: marks,
     });
   }
 }
@@ -90,11 +94,9 @@ function showSchemaError({ message, position }: SchemaError): void {
     return;
   }
 
-  const line = schemaEditor.read().slice(0, position).split("\n").length;
-
   showResult({
     status,
-    problems: [createItem(message, createLineButton(schemaEditor, line))],
+    problems: [createItem(message, createLineButton(schemaEditor, position))],
     schemaMarks: [{ from: position, to: position + 1, severity: "error", message }],
   });
 }
@@ -108,17 +110,17 @@ function showResult(result: PageResult): void {
   codeEditor.showMarks(codeMarks);
 }
 
-function createMark(problem: Problem): Diagnostic {
+function createMark(code: string, problem: Problem): Diagnostic {
   return {
-    ...codeEditor.findRange(problem),
-    severity: "error",
+    ...findRange(code, problem),
+    severity: problem.severity === 1 ? "warning" : "error",
     message: problem.message,
     actions: problem.fix ? [{ name: "Apply fix", apply: () => applyFix(problem) }] : [],
   };
 }
 
-function createProblem(problem: Problem): HTMLLIElement {
-  const item = createItem(problem.message, createLineButton(codeEditor, problem.line));
+function createProblem(problem: Problem, offset: number): HTMLLIElement {
+  const item = createItem(problem.message, createLineButton(codeEditor, offset));
 
   if (problem.fix) {
     item.append(createButton("Apply fix", () => applyFix(problem)));
@@ -139,8 +141,8 @@ function createItem(text: string, ...buttons: readonly HTMLButtonElement[]): HTM
   return item;
 }
 
-function createLineButton(editor: CodeEditor, line: number): HTMLButtonElement {
-  return createButton(`Line ${line}`, () => editor.goToLine(line));
+function createLineButton(editor: CodeEditor, offset: number): HTMLButtonElement {
+  return createButton(`Line ${editor.getLine(offset)}`, () => editor.goTo(offset));
 }
 
 function createButton(text: string, onClick: () => void): HTMLButtonElement {
