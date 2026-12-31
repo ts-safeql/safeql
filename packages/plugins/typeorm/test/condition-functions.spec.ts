@@ -36,7 +36,7 @@ const schema = dedent`
 `;
 
 const toSource = (code: string) => dedent`
-  import { Brackets, type DeleteQueryBuilder, type Repository, type SelectQueryBuilder } from "typeorm";
+  import { Brackets, NotBrackets, type DeleteQueryBuilder, type Repository, type SelectQueryBuilder } from "typeorm";
   import { aliasOf, isOlder } from "./conditions";
   import { Member } from "./entity/member";
   import { Place } from "./entity/place";
@@ -74,6 +74,10 @@ describe("condition functions", () => {
 
           members.createQueryBuilder("m").where("m.id > :id", { id: 1 }).andWhere(inTeams(names)).getMany();
           members.createQueryBuilder("other").where(inTeams(names)).getMany();
+          members.createQueryBuilder("m").where((qb) => {
+            const added = qb.setParameter("least", 1);
+            return "m.visits > :least";
+          }).getMany();
         `),
       },
       {
@@ -158,6 +162,43 @@ describe("condition functions", () => {
         name: "should leave a function in a package without a data source",
         options: withoutDataSource(),
         code: toSource('query.andWhere(isOlder(18)).andWhere("member.age > 18");'),
+      },
+      {
+        name: "should accept conditions in brackets",
+        options: withConnection(),
+        code: toSource(dedent`
+          members.createQueryBuilder("m")
+            .where("m.id = 1")
+            .andWhere(new Brackets((qb) => {
+              qb.where("m.firstName = :name", { name }).orWhere("m.nickname = :name", { name });
+            }))
+            .andWhere(new NotBrackets((qb) => qb.where({ visits: 1 })))
+            .getMany();
+          members.createQueryBuilder("m").where(new Brackets((qb) => {
+            qb.where("m.age = 1");
+            const reset = qb.where("m.id = 1");
+          })).getMany();
+          members.createQueryBuilder("m").where(new Brackets((qb) => {
+            return qb.where("m.id = 1");
+            qb.orWhere("m.age = 1");
+          })).getMany();
+        `),
+      },
+      {
+        name: "should leave brackets that depend on what happens when the code runs",
+        options: withConnection(),
+        code: toSource(dedent`
+          members.createQueryBuilder("m").where("m.age = 1").andWhere(new Brackets((qb) => {
+            names.forEach((name) => qb.orWhere("m.firstName = :name", { name }));
+          })).getMany();
+          members.createQueryBuilder("m").where("m.age = 1").andWhere(new Brackets((qb) => {
+            qb.where("m.id = 1");
+            if (isNamed) qb.orWhere("m.id = 2");
+          })).getMany();
+          members.createQueryBuilder("m").where("m.age = 1").andWhere(new Brackets((qb) => {
+            const added = names.map((name) => qb.orWhere("m.firstName = :name", { name }));
+          })).getMany();
+        `),
       },
       {
         name: "should accept SQL from a helper",
@@ -283,14 +324,101 @@ describe("condition functions", () => {
         errors: Array.from({ length: 3 }, () => ({ messageId: "invalidQuery" as const })),
       },
       {
+        name: "should report an error in brackets at the condition that has it",
+        options: withConnection(),
+        code: toSource(dedent`
+          members.createQueryBuilder("m").where(new Brackets((qb) => {
+            qb.where("m.id = 1");
+            qb.orWhere("m.visits = 'one'");
+          })).getMany();
+
+          const isNew = new Brackets((qb) => qb.where("m.age = 1"));
+          members.createQueryBuilder("m").where(isNew).getMany();
+
+          members.createQueryBuilder("m").where(new NotBrackets((qb) => {
+            return qb.where(new Brackets((inner) => inner.where("m.visits = 'two'")));
+          })).getMany();
+        `),
+        errors: [
+          { messageId: "invalidQuery", line: 15 },
+          { messageId: "invalidQuery", line: 19 },
+          { messageId: "invalidQuery", line: 22 },
+        ],
+      },
+      {
+        name: "should report an error in brackets from a helper where they are added",
+        options: withConnection(),
+        code: toSource(dedent`
+          const byName = (name: string) => new Brackets((qb) => {
+            qb.where("m.nmae = :name", { name });
+          });
+          members
+            .createQueryBuilder("m")
+            .where(byName(name))
+            .andWhere(new Brackets((qb) => qb.where("m.id = 1").orWhere(byName(name))))
+            .getMany();
+
+          const conditions = { isNamed: byName(name), byName };
+          members.createQueryBuilder("m").where(conditions.isNamed).getMany();
+          members.createQueryBuilder("m").where(conditions.byName(name)).getMany();
+
+          const byAnyName = () => new Brackets((qb) => qb.where("m.id = 1").orWhere(byName(name)));
+          members.createQueryBuilder("m").where(byAnyName()).getMany();
+
+          class Members {
+            private readonly isAged = new Brackets((qb) => qb.where("m.age = 1"));
+
+            list(isReversed: boolean) {
+              return members.createQueryBuilder("m").where(this.isAged).andWhere(this.inAnyOrder(isReversed)).getMany();
+            }
+
+            private inAnyOrder(isReversed: boolean) {
+              return isReversed ? new NotBrackets((qb) => qb.where("m.id = 1")) : byName(name);
+            }
+          }
+        `),
+        errors: [
+          { messageId: "invalidQuery", line: 18, column: 8, endLine: 18, endColumn: 20 },
+          { messageId: "invalidQuery", line: 23, column: 39, endLine: 23, endColumn: 57 },
+          { messageId: "invalidQuery", line: 24, column: 39, endLine: 24, endColumn: 62 },
+          { messageId: "invalidQuery", line: 27, column: 39, endLine: 27, endColumn: 50 },
+          { messageId: "invalidQuery", line: 33 },
+        ],
+      },
+      {
+        name: "should report a wrong column in brackets with a constant",
+        options: withConnection(),
+        code: toSource(dedent`
+          members.createQueryBuilder("m").where(new Brackets((qb) => {
+            const column = "m.age";
+            qb.where(\`\${column} = 1\`);
+          })).getMany();
+          members.createQueryBuilder("m").where(new Brackets((qb) => {
+            const isOwn = (column: string) => \`\${qb.alias}.\${column} = 1\`;
+            const added = qb.where("m.id = 1").orWhere("m.age = 1");
+          })).getMany();
+        `),
+        errors: [
+          { messageId: "invalidQuery", line: 15 },
+          { messageId: "invalidQuery", line: 19 },
+        ],
+      },
+      {
         name: "should report a wrong column in a subquery",
         options: withConnection(),
         code: toSource(dedent`
           members.createQueryBuilder("m").where((qb) => {
             return \`m.team_id IN \${qb.subQuery().select("t.id").from(Team, "t").where("t.age = 1").getQuery()}\`;
           }).getMany();
+          members.createQueryBuilder("m").where((qb) => {
+            const teams = \`(\${qb.subQuery().select("t.id").from(Team, "t").where("t.age = 1").getQuery()})\`;
+            return "m.team_id IN " + teams;
+          }).getMany();
         `),
-        errors: [{ messageId: "invalidQuery" }],
+        errors: [
+          { messageId: "invalidQuery", line: 14 },
+          { messageId: "invalidQuery", line: 17 },
+        ],
       },
       {
         name: "should report a function that is added to a query from elsewhere",

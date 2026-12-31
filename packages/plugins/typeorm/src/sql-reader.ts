@@ -20,6 +20,9 @@ type SqlReaderParams = {
   readCalls: (chain: MethodCall[], scope: Scope) => BuilderCall[] | undefined;
 };
 
+/** The members of a builder that leave its query as it is. */
+const READS = ["alias", "subQuery"];
+
 type FunctionBody = { steps: ts.Expression[]; result: ts.Expression };
 
 /** Reads the SQL that an expression has, or that a function returns. */
@@ -68,13 +71,57 @@ export class SqlReader {
     };
   }
 
+  /** Reads the function in `new Brackets((qb) => { … })`. The one it returns fails when a condition isn't known. */
+  readBrackets(from: Scoped): ((builder: unknown) => void) | undefined {
+    const added = this.findFunction(from);
+    const steps = added && listBracketSteps(added.declaration);
+    const [first] = added?.declaration.parameters ?? [];
+    const parameter = first && this.symbols.getSymbol(first.name);
+
+    if (added === undefined || steps === undefined || parameter === undefined) {
+      return undefined;
+    }
+
+    return (value) => {
+      const scope = { ...added.scope, builder: { parameter, value } };
+
+      if (!steps.every((node) => this.runStep({ node, scope }))) {
+        throw new Error("The conditions in the brackets are only known when the code runs.");
+      }
+    };
+  }
+
   private readBody({ steps, result }: FunctionBody, scope: Scope): string | undefined {
-    const isKnown = steps.every((node) => this.runChain({ node, scope }) !== undefined);
+    const isKnown = steps.every((node) => this.runStep({ node, scope }));
     return isKnown ? this.readText({ node: result, scope }) : undefined;
   }
 
-  /** Follows a name to its function, and a call such as `isAdult(18)` to the function it returns. */
+  /** Returns whether it is known what the step does to the builder. A constant such as `"m.age"` does nothing. */
+  private runStep(step: Scoped): boolean {
+    const isUnrelated = isConstant(step.node) && !this.usesBuilder(step.node, step.scope);
+    return isUnrelated || this.runChain(step) !== undefined;
+  }
+
+  /** Returns whether the code does more with the builder than read its alias or start a subquery. */
+  private usesBuilder(node: ts.Node, scope: Scope): boolean {
+    if (typescript.isIdentifier(node) && this.isBuilder(node, scope)) {
+      const { parent } = node;
+      return !typescript.isPropertyAccessExpression(parent) || !READS.includes(parent.name.text);
+    }
+
+    return Boolean(typescript.forEachChild(node, (child) => this.usesBuilder(child, scope)));
+  }
+
   private findFunction(from: Scoped): ScopedFunction | undefined {
+    const value = this.findValue(from);
+
+    return value && isFunction(value.node)
+      ? { declaration: value.node, scope: value.scope }
+      : undefined;
+  }
+
+  /** Follows a name to its value, a choice to one side, and a call such as `isAdult(18)` to what it returns. */
+  findValue(from: Scoped): Scoped | undefined {
     const resolved = this.scopes.resolve(from);
 
     if (resolved === undefined) {
@@ -83,18 +130,18 @@ export class SqlReader {
 
     const { node, scope } = resolved;
 
-    if (typescript.isArrowFunction(node) || typescript.isFunctionExpression(node)) {
-      return { declaration: node, scope };
-    }
-
     if (typescript.isConditionalExpression(node)) {
       const side = this.params.choices.pickSide(node, scope);
-      return side && this.findFunction({ node: side, scope });
+      return side && this.findValue({ node: side, scope });
     }
 
     if (typescript.isCallExpression(node)) {
       const result = this.readCall(node, scope);
-      return result && this.findFunction(result);
+      return result && this.findValue(result);
+    }
+
+    if (!typescript.isIdentifier(node) && !typescript.isPropertyAccessExpression(node)) {
+      return resolved;
     }
 
     const declaration = this.scopes.findDeclaration(node);
@@ -103,7 +150,7 @@ export class SqlReader {
       declaration &&
       (typescript.isFunctionDeclaration(declaration) || typescript.isMethodDeclaration(declaration))
     ) {
-      return { declaration, scope };
+      return { node: declaration, scope };
     }
 
     const value =
@@ -111,7 +158,7 @@ export class SqlReader {
         ? findConstantValue(declaration)
         : undefined;
 
-    return value && this.findFunction({ node: value, scope });
+    return value && this.findValue({ node: value, scope });
   }
 
   /** Returns what a call returns, with the arguments as the values of the parameters. */
@@ -122,7 +169,7 @@ export class SqlReader {
     if (
       called === undefined ||
       body === undefined ||
-      body.steps.length > 0 ||
+      !body.steps.every(isConstant) ||
       scope.path.includes(called.declaration)
     ) {
       return undefined;
@@ -206,18 +253,52 @@ function findBody({ body }: ts.FunctionLikeDeclaration): FunctionBody | undefine
     return body && { steps: [], result: body };
   }
 
-  const last = body.statements.at(-1);
-  const before = body.statements.slice(0, -1).filter((statement) => !isConstant(statement));
-  const steps = before.filter(typescript.isExpressionStatement);
+  const statements = listReachable(body);
+  const last = statements.at(-1);
+  const steps = listSteps(statements.slice(0, -1));
 
-  return last &&
-    typescript.isReturnStatement(last) &&
-    last.expression &&
-    steps.length === before.length
-    ? { steps: steps.map(({ expression }) => expression), result: last.expression }
+  return steps && last && typescript.isReturnStatement(last) && last.expression
+    ? { steps, result: last.expression }
     : undefined;
 }
 
-function isConstant(statement: ts.Statement): boolean {
-  return typescript.isVariableStatement(statement) && isConst(statement.declarationList);
+/** Returns what the function of `Brackets` runs, whose result isn't used. */
+function listBracketSteps({ body }: ts.FunctionLikeDeclaration): ts.Expression[] | undefined {
+  return body && typescript.isBlock(body) ? listSteps(listReachable(body)) : body && [body];
+}
+
+/** Returns the statements up to the first `return`, because the ones after it never run. */
+function listReachable({ statements }: ts.Block): readonly ts.Statement[] {
+  const end = statements.findIndex(typescript.isReturnStatement);
+  return end === -1 ? statements : statements.slice(0, end + 1);
+}
+
+/** Returns what the statements run in order, or `undefined` when one is a branch or a loop. */
+function listSteps(statements: readonly ts.Statement[]): ts.Expression[] | undefined {
+  const steps = statements.map(listExpressions);
+  return steps.every((each) => each !== undefined) ? steps.flat() : undefined;
+}
+
+function listExpressions(statement: ts.Statement): ts.Expression[] | undefined {
+  if (typescript.isVariableStatement(statement) && isConst(statement.declarationList)) {
+    return statement.declarationList.declarations.flatMap(({ initializer }) => initializer ?? []);
+  }
+
+  const isStep =
+    typescript.isExpressionStatement(statement) || typescript.isReturnStatement(statement);
+
+  return isStep && statement.expression ? [statement.expression] : undefined;
+}
+
+function isFunction(node: ts.Node): node is ts.FunctionLikeDeclaration {
+  return (
+    typescript.isArrowFunction(node) ||
+    typescript.isFunctionExpression(node) ||
+    typescript.isFunctionDeclaration(node) ||
+    typescript.isMethodDeclaration(node)
+  );
+}
+
+function isConstant({ parent }: ts.Node): boolean {
+  return typescript.isVariableDeclaration(parent);
 }

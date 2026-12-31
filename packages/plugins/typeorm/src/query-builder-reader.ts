@@ -268,19 +268,22 @@ export class QueryBuilderReader {
       const use = index === 0 && name.text !== "setParameters" ? "sql" : "parameters";
       const isValue = index === VALUE_ARGUMENTS[name.text];
       const value = this.readArgument(arg, isValue ? "value" : use, scope);
-      return index === CONDITION_ARGUMENTS[name.text] ? this.markCondition(value, arg) : value;
+      const isCondition = index === CONDITION_ARGUMENTS[name.text];
+      return isCondition ? this.markCondition(value, [arg, ...(scope.brackets ?? [])]) : value;
     });
 
     const isUnknown = name.text === "setFindOptions" || values.includes(ast.UNRESOLVED);
     return isUnknown ? undefined : { name: name.text, args: values };
   }
 
-  private markCondition(condition: unknown, node: ts.Expression): unknown {
+  private markCondition(condition: unknown, nodes: ts.Expression[]): unknown {
     if (typeof condition === "function") {
-      return (builder: unknown) => this.markCondition(condition(builder), node);
+      return (builder: unknown) => this.markCondition(condition(builder), nodes);
     }
 
-    return condition && typeof condition === "string" ? this.marks.add(condition, node) : condition;
+    return condition && typeof condition === "string"
+      ? nodes.reduce((sql, node) => this.marks.add(sql, node), condition)
+      : condition;
   }
 
   /** Returns whether the argument is an entity or the name of a table, and not a row. */
@@ -362,11 +365,36 @@ export class QueryBuilderReader {
       return written;
     }
 
+    const brackets = use === "sql" ? this.readBrackets(node, scope) : undefined;
+
+    if (brackets) {
+      return brackets;
+    }
+
     if (this.getSchemaType(type)) {
       return this.findNamedSchema(argument) ?? ast.UNRESOLVED;
     }
 
     return this.readType(type, use, scope);
+  }
+
+  private readBrackets(argument: ts.Expression, scope: Scope): unknown {
+    const value = this.sql.findValue({ node: argument, scope });
+
+    if (value === undefined || !typescript.isNewExpression(value.node)) {
+      return undefined;
+    }
+
+    const { expression, arguments: [added] = [] } = value.node;
+    const name = this.symbols.findExportName(this.symbols.getSymbol(expression), "typeorm");
+    const isBrackets = name === "Brackets" || name === "NotBrackets";
+    const brackets = [argument, ...(scope.brackets ?? [])];
+    const addConditions =
+      isBrackets &&
+      added &&
+      this.sql.readBrackets({ node: added, scope: { ...value.scope, brackets } });
+
+    return addConditions && this.runtime.createBrackets(name, addConditions);
   }
 
   private readList(
