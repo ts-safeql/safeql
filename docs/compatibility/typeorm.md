@@ -93,7 +93,7 @@ members
 // column m.age does not exist
 ```
 
-Conditions in brackets are checked too:
+Conditions in brackets are checked too, also when the brackets come from a function or a constant:
 
 ```typescript
 members

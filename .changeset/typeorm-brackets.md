@@ -17,4 +17,4 @@ members
   .getMany();
 ```
 
-A query is still skipped when its brackets add conditions in an `if` or a loop.
+Brackets that come from a function or a constant are checked too, and an error in them is underlined where you add them. A query is still skipped when its brackets add conditions in an `if` or a loop.
