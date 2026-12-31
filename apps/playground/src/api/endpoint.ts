@@ -10,7 +10,7 @@ const MAX_CHARACTERS = 200_000;
 export function createEndpoint(runner: Pick<CheckRunner, "run">): Endpoint {
   return async (request) => {
     const { origin } = new URL(request.url);
-    const wantsJson = request.headers.get("accept")?.includes("application/json");
+    const wantsJson = isJson(request.headers.get("accept"));
 
     const refuse = (status: number, error: string, headers?: Record<string, string>) => {
       return wantsJson
@@ -52,16 +52,21 @@ export function createEndpoint(runner: Pick<CheckRunner, "run">): Endpoint {
 }
 
 async function readFiles(request: Request): Promise<PlaygroundFiles | null> {
-  const isJson = request.headers.get("content-type")?.includes("application/json");
-
   try {
-    const fields = isJson ? await request.json() : Object.fromEntries(await request.formData());
+    const fields = isJson(request.headers.get("content-type"))
+      ? await request.json()
+      : Object.fromEntries(await request.formData());
+
     const schema = await readText(fields.schema);
     const code = await readText(fields.code);
     return schema === null || code === null ? null : { schema, code };
   } catch {
     return null;
   }
+}
+
+function isJson(mediaType: string | null): boolean {
+  return /application\/json/i.test(mediaType ?? "");
 }
 
 async function readText(field: unknown): Promise<string | null> {

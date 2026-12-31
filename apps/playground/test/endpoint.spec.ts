@@ -226,6 +226,19 @@ describe("endpoint, without a check", () => {
     expect(run).toHaveBeenCalledWith({ schema, code });
   });
 
+  it("should read the content type and the accept header in any case", async () => {
+    // ARRANGE
+    const { answer, run } = createStubbedEndpoint({ failure: "The check failed." });
+    const headers = { "content-type": "Application/JSON", accept: "Application/JSON" };
+
+    // ACT
+    const response = await answer(post(JSON.stringify({ schema, code }), headers));
+
+    // ASSERT
+    expect(run).toHaveBeenCalledWith({ schema, code });
+    expect(await response.json()).toEqual({ error: "The check failed." });
+  });
+
   it("should explain itself to a reader", async () => {
     // ARRANGE
     const { answer } = createStubbedEndpoint({ failure: "unused" });
