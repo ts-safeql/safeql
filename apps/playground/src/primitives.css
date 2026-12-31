@@ -221,6 +221,10 @@
   color: var(--good);
 }
 
+.status[data-state="held"] {
+  --icon: url("@phosphor-icons/core/regular/play-circle.svg");
+}
+
 .card {
   overflow: hidden;
   border: 1px solid var(--border);
@@ -312,6 +316,21 @@
   padding: 16px;
   color: var(--subtle);
   text-align: center;
+}
+
+.empty.prompt {
+  gap: 16px;
+  justify-items: center;
+}
+
+.empty.prompt p {
+  max-width: 34ch;
+  color: var(--muted-foreground);
+  line-height: 1.5;
+}
+
+.empty.prompt .button .icon {
+  --icon: url("@phosphor-icons/core/regular/play.svg");
 }
 
 [data-hint] {
