@@ -101,6 +101,17 @@ describe("API", () => {
     expect(await response.text()).toMatch(/not allowed|permission denied/i);
   });
 
+  it("should check up to a hundred queries at once", async () => {
+    // ACT
+    const response = await send({ schema, code: "sql`SELECT id FROM person`;\n".repeat(101) });
+
+    // ASSERT
+    expect(response.status).toBe(422);
+    expect(await response.text()).toBe(
+      "The playground checks up to 100 queries at once, and this has 101.\n",
+    );
+  });
+
   it("should say which line of the schema is wrong", async () => {
     // ACT
     const response = await send({ schema: `${schema}\nCREATE TABEL team (id int);`, code: "" });
