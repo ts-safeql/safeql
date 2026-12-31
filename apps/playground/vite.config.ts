@@ -1,6 +1,7 @@
 import path from "node:path";
 import { normalizePath, type Plugin } from "vite";
-import { defineConfig } from "vitest/config";
+import { mergeConfig } from "vitest/config";
+import shared from "../../vitest.shared";
 
 const packagesDir = path.resolve(import.meta.dirname, "../../packages");
 const platformDir = path.resolve(import.meta.dirname, "src/platform");
@@ -11,7 +12,7 @@ const browserFiles: Record<string, string> = {
   "plugin-utils/src/ts.ts": "typescript.ts",
 };
 
-export default defineConfig({
+export default mergeConfig(shared, {
   plugins: [useBrowserFiles()],
   resolve: {
     alias: {
