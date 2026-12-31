@@ -286,6 +286,30 @@ describe("Vercel build", () => {
     );
   });
 
+  it("should have a page that shows the API and links to its guide", async () => {
+    // ARRANGE
+    const root = path.resolve(import.meta.dirname, "..");
+    const output = path.join(root, ".vercel/output");
+    await fs.rm(output, { recursive: true, force: true });
+
+    // ACT
+    childProcess.execSync("pnpm build:vercel", {
+      cwd: root,
+      env: { ...process.env, NODE_ENV: "production" },
+      stdio: "pipe",
+    });
+
+    // ASSERT
+    const html = await fs.readFile(path.join(output, "static/index.html"), "utf8");
+    const scriptFile = html.match(/<script [^>]*src="([^"]+)"/)![1];
+    const script = await fs.readFile(path.join(output, "static", scriptFile), "utf8");
+    const guide = html.match(/<a href="([^"]+)"/)![1];
+    const { routes } = JSON.parse(await fs.readFile(path.join(output, "config.json"), "utf8"));
+    expect(script.includes("--data-urlencode")).toBe(true);
+    expect(guide).toMatch(new RegExp(`^${routes.at(-1).src}$`));
+    expect(routes.at(-1).dest).toBe("/check");
+  });
+
   it("should send the headers of the page with every response", async () => {
     // ACT
     const { routes } = await readJson("config.json");
@@ -293,7 +317,7 @@ describe("Vercel build", () => {
     // ASSERT
     const [{ key, value }] = host.headers[0].headers;
     expect(key).toBe("Content-Security-Policy");
-    expect(routes).toEqual([
+    expect(routes.slice(0, 2)).toEqual([
       { src: "/(.*)", headers: { [key]: value }, continue: true },
       { handle: "filesystem" },
     ]);

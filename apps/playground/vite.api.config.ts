@@ -26,6 +26,7 @@ const siteConfig = {
       continue: true,
     })),
     { handle: "filesystem" },
+    { src: "/llms\\.txt", dest: "/check" },
   ],
 };
 

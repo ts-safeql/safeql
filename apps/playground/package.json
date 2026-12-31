@@ -7,7 +7,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "build:vercel": "vite build --config vite.api.config.ts && vite build --outDir .vercel/output/static",
+    "build:vercel": "vite build --config vite.api.config.ts && vite build --mode vercel --outDir .vercel/output/static",
     "preview": "vite preview",
     "test": "vitest",
     "lint": "eslint src test",

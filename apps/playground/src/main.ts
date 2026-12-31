@@ -1,6 +1,7 @@
 import { javascript } from "@codemirror/lang-javascript";
 import { PostgreSQL, sql } from "@codemirror/lang-sql";
 import type { Diagnostic } from "@codemirror/lint";
+import { ApiDrawer } from "./api-drawer";
 import type { CheckResult, PlaygroundFiles } from "./checker/checker";
 import type { CheckReply } from "./checker.worker";
 import { CodeEditor, findLineStart, findRange } from "./editor";
@@ -53,6 +54,10 @@ window.addEventListener("hashchange", openSharedFiles);
 
 openExample(examples[0].name);
 openSharedFiles();
+
+if (import.meta.env.MODE === "vercel") {
+  new ApiDrawer(findElement("#api-drawer"), findElement("#api"));
+}
 
 function openExample(name: string): void {
   exampleList.value = name;

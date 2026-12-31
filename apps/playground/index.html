@@ -21,6 +21,7 @@
         </select>
       </label>
       <button id="share" type="button">Copy link</button>
+      <button id="api" type="button" hidden>API</button>
       <p id="status" role="status"></p>
     </header>
     <main>
@@ -41,5 +42,29 @@
         <ol id="problems"></ol>
       </section>
     </main>
+    <dialog id="api-drawer" closedby="any" aria-labelledby="api-title">
+      <form method="dialog">
+        <h2 id="api-title">API</h2>
+        <button>Close</button>
+      </form>
+      <p>
+        Check a file from a script or a coding agent. The answer has the problems, the types, and
+        your code with its type annotations fixed.
+      </p>
+      <fieldset>
+        <legend>Answer in</legend>
+        <label><input type="radio" name="format" value="text" checked /> Text</label>
+        <label><input type="radio" name="format" value="json" /> JSON</label>
+      </fieldset>
+      <h3>Request</h3>
+      <pre id="api-request"></pre>
+      <h3>Response</h3>
+      <pre id="api-response"></pre>
+      <p>
+        To send a file, write <code>schema@schema.sql</code> or <code>code@query.ts</code>. Each
+        request is checked in its own empty database.
+        <a href="/llms.txt" target="_blank">Read the whole guide</a>
+      </p>
+    </dialog>
   </body>
 </html>
