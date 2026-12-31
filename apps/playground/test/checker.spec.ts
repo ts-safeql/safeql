@@ -146,6 +146,17 @@ describe("PlaygroundChecker", () => {
     expect(result).toMatchObject({ messages: [{ messageId: "incorrectTypeAnnotations" }] });
   });
 
+  it("should say where the schema is wrong after an emoji", async () => {
+    // ARRANGE
+    const schema = "SELECT '🐘'; CREATE TABEL person (id int);";
+
+    // ACT
+    const result = await new PlaygroundChecker().check({ schema, code });
+
+    // ASSERT
+    expect(result).toMatchObject({ kind: "schema-error", position: schema.indexOf("TABEL") });
+  });
+
   it("should say where the schema is wrong, and work again once it is fixed", async () => {
     // ARRANGE
     const checker = new PlaygroundChecker();

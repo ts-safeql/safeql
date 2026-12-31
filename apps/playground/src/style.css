@@ -47,7 +47,23 @@ section {
 
 ol {
   padding: 0;
-  font-family: ui-monospace, Menlo, Consolas, monospace;
   list-style: none;
+}
+
+li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: start;
+  padding: 4px 0;
+}
+
+li pre:first-child {
+  grid-column: 1 / -1;
+}
+
+pre {
+  margin: 0;
+  font-family: ui-monospace, Menlo, Consolas, monospace;
   white-space: pre-wrap;
 }
