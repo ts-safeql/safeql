@@ -1,3 +1,5 @@
+import { type Answer, formatAnswer } from "./api/answer";
+
 export type ApiFormat = "text" | "json";
 
 export interface CurlToken {
@@ -91,39 +93,36 @@ export function curlTokens(origin: string, format: ApiFormat): CurlToken[] {
   ];
 }
 
-export function exampleJson(origin: string): string {
-  return JSON.stringify(
-    {
-      problems: [
-        { file: "code", line: 1, message: "Type annotation doesn't match…", isFixed: true },
-      ],
-      types: [],
-      fixedCode: "sql<{ name: string | null }>`SELECT name FROM person`;",
-      note: null,
-      link: `${origin}/#…`,
-    },
-    null,
-    2,
-  );
+function sampleAnswer(origin: string): Answer {
+  return {
+    problems: [
+      {
+        file: "code",
+        line: 1,
+        message: [
+          "Type annotation doesn't match the query (- annotation, + query):",
+          "",
+          "  {",
+          "-   name: string;",
+          "+   name: string | null;",
+          "  }",
+        ].join("\n"),
+        isFixed: true,
+      },
+    ],
+    types: [],
+    fixedCode: "sql<{ name: string | null }>`SELECT name FROM person`;",
+    note: null,
+    link: `${origin}/#…`,
+  };
 }
 
-export function exampleText(origin: string): string {
-  return [
-    "1 problem",
-    "",
-    "Line 1 (fixed below): Type annotation doesn't match the query (- annotation, + query):",
-    "",
-    "  {",
-    "-   name: string;",
-    "+   name: string | null;",
-    "  }",
-    "",
-    "Fixed code",
-    "",
-    "sql<{ name: string | null }>`SELECT name FROM person`;",
-    "",
-    `Open in the playground: ${origin}/#…`,
-  ].join("\n");
+export function exampleJson(origin: string): string {
+  return JSON.stringify(sampleAnswer(origin), null, 2);
+}
+
+function exampleText(origin: string): string {
+  return formatAnswer(sampleAnswer(origin));
 }
 
 export function jsonTokens(json: string): CurlToken[] {

@@ -41,9 +41,19 @@ export class SqlSuggestions {
   ];
 
   private tables: readonly DatabaseTable[] = [];
+  private memberSource = schemaCompletionSource({ dialect: PostgreSQL, schema: {} });
 
   useTables(tables: readonly DatabaseTable[]): void {
     this.tables = tables;
+
+    const schema: SQLNamespace = Object.fromEntries(
+      tables.map(({ name, columns }) => [
+        name,
+        columns.map((column, index) => createColumn(column, index, column.type)),
+      ]),
+    );
+
+    this.memberSource = schemaCompletionSource({ dialect: PostgreSQL, schema });
   }
 
   private suggestMembers(context: CompletionContext) {
@@ -51,14 +61,7 @@ export class SqlSuggestions {
       return null;
     }
 
-    const schema: SQLNamespace = Object.fromEntries(
-      this.tables.map(({ name, columns }) => [
-        name,
-        columns.map((column, index) => createColumn(column, index, column.type)),
-      ]),
-    );
-
-    return schemaCompletionSource({ dialect: PostgreSQL, schema })(context);
+    return this.memberSource(context);
   }
 
   private suggestNames(context: CompletionContext): CompletionResult | null {

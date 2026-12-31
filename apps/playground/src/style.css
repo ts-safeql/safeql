@@ -445,18 +445,6 @@ main {
   font-size: var(--label-size);
 }
 
-.snippet + .drawer-note {
-  margin-top: 12px;
-}
-
-.drawer-note code {
-  padding: 2px 5px;
-  border-radius: var(--radius-control);
-  background: var(--muted);
-  color: var(--foreground);
-  font: 12px var(--mono);
-}
-
 .drawer-links {
   display: flex;
   flex-wrap: wrap;

@@ -56,16 +56,12 @@ export class CodeEditor {
   }
 
   applyFixes(fixes: readonly Fix[]): void {
-    this.view.dispatch({
-      changes: fixes.map(({ range: [from, to], text }) => ({ from, to, insert: text })),
-    });
+    this.view.dispatch({ changes: toChanges(fixes) });
   }
 
   async applyFixesAndFormat(fixes: readonly Fix[]): Promise<void> {
     const { state } = this.view;
-    const changes = state.changes(
-      fixes.map(({ range: [from, to], text }) => ({ from, to, insert: text })),
-    );
+    const changes = state.changes(toChanges(fixes));
     const cursor = changes.mapPos(state.selection.main.head, 1);
     const formatted = await formatCode(changes.apply(state.doc).toString(), cursor);
 
@@ -96,6 +92,10 @@ export class CodeEditor {
     const { doc } = this.view.state;
     return Math.min(doc.line(line).from + column - 1, doc.length);
   }
+}
+
+function toChanges(fixes: readonly Fix[]) {
+  return fixes.map(({ range: [from, to], text }) => ({ from, to, insert: text }));
 }
 
 const theme = EditorView.theme({
