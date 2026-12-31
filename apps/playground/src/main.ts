@@ -1,13 +1,28 @@
 import { javascript } from "@codemirror/lang-javascript";
 import { PostgreSQL, sql } from "@codemirror/lang-sql";
+import type { Diagnostic } from "@codemirror/lint";
+import type { CheckResult, PlaygroundFiles } from "./checker/checker";
 import type { CheckReply } from "./checker.worker";
 import { CodeEditor } from "./editor";
 import { examples } from "./examples";
 import { type CheckState, LiveChecker } from "./live-checker";
 
+type SchemaError = Extract<CheckResult, { kind: "schema-error" }>;
+type Problems = Extract<CheckResult, { kind: "checked" }>["messages"];
+type Problem = Problems[number];
+
+interface PageResult {
+  readonly status: string;
+  readonly types?: readonly HTMLLIElement[];
+  readonly problems?: readonly HTMLLIElement[];
+  readonly schemaMarks?: readonly Diagnostic[];
+  readonly codeMarks?: readonly Diagnostic[];
+}
+
 const worker = new Worker(new URL("./checker.worker.ts", import.meta.url), { type: "module" });
-const [firstExample] = examples;
+const exampleList = findElement<HTMLSelectElement>("#examples");
 const liveChecker = new LiveChecker(worker, showState);
+let fixable: Problems = [];
 
 const schemaEditor = new CodeEditor({
   parent: findElement("#schema"),
@@ -23,14 +38,22 @@ const codeEditor = new CodeEditor({
   onChange: checkFiles,
 });
 
-schemaEditor.write(firstExample.schema);
-codeEditor.write(firstExample.code);
+exampleList.append(...examples.map(({ name }) => createElement("option", name)));
+exampleList.addEventListener("change", () => openFiles(examples[exampleList.selectedIndex]));
+openFiles(examples[0]);
+
+function openFiles({ schema, code }: PlaygroundFiles): void {
+  schemaEditor.write(schema);
+  codeEditor.write(code);
+}
 
 function checkFiles(): void {
   liveChecker.check({ schema: schemaEditor.read(), code: codeEditor.read() });
 }
 
 function showState(state: CheckState): void {
+  fixable = [];
+
   if (state === "checking") {
     showStatus("Checking…");
   } else if (state === "stopped") {
@@ -42,47 +65,101 @@ function showState(state: CheckState): void {
 
 function showReply(reply: CheckReply): void {
   if ("failure" in reply) {
-    showResult(`SafeQL failed: ${reply.failure}`, [], []);
+    showResult({ status: `SafeQL failed: ${reply.failure}` });
+  } else if (reply.result.kind === "schema-error") {
+    showSchemaError(reply.result);
+  } else {
+    const { messages, types } = reply.result;
+    const count = messages.length === 1 ? "1 problem" : `${messages.length} problems`;
+    fixable = messages;
+
+    showResult({
+      status: `${count}, ${Math.round(reply.time)} ms`,
+      types: types.map(({ line, type }) => createItem(type, createLineButton(codeEditor, line))),
+      problems: messages.map(createProblem),
+      codeMarks: messages.map(createMark),
+    });
+  }
+}
+
+function showSchemaError({ message, position }: SchemaError): void {
+  const status = "The schema has an error";
+
+  if (position === null) {
+    showResult({ status, problems: [createItem(message)] });
     return;
   }
 
-  const { result, time } = reply;
+  const line = schemaEditor.read().slice(0, position).split("\n").length;
 
-  if (result.kind === "schema-error") {
-    showResult(`The schema has an error: ${result.message}`, [], []);
-    return;
-  }
-
-  const { messages, types } = result;
-  const count = messages.length === 1 ? "1 problem" : `${messages.length} problems`;
-
-  showResult(
-    `${count}, ${Math.round(time)} ms`,
-    types.map(({ line, type }) => `Line ${line}: ${type}`),
-    messages.map(({ line, message }) => `Line ${line}: ${message}`),
-  );
-}
-
-function showResult(status: string, types: readonly string[], problems: readonly string[]): void {
-  showStatus(status);
-  showList("#types", types);
-  showList("#problems", problems);
-}
-
-function showList(selector: string, texts: readonly string[]): void {
-  const items = texts.map((text) => {
-    const item = document.createElement("li");
-    item.textContent = text;
-    return item;
+  showResult({
+    status,
+    problems: [createItem(message, createLineButton(schemaEditor, line))],
+    schemaMarks: [{ from: position, to: position + 1, severity: "error", message }],
   });
+}
 
-  findElement(selector).replaceChildren(...items);
+function showResult(result: PageResult): void {
+  const { status, types = [], problems = [], schemaMarks = [], codeMarks = [] } = result;
+  showStatus(status);
+  findElement("#types").replaceChildren(...types);
+  findElement("#problems").replaceChildren(...problems);
+  schemaEditor.showMarks(schemaMarks);
+  codeEditor.showMarks(codeMarks);
+}
+
+function createMark(problem: Problem): Diagnostic {
+  return {
+    ...codeEditor.findRange(problem),
+    severity: "error",
+    message: problem.message,
+    actions: problem.fix ? [{ name: "Apply fix", apply: () => applyFix(problem) }] : [],
+  };
+}
+
+function createProblem(problem: Problem): HTMLLIElement {
+  const item = createItem(problem.message, createLineButton(codeEditor, problem.line));
+
+  if (problem.fix) {
+    item.append(createButton("Apply fix", () => applyFix(problem)));
+  }
+
+  return item;
+}
+
+function applyFix(problem: Problem): void {
+  if (problem.fix && fixable.includes(problem)) {
+    codeEditor.replace(...problem.fix.range, problem.fix.text);
+  }
+}
+
+function createItem(text: string, ...buttons: readonly HTMLButtonElement[]): HTMLLIElement {
+  const item = createElement("li");
+  item.append(...buttons, createElement("pre", text));
+  return item;
+}
+
+function createLineButton(editor: CodeEditor, line: number): HTMLButtonElement {
+  return createButton(`Line ${line}`, () => editor.goToLine(line));
+}
+
+function createButton(text: string, onClick: () => void): HTMLButtonElement {
+  const button = createElement("button", text);
+  button.type = "button";
+  button.addEventListener("click", onClick);
+  return button;
+}
+
+function createElement<Tag extends keyof HTMLElementTagNameMap>(tag: Tag, text = "") {
+  const element = document.createElement(tag);
+  element.textContent = text;
+  return element;
 }
 
 function showStatus(text: string): void {
   findElement("#status").textContent = text;
 }
 
-function findElement(selector: string): HTMLElement {
-  return document.querySelector<HTMLElement>(selector)!;
+function findElement<T extends HTMLElement = HTMLElement>(selector: string): T {
+  return document.querySelector<T>(selector)!;
 }
