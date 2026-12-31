@@ -48,6 +48,7 @@ describe("share link", () => {
     ["was cut short", createShareLink(files, page).slice(0, -10)],
     ["has a hash of something else", `${page}#getting-started`],
     ["has a hash that isn't Base64", `${page}#%%%`],
+    ["unpacks into too much text", createShareLink({ schema: "a".repeat(5e6), code: "" }, page)],
     ["has other data", createShareLink({ schema: 1, code: null } as never, page)],
   ])("should give nothing for a link that %s", (_, link) => {
     // ACT
