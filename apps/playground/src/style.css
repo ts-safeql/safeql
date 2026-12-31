@@ -1,0 +1,53 @@
+* {
+  box-sizing: border-box;
+}
+
+body {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  height: 100dvh;
+  margin: 0;
+  font:
+    14px/1.5 system-ui,
+    sans-serif;
+}
+
+header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 8px 16px;
+}
+
+h1,
+h2,
+p,
+ol {
+  margin: 0;
+}
+
+h1,
+h2 {
+  font-size: 14px;
+}
+
+main {
+  display: grid;
+  grid-template: minmax(0, 3fr) minmax(0, 2fr) / minmax(0, 2fr) minmax(0, 3fr);
+  gap: 1px;
+  background: #ddd;
+}
+
+section {
+  overflow: auto;
+  padding: 8px 16px;
+  background: #fff;
+}
+
+ol {
+  padding: 0;
+  font-family: ui-monospace, Menlo, Consolas, monospace;
+  list-style: none;
+  white-space: pre-wrap;
+}
