@@ -25,10 +25,13 @@ export default mergeConfig(shared, {
           path.join(packagesDir, name, "src/index.ts"),
         ]),
       ),
+      module: path.join(platformDir, "module.ts"),
       postgres: path.join(platformDir, "postgres.ts"),
     },
   },
   define: { "process.env": "{}" },
+  worker: { format: "es", plugins: () => [useBrowserFiles()] },
+  optimizeDeps: { exclude: ["@electric-sql/pglite"] },
   test: {
     env: { SAFEQL_TEST_DATABASE_URL: SERVER_LIKE_PGLITE },
     server: { deps: { external: [/\/packages\/.*\/dist\//] } },
