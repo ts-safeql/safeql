@@ -77,7 +77,6 @@ export class SafeQLLinter {
     return { messages, types };
   }
 
-  /** Reads the queries of `unannotated` as if they had no type annotation, which makes SafeQL write their type. */
   private verify(
     code: string,
     program: ts.Program,
@@ -93,7 +92,8 @@ export class SafeQLLinter {
       rules: { "@ts-safeql/check-sql": ["error", RULE_OPTIONS] },
     } as unknown as Linter.Config;
 
-    return this.linter.verify(code, config, QUERY_FILE);
+    const allowInlineConfig = unannotated.length === 0;
+    return this.linter.verify(code, config, { filename: QUERY_FILE, allowInlineConfig });
   }
 }
 

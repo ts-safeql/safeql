@@ -24,6 +24,7 @@ export default defineConfig({
       postgres: path.join(platformDir, "postgres.ts"),
     },
   },
+  define: { "process.env": "{}" },
 });
 
 function useBrowserFiles(): Plugin {

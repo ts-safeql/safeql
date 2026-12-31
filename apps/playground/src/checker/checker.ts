@@ -32,8 +32,15 @@ export class PlaygroundChecker {
   });
 
   private database: OpenDatabase | undefined;
+  private lastCheck: Promise<unknown> = Promise.resolve();
 
-  async check({ schema, code }: PlaygroundFiles): Promise<CheckResult> {
+  check(files: PlaygroundFiles): Promise<CheckResult> {
+    const result = this.lastCheck.then(() => this.checkFiles(files));
+    this.lastCheck = result.catch(() => {});
+    return result;
+  }
+
+  private async checkFiles({ schema, code }: PlaygroundFiles): Promise<CheckResult> {
     try {
       await this.openDatabase(schema);
     } catch (error) {
@@ -57,6 +64,7 @@ export class PlaygroundChecker {
 
     try {
       await database.exec(schema);
+      await database.exec("RESET ALL");
     } catch (error) {
       await database.close();
       throw error;

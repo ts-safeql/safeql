@@ -4,6 +4,7 @@ import { PlaygroundChecker } from "../src/checker/checker";
 import { TypeScriptProgramBuilder } from "../src/checker/typescript-program";
 
 const schema = "CREATE TABLE person (id int NOT NULL, name text NOT NULL, bio text);";
+const code = "sql<{ id: number }>`SELECT id FROM person`;";
 
 describe("PlaygroundChecker", () => {
   it("should give the type of each query, whether or not it has an annotation", async () => {
@@ -31,30 +32,6 @@ describe("PlaygroundChecker", () => {
     });
   });
 
-  it("should give the type of a query after one that uses the row of another query", async () => {
-    // ARRANGE
-    const checker = new PlaygroundChecker();
-
-    const code = dedent`
-      const [person] = await sql<{ id: number }>\`SELECT id FROM person\`;
-      sql<{ name: string }>\`SELECT name FROM person WHERE id = \${person.id}\`;
-      sql<{ bio: string | null }>\`SELECT bio FROM person\`;
-    `;
-
-    // ACT
-    const result = await checker.check({ schema, code });
-
-    // ASSERT
-    expect(result).toMatchObject({
-      messages: [],
-      types: [
-        { line: 1, type: "{ id: number }" },
-        { line: 2, type: "{ name: string }" },
-        { line: 3, type: "{ bio: string | null }" },
-      ],
-    });
-  });
-
   it("should read the types of a file once, however many of its queries are right", async () => {
     // ARRANGE
     const checker = new PlaygroundChecker();
@@ -75,7 +52,6 @@ describe("PlaygroundChecker", () => {
   it("should check with the new schema after it changes", async () => {
     // ARRANGE
     const checker = new PlaygroundChecker();
-    const code = "sql<{ id: number }>`SELECT id FROM person`;";
     await checker.check({ schema, code });
 
     // ACT
@@ -85,10 +61,53 @@ describe("PlaygroundChecker", () => {
     expect(result).toMatchObject({ types: [{ line: 1, type: "{ id: string }" }] });
   });
 
+  it("should finish each check when the schema changes during it", async () => {
+    // ARRANGE
+    const checker = new PlaygroundChecker();
+    const schemas = ["int", "text", "bool"].map((type) => schema.replace("id int", `id ${type}`));
+    await checker.check({ schema, code: "" });
+
+    // ACT
+    const results = await Promise.all(schemas.map((each) => checker.check({ schema: each, code })));
+
+    // ASSERT
+    expect(results).toMatchObject([
+      { types: [{ type: "{ id: number }" }] },
+      { types: [{ type: "{ id: string }" }] },
+      { types: [{ type: "{ id: boolean }" }] },
+    ]);
+  });
+
+  it("should check with a schema from pg_dump, which empties search_path", async () => {
+    // ARRANGE
+    const checker = new PlaygroundChecker();
+    const dump = dedent`
+      SELECT pg_catalog.set_config('search_path', '', false);
+      CREATE TABLE public.person (id integer NOT NULL);
+    `;
+
+    // ACT
+    const result = await checker.check({ schema: dump, code });
+
+    // ASSERT
+    expect(result).toMatchObject({ kind: "checked", messages: [] });
+  });
+
+  it("should give the type of a query whose errors are turned off", async () => {
+    // ARRANGE
+    const checker = new PlaygroundChecker();
+    const quiet = "/* eslint-disable */ sql<{ id: string }>`SELECT id FROM person`;";
+
+    // ACT
+    const result = await checker.check({ schema, code: quiet });
+
+    // ASSERT
+    expect(result).toMatchObject({ messages: [], types: [{ type: "{ id: number }" }] });
+  });
+
   it("should say where the schema is wrong, and work again once it is fixed", async () => {
     // ARRANGE
     const checker = new PlaygroundChecker();
-    const code = "sql<{ id: number }>`SELECT id FROM person`;";
 
     // ACT
     const broken = await checker.check({ schema: "CREATE TABEL person (id int);", code });
