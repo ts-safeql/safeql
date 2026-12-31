@@ -17,7 +17,9 @@ globalThis.fetch = refuseNetwork as typeof fetch;
 Socket.prototype.connect = refuseNetwork as typeof Socket.prototype.connect;
 dgram.createSocket = refuseNetwork as typeof dgram.createSocket;
 
-const checker = new PlaygroundChecker({ canRunCode: false });
+const MAX_QUERIES = 100;
+
+const checker = new PlaygroundChecker({ canRunCode: false, maxQueries: MAX_QUERIES });
 
 process.on("disconnect", () => process.exit());
 

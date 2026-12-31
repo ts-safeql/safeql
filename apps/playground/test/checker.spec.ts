@@ -240,4 +240,17 @@ describe("PlaygroundChecker", () => {
     // ASSERT
     expect(result).toMatchObject({ position: schema.indexOf("TABEL") });
   });
+
+  it("should cap the number of queries only when asked to", async () => {
+    // ARRANGE
+    const code = "sql`SELECT id FROM person`;\n".repeat(3);
+
+    // ACT, ASSERT
+    await expect(new PlaygroundChecker({ maxQueries: 2 }).check({ schema, code })).rejects.toThrow(
+      "up to 2 queries",
+    );
+    await expect(new PlaygroundChecker().check({ schema, code })).resolves.toMatchObject({
+      kind: "checked",
+    });
+  });
 });

@@ -16,7 +16,6 @@ import { TypeScriptProgramBuilder } from "./typescript-program";
 
 const QUERY_FILE = "/query.ts";
 const DATABASE_URL = "postgres://playground";
-const MAX_QUERIES = 100;
 
 export const SQL_TAG = `
   declare function sql<T = unknown>(text: TemplateStringsArray, ...values: unknown[]): Promise<T[]>;
@@ -24,6 +23,7 @@ export const SQL_TAG = `
 
 export interface SafeQLLinterOptions {
   readonly canRunCode: boolean;
+  readonly maxQueries?: number;
   readonly answerRequests: (
     requests: readonly WorkerRequest[],
   ) => Promise<readonly WorkerResponse[]>;
@@ -74,10 +74,11 @@ export class SafeQLLinter {
       return { messages: firstMessages, types: [] };
     }
 
+    const { maxQueries } = this.options;
     const queries = asked.reduce((total, { units }) => total + units.length, 0);
 
-    if (queries > MAX_QUERIES) {
-      throw new Error(`The playground checks up to ${MAX_QUERIES} queries at once, and this has ${queries}.`);
+    if (maxQueries !== undefined && queries > maxQueries) {
+      throw new Error(`The playground checks up to ${maxQueries} queries at once, and this has ${queries}.`);
     }
 
     const answers = await this.options.answerRequests(asked);
