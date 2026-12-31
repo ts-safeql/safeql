@@ -358,6 +358,9 @@ describe("condition functions", () => {
           members.createQueryBuilder("m").where(conditions.isNamed).getMany();
           members.createQueryBuilder("m").where(conditions.byName(name)).getMany();
 
+          const byAnyName = () => new Brackets((qb) => qb.where("m.id = 1").orWhere(byName(name)));
+          members.createQueryBuilder("m").where(byAnyName()).getMany();
+
           class Members {
             private readonly isAged = new Brackets((qb) => qb.where("m.age = 1"));
 
@@ -374,7 +377,8 @@ describe("condition functions", () => {
           { messageId: "invalidQuery", line: 18, column: 8, endLine: 18, endColumn: 20 },
           { messageId: "invalidQuery", line: 23, column: 39, endLine: 23, endColumn: 57 },
           { messageId: "invalidQuery", line: 24, column: 39, endLine: 24, endColumn: 62 },
-          { messageId: "invalidQuery", line: 30 },
+          { messageId: "invalidQuery", line: 27, column: 39, endLine: 27, endColumn: 50 },
+          { messageId: "invalidQuery", line: 33 },
         ],
       },
       {
@@ -402,8 +406,15 @@ describe("condition functions", () => {
           members.createQueryBuilder("m").where((qb) => {
             return \`m.team_id IN \${qb.subQuery().select("t.id").from(Team, "t").where("t.age = 1").getQuery()}\`;
           }).getMany();
+          members.createQueryBuilder("m").where((qb) => {
+            const teams = \`(\${qb.subQuery().select("t.id").from(Team, "t").where("t.age = 1").getQuery()})\`;
+            return "m.team_id IN " + teams;
+          }).getMany();
         `),
-        errors: [{ messageId: "invalidQuery" }],
+        errors: [
+          { messageId: "invalidQuery", line: 14 },
+          { messageId: "invalidQuery", line: 17 },
+        ],
       },
       {
         name: "should report a function that is added to a query from elsewhere",
