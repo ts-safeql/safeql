@@ -70,6 +70,9 @@ function useBrowserFiles(): Plugin {
     ]),
   );
 
+  const typeormProjectFiles = path.join(packagesDir, "plugins/typeorm/src/project-files.ts");
+  const noCodeRunner = path.join(platformDir, "project-files.server.ts");
+
   return {
     name: "safeql-browser-files",
     enforce: "pre",
@@ -84,7 +87,13 @@ function useBrowserFiles(): Plugin {
       }
 
       const resolved = await this.resolve(source, importer, { skipSelf: true });
-      return resolved && replacements.get(resolved.id);
+      if (!resolved) return null;
+
+      if (process.env.SAFEQL_API_BUILD && resolved.id === typeormProjectFiles) {
+        return noCodeRunner;
+      }
+
+      return replacements.get(resolved.id) ?? null;
     },
   };
 }

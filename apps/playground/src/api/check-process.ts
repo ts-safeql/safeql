@@ -1,3 +1,4 @@
+import { Socket } from "node:net";
 import { PlaygroundChecker, type PlaygroundFiles } from "../checker/checker";
 import type { CheckReply } from "./check-runner";
 
@@ -5,6 +6,14 @@ import type { CheckReply } from "./check-runner";
 globalThis.eval = () => {
   throw new Error("The API doesn't run code");
 };
+
+/** The check is local, so nothing it runs has a reason to reach the network. Shut the door. */
+const refuseNetwork = () => {
+  throw new Error("The API doesn't make network calls");
+};
+
+globalThis.fetch = refuseNetwork as typeof fetch;
+Socket.prototype.connect = refuseNetwork as typeof Socket.prototype.connect;
 
 const checker = new PlaygroundChecker({ canRunCode: false });
 

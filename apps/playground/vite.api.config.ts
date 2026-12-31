@@ -4,6 +4,8 @@ import { fileURLToPath } from "node:url";
 import { defineConfig, mergeConfig, type Plugin } from "vite";
 import playground from "./vite.config";
 
+process.env.SAFEQL_API_BUILD = "1";
+
 const outputDir = path.resolve(import.meta.dirname, ".vercel/output");
 const functionDir = path.join(outputDir, "functions/check.func");
 const pgliteDir = path.dirname(fileURLToPath(import.meta.resolve("@electric-sql/pglite")));
@@ -44,6 +46,7 @@ function addVercelFiles(): Plugin {
   return {
     name: "safeql-vercel-files",
     async closeBundle() {
+      delete process.env.SAFEQL_API_BUILD;
       await fs.writeFile(path.join(outputDir, "config.json"), JSON.stringify(siteConfig));
       await fs.writeFile(path.join(functionDir, ".vc-config.json"), JSON.stringify(functionConfig));
 
