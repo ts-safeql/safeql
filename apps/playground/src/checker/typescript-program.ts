@@ -24,9 +24,16 @@ const compilerOptions: ts.CompilerOptions = {
 /** Builds TypeScript programs from files kept in memory. */
 export class TypeScriptProgramBuilder {
   private readonly sources = new Map<string, ts.SourceFile>();
+  private readonly packageFiles = new Map<string, string>();
   private previous: ts.Program | undefined;
 
   constructor(private readonly globals: ReadonlyMap<string, string>) {}
+
+  addPackageFiles(files: Readonly<Record<string, string>>): void {
+    for (const [name, text] of Object.entries(files)) {
+      this.packageFiles.set(name, text);
+    }
+  }
 
   build(files: ReadonlyMap<string, string>): ts.Program {
     const edited = new Map([...files].map(([name, text]) => [name, createSource(name, text)]));
@@ -35,7 +42,7 @@ export class TypeScriptProgramBuilder {
     const host: ts.CompilerHost = {
       getSourceFile: findSource,
       fileExists: (name) => findSource(name) !== undefined,
-      readFile: (name) => findSource(name)?.text,
+      readFile: (name) => this.packageFiles.get(name) ?? findSource(name)?.text,
       getDefaultLibFileName: () => `${LIB_DIR}lib.esnext.d.ts`,
       getDefaultLibLocation: () => LIB_DIR,
       getCurrentDirectory: () => "/",
@@ -51,7 +58,10 @@ export class TypeScriptProgramBuilder {
   }
 
   private findFixedSource(name: string): ts.SourceFile | undefined {
-    const text = this.globals.get(name) ?? libFiles[name.replace(LIB_DIR, LIB_FILES_DIR)];
+    const text =
+      this.globals.get(name) ??
+      this.packageFiles.get(name) ??
+      libFiles[name.replace(LIB_DIR, LIB_FILES_DIR)];
 
     if (text !== undefined && !this.sources.has(name)) {
       this.sources.set(name, createSource(name, text));

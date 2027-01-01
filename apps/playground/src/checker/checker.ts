@@ -6,7 +6,9 @@ import {
 import { runQueries } from "../../../../packages/eslint-plugin/src/workers/run-queries";
 import type { WorkerRequest } from "../../../../packages/eslint-plugin/src/workers/check-sql.messages";
 import { type LintResult, SafeQLLinter } from "./linter";
+import { addJsonSchemaExtension } from "./json-schema-extension";
 import { PGliteConnection } from "./pglite-connection";
+import { type DatabaseTable, listTables } from "./tables";
 
 export interface PlaygroundFiles {
   readonly schema: string;
@@ -19,94 +21,101 @@ export interface SchemaError {
 }
 
 export type CheckResult =
-  ({ readonly kind: "checked" } & LintResult) | ({ readonly kind: "schema-error" } & SchemaError);
+  | ({ readonly kind: "checked"; readonly tables: readonly DatabaseTable[] } & LintResult)
+  | ({ readonly kind: "schema-error" } & SchemaError);
 
 interface OpenDatabase {
   readonly schema: string;
   readonly host: PostgresDatabaseHost;
+  readonly tables: readonly DatabaseTable[];
 }
 
-export interface PlaygroundCheckerOptions {
-  /**
-   * For code from a stranger: ignores its ESLint comments and checks up to 100 queries. This doesn't
-   * limit the schema, which runs as a superuser. The process that runs the check has to contain it.
-   */
-  readonly isRestricted?: boolean;
-}
+/**
+ * Runs a stranger's schema as a non-superuser role. For a schema that doesn't ask for more this
+ * denies LOAD, COPY to a program, and reading host files. It is a first layer, not the boundary: a
+ * schema can switch back to superuser, because PGlite always authenticates as its bootstrap
+ * superuser. What contains a check is its sandbox — the locked-down process on the server, the
+ * page's content security policy in the browser. The fake pg_jsonschema is trusted, so a schema can
+ * still create it.
+ */
+const RESTRICT = `
+  CREATE ROLE author NOSUPERUSER;
+  GRANT CREATE, USAGE ON SCHEMA public TO author;
+  DO $$ BEGIN EXECUTE format('GRANT CREATE ON DATABASE %I TO author', current_database()); END $$;
+  SET SESSION AUTHORIZATION author;
+`;
 
 export class PlaygroundChecker {
   private readonly linter: SafeQLLinter;
   private database: OpenDatabase | undefined;
-  private emptyDatabase: PGlite | undefined;
-  private lastCheck: Promise<unknown> = Promise.resolve();
+  private emptyDatabase: Blob | undefined;
 
-  constructor({ isRestricted = false }: PlaygroundCheckerOptions = {}) {
+  /** TypeORM's query builder can only be checked by running the entities in the code. */
+  constructor({
+    canRunCode = true,
+    maxQueries,
+  }: { canRunCode?: boolean; maxQueries?: number } = {}) {
     this.linter = new SafeQLLinter({
-      isRestricted,
+      canRunCode,
+      maxQueries,
       answerRequests: (requests) => {
         return Promise.all(requests.map((request) => this.answerRequest(request)));
       },
     });
   }
 
-  /** Starts the database of the next schema, so that its check doesn't wait for it. */
-  async prepare(): Promise<void> {
-    this.emptyDatabase ??= await PGlite.create();
-  }
+  async check({ schema, code }: PlaygroundFiles): Promise<CheckResult> {
+    let tables: readonly DatabaseTable[];
 
-  check(files: PlaygroundFiles): Promise<CheckResult> {
-    const result = this.lastCheck.then(() => this.checkFiles(files));
-    this.lastCheck = result.catch(() => {});
-    return result;
-  }
-
-  private async checkFiles({ schema, code }: PlaygroundFiles): Promise<CheckResult> {
     try {
-      await this.openDatabase(schema);
+      ({ tables } = await this.openDatabase(schema));
     } catch (error) {
       return { kind: "schema-error", ...toSchemaError(schema, error) };
     }
 
-    return { kind: "checked", ...(await this.linter.lint(code)) };
+    return { kind: "checked", tables, ...(await this.linter.lint(code)) };
   }
 
-  private async openDatabase(schema: string): Promise<void> {
+  private async openDatabase(schema: string): Promise<OpenDatabase> {
     if (this.database?.schema === schema) {
-      return;
+      return this.database;
     }
 
     await this.database?.host.close();
     this.database = undefined;
 
-    const database = this.emptyDatabase ?? (await PGlite.create());
-    this.emptyDatabase = undefined;
+    const database = await this.createDatabase();
     const connection: unknown = new PGliteConnection(database);
     const sql = connection as PostgresDatabaseHostOptions["sql"];
 
     try {
+      await addJsonSchemaExtension(database);
+      await database.exec(RESTRICT);
       await database.exec(schema);
-      await database.exec("COMMIT; RESET ALL");
-      await assertRunning(database);
     } catch (error) {
       await database.close();
       throw error;
     }
 
-    this.database = { schema, host: new PostgresDatabaseHost({ key: "playground", sql }) };
+    const host = new PostgresDatabaseHost({ key: "playground", sql });
+    this.database = { schema, host, tables: await listTables(database) };
+    return this.database;
+  }
+
+  /** A copy of an empty database starts much faster than a new one. */
+  private async createDatabase(): Promise<PGlite> {
+    if (this.emptyDatabase) {
+      return PGlite.create({ loadDataDir: this.emptyDatabase });
+    }
+
+    const database = await PGlite.create();
+    this.emptyDatabase = await database.dumpDataDir("none");
+    return database;
   }
 
   private async answerRequest(request: WorkerRequest) {
     const outcomes = await runQueries(this.database!.host, request);
     return { version: 2, kind: "outcomes", outcomes } as const;
-  }
-}
-
-/** PGlite gives no error for a statement that breaks it. It only stops answering the next ones. */
-async function assertRunning(database: PGlite): Promise<void> {
-  const [answer] = await database.exec("SELECT 1").catch(() => []);
-
-  if (!answer?.rows.length) {
-    throw new Error("The database stopped while it ran the schema.");
   }
 }
 
