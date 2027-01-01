@@ -4,20 +4,17 @@ import {
   createCheckSqlRule,
   type CheckSqlPlatform,
 } from "../../../../packages/eslint-plugin/src/rules/check-sql.rule";
-import type { RuleOptions } from "../../../../packages/eslint-plugin/src/rules/RuleOptions";
 import type {
   WorkerRequest,
   WorkerResponse,
 } from "../../../../packages/eslint-plugin/src/workers/check-sql.messages";
+import { buildConnection, loadLibraries } from "./libraries";
+import { listMissingNames } from "./missing-names";
 import { createProgramParser } from "./program-parser";
 import { TypeScriptProgramBuilder } from "./typescript-program";
 
 const QUERY_FILE = "/query.ts";
-
-/** The connection is only a name here. The answers come from the database in the page. */
-export const RULE_OPTIONS = {
-  connections: { databaseUrl: "postgres://playground", targets: [{ tag: "sql" }] },
-} satisfies RuleOptions[0];
+const DATABASE_URL = "postgres://playground";
 
 export const SQL_TAG = `
   declare function sql<T = unknown>(text: TemplateStringsArray, ...values: unknown[]): Promise<T[]>;
@@ -62,6 +59,7 @@ export class SafeQLLinter {
   constructor(private readonly options: SafeQLLinterOptions) {}
 
   async lint(code: string): Promise<LintResult> {
+    this.programs.addPackageFiles(await loadLibraries(code));
     const program = this.programs.build(new Map([[QUERY_FILE, code]]));
     const asked: WorkerRequest[] = [];
 
@@ -93,7 +91,8 @@ export class SafeQLLinter {
       return type ? [{ line, type, isAccepted }] : [];
     });
 
-    return { messages, types };
+    const missingNames = listMissingNames(program, QUERY_FILE);
+    return { messages: [...missingNames, ...messages].toSorted(comparePlaces), types };
   }
 
   /** Reads the type that SafeQL writes. For an annotation it accepts, that is the type it writes when there is none. */
@@ -120,12 +119,13 @@ export class SafeQLLinter {
 
   private verify(code: string, program: ts.Program, checkQueries: CheckQueries) {
     const rule = createCheckSqlRule({ checkQueries, findProjectDir: () => "/" });
+    const connections = buildConnection(code, DATABASE_URL, this.options);
 
     const config = {
       files: ["**/*.ts"],
       languageOptions: { parser: createProgramParser(program) },
       plugins: { "@ts-safeql": { rules: { "check-sql": rule } } },
-      rules: { "@ts-safeql/check-sql": ["error", RULE_OPTIONS] },
+      rules: { "@ts-safeql/check-sql": ["error", { connections }] },
     } as unknown as Linter.Config;
 
     return this.linter.verify(code, config, { filename: QUERY_FILE, allowInlineConfig: false });
@@ -134,6 +134,10 @@ export class SafeQLLinter {
 
 function isInAnnotation(offset: number, { end, annotationEnd }: Omit<SqlCall, "line">): boolean {
   return offset >= end && offset <= annotationEnd;
+}
+
+function comparePlaces(left: Linter.LintMessage, right: Linter.LintMessage): number {
+  return left.line - right.line || left.column - right.column;
 }
 
 interface FindTypeParams {
@@ -152,13 +156,16 @@ function listSqlCalls(sourceFile: ts.SourceFile): SqlCall[] {
   const calls: SqlCall[] = [];
 
   const visit = (node: ts.Node) => {
-    if (ts.isTaggedTemplateExpression(node) && node.tag.getText() === "sql") {
-      const end = node.tag.getEnd();
+    const callee = findSqlCallee(node);
+
+    if (callee) {
+      const end = callee.getEnd();
       const { line } = sourceFile.getLineAndCharacterOfPosition(node.getStart());
+      const { typeArguments } = callee.parent as ts.CallExpression | ts.TaggedTemplateExpression;
       calls.push({
         line: line + 1,
         end,
-        annotationEnd: node.typeArguments ? node.typeArguments.end + 1 : end,
+        annotationEnd: typeArguments ? typeArguments.end + 1 : end,
       });
     }
 
@@ -167,4 +174,15 @@ function listSqlCalls(sourceFile: ts.SourceFile): SqlCall[] {
 
   visit(sourceFile);
   return calls;
+}
+
+/** Finds the `sql` of a tagged template, or the `query` of TypeORM's `dataSource.query(...)`. */
+function findSqlCallee(node: ts.Node): ts.Expression | undefined {
+  if (ts.isTaggedTemplateExpression(node)) {
+    return /(?:^|\.)sql$/.test(node.tag.getText()) ? node.tag : undefined;
+  }
+
+  return ts.isCallExpression(node) && /\.query$/.test(node.expression.getText())
+    ? node.expression
+    : undefined;
 }
