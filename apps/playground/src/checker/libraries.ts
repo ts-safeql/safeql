@@ -1,3 +1,4 @@
+import ts from "typescript";
 import { addModule } from "../platform/load-module";
 
 interface Library {
@@ -40,8 +41,6 @@ const libraries: Record<string, Library> = {
   },
 };
 
-const IMPORTED_PACKAGE = /\bfrom\s*["']([^"']+)["']/g;
-
 /** Loads the types and the SafeQL plugin of each library that the code imports. */
 export async function loadLibraries(code: string): Promise<TypeFiles> {
   const files = await Promise.all(
@@ -69,8 +68,10 @@ export function buildConnection(code: string, databaseUrl: string, { canRunCode 
 }
 
 export function listLibraryNames(code: string): string[] {
-  const names = new Set([...code.matchAll(IMPORTED_PACKAGE)].map(([, name]) => name));
-  return Object.keys(libraries).filter((name) => names.has(name));
+  const imports = ts.preProcessFile(code).importedFiles.map(({ fileName }) => fileName);
+  return Object.keys(libraries).filter((name) =>
+    imports.some((from) => from === name || from.startsWith(`${name}/`)),
+  );
 }
 
 function listLibraries(code: string): Library[] {
