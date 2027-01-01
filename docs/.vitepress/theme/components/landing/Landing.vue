@@ -189,6 +189,35 @@ onBeforeUnmount(() => {
       </div>
     </section>
 
+    <section class="section try">
+      <div class="try-head">
+        <span class="kicker">Playground</span>
+        <h2>Try it in your browser.</h2>
+        <p class="try-sub">
+          A real PostgreSQL runs on this page through WebAssembly — edit the schema and the query,
+          and SafeQL type-checks it live. No install, no server, no sign-up.
+        </p>
+      </div>
+      <div class="try-frame">
+        <div class="try-bar" aria-hidden="true">
+          <span class="try-dot" /><span class="try-dot" /><span class="try-dot" />
+          <span class="try-url">play.safeql.dev</span>
+        </div>
+        <iframe
+          class="try-embed"
+          src="https://play.safeql.dev"
+          title="SafeQL Playground"
+          loading="lazy"
+          sandbox="allow-scripts allow-same-origin"
+        />
+      </div>
+      <div class="try-actions">
+        <a class="btn btn-primary" href="https://play.safeql.dev" target="_blank" rel="noreferrer">
+          Open the full playground ↗
+        </a>
+      </div>
+    </section>
+
     <footer class="foot">
       <div class="foot-inner">
         <div class="foot-brand">
@@ -381,6 +410,53 @@ html:not(.dark) .landing {
 }
 .section h2 {
   font-size: clamp(1.7rem, 3.4vw, 2.4rem);
+}
+.try-head {
+  max-width: 720px;
+  margin-bottom: clamp(28px, 4vw, 44px);
+}
+.try-sub {
+  margin-top: 14px;
+  max-width: 58ch;
+  color: var(--muted);
+  font-size: 1.02rem;
+  line-height: 1.6;
+}
+.try-frame {
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: calc(var(--r) * 2);
+  background: var(--bg-2);
+}
+.try-bar {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line-soft);
+  background: var(--raise-soft);
+}
+.try-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--line);
+}
+.try-url {
+  margin-left: 10px;
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--faint);
+}
+.try-embed {
+  display: block;
+  width: 100%;
+  height: clamp(440px, 68vh, 760px);
+  border: 0;
+  background: var(--bg);
+}
+.try-actions {
+  margin-top: 28px;
 }
 .how-head {
   max-width: 720px;

@@ -35,6 +35,7 @@ export default defineConfig({
   themeConfig: {
     nav: [
       { text: "Guide", link: "/guide/getting-started" },
+      { text: "Playground", link: "https://play.safeql.dev" },
       { text: "Blog", link: "/blog" },
     ],
     search: {
