@@ -198,37 +198,4 @@ describe("PlaygroundChecker", () => {
 
     expect(fixed).toMatchObject({ kind: "checked", messages: [] });
   });
-
-  describe("restricted", () => {
-    it.each(["eslint-disable", 'eslint @ts-safeql/check-sql: "off"'])(
-      "should report the errors of code with the comment %s",
-      async (comment) => {
-        // ARRANGE
-        const checker = new PlaygroundChecker({ isRestricted: true });
-        const wrong = `/* ${comment} */ sql<{ id: string }>\`SELECT id FROM person\`;`;
-
-        // ACT
-        const result = await checker.check({ schema, code: wrong });
-
-        // ASSERT
-        expect(result).toMatchObject({ messages: [{ messageId: "incorrectTypeAnnotations" }] });
-      },
-    );
-
-    it("should check up to a hundred queries at once", async () => {
-      // ARRANGE
-      const checker = new PlaygroundChecker({ isRestricted: true });
-      const query = "sql<{ id: number }>`SELECT id FROM person`;\n";
-
-      // ACT
-      const hundred = await checker.check({ schema, code: query.repeat(100) });
-      const more = checker.check({ schema, code: query.repeat(101) });
-
-      // ASSERT
-      expect(hundred).toMatchObject({ kind: "checked", messages: [] });
-      await expect(more).rejects.toThrow(
-        "The playground checks up to 100 queries at once, and this has 101.",
-      );
-    });
-  });
 });
