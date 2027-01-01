@@ -8,6 +8,7 @@ import type {
   WorkerRequest,
   WorkerResponse,
 } from "../../../../packages/eslint-plugin/src/workers/check-sql.messages";
+import { setEditorFile } from "../platform/editor-files";
 import { buildConnection, loadLibraries } from "./libraries";
 import { listMissingNames } from "./missing-names";
 import { createProgramParser } from "./program-parser";
@@ -60,6 +61,7 @@ export class SafeQLLinter {
 
   async lint(code: string): Promise<LintResult> {
     this.programs.addPackageFiles(await loadLibraries(code));
+    setEditorFile(QUERY_FILE, code);
     const program = this.programs.build(new Map([[QUERY_FILE, code]]));
     const asked: WorkerRequest[] = [];
 

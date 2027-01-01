@@ -36,6 +36,14 @@ const libraries: Record<string, Library> = {
       load: () => import("@ts-safeql/plugin-slonik"),
     },
   },
+  typeorm: {
+    types: () => import("virtual:package-types/typeorm"),
+    plugin: {
+      package: "@ts-safeql/plugin-typeorm",
+      configToRunCode: { dataSource: "query.ts" },
+      load: () => import("@ts-safeql/plugin-typeorm"),
+    },
+  },
   zod: {
     types: () => import("virtual:package-types/zod"),
   },

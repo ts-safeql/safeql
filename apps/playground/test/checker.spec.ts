@@ -103,6 +103,31 @@ describe("PlaygroundChecker", () => {
     expect(result).toMatchObject({ messages: [{ line: 2 }] });
   });
 
+  it("should give the types of queries that TypeORM sends", async () => {
+    // ARRANGE
+    const checker = new PlaygroundChecker();
+
+    const code = [
+      'import type { DataSource } from "typeorm";',
+      "declare const dataSource: DataSource;",
+      'dataSource.query<{ id: number }[]>("SELECT id FROM person");',
+      'dataSource.query("SELECT bio FROM person");',
+      "dataSource.sql`SELECT name FROM person`;",
+    ].join("\n");
+
+    // ACT
+    const result = await checker.check({ schema, code });
+
+    // ASSERT
+    expect(result).toMatchObject({
+      types: [
+        { line: 3, type: "{ id: number }[]" },
+        { line: 4, type: "{ bio: string | null }[]" },
+        { line: 5, type: "{ name: string }[]" },
+      ],
+    });
+  });
+
   it("should check with the new schema after it changes", async () => {
     // ARRANGE
     const checker = new PlaygroundChecker();
@@ -114,6 +139,63 @@ describe("PlaygroundChecker", () => {
 
     // ASSERT
     expect(result).toMatchObject({ types: [{ line: 1, type: "{ id: string }" }] });
+  });
+
+  it("should check with the new TypeORM entity after it changes", async () => {
+    // ARRANGE
+    const checker = new PlaygroundChecker();
+
+    const code = [
+      'import { Column, DataSource, Entity, PrimaryColumn } from "typeorm";',
+      "@Entity()",
+      "export class Person {",
+      "  @PrimaryColumn() id!: number;",
+      "  @Column() email!: string;",
+      "}",
+      'export const dataSource = new DataSource({ type: "postgres", entities: [Person] });',
+      'export const find = () => dataSource.createQueryBuilder(Person, "person").getMany();',
+    ].join("\n");
+
+    // ACT
+    const before = await checker.check({ schema, code });
+    const after = await checker.check({ schema, code: code.replace("email", "bio") });
+
+    // ASSERT
+    expect(before).toMatchObject({
+      messages: [{ message: "Invalid Query: column person.email does not exist" }],
+    });
+    expect(after).toMatchObject({ messages: [] });
+  });
+
+  it("should check queries outside of a function without running them", async () => {
+    // ARRANGE
+    const checker = new PlaygroundChecker();
+
+    const code = [
+      'import { Column, DataSource, Entity, PrimaryColumn, type Repository } from "typeorm";',
+      "const table = getTable();",
+      'function getTable() { return "person"; }',
+      "@Entity(table)",
+      "export class Member {",
+      "  @PrimaryColumn() id!: number;",
+      "  @Column() name!: string;",
+      "}",
+      'export const dataSource = new DataSource({ type: "postgres", entities: [Member] });',
+      "declare const members: Repository<Member>;",
+      'members.createQueryBuilder("m").where("m.age = 1").getMany();',
+      'const rows = await dataSource.createQueryBuilder(Member, "m").where("m.city = 1").getMany();',
+    ].join("\n");
+
+    // ACT
+    const result = await checker.check({ schema, code });
+
+    // ASSERT
+    expect(result).toMatchObject({
+      messages: [
+        { line: 11, message: "Invalid Query: column m.age does not exist" },
+        { line: 12, message: "Invalid Query: column m.city does not exist" },
+      ],
+    });
   });
 
   it("should report a name that the code uses without defining it", async () => {

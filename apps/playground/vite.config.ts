@@ -17,12 +17,22 @@ const browserFiles: Record<string, string> = {
   "plugin-utils/src/load-module.ts": "load-module.ts",
   "plugin-utils/src/ts.ts": "typescript.ts",
   "plugins/kysely/src/migrate.ts": "migrate.ts",
+  "plugins/typeorm/src/migrate.ts": "migrate.ts",
+  "plugins/typeorm/src/project-files.ts": "project-files.ts",
 };
 
-/** The modules of Node.js that SafeQL imports, and what the browser gets instead. */
+/** The modules of Node.js, or for it, that SafeQL imports, and what the browser gets instead. */
 const browserModules: Record<string, string> = {
+  crypto: path.join(platformDir, "crypto.ts"),
+  fs: path.join(platformDir, "fs.ts"),
   module: path.join(platformDir, "module.ts"),
+  tinyglobby: path.join(platformDir, "tinyglobby.ts"),
 };
+
+/** TypeORM leaves its PostgreSQL driver out of browser builds. */
+const POSTGRES_DRIVER = fileURLToPath(
+  import.meta.resolve("typeorm/browser/driver/postgres/PostgresDriver.js"),
+);
 
 export default defineConfig({
   plugins: [useBrowserFiles(), packageTypes(import.meta.dirname)],
@@ -35,7 +45,7 @@ export default defineConfig({
         ]),
       ),
       ...Object.fromEntries(
-        ["kysely", "postgres-js", "slonik"].map((name) => [
+        ["kysely", "postgres-js", "slonik", "typeorm"].map((name) => [
           `@ts-safeql/plugin-${name}`,
           path.join(packagesDir, "plugins", name, "src/index.ts"),
         ]),
@@ -51,7 +61,10 @@ export default defineConfig({
     env: { SAFEQL_TEST_DATABASE_URL: SERVER_LIKE_PGLITE },
     server: { deps: { external: [/\/packages\/.*\/dist\//] } },
   },
-  optimizeDeps: { exclude: ["@electric-sql/pglite"] },
+  optimizeDeps: {
+    exclude: ["@electric-sql/pglite"],
+    rolldownOptions: { plugins: [useBrowserFiles()] },
+  },
 });
 
 function useBrowserFiles(): Plugin {
@@ -69,6 +82,10 @@ function useBrowserFiles(): Plugin {
       if (isBuiltForBrowser && importer?.startsWith(packagesDir)) {
         const replacement = browserModules[source.replace(/^node:/, "")];
         if (replacement) return replacement;
+      }
+
+      if (isBuiltForBrowser && source.endsWith("/postgres/PostgresDriver")) {
+        return POSTGRES_DRIVER;
       }
 
       const resolved = await this.resolve(source, importer, { skipSelf: true });
