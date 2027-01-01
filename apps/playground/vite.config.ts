@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { packageTypes } from "./package-types";
@@ -35,7 +36,7 @@ const POSTGRES_DRIVER = fileURLToPath(
 );
 
 export default defineConfig({
-  plugins: [useBrowserFiles(), packageTypes(import.meta.dirname)],
+  plugins: [useBrowserFiles(), packageTypes(import.meta.dirname), contentSecurityPolicy()],
   resolve: {
     alias: {
       ...Object.fromEntries(
@@ -66,6 +67,54 @@ export default defineConfig({
     rolldownOptions: { plugins: [useBrowserFiles()] },
   },
 });
+
+/**
+ * A second layer under the headers in `vercel.json`, which hold the policy that counts: a worker
+ * follows the policy of its own response and ignores the one in the page. The page's theme script
+ * runs inline, so its hash is allowed. Only the built page carries the policy; the dev server needs
+ * inline scripts and its own socket.
+ */
+function contentSecurityPolicy(): Plugin {
+  const directives = [
+    "default-src 'self'",
+    "img-src 'self' data:",
+    "style-src 'self' 'unsafe-inline'",
+    "font-src 'self'",
+    "connect-src 'self'",
+    "worker-src 'self'",
+    "object-src 'none'",
+    "base-uri 'none'",
+    "form-action 'none'",
+  ];
+
+  return {
+    name: "safeql-content-security-policy",
+    apply: "build",
+    transformIndexHtml: {
+      order: "post",
+      handler(html) {
+        const inlineScripts = [
+          ...html.matchAll(/<script(?![^>]*\ssrc=)[^>]*>([\s\S]*?)<\/script>/g),
+        ];
+        const hashes = inlineScripts.map(
+          ([, body]) => `'sha256-${createHash("sha256").update(body).digest("base64")}'`,
+        );
+        const content = [
+          ...directives,
+          `script-src 'self' 'unsafe-eval' ${hashes.join(" ")}`.trimEnd(),
+        ].join("; ");
+
+        return [
+          {
+            tag: "meta",
+            attrs: { "http-equiv": "Content-Security-Policy", content },
+            injectTo: "head-prepend",
+          },
+        ];
+      },
+    },
+  };
+}
 
 function useBrowserFiles(): Plugin {
   const replacements = new Map(
