@@ -11,12 +11,12 @@ describe("share link", () => {
 
     // ASSERT
     expect(link).toMatch(/^https:\/\/playground\.test\/\?a=1#[\w-]+$/);
-    expect(await readShareLink(link)).toEqual(files);
+    expect(await readShareLink(link!)).toEqual(files);
   });
 
   it("should give nothing for a link without files, or one that was cut short", async () => {
     // ARRANGE
-    const link = await createShareLink(files, page);
+    const link = (await createShareLink(files, page))!;
 
     // ACT
     const results = await Promise.all([
@@ -28,13 +28,42 @@ describe("share link", () => {
     expect(results).toEqual([null, null]);
   });
 
-  it("should give nothing for a short link that decompresses into a huge payload", async () => {
+  it("should carry back files that are large but under the limit", async () => {
     // ARRANGE
-    const payload = 8 * 1024 * 1024;
-    const link = await createShareLink({ schema: "a".repeat(payload), code: "" }, page);
+    const large = { schema: "x".repeat(900 * 1024), code: "" };
+
+    // ACT
+    const link = await createShareLink(large, page);
 
     // ASSERT
-    expect(link.length).toBeLessThan(payload / 100);
-    expect(await readShareLink(link)).toBeNull();
+    expect(link).not.toBeNull();
+    expect(await readShareLink(link!)).toEqual(large);
+  });
+
+  it("should make no link for files that a link can't carry back", async () => {
+    // ACT, ASSERT
+    expect(
+      await createShareLink({ schema: "x".repeat(2 * 1024 * 1024), code: "" }, page),
+    ).toBeNull();
+  });
+
+  it("should give nothing for a short link that decompresses into a huge payload", async () => {
+    // ARRANGE
+    const bomb = await craftLink("a".repeat(8 * 1024 * 1024));
+
+    // ASSERT
+    expect(bomb.length).toBeLessThan(100_000);
+    expect(await readShareLink(bomb)).toBeNull();
   });
 });
+
+/** Builds a link by hand, to make one larger than `createShareLink` would ever produce. */
+async function craftLink(content: string): Promise<string> {
+  const input = new Blob([new TextEncoder().encode(content)]).stream();
+  const output = input.pipeThrough(new CompressionStream("deflate-raw"));
+  const bytes = new Uint8Array(await new Response(output).arrayBuffer());
+  const base64 = btoa(Array.from(bytes, (byte) => String.fromCharCode(byte)).join(""));
+  const url = new URL(page);
+  url.hash = base64.replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
+  return url.href;
+}

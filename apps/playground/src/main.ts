@@ -52,10 +52,14 @@ exampleList.addEventListener("change", () => {
 
 share.addEventListener("click", async () => {
   const link = await createShareLink(readFiles(), location.href);
-  history.replaceState(null, "", link);
-  await navigator.clipboard.writeText(link);
-  showCopied(true);
-  setTimeout(() => showCopied(false), 1500);
+
+  if (link) {
+    history.replaceState(null, "", link);
+    await navigator.clipboard.writeText(link);
+  }
+
+  showShareResult(link ? "Copied" : "Too big to share");
+  setTimeout(() => showShareResult("Copy link"), 1500);
 });
 
 for (const splitter of document.querySelectorAll<HTMLElement>(".splitter")) {
@@ -209,9 +213,9 @@ function fixAndFormat(): void {
   }
 }
 
-function showCopied(copied: boolean): void {
-  share.toggleAttribute("data-copied", copied);
-  shareLabel.textContent = copied ? "Copied" : "Copy link";
+function showShareResult(label: string): void {
+  share.toggleAttribute("data-copied", label === "Copied");
+  shareLabel.textContent = label;
 }
 
 function createProblem(problem: Problem): HTMLLIElement {

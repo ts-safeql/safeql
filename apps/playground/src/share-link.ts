@@ -2,15 +2,23 @@ import type { PlaygroundFiles } from "./checker/checker";
 
 const ONE_MEGABYTE = 1024 * 1024;
 
-export async function createShareLink(files: PlaygroundFiles, page: string): Promise<string> {
+/** Returns `null` when the files are larger than a link can carry back. */
+export async function createShareLink(
+  files: PlaygroundFiles,
+  page: string,
+): Promise<string | null> {
   const text = new TextEncoder().encode(JSON.stringify(files));
+  if (text.length > ONE_MEGABYTE) {
+    return null;
+  }
+
   const bytes = await runThrough(text, new CompressionStream("deflate-raw"));
   const url = new URL(page);
   url.hash = toBase64Url(bytes);
   return url.href;
 }
 
-/** Returns `null` when the link has no files, or was cut short. */
+/** Returns `null` when the link has no files, was cut short, or unpacks past 1 MB. */
 export async function readShareLink(url: string): Promise<PlaygroundFiles | null> {
   try {
     const bytes = fromBase64Url(new URL(url).hash.slice(1));
