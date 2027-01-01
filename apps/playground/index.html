@@ -5,6 +5,11 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>SafeQL Playground</title>
     <link rel="icon" type="image/svg+xml" href="/src/logo.svg" />
+    <script>
+      document.documentElement.dataset.theme =
+        localStorage.getItem("safeql-playground-theme") ??
+        (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+    </script>
     <link rel="stylesheet" href="/src/style.css" />
     <script type="module" src="/src/main.ts"></script>
   </head>
@@ -14,57 +19,25 @@
         <img src="/src/logo.svg" alt="" width="18" height="22" />
         SafeQL <span>Playground</span>
       </h1>
-      <label>
-        Example
-        <select id="examples">
-          <option hidden>From a link</option>
-        </select>
-      </label>
-      <button id="share" type="button">Copy link</button>
-      <button id="api" type="button" hidden>API</button>
-      <p id="status" role="status"></p>
     </header>
-    <main>
-      <section aria-labelledby="schema-title">
-        <h2 id="schema-title">Schema</h2>
-        <div id="schema"></div>
-      </section>
-      <section aria-labelledby="code-title">
+    <main class="card">
+      <section class="panel" aria-labelledby="code-title">
         <h2 id="code-title">Queries</h2>
-        <div id="code"></div>
+        <div id="code" class="editor"></div>
       </section>
-      <section aria-labelledby="types-title">
-        <h2 id="types-title">Types from PostgreSQL</h2>
-        <ol id="types"></ol>
+      <section class="panel" aria-labelledby="results-title">
+        <div class="panel-header">
+          <h2 id="results-title">Results</h2>
+          <p id="status" class="status" role="status"></p>
+        </div>
+        <ol id="results" class="list"></ol>
       </section>
-      <section aria-labelledby="problems-title">
-        <h2 id="problems-title">Problems</h2>
-        <ol id="problems"></ol>
+      <section class="panel" aria-labelledby="schema-title">
+        <h2 id="schema-title">Schema</h2>
+        <div id="schema" class="editor"></div>
       </section>
+      <div id="code-width" style="background: var(--border)"></div>
+      <div id="results-height" style="background: var(--border)"></div>
     </main>
-    <dialog id="api-drawer" closedby="any" aria-labelledby="api-title">
-      <form method="dialog">
-        <h2 id="api-title">API</h2>
-        <button>Close</button>
-      </form>
-      <p>
-        Check a file from a script or a coding agent. The answer has the problems, the types, and
-        your code with its type annotations fixed.
-      </p>
-      <fieldset>
-        <legend>Answer in</legend>
-        <label><input type="radio" name="format" value="text" checked /> Text</label>
-        <label><input type="radio" name="format" value="json" /> JSON</label>
-      </fieldset>
-      <h3>Request</h3>
-      <pre id="api-request"></pre>
-      <h3>Response</h3>
-      <pre id="api-response"></pre>
-      <p>
-        To send a file, write <code>schema@schema.sql</code> or <code>code@query.ts</code>. Each
-        request is checked in its own empty database.
-        <a href="/llms.txt" target="_blank">Read the whole guide</a>
-      </p>
-    </dialog>
   </body>
 </html>
