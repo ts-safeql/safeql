@@ -30,9 +30,13 @@
     "@ts-safeql/engine": "workspace:*",
     "@ts-safeql/eslint-plugin": "workspace:*",
     "@ts-safeql/parser": "workspace:*",
+    "@ts-safeql/plugin-kysely": "workspace:*",
+    "@ts-safeql/plugin-postgres-js": "workspace:*",
+    "@ts-safeql/plugin-slonik": "workspace:*",
     "@ts-safeql/plugin-utils": "workspace:*",
     "@ts-safeql/shared": "workspace:*",
     "@ts-safeql/test-utils": "workspace:*",
+    "@ts-safeql/zod-annotator": "workspace:*",
     "@typescript-eslint/parser": "catalog:",
     "@typescript-eslint/scope-manager": "^8.74.0",
     "@typescript-eslint/typescript-estree": "catalog:",
@@ -42,9 +46,14 @@
     "dedent": "catalog:",
     "eslint": "catalog:",
     "fflate": "^0.8.2",
+    "kysely": "^0.29.7",
+    "path-browserify": "^1.0.1",
+    "postgres": "catalog:",
     "prettier": "catalog:",
+    "slonik": "^49.12.0",
     "typescript": "catalog:",
     "vite": "catalog:",
-    "vitest": "catalog:"
+    "vitest": "catalog:",
+    "zod": "catalog:"
   }
 }

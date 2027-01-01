@@ -2,7 +2,7 @@ import type { PlaygroundFiles } from "./checker/checker";
 
 export interface Example extends PlaygroundFiles {
   readonly name: string;
-  readonly group: "SQL";
+  readonly group: "SQL" | "Libraries";
 }
 
 const schema = `CREATE TYPE role AS ENUM ('owner', 'editor', 'viewer');
@@ -170,6 +170,69 @@ sql\`INSERT INTO person (bio) VALUES ('Likes SQL')\`;
 
 // The enum has no "admin".
 sql\`UPDATE person SET role = \${role}\`;
+`,
+  },
+  {
+    group: "Libraries",
+    name: "Postgres.js",
+    schema,
+    code: `import postgres from "postgres";
+
+declare const withBio: boolean;
+declare const teamId: number | undefined;
+
+const sql = postgres();
+
+// SafeQL checks the query with each part, and gives a type for each.
+sql\`SELECT id \${withBio ? sql\`, bio\` : sql\`\`} FROM person\`;
+
+// The mistake is only there when "teamId" is set.
+sql<{ id: number }[]>\`
+  SELECT id FROM person \${teamId ? sql\`WHERE team = \${teamId}\` : sql\`\`}
+\`;
+
+// "nam" isn't a column of the table.
+sql\`INSERT INTO team \${sql({ nam: "Core" })}\`;
+`,
+  },
+  {
+    group: "Libraries",
+    name: "Kysely",
+    schema,
+    code: `import { type Kysely, sql } from "kysely";
+
+interface Database {
+  person: { id: number; name: string; bio: string | null };
+}
+
+declare const db: Kysely<Database>;
+
+// "bio" can be null.
+await sql<{ id: number; bio: string }>\`SELECT id, bio FROM person\`.execute(db);
+
+// Kysely can't check the SQL inside a builder. SafeQL does.
+await db
+  .selectFrom("person")
+  .select(["id", sql<string>\`upper(nmae)\`.as("shout")])
+  .execute();
+`,
+  },
+  {
+    group: "Libraries",
+    name: "Slonik",
+    schema,
+    code: `import { sql } from "slonik";
+import { z } from "zod";
+
+// The Zod schema matches the query.
+sql.type(z.object({ id: z.number(), name: z.string() }))\`SELECT id, name FROM person\`;
+
+// "bio" can be null.
+sql.type(z.object({ id: z.number(), bio: z.string().max(200) }))\`SELECT id, bio FROM person\`;
+
+// SafeQL puts the fragment into the query before it checks it.
+const owners = sql.fragment\`WHERE rol = 'owner'\`;
+sql.type(z.object({ id: z.number() }))\`SELECT id FROM person \${owners}\`;
 `,
   },
 ];

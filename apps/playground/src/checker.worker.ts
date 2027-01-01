@@ -1,4 +1,5 @@
 import { type CheckResult, PlaygroundChecker, type PlaygroundFiles } from "./checker/checker";
+import { listLibraryNames } from "./checker/libraries";
 
 export type CheckReply = Readonly<
   | { files: PlaygroundFiles; result: CheckResult; time: number }
@@ -41,10 +42,12 @@ async function checkFiles(files: PlaygroundFiles): Promise<CheckReply> {
   }
 }
 
-/** Starts the database, which would make the first check look slow. */
+/** Starts the database and loads the libraries, which would make the first check look slow. */
 async function startUp({ schema, code }: PlaygroundFiles): Promise<void> {
-  if (schema !== startedFor) {
+  const setup = JSON.stringify([schema, listLibraryNames(code)]);
+
+  if (setup !== startedFor) {
     await checker.check({ schema, code });
-    startedFor = schema;
+    startedFor = setup;
   }
 }

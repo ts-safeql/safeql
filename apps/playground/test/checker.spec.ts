@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { PlaygroundChecker } from "../src/checker/checker";
 
 const schema = "CREATE TABLE person (id int NOT NULL, name text NOT NULL, bio text);";
@@ -29,6 +29,80 @@ describe("PlaygroundChecker", () => {
     });
   });
 
+  it.each([
+    {
+      library: "Kysely",
+      code: [
+        'import { sql } from "kysely";',
+        "sql<{ id: number }>`SELECT id FROM person`;",
+        "sql`SELECT bio FROM person`;",
+      ],
+      types: [
+        { line: 2, type: "{ id: number }", isAccepted: true },
+        { line: 3, type: "{ bio: string | null }", isAccepted: false },
+      ],
+    },
+    {
+      library: "Postgres.js",
+      code: [
+        'import postgres from "postgres";',
+        "const sql = postgres();",
+        "sql<{ id: number }[]>`SELECT id FROM person`;",
+        "sql`SELECT bio FROM person`;",
+      ],
+      types: [
+        { line: 3, type: "{ id: number }[]", isAccepted: true },
+        { line: 4, type: "{ bio: string | null }[]", isAccepted: false },
+      ],
+    },
+  ])("should give the types of queries that $library sends", async ({ code, types }) => {
+    // ARRANGE
+    const checker = new PlaygroundChecker();
+
+    // ACT
+    const result = await checker.check({ schema, code: code.join("\n") });
+
+    // ASSERT
+    expect(result).toMatchObject({ types });
+  });
+
+  it("should check the Zod schema of a Slonik query", async () => {
+    // ARRANGE
+    const checker = new PlaygroundChecker();
+
+    const code = [
+      'import { type DatabasePool, sql } from "slonik";',
+      'import { z } from "zod";',
+      "declare const pool: DatabasePool;",
+      "pool.query(sql.type(z.object({ id: z.number() }))`SELECT id FROM person`);",
+      "pool.query(sql.type(z.object({ bio: z.string() }))`SELECT bio FROM person`);",
+      "pool.query(sql.type(z.object({ id: z.number() }))`SELECT idd FROM person`);",
+    ].join("\n");
+
+    // ACT
+    const result = await checker.check({ schema, code });
+
+    // ASSERT
+    expect(result).toMatchObject({
+      messages: [
+        { line: 5, message: expect.stringContaining("z.string().nullable()") },
+        { line: 6, message: expect.stringContaining('column "idd" does not exist') },
+      ],
+    });
+  });
+
+  it("should ignore an import that is inside a comment", async () => {
+    // ARRANGE
+    const checker = new PlaygroundChecker();
+    const code = ['// import { sql } from "kysely";', "sql`SELECT idd FROM person`;"].join("\n");
+
+    // ACT
+    const result = await checker.check({ schema, code });
+
+    // ASSERT
+    expect(result).toMatchObject({ messages: [{ line: 2 }] });
+  });
+
   it("should check with the new schema after it changes", async () => {
     // ARRANGE
     const checker = new PlaygroundChecker();
@@ -40,6 +114,44 @@ describe("PlaygroundChecker", () => {
 
     // ASSERT
     expect(result).toMatchObject({ types: [{ line: 1, type: "{ id: string }" }] });
+  });
+
+  it("should report a name that the code uses without defining it", async () => {
+    // ARRANGE
+    const checker = new PlaygroundChecker();
+
+    const code = [
+      'import { sql } from "kysely";',
+      "declare const db: Kysely<{ person: { id: number } }>;",
+      "sql<{ id: string }>`SELECT id FROM person`.execute(people);",
+      "setTimeout(() => console.log(new URL('https://safeql.dev'), sql.nope), 1);",
+    ].join("\n");
+
+    // ACT
+    const result = await checker.check({ schema, code });
+
+    // ASSERT
+    expect(result).toMatchObject({
+      messages: [
+        { line: 2, message: "Cannot find name 'Kysely'." },
+        { line: 3, message: expect.stringContaining("Type annotation doesn't match") },
+        { line: 3, message: "Cannot find name 'people'." },
+      ],
+    });
+  });
+
+  it("should report an undefined name that the worker defines as a global", async () => {
+    // ARRANGE
+    vi.stubGlobal("name", ""); // the browser's worker has a global `name`
+    onTestFinished(() => void vi.unstubAllGlobals());
+    const checker = new PlaygroundChecker();
+    const code = "sql<{ id: number }>`SELECT id FROM person WHERE bio = ${name}`;";
+
+    // ACT
+    const result = await checker.check({ schema, code });
+
+    // ASSERT
+    expect(result).toMatchObject({ messages: [{ message: "Cannot find name 'name'." }] });
   });
 
   it("should list the tables and views of the schema with their columns", async () => {

@@ -7,7 +7,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import { type CheckResult, PlaygroundChecker } from "../src/checker/checker";
-import { RULE_OPTIONS } from "../src/checker/linter";
+import { buildConnection } from "../src/checker/libraries";
 import { examples } from "../src/examples";
 
 const templateDir = path.resolve(import.meta.dirname, "node-project");
@@ -72,6 +72,12 @@ const cases: Record<string, string> = {
       WHERE name = 'x
     \`;
   `,
+  "a library": dedent`
+    import { Kysely, sql } from "kysely";
+    declare const db: Kysely<{ person: { id: number; name: string } }>;
+    sql<{ id: string }>\`SELECT id FROM person\`.execute(db);
+    db.selectFrom("person").select(sql<string>\`upper(nmae)\`.as("shout")).execute();
+  `,
   "TypeScript with a syntax error": "sql<{ id: number>`SELECT id FROM person`;",
 };
 
@@ -130,7 +136,7 @@ describe("the playground and the plugin in Node.js", () => {
   });
 
   async function lintInNode(code: string, databaseUrl: string): Promise<Linter.LintMessage[]> {
-    const connections = { ...RULE_OPTIONS.connections, databaseUrl };
+    const connections = buildConnection(code, databaseUrl);
 
     const config = {
       files: ["**/*.ts"],
