@@ -10,6 +10,7 @@ const packages: Record<string, unknown> = {
   typeorm,
   "typeorm/entity-schema/EntitySchemaTransformer.js": entitySchemaTransformer,
   "typeorm/metadata-builder/EntityMetadataBuilder.js": entityMetadataBuilder,
+  "reflect-metadata": {},
 };
 
 const compilerOptions: ts.CompilerOptions = {

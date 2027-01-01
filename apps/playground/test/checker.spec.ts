@@ -128,6 +128,115 @@ describe("PlaygroundChecker", () => {
     });
   });
 
+  it("should check code that imports reflect-metadata", async () => {
+    // ARRANGE
+    const schema = "CREATE TABLE team (id int PRIMARY KEY);";
+    const code = [
+      'import "reflect-metadata";',
+      'import { Column, DataSource, Entity, PrimaryColumn } from "typeorm";',
+      "@Entity() export class Team { @PrimaryColumn() id!: number; @Column() nope!: string; }",
+      'export const dataSource = new DataSource({ type: "postgres", entities: [Team] });',
+      'const rows = await dataSource.createQueryBuilder(Team, "t").getOne();',
+    ].join("\n");
+
+    // ACT
+    const result = await new PlaygroundChecker().check({ schema, code });
+
+    // ASSERT
+    expect(result).toMatchObject({
+      messages: [{ message: expect.stringContaining("column t.nope does not exist") }],
+    });
+  });
+
+  it("should not run a query whose variable is named like an entity property", async () => {
+    // ARRANGE
+    const schema = "CREATE TABLE team (id int PRIMARY KEY);";
+    const code = [
+      'import { Column, DataSource, Entity, ManyToOne, PrimaryColumn } from "typeorm";',
+      "@Entity() export class Team { @PrimaryColumn() id!: number; @Column() nope!: string; }",
+      "@Entity() export class Person { @PrimaryColumn() id!: number; @ManyToOne(() => Team) team!: Team; }",
+      'export const dataSource = new DataSource({ type: "postgres", entities: [Team, Person] });',
+      'const team = await dataSource.createQueryBuilder(Team, "t").getOne();',
+    ].join("\n");
+
+    // ACT
+    const result = await new PlaygroundChecker().check({ schema, code });
+
+    // ASSERT
+    expect(result).toMatchObject({
+      messages: [{ message: expect.stringContaining("column t.nope does not exist") }],
+    });
+  });
+
+  it("should check entities and a data source that are exported in a separate statement", async () => {
+    // ARRANGE
+    const schema = "CREATE TABLE team (id int PRIMARY KEY);";
+    const code = [
+      'import { Column, DataSource, Entity, PrimaryColumn } from "typeorm";',
+      "@Entity() class Team { @PrimaryColumn() id!: number; @Column() nope!: string; }",
+      "const dataSource = new DataSource({ type: 'postgres', entities: [Team] });",
+      "export { Team, dataSource };",
+      'const rows = await dataSource.createQueryBuilder(Team, "t").getOne();',
+    ].join("\n");
+
+    // ACT
+    const result = await new PlaygroundChecker().check({ schema, code });
+
+    // ASSERT
+    expect(result).toMatchObject({
+      messages: [{ message: expect.stringContaining("column t.nope does not exist") }],
+    });
+  });
+
+  it("should keep an enum that an entity refers to", async () => {
+    // ARRANGE
+    const schema = "CREATE TABLE person (id int PRIMARY KEY, role text NOT NULL);";
+    const code = [
+      'import { Column, DataSource, Entity, PrimaryColumn } from "typeorm";',
+      'enum Role { admin = "admin", user = "user" }',
+      "@Entity() export class Person {",
+      "  @PrimaryColumn() id!: number;",
+      '  @Column({ type: "enum", enum: Role }) role!: Role;',
+      "  @Column() nope!: string;",
+      "}",
+      'export const dataSource = new DataSource({ type: "postgres", entities: [Person] });',
+      'const rows = await dataSource.createQueryBuilder(Person, "p").getOne();',
+    ].join("\n");
+
+    // ACT
+    const result = await new PlaygroundChecker().check({ schema, code });
+
+    // ASSERT
+    expect(result).toMatchObject({
+      messages: [{ message: expect.stringContaining("column p.nope does not exist") }],
+    });
+  });
+
+  it("should check a data source built from an EntitySchema", async () => {
+    // ARRANGE
+    const schema = "CREATE TABLE team (id int PRIMARY KEY);";
+    const code = [
+      'import { DataSource, EntitySchema } from "typeorm";',
+      "export const Team = new EntitySchema({",
+      '  name: "team",',
+      "  columns: {",
+      "    id: { type: Number, primary: true },",
+      "    nope: { type: String },",
+      "  },",
+      "});",
+      'export const dataSource = new DataSource({ type: "postgres", entities: [Team] });',
+      'const rows = await dataSource.createQueryBuilder("team", "t").getOne();',
+    ].join("\n");
+
+    // ACT
+    const result = await new PlaygroundChecker().check({ schema, code });
+
+    // ASSERT
+    expect(result).toMatchObject({
+      messages: [{ message: expect.stringContaining("column t.nope does not exist") }],
+    });
+  });
+
   it("should check with the new schema after it changes", async () => {
     // ARRANGE
     const checker = new PlaygroundChecker();

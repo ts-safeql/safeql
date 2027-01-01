@@ -27,6 +27,8 @@ function isSetup(statement: ts.Statement): boolean {
   return (
     ts.isImportDeclaration(statement) ||
     ts.isClassDeclaration(statement) ||
+    ts.isExportDeclaration(statement) ||
+    ts.isExportAssignment(statement) ||
     listVariables(statement).some(({ initializer }) => {
       return (
         initializer &&
@@ -53,7 +55,7 @@ function listNames(node: ts.Node): Set<string> {
   const names = new Set<string>();
 
   const visit = (each: ts.Node) => {
-    if (ts.isIdentifier(each)) {
+    if (ts.isIdentifier(each) && isReference(each)) {
       names.add(each.text);
     }
 
@@ -62,4 +64,26 @@ function listNames(node: ts.Node): Set<string> {
 
   visit(node);
   return names;
+}
+
+/** An identifier that stands for a value or type, not a property name or the key of an object. */
+function isReference(node: ts.Identifier): boolean {
+  const { parent } = node;
+
+  if (ts.isPropertyAccessExpression(parent)) return parent.name !== node;
+  if (ts.isQualifiedName(parent)) return parent.right !== node;
+  if (ts.isBindingElement(parent)) return parent.propertyName !== node;
+
+  return !(
+    (ts.isPropertyDeclaration(parent) ||
+      ts.isPropertySignature(parent) ||
+      ts.isPropertyAssignment(parent) ||
+      ts.isMethodDeclaration(parent) ||
+      ts.isMethodSignature(parent) ||
+      ts.isGetAccessorDeclaration(parent) ||
+      ts.isSetAccessorDeclaration(parent) ||
+      ts.isEnumMember(parent) ||
+      ts.isParameter(parent)) &&
+    parent.name === node
+  );
 }
