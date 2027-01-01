@@ -1,89 +1,102 @@
-import { javascript } from "@codemirror/lang-javascript";
 import { PostgreSQL, sql } from "@codemirror/lang-sql";
-import type { Diagnostic } from "@codemirror/lint";
 import type { CheckResult, PlaygroundFiles } from "./checker/checker";
 import type { CheckReply } from "./checker.worker";
-import { CodeEditor, findLineStart, findRange } from "./editor";
-import { examples } from "./examples";
-import { type CheckState, LiveChecker } from "./live-checker";
+import { CodeEditor } from "./editor";
+import { type Example, examples } from "./examples";
+import { type Fix, selectFixes } from "./fixes";
 import { createShareLink, readShareLink } from "./share-link";
+import { Splitter } from "./splitter";
+import { SqlSuggestions } from "./sql-suggestions";
+import { toggleTheme } from "./theme";
 
-type SchemaError = Extract<CheckResult, { kind: "schema-error" }>;
 type Problems = Extract<CheckResult, { kind: "checked" }>["messages"];
 type Problem = Problems[number];
+type Status = "checking" | "problems" | "clean";
 
-type Status = "checking" | "clean" | "problems";
-
-interface PageResult {
-  readonly status: string;
-  readonly isClean?: boolean;
-  readonly types?: readonly HTMLLIElement[];
-  readonly problems?: readonly HTMLLIElement[];
-  readonly schemaMarks?: readonly Diagnostic[];
-  readonly codeMarks?: readonly Diagnostic[];
-}
-
-const LABEL_MS = 2000;
+const TYPING_PAUSE_MS = 150;
 
 const worker = new Worker(new URL("./checker.worker.ts", import.meta.url), { type: "module" });
+const status = findElement("#status");
 const exampleList = findElement<HTMLSelectElement>("#examples");
-const shareButton = findElement("#share");
-const liveChecker = new LiveChecker(worker, showState);
-let fixable: Problems = [];
-let labelReset: ReturnType<typeof setTimeout> | undefined;
+const share = findElement<HTMLButtonElement>("#share");
+const shareLabel = findElement("#share span");
+const suggestions = new SqlSuggestions();
+let typing: ReturnType<typeof setTimeout> | undefined;
+let problems: Problems | undefined;
+let isSaveWanted = false;
 
 const schemaEditor = new CodeEditor({
   parent: findElement("#schema"),
   label: "Schema",
   language: sql({ dialect: PostgreSQL }),
-  onChange: checkFiles,
+  onChange: checkSoon,
 });
 
 const codeEditor = new CodeEditor({
   parent: findElement("#code"),
   label: "Queries",
-  language: javascript({ typescript: true }),
-  onChange: checkFiles,
+  language: suggestions.extension,
+  onChange: checkSoon,
 });
 
-exampleList.append(...examples.map(({ name }) => createElement("option", name)));
-exampleList.addEventListener("change", () => openExample(exampleList.value));
-shareButton.addEventListener("click", shareFiles);
+for (const [group, members] of Map.groupBy(examples, ({ group }) => group)) {
+  const list = document.createElement("optgroup");
+  list.label = group;
+  list.append(...members.map(createExample));
+  exampleList.append(list);
+}
+
+exampleList.addEventListener("change", () => {
+  openFiles(examples[Number(exampleList.value)]);
+});
+
+share.addEventListener("click", async () => {
+  const link = await createShareLink(readFiles(), location.href);
+  history.replaceState(null, "", link);
+  await navigator.clipboard.writeText(link);
+  showCopied(true);
+  setTimeout(() => showCopied(false), 1500);
+});
+
+for (const splitter of document.querySelectorAll<HTMLElement>(".splitter")) {
+  new Splitter(splitter);
+}
+
+findElement("#theme").addEventListener("click", toggleTheme);
+
+window.addEventListener("keydown", (event) => {
+  if ((event.metaKey || event.ctrlKey) && event.key === "s") {
+    event.preventDefault();
+    fixAndFormat();
+  }
+});
+
 window.addEventListener("hashchange", openSharedFiles);
 
-openExample(examples[0].name);
-openSharedFiles();
+worker.addEventListener("message", ({ data }: MessageEvent<CheckReply>) => {
+  const { schema, code } = readFiles();
 
-function openExample(name: string): void {
-  exampleList.value = name;
-  openFiles(examples.find((example) => example.name === name)!);
-}
+  if (data.files.schema === schema && data.files.code === code) {
+    showReply(data);
+  }
+});
 
-function openSharedFiles(): void {
-  const files = readShareLink(location.href);
+worker.addEventListener("error", ({ message }) => {
+  showFailure(`The checker stopped: ${message}. Reload the page to start it again.`);
+});
+
+exampleList.value = "0";
+openFiles(examples[0]);
+void openSharedFiles();
+
+async function openSharedFiles(): Promise<void> {
+  const files = await readShareLink(location.href);
 
   if (files) {
-    exampleList.selectedIndex = 0;
     openFiles(files);
-  }
-}
-
-async function shareFiles(): Promise<void> {
-  const link = createShareLink(readFiles(), location.href);
-  const label = readShareLink(link) ? await copyLink(link) : "Too much text for a link";
-  shareButton.textContent = label;
-  clearTimeout(labelReset);
-  labelReset = setTimeout(() => (shareButton.textContent = "Copy link"), LABEL_MS);
-}
-
-async function copyLink(link: string): Promise<string> {
-  history.replaceState(null, "", link);
-
-  try {
-    await navigator.clipboard.writeText(link);
-    return "Copied";
-  } catch {
-    return "Copy it from the address bar";
+    const { schema, code } = files;
+    const index = examples.findIndex((each) => each.schema === schema && each.code === code);
+    exampleList.value = String(index);
   }
 }
 
@@ -96,127 +109,178 @@ function readFiles(): PlaygroundFiles {
   return { schema: schemaEditor.read(), code: codeEditor.read() };
 }
 
-function checkFiles(): void {
-  liveChecker.check(readFiles());
-}
-
-function showState(state: CheckState): void {
-  fixable = [];
-
-  if (state === "checking") {
-    showStatus("checking", "Checking…");
-  } else if (state === "stopped") {
-    showStatus("problems", "The checker stopped. Reload the page to start it again.");
-  } else {
-    showReply(state);
-  }
+function checkSoon(): void {
+  problems = undefined;
+  isSaveWanted = false;
+  showStatus("checking", "Checking…");
+  clearTimeout(typing);
+  typing = setTimeout(() => worker.postMessage(readFiles()), TYPING_PAUSE_MS);
 }
 
 function showReply(reply: CheckReply): void {
   if ("failure" in reply) {
-    showResult({ status: `SafeQL failed: ${reply.failure}` });
-  } else if (reply.result.kind === "schema-error") {
-    showSchemaError(reply.result);
-  } else {
-    const { messages, types } = reply.result;
-    const count = messages.length === 1 ? "1 problem" : `${messages.length} problems`;
-    const code = codeEditor.read();
-    const marks = messages.map((problem) => createMark(code, problem));
-    fixable = messages;
-
-    showResult({
-      status: `${count}, ${Math.round(reply.time)} ms`,
-      isClean: messages.length === 0,
-      types: types.map(({ line, type }) => {
-        return createItem(type, createLineButton(codeEditor, findLineStart(code, line)));
-      }),
-      problems: messages.map((problem, index) => createProblem(problem, marks[index].from)),
-      codeMarks: marks,
-    });
-  }
-}
-
-function showSchemaError({ message, position }: SchemaError): void {
-  const status = "The schema has an error";
-
-  if (position === null) {
-    showResult({ status, problems: [createItem(message)] });
+    showFailure(reply.failure);
     return;
   }
 
-  showResult({
-    status,
-    problems: [createItem(message, createLineButton(schemaEditor, position))],
-    schemaMarks: [{ from: position, to: position + 1, severity: "error", message }],
-  });
+  const { result, time } = reply;
+
+  if (result.kind === "schema-error") {
+    showSchemaError(result);
+    return;
+  }
+
+  const { messages, tables, types } = result;
+  problems = messages;
+  suggestions.useTables(tables);
+  schemaEditor.showDiagnostics([]);
+  codeEditor.showDiagnostics(messages.map(toDiagnostic));
+
+  const results = [
+    ...messages.map((problem) => ({ line: problem.line, item: createProblem(problem) })),
+    ...types
+      .filter(({ isAccepted }) => isAccepted)
+      .map(({ line, type }) => ({ line, item: createAccepted(line, type) })),
+  ];
+
+  showResults(results.toSorted((a, b) => a.line - b.line).map(({ item }) => item));
+
+  const count = messages.length === 1 ? "1 problem" : `${messages.length} problems`;
+  showStatus(messages.length > 0 ? "problems" : "clean", `${count}, ${Math.round(time)} ms`);
+
+  if (isSaveWanted) {
+    fixAndFormat();
+  }
 }
 
-function showResult(result: PageResult): void {
-  const {
-    status,
-    isClean = false,
-    types = [],
-    problems = [],
-    schemaMarks = [],
-    codeMarks = [],
-  } = result;
-  showStatus(isClean ? "clean" : "problems", status);
-  findElement("#types").replaceChildren(...types);
-  findElement("#problems").replaceChildren(...problems);
-  schemaEditor.showMarks(schemaMarks);
-  codeEditor.showMarks(codeMarks);
+function showFailure(message: string): void {
+  schemaEditor.showDiagnostics([]);
+  codeEditor.showDiagnostics([]);
+  showResults([createMessage(message)]);
+  showStatus("problems", "SafeQL failed");
 }
 
-function createMark(code: string, problem: Problem): Diagnostic {
+function showSchemaError(error: Extract<CheckResult, { kind: "schema-error" }>): void {
+  const { message, position } = error;
+
+  if (position === null) {
+    schemaEditor.showDiagnostics([]);
+    showResults([createMessage(message)]);
+  } else {
+    const line = schemaEditor.read().slice(0, position).split("\n").length;
+    const to = schemaEditor.findWordEnd(position);
+    schemaEditor.showDiagnostics([{ from: position, to, severity: "error", message }]);
+    showResults([createItem(schemaEditor, line, message)]);
+  }
+
+  codeEditor.showDiagnostics([]);
+  showStatus("problems", "The schema has an error");
+}
+
+function toDiagnostic(problem: Problem) {
+  const { line, column, endLine = line, endColumn = column, message } = problem;
+
   return {
-    ...findRange(code, problem),
-    severity: problem.severity === 1 ? "warning" : "error",
-    message: problem.message,
-    actions: problem.fix ? [{ name: "Apply fix", apply: () => applyFix(problem) }] : [],
+    from: codeEditor.toOffset(line, column),
+    to: codeEditor.toOffset(endLine, endColumn),
+    severity: "error" as const,
+    message,
+    actions: findFix(problem) ? [{ name: "Apply fix", apply: () => applyFix(problem) }] : [],
   };
 }
 
-function createProblem(problem: Problem, offset: number): HTMLLIElement {
-  const item = createItem(problem.message, createLineButton(codeEditor, offset));
-
-  if (problem.fix) {
-    item.append(createButton("Apply fix", () => applyFix(problem)));
-  }
-
-  return item;
+function findFix({ fix, suggestions }: Problem): Fix | undefined {
+  return fix ?? suggestions?.at(0)?.fix;
 }
 
 function applyFix(problem: Problem): void {
-  if (problem.fix && fixable.includes(problem)) {
-    codeEditor.replace(...problem.fix.range, problem.fix.text);
+  if (!problems?.includes(problem)) {
+    return;
+  }
+
+  codeEditor.applyFixes(selectFixes([{ fix: findFix(problem) }]));
+}
+
+function fixAndFormat(): void {
+  isSaveWanted = !problems;
+
+  if (problems) {
+    void codeEditor.applyFixesAndFormat(selectFixes(problems));
   }
 }
 
-function createItem(text: string, ...buttons: readonly HTMLButtonElement[]): HTMLLIElement {
-  const item = createElement("li");
-  item.append(...buttons, createElement("pre", text));
+function showCopied(copied: boolean): void {
+  share.toggleAttribute("data-copied", copied);
+  shareLabel.textContent = copied ? "Copied" : "Copy link";
+}
+
+function createProblem(problem: Problem): HTMLLIElement {
+  const item = createItem(codeEditor, problem.line, problem.message);
+
+  if (findFix(problem)) {
+    const button = createButton("Apply fix", () => applyFix(problem));
+    button.className = "button";
+    button.dataset.size = "small";
+    item.append(button);
+  }
+
   return item;
 }
 
-function createLineButton(editor: CodeEditor, offset: number): HTMLButtonElement {
-  return createButton(`Line ${editor.getLine(offset)}`, () => editor.goTo(offset));
+function createAccepted(line: number, type: string): HTMLLIElement {
+  const item = createItem(codeEditor, line, type);
+  item.toggleAttribute("data-accepted", true);
+  return item;
+}
+
+function createItem(editor: CodeEditor, line: number, text: string): HTMLLIElement {
+  const item = createMessage(text);
+  const place = createButton(`Line ${line}`, () => editor.goToLine(line));
+  place.className = "line";
+  item.prepend(place);
+  return item;
+}
+
+function createMessage(text: string): HTMLLIElement {
+  const item = document.createElement("li");
+  const content = document.createElement("pre");
+  content.append(...text.split(/^(?=[-+] )|(?<=^[-+] .*\n)/m).map(createText));
+  item.append(content);
+  return item;
+}
+
+function createText(text: string): Node {
+  if (!/^[-+] /.test(text)) {
+    return new Text(text);
+  }
+
+  const change = document.createElement("span");
+  change.className = "change";
+  change.dataset.change = text[0];
+  change.textContent = text.trimEnd();
+  return change;
+}
+
+function createExample(example: Example): HTMLOptionElement {
+  return new Option(example.name, String(examples.indexOf(example)));
 }
 
 function createButton(text: string, onClick: () => void): HTMLButtonElement {
-  const button = createElement("button", text);
+  const button = document.createElement("button");
   button.type = "button";
+  button.textContent = text;
   button.addEventListener("click", onClick);
   return button;
 }
 
-function createElement<Tag extends keyof HTMLElementTagNameMap>(tag: Tag, text = "") {
-  const element = document.createElement(tag);
-  element.textContent = text;
-  return element;
+function showResults(items: readonly HTMLLIElement[]): void {
+  const empty = document.createElement("li");
+  empty.className = "empty";
+  empty.textContent = "No problems found.";
+  findElement("#results").replaceChildren(...(items.length > 0 ? items : [empty]));
 }
 
 function showStatus(state: Status, text: string): void {
-  const status = findElement("#status");
   status.dataset.state = state;
   status.textContent = text;
 }
