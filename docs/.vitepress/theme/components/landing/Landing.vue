@@ -1,10 +1,13 @@
 <script setup>
-import { onBeforeUnmount, ref } from "vue";
+import { computed, onBeforeUnmount, ref } from "vue";
 import { useData, withBase } from "vitepress";
 import HeroCanvas from "./HeroCanvas.vue";
 import EditorDemo from "./EditorDemo.vue";
 
-const { site } = useData();
+const { site, isDark } = useData();
+const embedSrc = computed(
+  () => `https://play.safeql.dev/?embed&theme=${isDark.value ? "dark" : "light"}`,
+);
 
 
 const AGENT_PROMPT = `Set up SafeQL in my project — it's an ESLint plugin that type-checks raw SQL against my real PostgreSQL schema.
@@ -199,13 +202,9 @@ onBeforeUnmount(() => {
         </p>
       </div>
       <div class="try-frame">
-        <div class="try-bar" aria-hidden="true">
-          <span class="try-dot" /><span class="try-dot" /><span class="try-dot" />
-          <span class="try-url">play.safeql.dev</span>
-        </div>
         <iframe
           class="try-embed"
-          src="https://play.safeql.dev"
+          :src="embedSrc"
           title="SafeQL Playground"
           loading="lazy"
           sandbox="allow-scripts allow-same-origin"
@@ -424,29 +423,7 @@ html:not(.dark) .landing {
 }
 .try-frame {
   overflow: hidden;
-  border: 1px solid var(--line);
   border-radius: calc(var(--r) * 2);
-  background: var(--bg-2);
-}
-.try-bar {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  padding: 10px 14px;
-  border-bottom: 1px solid var(--line-soft);
-  background: var(--raise-soft);
-}
-.try-dot {
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
-  background: var(--line);
-}
-.try-url {
-  margin-left: 10px;
-  font-family: var(--mono);
-  font-size: 12px;
-  color: var(--faint);
 }
 .try-embed {
   display: block;
