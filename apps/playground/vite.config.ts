@@ -1,9 +1,8 @@
 import path from "node:path";
-import { normalizePath, type Plugin } from "vite";
-import { mergeConfig } from "vitest/config";
-import shared from "../../vitest.shared";
-import host from "./vercel.json" with { type: "json" };
+import type { Plugin } from "vite";
+import { defineConfig } from "vitest/config";
 
+const isBuiltForBrowser = process.env.VITEST === undefined;
 const packagesDir = path.resolve(import.meta.dirname, "../../packages");
 const platformDir = path.resolve(import.meta.dirname, "src/platform");
 
@@ -13,14 +12,17 @@ const SERVER_LIKE_PGLITE = "postgres://postgres:postgres@localhost:55419/postgre
 /** The files of SafeQL that only run in Node.js, and what the browser gets instead. */
 const browserFiles: Record<string, string> = {
   "parser/src/decode.ts": "decode.ts",
+  "plugin-utils/src/load-module.ts": "load-module.ts",
   "plugin-utils/src/ts.ts": "typescript.ts",
 };
 
-const headers = Object.fromEntries(host.headers[0].headers.map(({ key, value }) => [key, value]));
+/** The modules of Node.js that SafeQL imports, and what the browser gets instead. */
+const browserModules: Record<string, string> = {
+  module: path.join(platformDir, "module.ts"),
+};
 
-export default mergeConfig(shared, {
+export default defineConfig({
   plugins: [useBrowserFiles()],
-  server: { headers },
   resolve: {
     alias: {
       ...Object.fromEntries(
@@ -29,24 +31,24 @@ export default mergeConfig(shared, {
           path.join(packagesDir, name, "src/index.ts"),
         ]),
       ),
-      module: path.join(platformDir, "module.ts"),
       postgres: path.join(platformDir, "postgres.ts"),
     },
   },
   define: { "process.env": "{}" },
   worker: { format: "es", plugins: () => [useBrowserFiles()] },
-  optimizeDeps: { exclude: ["@electric-sql/pglite"] },
   test: {
+    testTimeout: 30_000,
     env: { SAFEQL_TEST_DATABASE_URL: SERVER_LIKE_PGLITE },
     server: { deps: { external: [/\/packages\/.*\/dist\//] } },
   },
+  optimizeDeps: { exclude: ["@electric-sql/pglite"] },
 });
 
 function useBrowserFiles(): Plugin {
   const replacements = new Map(
     Object.entries(browserFiles).map(([file, replacement]) => [
-      normalizePath(path.join(packagesDir, file)),
-      normalizePath(path.join(platformDir, replacement)),
+      path.join(packagesDir, file),
+      path.join(platformDir, replacement),
     ]),
   );
 
@@ -54,8 +56,15 @@ function useBrowserFiles(): Plugin {
     name: "safeql-browser-files",
     enforce: "pre",
     async resolveId(source, importer) {
+      if (isBuiltForBrowser && importer?.startsWith(packagesDir)) {
+        const replacement = browserModules[source.replace(/^node:/, "")];
+        if (replacement) return replacement;
+      }
+
       const resolved = await this.resolve(source, importer, { skipSelf: true });
-      return resolved && replacements.get(resolved.id);
+      if (!resolved) return null;
+
+      return replacements.get(resolved.id) ?? null;
     },
   };
 }

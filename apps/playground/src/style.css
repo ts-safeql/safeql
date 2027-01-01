@@ -1,23 +1,7 @@
 @import "@fontsource-variable/geist";
 @import "@fontsource-variable/geist-mono";
-
-:root {
-  --background: #0a0a0b;
-  --panel: #0e0e10;
-  --raised: #161618;
-  --line: rgb(255 255 255 / 0.12);
-  --text: #ececed;
-  --muted: #9a9aa1;
-  --accent: #9bb2d6;
-  --error: #f0868a;
-  --good: #8fc7a4;
-  --string: #a9d1b5;
-  --number: #dcb98a;
-  --type: #c9b3e6;
-  --sans: "Geist Variable", ui-sans-serif, system-ui, sans-serif;
-  --mono: "Geist Mono Variable", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-  color-scheme: dark;
-}
+@import "./tokens.css";
+@import "./primitives.css";
 
 * {
   box-sizing: border-box;
@@ -27,128 +11,197 @@ body {
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
   height: 100dvh;
+  min-width: 320px;
   margin: 0;
-  background: var(--background);
-  color: var(--text);
-  font: 14px/1.5 var(--sans);
+  background: var(--workspace);
+  color: var(--foreground);
+  font: 14px/20px var(--sans);
+  font-feature-settings: "ss01", "cv11", "cv09", "tnum";
+  letter-spacing: -0.006em;
+  -webkit-font-smoothing: antialiased;
 }
 
 h1,
 h2,
-h3,
 p,
 ol,
 pre {
   margin: 0;
 }
 
+:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+
+::selection {
+  background: var(--brand-soft);
+}
+
 header {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px 20px;
-  padding: 10px 16px;
-  border-bottom: 1px solid var(--line);
+  gap: 8px;
+  min-height: 56px;
+  padding: 12px 16px;
+}
+
+html[data-embed] header {
+  display: none;
+}
+
+html[data-embed] main {
+  margin: 0;
 }
 
 h1 {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 15px;
+  margin-right: 16px;
+  font-size: 14px;
   font-weight: 600;
+  letter-spacing: -0.02em;
 }
 
-h1 span,
-label,
-#status {
-  color: var(--muted);
+h1 span {
+  color: var(--muted-foreground);
   font-weight: 400;
 }
 
-#status {
+#docs {
   margin-left: auto;
-  font-variant-numeric: tabular-nums;
 }
 
-#status[data-state="problems"] {
-  color: var(--error);
+#share {
+  min-width: 104px;
 }
 
-#status[data-state="clean"] {
-  color: var(--good);
+#share .icon {
+  --icon: url("@phosphor-icons/core/regular/link-simple.svg");
 }
 
-select,
-button {
-  min-height: 32px;
-  padding: 0 12px;
-  border: 1px solid var(--line);
-  border-radius: 4px;
-  background: var(--raised);
-  color: var(--text);
-  font: inherit;
-  cursor: pointer;
+#share[data-copied] .icon {
+  --icon: url("@phosphor-icons/core/regular/check.svg");
 }
 
-select {
-  margin-left: 6px;
+#github .icon {
+  --icon: url("@phosphor-icons/core/regular/github-logo.svg");
 }
 
-button:hover,
-select:hover {
-  border-color: var(--accent);
+#theme .icon {
+  --icon: url("@phosphor-icons/core/regular/moon.svg");
 }
 
-:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
+[data-theme="dark"] #theme .icon {
+  --icon: url("@phosphor-icons/core/regular/sun.svg");
 }
 
 main {
   display: grid;
-  grid-template: minmax(0, 3fr) minmax(0, 2fr) / minmax(0, 2fr) minmax(0, 3fr);
-  gap: 1px;
-  background: var(--line);
+  grid-template:
+    "code . results" var(--results-height, 50%)
+    "code . ." 1px
+    "code . schema" minmax(0, 1fr) / var(--code-width, 60%) 1px minmax(0, 1fr);
+  margin: 0 8px 8px;
 }
 
-section {
-  display: grid;
-  grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
-  background: var(--panel);
+#code-width {
+  grid-area: 1 / 2 / -1 / 3;
 }
 
-h2 {
-  padding: 8px 16px;
-  color: var(--muted);
-  font-size: 12px;
-  font-weight: 500;
+#results-height {
+  grid-area: 2 / 3 / 3 / 4;
 }
 
-ol {
+.panel:has(#code) {
+  grid-area: code;
+}
+
+.panel:has(#results) {
+  grid-area: results;
+}
+
+.panel:has(#schema) {
+  grid-area: schema;
+}
+
+.editor,
+.list {
   overflow: auto;
-  padding: 0 16px 16px;
+}
+
+.editor .cm-editor {
+  height: 100%;
+}
+
+.list {
+  padding: 8px;
   list-style: none;
 }
 
-li {
+.list li:not(.empty) {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  gap: 4px 12px;
+  grid-template-columns: 72px minmax(0, 1fr) auto;
+  gap: 4px 8px;
   align-items: start;
-  padding: 8px 0;
-  border-top: 1px solid var(--line);
+  padding: 6px 8px;
 }
 
-li pre {
-  padding: 6px 0;
-  font: 13px/20px var(--mono);
+.list pre {
+  font: 13px/22px var(--mono);
+  letter-spacing: 0;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+  tab-size: 2;
 }
 
-li pre:first-child {
+.list pre:only-child {
   grid-column: 1 / -1;
+}
+
+.list .line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--brand);
+  font: var(--label-size) / 22px var(--sans);
+  text-align: left;
+  cursor: pointer;
+}
+
+.list .line::before {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  background: var(--state);
+  mask: var(--icon) center / contain no-repeat;
+  content: "";
+}
+
+.list li {
+  --icon: url("@phosphor-icons/core/regular/x-circle.svg");
+  --state: var(--error);
+}
+
+.list li[data-accepted] {
+  --icon: url("@phosphor-icons/core/regular/check-circle.svg");
+  --state: var(--good);
+}
+
+.list .line:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 220ms;
 }
 
 @media (max-width: 760px) {
@@ -156,25 +209,54 @@ li pre:first-child {
     height: auto;
   }
 
+  h1 {
+    flex: 1 0 calc(100% - 148px);
+    margin: 0;
+  }
+
+  #docs {
+    margin: 0;
+  }
+
+  .select-box,
+  #share {
+    order: 1;
+  }
+
+  #share {
+    margin-left: auto;
+  }
+
   main {
-    grid-template: none / minmax(0, 1fr);
+    display: block;
   }
 
-  #schema,
-  #code {
-    height: 40dvh;
+  .splitter {
+    display: none;
   }
 
-  li {
-    grid-template-columns: 1fr auto;
+  .panel + .panel {
+    border-top: 1px solid var(--border);
   }
 
-  li button:first-child {
-    justify-self: start;
+  .editor {
+    max-height: 60dvh;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after,
+  ::picker(select) {
+    transition-duration: 0ms !important;
+    transition-delay: 0ms !important;
   }
 
-  li pre {
-    grid-row: 2;
-    grid-column: 1 / -1;
+  .status[data-state="checking"]::before,
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation: none !important;
   }
 }

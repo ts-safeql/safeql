@@ -23,13 +23,19 @@ export const SQL_TAG = `
   declare function sql<T = unknown>(text: TemplateStringsArray, ...values: unknown[]): Promise<T[]>;
 `;
 
-export type AnswerRequests = (
-  requests: readonly WorkerRequest[],
-) => Promise<readonly WorkerResponse[]>;
+export interface SafeQLLinterOptions {
+  readonly canRunCode: boolean;
+  readonly maxQueries?: number;
+  readonly answerRequests: (
+    requests: readonly WorkerRequest[],
+  ) => Promise<readonly WorkerResponse[]>;
+}
 
 export interface QueryType {
   readonly line: number;
   readonly type: string;
+  /** Whether the code has this type, or one that is as good. */
+  readonly isAccepted: boolean;
 }
 
 export interface LintResult {
@@ -37,17 +43,18 @@ export interface LintResult {
   readonly types: readonly QueryType[];
 }
 
-export interface SafeQLLinterOptions {
-  readonly answerRequests: AnswerRequests;
+interface SqlCall {
+  readonly line: number;
+  readonly end: number;
+  readonly annotationEnd: number;
 }
 
 type CheckQueries = CheckSqlPlatform["checkQueries"];
 
-interface VerifyOptions {
-  readonly allowInlineConfig?: boolean;
-  readonly unannotated?: readonly ts.TaggedTemplateExpression[];
-}
-
+/**
+ * Runs SafeQL's ESLint rule. ESLint can't wait for a promise, so the rule runs twice: the first
+ * run only collects what to ask the database, and the second one reads the answers.
+ */
 export class SafeQLLinter {
   private readonly programs = new TypeScriptProgramBuilder(new Map([["/globals.d.ts", SQL_TAG]]));
   private readonly linter = new Linter({ cwd: "/" });
@@ -56,51 +63,84 @@ export class SafeQLLinter {
 
   async lint(code: string): Promise<LintResult> {
     const program = this.programs.build(new Map([[QUERY_FILE, code]]));
-    const tags = listSqlTags(program.getSourceFile(QUERY_FILE)!);
-    const messages = await this.runRule(code, program, { allowInlineConfig: true });
-    const withoutAnnotations = await this.runRule(code, program, { unannotated: tags });
+    const asked: WorkerRequest[] = [];
 
-    const types = tags.flatMap((tag) => {
-      const { line } = ts.getLineAndCharacterOfPosition(tag.getSourceFile(), tag.getStart());
-      const end = tag.tag.getEnd();
-      const fix = withoutAnnotations.find((message) => message.fix?.range[0] === end)?.fix;
-      return fix ? [{ line: line + 1, type: fix.text.slice(1, -1) }] : [];
+    const firstMessages = this.verify(code, program, (requests) => {
+      asked.push(...requests);
+      return requests.map(createEmptyResponse);
+    });
+
+    if (firstMessages.some(({ fatal }) => fatal)) {
+      return { messages: firstMessages, types: [] };
+    }
+
+    const { maxQueries } = this.options;
+    const queries = asked.reduce((total, { units }) => total + units.length, 0);
+
+    if (maxQueries !== undefined && queries > maxQueries) {
+      throw new Error(
+        `The playground checks up to ${maxQueries} queries at once, and this has ${queries}.`,
+      );
+    }
+
+    const answers = await this.options.answerRequests(asked);
+    const messages = this.verify(code, program, () => answers);
+    const calls = listSqlCalls(program.getSourceFile(QUERY_FILE)!);
+
+    const types = calls.flatMap(({ line, ...call }) => {
+      const type = this.findType({ code, call: { line, ...call }, messages, answers });
+      const isAccepted = !messages.some(({ fix }) => fix && isInAnnotation(fix.range[0], call));
+      return type ? [{ line, type, isAccepted }] : [];
     });
 
     return { messages, types };
   }
 
-  /** ESLint can't wait for a promise, so the first pass only collects what to ask the database. */
-  private async runRule(code: string, program: ts.Program, options: VerifyOptions) {
-    const asked: WorkerRequest[] = [];
+  /** Reads the type that SafeQL writes. For an annotation it accepts, that is the type it writes when there is none. */
+  private findType(params: FindTypeParams): string | undefined {
+    const { code, call, messages, answers } = params;
+    const fix = messages.find((message) => message.fix?.range[0] === call.end)?.fix;
 
-    this.verify(code, program, options, (requests) => {
-      asked.push(...requests);
-      return requests.map(createEmptyResponse);
+    if (fix || call.annotationEnd === call.end) {
+      return fix?.text.slice(1, -1);
+    }
+
+    const annotation = code.slice(call.end, call.annotationEnd);
+    const blank = annotation.replaceAll(/\S/g, " ");
+    const bare = code.slice(0, call.end) + blank + code.slice(call.annotationEnd);
+    const program = this.programs.build(new Map([[QUERY_FILE, bare]]));
+
+    return this.findType({
+      code: bare,
+      call: { ...call, annotationEnd: call.end },
+      messages: this.verify(bare, program, () => answers),
+      answers,
     });
-
-    const answers = await this.options.answerRequests(asked);
-    return this.verify(code, program, options, () => answers);
   }
 
-  private verify(
-    code: string,
-    program: ts.Program,
-    { allowInlineConfig = false, unannotated = [] }: VerifyOptions,
-    checkQueries: CheckQueries,
-  ) {
-    const { meta, ...rule } = createCheckSqlRule({ checkQueries, findProjectDir: () => "/" });
-    const schema = meta.schema;
+  private verify(code: string, program: ts.Program, checkQueries: CheckQueries) {
+    const rule = createCheckSqlRule({ checkQueries, findProjectDir: () => "/" });
 
     const config = {
       files: ["**/*.ts"],
-      languageOptions: { parser: createProgramParser(program, unannotated) },
-      plugins: { "@ts-safeql": { rules: { "check-sql": { ...rule, meta: { ...meta, schema } } } } },
+      languageOptions: { parser: createProgramParser(program) },
+      plugins: { "@ts-safeql": { rules: { "check-sql": rule } } },
       rules: { "@ts-safeql/check-sql": ["error", RULE_OPTIONS] },
     } as unknown as Linter.Config;
 
-    return this.linter.verify(code, config, { filename: QUERY_FILE, allowInlineConfig });
+    return this.linter.verify(code, config, { filename: QUERY_FILE, allowInlineConfig: false });
   }
+}
+
+function isInAnnotation(offset: number, { end, annotationEnd }: Omit<SqlCall, "line">): boolean {
+  return offset >= end && offset <= annotationEnd;
+}
+
+interface FindTypeParams {
+  readonly code: string;
+  readonly call: SqlCall;
+  readonly messages: readonly Linter.LintMessage[];
+  readonly answers: readonly WorkerResponse[];
 }
 
 function createEmptyResponse({ units }: WorkerRequest): WorkerResponse {
@@ -108,17 +148,23 @@ function createEmptyResponse({ units }: WorkerRequest): WorkerResponse {
   return { version: 2, kind: "outcomes", outcomes };
 }
 
-function listSqlTags(sourceFile: ts.SourceFile): ts.TaggedTemplateExpression[] {
-  const tags: ts.TaggedTemplateExpression[] = [];
+function listSqlCalls(sourceFile: ts.SourceFile): SqlCall[] {
+  const calls: SqlCall[] = [];
 
   const visit = (node: ts.Node) => {
     if (ts.isTaggedTemplateExpression(node) && node.tag.getText() === "sql") {
-      tags.push(node);
+      const end = node.tag.getEnd();
+      const { line } = sourceFile.getLineAndCharacterOfPosition(node.getStart());
+      calls.push({
+        line: line + 1,
+        end,
+        annotationEnd: node.typeArguments ? node.typeArguments.end + 1 : end,
+      });
     }
 
     ts.forEachChild(node, visit);
   };
 
   visit(sourceFile);
-  return tags;
+  return calls;
 }

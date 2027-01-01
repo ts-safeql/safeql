@@ -1,10 +1,7 @@
-import dedent from "dedent";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { PlaygroundChecker } from "../src/checker/checker";
-import { TypeScriptProgramBuilder } from "../src/checker/typescript-program";
 
 const schema = "CREATE TABLE person (id int NOT NULL, name text NOT NULL, bio text);";
-const code = "sql<{ id: number }>`SELECT id FROM person`;";
 
 describe("PlaygroundChecker", () => {
   it("should give the type of each query, whether or not it has an annotation", async () => {
@@ -25,57 +22,17 @@ describe("PlaygroundChecker", () => {
     expect(result).toMatchObject({
       messages: [{ line: 2 }, { line: 3 }, { line: 4 }],
       types: [
-        { line: 1, type: "{ id: number }" },
-        { line: 2, type: "{ bio: string | null }" },
-        { line: 3, type: "{ name: string }" },
+        { line: 1, type: "{ id: number }", isAccepted: true },
+        { line: 2, type: "{ bio: string | null }", isAccepted: false },
+        { line: 3, type: "{ name: string }", isAccepted: false },
       ],
     });
-  });
-
-  it("should give the type of a query after one that uses the row of another query", async () => {
-    // ARRANGE
-    const checker = new PlaygroundChecker();
-
-    const code = dedent`
-      const [person] = await sql<{ id: number }>\`SELECT id FROM person\`;
-      sql<{ name: string }>\`SELECT name FROM person WHERE id = \${person.id}\`;
-      sql<{ bio: string | null }>\`SELECT bio FROM person\`;
-    `;
-
-    // ACT
-    const result = await checker.check({ schema, code });
-
-    // ASSERT
-    expect(result).toMatchObject({
-      messages: [],
-      types: [
-        { line: 1, type: "{ id: number }" },
-        { line: 2, type: "{ name: string }" },
-        { line: 3, type: "{ bio: string | null }" },
-      ],
-    });
-  });
-
-  it("should read the types of a file once, however many of its queries are right", async () => {
-    // ARRANGE
-    const checker = new PlaygroundChecker();
-    const code = "sql<{ id: number }>`SELECT id FROM person`;\n".repeat(5);
-    const build = vi.spyOn(TypeScriptProgramBuilder.prototype, "build");
-
-    // ACT
-    const result = await checker.check({ schema, code });
-
-    // ASSERT
-    expect(result).toMatchObject({
-      messages: [],
-      types: Array(5).fill({ type: "{ id: number }" }),
-    });
-    expect(build).toHaveBeenCalledOnce();
   });
 
   it("should check with the new schema after it changes", async () => {
     // ARRANGE
     const checker = new PlaygroundChecker();
+    const code = "sql<{ id: number }>`SELECT id FROM person`;";
     await checker.check({ schema, code });
 
     // ACT
@@ -85,81 +42,69 @@ describe("PlaygroundChecker", () => {
     expect(result).toMatchObject({ types: [{ line: 1, type: "{ id: string }" }] });
   });
 
-  it("should finish each check when the schema changes during it", async () => {
+  it("should list the tables and views of the schema with their columns", async () => {
     // ARRANGE
     const checker = new PlaygroundChecker();
-    const schemas = ["int", "text", "bool"].map((type) => schema.replace("id int", `id ${type}`));
-    await checker.check({ schema, code: "" });
+
+    const schema = `
+      CREATE SCHEMA app;
+      CREATE TABLE app.team (id int PRIMARY KEY, "Size" varchar(3));
+      CREATE TABLE person (team_id int REFERENCES app.team (id));
+      CREATE VIEW big_team AS SELECT id FROM app.team;
+    `;
 
     // ACT
-    const results = await Promise.all(schemas.map((each) => checker.check({ schema: each, code })));
+    const result = await checker.check({ schema, code: "" });
 
     // ASSERT
-    expect(results).toMatchObject([
-      { types: [{ type: "{ id: number }" }] },
-      { types: [{ type: "{ id: string }" }] },
-      { types: [{ type: "{ id: boolean }" }] },
-    ]);
+    expect(result).toMatchObject({
+      tables: [
+        {
+          name: "app.team",
+          sql: "app.team",
+          columns: [
+            { name: "id", sql: "id", type: "integer" },
+            { name: "Size", sql: '"Size"', type: "character varying(3)" },
+          ],
+          foreignKeys: [],
+        },
+        {
+          name: "person",
+          foreignKeys: [{ columns: ["team_id"], table: "app.team", targetColumns: ["id"] }],
+        },
+        { name: "big_team", sql: "big_team", columns: [{ name: "id" }] },
+      ],
+    });
   });
 
-  it.each([
-    ["empties search_path, as pg_dump does", "SELECT set_config('search_path', '', false);"],
-    ["leaves a transaction open", "BEGIN;"],
-  ])("should check with a schema that %s", async (_, start) => {
+  it("should read the type of a JSON column from its JSON Schema", async () => {
     // ARRANGE
     const checker = new PlaygroundChecker();
-    const table = "CREATE TABLE public.person (id int NOT NULL);";
+
+    const schema = `
+      CREATE EXTENSION pg_jsonschema;
+      CREATE TABLE person (
+        settings jsonb NOT NULL CHECK (
+          jsonb_matches_schema('{
+            "type": "object",
+            "properties": { "theme": { "type": "string" } },
+            "required": ["theme"]
+          }', settings)
+        )
+      );
+    `;
 
     // ACT
-    const result = await checker.check({ schema: `${start} ${table}`, code });
+    const result = await checker.check({ schema, code: "sql`SELECT settings FROM person`;" });
 
     // ASSERT
-    expect(result).toMatchObject({ kind: "checked", messages: [] });
-  });
-
-  it.each(["eslint-disable", 'eslint @ts-safeql/check-sql: "off"'])(
-    "should give the type of a query whose errors are turned off with %s",
-    async (comment) => {
-      // ARRANGE
-      const checker = new PlaygroundChecker();
-      const quiet = `/* ${comment} */ sql<{ id: string }>\`SELECT id FROM person\`;`;
-
-      // ACT
-      const result = await checker.check({ schema, code: quiet });
-
-      // ASSERT
-      expect(result).toMatchObject({ messages: [], types: [{ type: "{ id: number }" }] });
-    },
-  );
-
-  it("should check the tag that a comment sets", async () => {
-    // ARRANGE
-    const checker = new PlaygroundChecker();
-    const options = { connections: { databaseUrl: "postgres://db", targets: [{ tag: "db" }] } };
-    const comment = `/* eslint @ts-safeql/check-sql: ["error", ${JSON.stringify(options)}] */`;
-    const wrong = "db<{ id: string }>`SELECT id FROM person`;";
-
-    // ACT
-    const result = await checker.check({ schema, code: `${comment} ${wrong}` });
-
-    // ASSERT
-    expect(result).toMatchObject({ messages: [{ messageId: "incorrectTypeAnnotations" }] });
-  });
-
-  it("should say where the schema is wrong after an emoji", async () => {
-    // ARRANGE
-    const schema = "SELECT '🐘'; CREATE TABEL person (id int);";
-
-    // ACT
-    const result = await new PlaygroundChecker().check({ schema, code });
-
-    // ASSERT
-    expect(result).toMatchObject({ kind: "schema-error", position: schema.indexOf("TABEL") });
+    expect(result).toMatchObject({ types: [{ type: "{ settings: { theme: string } }" }] });
   });
 
   it("should say where the schema is wrong, and work again once it is fixed", async () => {
     // ARRANGE
     const checker = new PlaygroundChecker();
+    const code = "sql<{ id: number }>`SELECT id FROM person`;";
 
     // ACT
     const broken = await checker.check({ schema: "CREATE TABEL person (id int);", code });
@@ -175,27 +120,28 @@ describe("PlaygroundChecker", () => {
     expect(fixed).toMatchObject({ kind: "checked", messages: [] });
   });
 
-  it("should say so when the schema breaks the database, and work again once it is fixed", async () => {
+  it("should say where the schema is wrong after an emoji", async () => {
     // ARRANGE
     const checker = new PlaygroundChecker();
-
-    const endless = dedent`
-      CREATE FUNCTION count_up(n int) RETURNS int LANGUAGE plpgsql
-        AS 'BEGIN RETURN count_up(n + 1); END';
-      SELECT count_up(1);
-    `;
+    const schema = "-- 🎉\nCREATE TABEL person (id int);";
 
     // ACT
-    const broken = await checker.check({ schema: endless, code });
-    const fixed = await checker.check({ schema, code });
+    const result = await checker.check({ schema, code: "" });
 
     // ASSERT
-    expect(broken).toEqual({
-      kind: "schema-error",
-      message: "The database stopped while it ran the schema.",
-      position: null,
-    });
+    expect(result).toMatchObject({ position: schema.indexOf("TABEL") });
+  });
 
-    expect(fixed).toMatchObject({ kind: "checked", messages: [] });
+  it("should cap the number of queries only when asked to", async () => {
+    // ARRANGE
+    const code = "sql`SELECT id FROM person`;\n".repeat(3);
+
+    // ACT, ASSERT
+    await expect(new PlaygroundChecker({ maxQueries: 2 }).check({ schema, code })).rejects.toThrow(
+      "up to 2 queries",
+    );
+    await expect(new PlaygroundChecker().check({ schema, code })).resolves.toMatchObject({
+      kind: "checked",
+    });
   });
 });

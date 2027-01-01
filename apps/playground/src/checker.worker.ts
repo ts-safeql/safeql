@@ -1,20 +1,50 @@
 import { type CheckResult, PlaygroundChecker, type PlaygroundFiles } from "./checker/checker";
 
-export type CheckReply = Readonly<{ result: CheckResult; time: number } | { failure: string }>;
+export type CheckReply = Readonly<
+  | { files: PlaygroundFiles; result: CheckResult; time: number }
+  | { files: PlaygroundFiles; failure: string }
+>;
 
 const checker = new PlaygroundChecker();
+let latest: PlaygroundFiles | undefined;
+let isChecking = false;
+let startedFor: string | undefined;
 
-self.onmessage = async ({ data }: MessageEvent<PlaygroundFiles>) => {
-  self.postMessage(await checkFiles(data));
+self.onmessage = ({ data }: MessageEvent<PlaygroundFiles>) => {
+  latest = data;
+
+  if (!isChecking) {
+    void checkLatest();
+  }
 };
 
-async function checkFiles(files: PlaygroundFiles): Promise<CheckReply> {
-  const started = performance.now();
+async function checkLatest(): Promise<void> {
+  isChecking = true;
 
+  while (latest) {
+    const files: PlaygroundFiles = latest;
+    latest = undefined;
+    self.postMessage(await checkFiles(files));
+  }
+
+  isChecking = false;
+}
+
+async function checkFiles(files: PlaygroundFiles): Promise<CheckReply> {
   try {
+    await startUp(files);
+    const started = performance.now();
     const result = await checker.check(files);
-    return { result, time: performance.now() - started };
+    return { files, result, time: performance.now() - started };
   } catch (error) {
-    return { failure: error instanceof Error ? error.message : String(error) };
+    return { files, failure: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+/** Starts the database, which would make the first check look slow. */
+async function startUp({ schema, code }: PlaygroundFiles): Promise<void> {
+  if (schema !== startedFor) {
+    await checker.check({ schema, code });
+    startedFor = schema;
   }
 }
