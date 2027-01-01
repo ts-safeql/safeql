@@ -49,7 +49,8 @@ describe("share link", () => {
 
   it("should give nothing for a short link that decompresses into a huge payload", async () => {
     // ARRANGE
-    const bomb = await craftLink("a".repeat(8 * 1024 * 1024));
+    const validFiles = JSON.stringify({ schema: "a".repeat(8 * 1024 * 1024), code: "" });
+    const bomb = await craftLink(validFiles);
 
     // ASSERT
     expect(bomb.length).toBeLessThan(100_000);
