@@ -27,4 +27,14 @@ describe("share link", () => {
     // ASSERT
     expect(results).toEqual([null, null]);
   });
+
+  it("should give nothing for a short link that decompresses into a huge payload", async () => {
+    // ARRANGE
+    const payload = 8 * 1024 * 1024;
+    const link = await createShareLink({ schema: "a".repeat(payload), code: "" }, page);
+
+    // ASSERT
+    expect(link.length).toBeLessThan(payload / 100);
+    expect(await readShareLink(link)).toBeNull();
+  });
 });
