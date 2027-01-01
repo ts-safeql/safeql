@@ -56,6 +56,24 @@ describe("content security policy", () => {
     // ASSERT
     expect(served).toMatchObject(parsePolicy(content.replaceAll("&#39;", "'")));
   });
+
+  it("should only let safeql.dev frame the playground", () => {
+    // ASSERT
+    expect(served["frame-ancestors"]).toEqual(["https://safeql.dev", "https://www.safeql.dev"]);
+    expect(served["frame-src"]).toEqual(["'none'"]);
+  });
+
+  it("should send the other protective headers", () => {
+    // ACT
+    const byKey = Object.fromEntries(headers.map(({ key, value }) => [key, value]));
+
+    // ASSERT
+    expect(byKey).toMatchObject({
+      "X-Content-Type-Options": "nosniff",
+      "Referrer-Policy": "no-referrer",
+      "Strict-Transport-Security": "max-age=63072000; includeSubDomains",
+    });
+  });
 });
 
 function parsePolicy(policy: string): Record<string, string[]> {
