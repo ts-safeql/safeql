@@ -26,23 +26,14 @@ interface OpenDatabase {
   readonly host: PostgresDatabaseHost;
 }
 
-export interface PlaygroundCheckerOptions {
-  /**
-   * For code from a stranger: ignores its ESLint comments and checks up to 100 queries. This doesn't
-   * limit the schema, which runs as a superuser. The process that runs the check has to contain it.
-   */
-  readonly isRestricted?: boolean;
-}
-
 export class PlaygroundChecker {
   private readonly linter: SafeQLLinter;
   private database: OpenDatabase | undefined;
   private emptyDatabase: PGlite | undefined;
   private lastCheck: Promise<unknown> = Promise.resolve();
 
-  constructor({ isRestricted = false }: PlaygroundCheckerOptions = {}) {
+  constructor() {
     this.linter = new SafeQLLinter({
-      isRestricted,
       answerRequests: (requests) => {
         return Promise.all(requests.map((request) => this.answerRequest(request)));
       },
