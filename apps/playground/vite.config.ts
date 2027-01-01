@@ -2,6 +2,7 @@ import path from "node:path";
 import type { Plugin } from "vite";
 import { defineConfig } from "vitest/config";
 
+const isBuiltForBrowser = process.env.VITEST === undefined;
 const packagesDir = path.resolve(import.meta.dirname, "../../packages");
 const platformDir = path.resolve(import.meta.dirname, "src/platform");
 
@@ -11,7 +12,13 @@ const SERVER_LIKE_PGLITE = "postgres://postgres:postgres@localhost:55419/postgre
 /** The files of SafeQL that only run in Node.js, and what the browser gets instead. */
 const browserFiles: Record<string, string> = {
   "parser/src/decode.ts": "decode.ts",
+  "plugin-utils/src/load-module.ts": "load-module.ts",
   "plugin-utils/src/ts.ts": "typescript.ts",
+};
+
+/** The modules of Node.js that SafeQL imports, and what the browser gets instead. */
+const browserModules: Record<string, string> = {
+  module: path.join(platformDir, "module.ts"),
 };
 
 export default defineConfig({
@@ -49,6 +56,11 @@ function useBrowserFiles(): Plugin {
     name: "safeql-browser-files",
     enforce: "pre",
     async resolveId(source, importer) {
+      if (isBuiltForBrowser && importer?.startsWith(packagesDir)) {
+        const replacement = browserModules[source.replace(/^node:/, "")];
+        if (replacement) return replacement;
+      }
+
       const resolved = await this.resolve(source, importer, { skipSelf: true });
       if (!resolved) return null;
 
