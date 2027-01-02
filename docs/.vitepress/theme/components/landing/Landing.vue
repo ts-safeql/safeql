@@ -1,13 +1,12 @@
 <script setup>
-import { computed, onBeforeUnmount, ref } from "vue";
+import { onBeforeUnmount, onMounted, ref } from "vue";
 import { useData, withBase } from "vitepress";
 import HeroCanvas from "./HeroCanvas.vue";
 import EditorDemo from "./EditorDemo.vue";
 
 const { site, isDark } = useData();
-const embedSrc = computed(
-  () => `https://play.safeql.dev/?embed&theme=${isDark.value ? "dark" : "light"}`,
-);
+const embed = ref(null);
+const embedSrc = ref("");
 
 
 const AGENT_PROMPT = `Set up SafeQL in my project — it's an ESLint plugin that type-checks raw SQL against my real PostgreSQL schema.
@@ -106,9 +105,20 @@ function howSelect(i) {
   howProgress.value = 0;
 }
 
+let embedObserver;
+onMounted(() => {
+  embedObserver = new IntersectionObserver(([entry], observer) => {
+    if (!entry.isIntersecting) return;
+    embedSrc.value = `https://play.safeql.dev/?embed&theme=${isDark.value ? "dark" : "light"}`;
+    observer.disconnect();
+  }, { rootMargin: "200px" });
+  embedObserver.observe(embed.value);
+});
+
 onBeforeUnmount(() => {
   if (advanceTimer) clearTimeout(advanceTimer);
   if (copyTimer) clearTimeout(copyTimer);
+  embedObserver?.disconnect();
 });
 </script>
 
@@ -203,10 +213,11 @@ onBeforeUnmount(() => {
       </div>
       <div class="try-frame">
         <iframe
+          ref="embed"
           class="try-embed"
-          :src="embedSrc"
+          :src="embedSrc || undefined"
           title="SafeQL Playground"
-          loading="lazy"
+          allow="clipboard-write"
           sandbox="allow-scripts allow-same-origin"
         />
       </div>
