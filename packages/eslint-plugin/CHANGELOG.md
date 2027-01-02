@@ -1,5 +1,54 @@
 # @ts-safeql/eslint-plugin
 
+## 6.2.4
+
+### Patch Changes
+
+- e2217ab: Reading a JSON key that the column's schema forbids is now typed `null` instead of `any`, so SafeQL catches reads it used to wave through.
+
+  A misspelled key like `settings->'tehme'` (for `theme`) now reports a type mismatch instead of silently passing. This also surfaces a correctly spelled key that only some branches of a `oneOf` allow: it narrows from `any` to e.g. `number | null`, so an annotation that ignored the forbidding branch now fails.
+
+- 68a1c3d: The message for a query without a type annotation is easier to read. A long type now has one column per line, instead of one wide line after a tab:
+
+  ```ts
+  // 🔴 Before:
+  // Query is missing type annotation
+  // 	Fix with: { id: number; name: string; bio: string | null; joined_at: Date }
+  //
+  // 🟢 After:
+  // Query is missing type annotation. Fix with:
+  //
+  //   {
+  //     id: number;
+  //     name: string;
+  //     bio: string | null;
+  //     joined_at: Date;
+  //   }
+  sql`SELECT id, name, bio, joined_at FROM person`;
+  ```
+
+  With `enforceType: "suggest"`, the suggestion in your editor is now called "Add the query's type". It used to repeat the whole message.
+
+- 3714bc3: An error in a TypeORM query builder is now underlined where it is, instead of at the whole query:
+
+  ```ts
+  dataSource
+    .getRepository(Member)
+    .createQueryBuilder("member")
+    .where("member.name = :name", { name })
+    // 🔴 Before: every line of the query is underlined
+    // 🟢 After: only "member.role = 'admin'" is
+    .andWhere("member.role = 'admin'")
+    .getMany();
+  // Invalid Query: invalid input value for enum role: "admin"
+  ```
+
+  An error that isn't in a condition, such as a column that the entity has and the table doesn't, is underlined at `getMany`. In a Kysely query, that is `execute`, or the `sql` part when there is only one.
+
+  If you turned such an error off with an `eslint-disable-next-line` comment, move the comment to the line above the new place.
+
+- @ts-safeql/plugin-utils@6.2.4
+
 ## 6.2.3
 
 ### Patch Changes
