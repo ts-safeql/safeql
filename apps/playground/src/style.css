@@ -47,7 +47,7 @@ header {
   padding: 12px 16px;
 }
 
-html[data-embed] header {
+html[data-embed] header > :not(.select-box, #share) {
   display: none;
 }
 
