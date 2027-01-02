@@ -3,17 +3,27 @@ import { type TestDatabaseHandle, TestDatabaseProvisioner } from "@ts-safeql/tes
 import * as parser from "@typescript-eslint/parser";
 import dedent from "dedent";
 import { ESLint, type Linter } from "eslint";
+import fs from "node:fs/promises";
 import path from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import { type CheckResult, PlaygroundChecker } from "../src/checker/checker";
-import { RULE_OPTIONS } from "../src/checker/linter";
+import { buildConnection } from "../src/checker/libraries";
 import { examples } from "../src/examples";
 
-const projectDir = path.resolve(import.meta.dirname, "node-project");
+const templateDir = path.resolve(import.meta.dirname, "node-project");
+const queryFile = "query.ts";
 const [{ schema }] = examples;
+const jsonSchemaExample = examples.find(({ name }) => name === "JSON with a schema")!;
+
+/** PostgreSQL 19 has no build of pg_jsonschema yet. */
+const SERVER_WITH_JSON_SCHEMA = "postgres://postgres:postgres@localhost:55418/postgres";
 
 const cases: Record<string, string> = {
-  ...Object.fromEntries(examples.map(({ name, code }) => [name, code])),
+  ...Object.fromEntries(
+    examples
+      .filter((example) => example.schema === schema)
+      .map(({ name, code }) => [`the example ${name}`, code]),
+  ),
   "an annotation that is a named type": dedent`
     type Person = { id: number; name: string; bio: string };
     interface Team { id: number; name: string }
@@ -62,34 +72,71 @@ const cases: Record<string, string> = {
       WHERE name = 'x
     \`;
   `,
+  "a library": dedent`
+    import { Kysely, sql } from "kysely";
+    declare const db: Kysely<{ person: { id: number; name: string } }>;
+    sql<{ id: string }>\`SELECT id FROM person\`.execute(db);
+    db.selectFrom("person").select(sql<string>\`upper(nmae)\`.as("shout")).execute();
+  `,
   "TypeScript with a syntax error": "sql<{ id: number>`SELECT id FROM person`;",
 };
 
 describe("the playground and the plugin in Node.js", () => {
   const checker = new PlaygroundChecker();
   let database: TestDatabaseHandle;
+  let databaseUrl: string;
+  let projectDir: string;
 
   beforeAll(async () => {
-    database = await new TestDatabaseProvisioner().create();
+    projectDir = await fs.mkdtemp(`${templateDir}-`);
+    await fs.cp(templateDir, projectDir, { recursive: true });
+    const provisioner = new TestDatabaseProvisioner();
+    database = await provisioner.create();
+    databaseUrl = provisioner.buildDatabaseUrl(database.name);
     await database.sql.unsafe(schema);
   });
 
   afterAll(async () => {
     await database.remove();
+    await fs.rm(projectDir, { recursive: true });
   });
 
   it.each(Object.entries(cases))("should report the same for %s", async (_, code) => {
     // ACT
     const inPage = await checker.check({ schema, code });
-    const inNode = await lintInNode(code);
+    const inNode = await lintInNode(code, databaseUrl);
 
     // ASSERT
     expect(listMessages(inPage)).toEqual(inNode.map(toComparable));
   });
 
-  async function lintInNode(code: string): Promise<Linter.LintMessage[]> {
-    const databaseUrl = new TestDatabaseProvisioner().buildDatabaseUrl(database.name);
-    const connections = { ...RULE_OPTIONS.connections, databaseUrl };
+  it("should report the same as the real pg_jsonschema extension", async () => {
+    // ARRANGE
+    vi.stubEnv("SAFEQL_TEST_DATABASE_URL", SERVER_WITH_JSON_SCHEMA);
+    onTestFinished(() => void vi.unstubAllEnvs());
+    const provisioner = new TestDatabaseProvisioner();
+    const jsonDatabase = await provisioner.create();
+    onTestFinished(() => jsonDatabase.remove());
+    await jsonDatabase.sql.unsafe(jsonSchemaExample.schema);
+
+    const code = dedent`
+      ${jsonSchemaExample.code}
+      sql\`SELECT jsonb_matches_schema('{}', settings) AS matches FROM person\`;
+      sql\`SELECT jsonschema_is_valid('{}') AS is_valid\`;
+      sql\`SELECT jsonschema_validation_errors('{}', settings::json) AS errors FROM person\`;
+    `;
+
+    // ACT
+    const inPage = await checker.check({ schema: jsonSchemaExample.schema, code });
+    const inNode = await lintInNode(code, provisioner.buildDatabaseUrl(jsonDatabase.name));
+
+    // ASSERT
+    expect(listMessages(inPage)).toEqual(inNode.map(toComparable));
+    expect(inNode).toHaveLength(6);
+  });
+
+  async function lintInNode(code: string, databaseUrl: string): Promise<Linter.LintMessage[]> {
+    const connections = buildConnection(code, databaseUrl);
 
     const config = {
       files: ["**/*.ts"],
@@ -104,7 +151,8 @@ describe("the playground and the plugin in Node.js", () => {
       overrideConfig: config,
     });
 
-    const [{ messages }] = await eslint.lintText(code, { filePath: "query.ts" });
+    await fs.writeFile(path.join(projectDir, queryFile), code);
+    const [{ messages }] = await eslint.lintFiles(queryFile);
     return messages;
   }
 });

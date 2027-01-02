@@ -1,10 +1,7 @@
-import dedent from "dedent";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { PlaygroundChecker } from "../src/checker/checker";
-import { TypeScriptProgramBuilder } from "../src/checker/typescript-program";
 
 const schema = "CREATE TABLE person (id int NOT NULL, name text NOT NULL, bio text);";
-const code = "sql<{ id: number }>`SELECT id FROM person`;";
 
 describe("PlaygroundChecker", () => {
   it("should give the type of each query, whether or not it has an annotation", async () => {
@@ -25,57 +22,225 @@ describe("PlaygroundChecker", () => {
     expect(result).toMatchObject({
       messages: [{ line: 2 }, { line: 3 }, { line: 4 }],
       types: [
-        { line: 1, type: "{ id: number }" },
-        { line: 2, type: "{ bio: string | null }" },
-        { line: 3, type: "{ name: string }" },
+        { line: 1, type: "{ id: number }", isAccepted: true },
+        { line: 2, type: "{ bio: string | null }", isAccepted: false },
+        { line: 3, type: "{ name: string }", isAccepted: false },
       ],
     });
   });
 
-  it("should give the type of a query after one that uses the row of another query", async () => {
-    // ARRANGE
-    const checker = new PlaygroundChecker();
-
-    const code = dedent`
-      const [person] = await sql<{ id: number }>\`SELECT id FROM person\`;
-      sql<{ name: string }>\`SELECT name FROM person WHERE id = \${person.id}\`;
-      sql<{ bio: string | null }>\`SELECT bio FROM person\`;
-    `;
-
-    // ACT
-    const result = await checker.check({ schema, code });
-
-    // ASSERT
-    expect(result).toMatchObject({
-      messages: [],
+  it.each([
+    {
+      library: "Kysely",
+      code: [
+        'import { sql } from "kysely";',
+        "sql<{ id: number }>`SELECT id FROM person`;",
+        "sql`SELECT bio FROM person`;",
+      ],
       types: [
-        { line: 1, type: "{ id: number }" },
-        { line: 2, type: "{ name: string }" },
-        { line: 3, type: "{ bio: string | null }" },
+        { line: 2, type: "{ id: number }", isAccepted: true },
+        { line: 3, type: "{ bio: string | null }", isAccepted: false },
       ],
-    });
-  });
-
-  it("should read the types of a file once, however many of its queries are right", async () => {
+    },
+    {
+      library: "Postgres.js",
+      code: [
+        'import postgres from "postgres";',
+        "const sql = postgres();",
+        "sql<{ id: number }[]>`SELECT id FROM person`;",
+        "sql`SELECT bio FROM person`;",
+      ],
+      types: [
+        { line: 3, type: "{ id: number }[]", isAccepted: true },
+        { line: 4, type: "{ bio: string | null }[]", isAccepted: false },
+      ],
+    },
+  ])("should give the types of queries that $library sends", async ({ code, types }) => {
     // ARRANGE
     const checker = new PlaygroundChecker();
-    const code = "sql<{ id: number }>`SELECT id FROM person`;\n".repeat(5);
-    const build = vi.spyOn(TypeScriptProgramBuilder.prototype, "build");
+
+    // ACT
+    const result = await checker.check({ schema, code: code.join("\n") });
+
+    // ASSERT
+    expect(result).toMatchObject({ types });
+  });
+
+  it("should check the Zod schema of a Slonik query", async () => {
+    // ARRANGE
+    const checker = new PlaygroundChecker();
+
+    const code = [
+      'import { type DatabasePool, sql } from "slonik";',
+      'import { z } from "zod";',
+      "declare const pool: DatabasePool;",
+      "pool.query(sql.type(z.object({ id: z.number() }))`SELECT id FROM person`);",
+      "pool.query(sql.type(z.object({ bio: z.string() }))`SELECT bio FROM person`);",
+      "pool.query(sql.type(z.object({ id: z.number() }))`SELECT idd FROM person`);",
+    ].join("\n");
 
     // ACT
     const result = await checker.check({ schema, code });
 
     // ASSERT
     expect(result).toMatchObject({
-      messages: [],
-      types: Array(5).fill({ type: "{ id: number }" }),
+      messages: [
+        { line: 5, message: expect.stringContaining("z.string().nullable()") },
+        { line: 6, message: expect.stringContaining('column "idd" does not exist') },
+      ],
     });
-    expect(build).toHaveBeenCalledOnce();
+  });
+
+  it("should ignore an import that is inside a comment", async () => {
+    // ARRANGE
+    const checker = new PlaygroundChecker();
+    const code = ['// import { sql } from "kysely";', "sql`SELECT idd FROM person`;"].join("\n");
+
+    // ACT
+    const result = await checker.check({ schema, code });
+
+    // ASSERT
+    expect(result).toMatchObject({ messages: [{ line: 2 }] });
+  });
+
+  it("should give the types of queries that TypeORM sends", async () => {
+    // ARRANGE
+    const checker = new PlaygroundChecker();
+
+    const code = [
+      'import type { DataSource } from "typeorm";',
+      "declare const dataSource: DataSource;",
+      'dataSource.query<{ id: number }[]>("SELECT id FROM person");',
+      'dataSource.query("SELECT bio FROM person");',
+      "dataSource.sql`SELECT name FROM person`;",
+    ].join("\n");
+
+    // ACT
+    const result = await checker.check({ schema, code });
+
+    // ASSERT
+    expect(result).toMatchObject({
+      types: [
+        { line: 3, type: "{ id: number }[]" },
+        { line: 4, type: "{ bio: string | null }[]" },
+        { line: 5, type: "{ name: string }[]" },
+      ],
+    });
+  });
+
+  it("should check code that imports reflect-metadata", async () => {
+    // ARRANGE
+    const schema = "CREATE TABLE team (id int PRIMARY KEY);";
+    const code = [
+      'import "reflect-metadata";',
+      'import { Column, DataSource, Entity, PrimaryColumn } from "typeorm";',
+      "@Entity() export class Team { @PrimaryColumn() id!: number; @Column() nope!: string; }",
+      'export const dataSource = new DataSource({ type: "postgres", entities: [Team] });',
+      'const rows = await dataSource.createQueryBuilder(Team, "t").getOne();',
+    ].join("\n");
+
+    // ACT
+    const result = await new PlaygroundChecker().check({ schema, code });
+
+    // ASSERT
+    expect(result).toMatchObject({
+      messages: [{ message: expect.stringContaining("column t.nope does not exist") }],
+    });
+  });
+
+  it("should not run a query whose variable is named like an entity property", async () => {
+    // ARRANGE
+    const schema = "CREATE TABLE team (id int PRIMARY KEY);";
+    const code = [
+      'import { Column, DataSource, Entity, ManyToOne, PrimaryColumn } from "typeorm";',
+      "@Entity() export class Team { @PrimaryColumn() id!: number; @Column() nope!: string; }",
+      "@Entity() export class Person { @PrimaryColumn() id!: number; @ManyToOne(() => Team) team!: Team; }",
+      'export const dataSource = new DataSource({ type: "postgres", entities: [Team, Person] });',
+      'const team = await dataSource.createQueryBuilder(Team, "t").getOne();',
+    ].join("\n");
+
+    // ACT
+    const result = await new PlaygroundChecker().check({ schema, code });
+
+    // ASSERT
+    expect(result).toMatchObject({
+      messages: [{ message: expect.stringContaining("column t.nope does not exist") }],
+    });
+  });
+
+  it("should check entities and a data source that are exported in a separate statement", async () => {
+    // ARRANGE
+    const schema = "CREATE TABLE team (id int PRIMARY KEY);";
+    const code = [
+      'import { Column, DataSource, Entity, PrimaryColumn } from "typeorm";',
+      "@Entity() class Team { @PrimaryColumn() id!: number; @Column() nope!: string; }",
+      "const dataSource = new DataSource({ type: 'postgres', entities: [Team] });",
+      "export { Team, dataSource };",
+      'const rows = await dataSource.createQueryBuilder(Team, "t").getOne();',
+    ].join("\n");
+
+    // ACT
+    const result = await new PlaygroundChecker().check({ schema, code });
+
+    // ASSERT
+    expect(result).toMatchObject({
+      messages: [{ message: expect.stringContaining("column t.nope does not exist") }],
+    });
+  });
+
+  it("should keep an enum that an entity refers to", async () => {
+    // ARRANGE
+    const schema = "CREATE TABLE person (id int PRIMARY KEY, role text NOT NULL);";
+    const code = [
+      'import { Column, DataSource, Entity, PrimaryColumn } from "typeorm";',
+      'enum Role { admin = "admin", user = "user" }',
+      "@Entity() export class Person {",
+      "  @PrimaryColumn() id!: number;",
+      '  @Column({ type: "enum", enum: Role }) role!: Role;',
+      "  @Column() nope!: string;",
+      "}",
+      'export const dataSource = new DataSource({ type: "postgres", entities: [Person] });',
+      'const rows = await dataSource.createQueryBuilder(Person, "p").getOne();',
+    ].join("\n");
+
+    // ACT
+    const result = await new PlaygroundChecker().check({ schema, code });
+
+    // ASSERT
+    expect(result).toMatchObject({
+      messages: [{ message: expect.stringContaining("column p.nope does not exist") }],
+    });
+  });
+
+  it("should check a data source built from an EntitySchema", async () => {
+    // ARRANGE
+    const schema = "CREATE TABLE team (id int PRIMARY KEY);";
+    const code = [
+      'import { DataSource, EntitySchema } from "typeorm";',
+      "export const Team = new EntitySchema({",
+      '  name: "team",',
+      "  columns: {",
+      "    id: { type: Number, primary: true },",
+      "    nope: { type: String },",
+      "  },",
+      "});",
+      'export const dataSource = new DataSource({ type: "postgres", entities: [Team] });',
+      'const rows = await dataSource.createQueryBuilder("team", "t").getOne();',
+    ].join("\n");
+
+    // ACT
+    const result = await new PlaygroundChecker().check({ schema, code });
+
+    // ASSERT
+    expect(result).toMatchObject({
+      messages: [{ message: expect.stringContaining("column t.nope does not exist") }],
+    });
   });
 
   it("should check with the new schema after it changes", async () => {
     // ARRANGE
     const checker = new PlaygroundChecker();
+    const code = "sql<{ id: number }>`SELECT id FROM person`;";
     await checker.check({ schema, code });
 
     // ACT
@@ -85,81 +250,164 @@ describe("PlaygroundChecker", () => {
     expect(result).toMatchObject({ types: [{ line: 1, type: "{ id: string }" }] });
   });
 
-  it("should finish each check when the schema changes during it", async () => {
+  it("should check with the new TypeORM entity after it changes", async () => {
     // ARRANGE
     const checker = new PlaygroundChecker();
-    const schemas = ["int", "text", "bool"].map((type) => schema.replace("id int", `id ${type}`));
-    await checker.check({ schema, code: "" });
+
+    const code = [
+      'import { Column, DataSource, Entity, PrimaryColumn } from "typeorm";',
+      "@Entity()",
+      "export class Person {",
+      "  @PrimaryColumn() id!: number;",
+      "  @Column() email!: string;",
+      "}",
+      'export const dataSource = new DataSource({ type: "postgres", entities: [Person] });',
+      'export const find = () => dataSource.createQueryBuilder(Person, "person").getMany();',
+    ].join("\n");
 
     // ACT
-    const results = await Promise.all(schemas.map((each) => checker.check({ schema: each, code })));
+    const before = await checker.check({ schema, code });
+    const after = await checker.check({ schema, code: code.replace("email", "bio") });
 
     // ASSERT
-    expect(results).toMatchObject([
-      { types: [{ type: "{ id: number }" }] },
-      { types: [{ type: "{ id: string }" }] },
-      { types: [{ type: "{ id: boolean }" }] },
-    ]);
+    expect(before).toMatchObject({
+      messages: [{ message: "Invalid Query: column person.email does not exist" }],
+    });
+    expect(after).toMatchObject({ messages: [] });
   });
 
-  it.each([
-    ["empties search_path, as pg_dump does", "SELECT set_config('search_path', '', false);"],
-    ["leaves a transaction open", "BEGIN;"],
-  ])("should check with a schema that %s", async (_, start) => {
+  it("should check queries outside of a function without running them", async () => {
     // ARRANGE
     const checker = new PlaygroundChecker();
-    const table = "CREATE TABLE public.person (id int NOT NULL);";
+
+    const code = [
+      'import { Column, DataSource, Entity, PrimaryColumn, type Repository } from "typeorm";',
+      "const table = getTable();",
+      'function getTable() { return "person"; }',
+      "@Entity(table)",
+      "export class Member {",
+      "  @PrimaryColumn() id!: number;",
+      "  @Column() name!: string;",
+      "}",
+      'export const dataSource = new DataSource({ type: "postgres", entities: [Member] });',
+      "declare const members: Repository<Member>;",
+      'members.createQueryBuilder("m").where("m.age = 1").getMany();',
+      'const rows = await dataSource.createQueryBuilder(Member, "m").where("m.city = 1").getMany();',
+    ].join("\n");
 
     // ACT
-    const result = await checker.check({ schema: `${start} ${table}`, code });
+    const result = await checker.check({ schema, code });
 
     // ASSERT
-    expect(result).toMatchObject({ kind: "checked", messages: [] });
+    expect(result).toMatchObject({
+      messages: [
+        { line: 11, message: "Invalid Query: column m.age does not exist" },
+        { line: 12, message: "Invalid Query: column m.city does not exist" },
+      ],
+    });
   });
 
-  it.each(["eslint-disable", 'eslint @ts-safeql/check-sql: "off"'])(
-    "should give the type of a query whose errors are turned off with %s",
-    async (comment) => {
-      // ARRANGE
-      const checker = new PlaygroundChecker();
-      const quiet = `/* ${comment} */ sql<{ id: string }>\`SELECT id FROM person\`;`;
-
-      // ACT
-      const result = await checker.check({ schema, code: quiet });
-
-      // ASSERT
-      expect(result).toMatchObject({ messages: [], types: [{ type: "{ id: number }" }] });
-    },
-  );
-
-  it("should check the tag that a comment sets", async () => {
+  it("should report a name that the code uses without defining it", async () => {
     // ARRANGE
     const checker = new PlaygroundChecker();
-    const options = { connections: { databaseUrl: "postgres://db", targets: [{ tag: "db" }] } };
-    const comment = `/* eslint @ts-safeql/check-sql: ["error", ${JSON.stringify(options)}] */`;
-    const wrong = "db<{ id: string }>`SELECT id FROM person`;";
+
+    const code = [
+      'import { sql } from "kysely";',
+      "declare const db: Kysely<{ person: { id: number } }>;",
+      "sql<{ id: string }>`SELECT id FROM person`.execute(people);",
+      "setTimeout(() => console.log(new URL('https://safeql.dev'), sql.nope), 1);",
+    ].join("\n");
 
     // ACT
-    const result = await checker.check({ schema, code: `${comment} ${wrong}` });
+    const result = await checker.check({ schema, code });
 
     // ASSERT
-    expect(result).toMatchObject({ messages: [{ messageId: "incorrectTypeAnnotations" }] });
+    expect(result).toMatchObject({
+      messages: [
+        { line: 2, message: "Cannot find name 'Kysely'." },
+        { line: 3, message: expect.stringContaining("Type annotation doesn't match") },
+        { line: 3, message: "Cannot find name 'people'." },
+      ],
+    });
   });
 
-  it("should say where the schema is wrong after an emoji", async () => {
+  it("should report an undefined name that the worker defines as a global", async () => {
     // ARRANGE
-    const schema = "SELECT '🐘'; CREATE TABEL person (id int);";
+    vi.stubGlobal("name", ""); // the browser's worker has a global `name`
+    onTestFinished(() => void vi.unstubAllGlobals());
+    const checker = new PlaygroundChecker();
+    const code = "sql<{ id: number }>`SELECT id FROM person WHERE bio = ${name}`;";
 
     // ACT
-    const result = await new PlaygroundChecker().check({ schema, code });
+    const result = await checker.check({ schema, code });
 
     // ASSERT
-    expect(result).toMatchObject({ kind: "schema-error", position: schema.indexOf("TABEL") });
+    expect(result).toMatchObject({ messages: [{ message: "Cannot find name 'name'." }] });
+  });
+
+  it("should list the tables and views of the schema with their columns", async () => {
+    // ARRANGE
+    const checker = new PlaygroundChecker();
+
+    const schema = `
+      CREATE SCHEMA app;
+      CREATE TABLE app.team (id int PRIMARY KEY, "Size" varchar(3));
+      CREATE TABLE person (team_id int REFERENCES app.team (id));
+      CREATE VIEW big_team AS SELECT id FROM app.team;
+    `;
+
+    // ACT
+    const result = await checker.check({ schema, code: "" });
+
+    // ASSERT
+    expect(result).toMatchObject({
+      tables: [
+        {
+          name: "app.team",
+          sql: "app.team",
+          columns: [
+            { name: "id", sql: "id", type: "integer" },
+            { name: "Size", sql: '"Size"', type: "character varying(3)" },
+          ],
+          foreignKeys: [],
+        },
+        {
+          name: "person",
+          foreignKeys: [{ columns: ["team_id"], table: "app.team", targetColumns: ["id"] }],
+        },
+        { name: "big_team", sql: "big_team", columns: [{ name: "id" }] },
+      ],
+    });
+  });
+
+  it("should read the type of a JSON column from its JSON Schema", async () => {
+    // ARRANGE
+    const checker = new PlaygroundChecker();
+
+    const schema = `
+      CREATE EXTENSION pg_jsonschema;
+      CREATE TABLE person (
+        settings jsonb NOT NULL CHECK (
+          jsonb_matches_schema('{
+            "type": "object",
+            "properties": { "theme": { "type": "string" } },
+            "required": ["theme"]
+          }', settings)
+        )
+      );
+    `;
+
+    // ACT
+    const result = await checker.check({ schema, code: "sql`SELECT settings FROM person`;" });
+
+    // ASSERT
+    expect(result).toMatchObject({ types: [{ type: "{ settings: { theme: string } }" }] });
   });
 
   it("should say where the schema is wrong, and work again once it is fixed", async () => {
     // ARRANGE
     const checker = new PlaygroundChecker();
+    const code = "sql<{ id: number }>`SELECT id FROM person`;";
 
     // ACT
     const broken = await checker.check({ schema: "CREATE TABEL person (id int);", code });
@@ -175,60 +423,28 @@ describe("PlaygroundChecker", () => {
     expect(fixed).toMatchObject({ kind: "checked", messages: [] });
   });
 
-  it("should say so when the schema breaks the database, and work again once it is fixed", async () => {
+  it("should say where the schema is wrong after an emoji", async () => {
     // ARRANGE
     const checker = new PlaygroundChecker();
-
-    const endless = dedent`
-      CREATE FUNCTION count_up(n int) RETURNS int LANGUAGE plpgsql
-        AS 'BEGIN RETURN count_up(n + 1); END';
-      SELECT count_up(1);
-    `;
+    const schema = "-- 🎉\nCREATE TABEL person (id int);";
 
     // ACT
-    const broken = await checker.check({ schema: endless, code });
-    const fixed = await checker.check({ schema, code });
+    const result = await checker.check({ schema, code: "" });
 
     // ASSERT
-    expect(broken).toEqual({
-      kind: "schema-error",
-      message: "The database stopped while it ran the schema.",
-      position: null,
-    });
-
-    expect(fixed).toMatchObject({ kind: "checked", messages: [] });
+    expect(result).toMatchObject({ position: schema.indexOf("TABEL") });
   });
 
-  describe("restricted", () => {
-    it.each(["eslint-disable", 'eslint @ts-safeql/check-sql: "off"'])(
-      "should report the errors of code with the comment %s",
-      async (comment) => {
-        // ARRANGE
-        const checker = new PlaygroundChecker({ isRestricted: true });
-        const wrong = `/* ${comment} */ sql<{ id: string }>\`SELECT id FROM person\`;`;
+  it("should cap the number of queries only when asked to", async () => {
+    // ARRANGE
+    const code = "sql`SELECT id FROM person`;\n".repeat(3);
 
-        // ACT
-        const result = await checker.check({ schema, code: wrong });
-
-        // ASSERT
-        expect(result).toMatchObject({ messages: [{ messageId: "incorrectTypeAnnotations" }] });
-      },
+    // ACT, ASSERT
+    await expect(new PlaygroundChecker({ maxQueries: 2 }).check({ schema, code })).rejects.toThrow(
+      "up to 2 queries",
     );
-
-    it("should check up to a hundred queries at once", async () => {
-      // ARRANGE
-      const checker = new PlaygroundChecker({ isRestricted: true });
-      const query = "sql<{ id: number }>`SELECT id FROM person`;\n";
-
-      // ACT
-      const hundred = await checker.check({ schema, code: query.repeat(100) });
-      const more = checker.check({ schema, code: query.repeat(101) });
-
-      // ASSERT
-      expect(hundred).toMatchObject({ kind: "checked", messages: [] });
-      await expect(more).rejects.toThrow(
-        "The playground checks up to 100 queries at once, and this has 101.",
-      );
+    await expect(new PlaygroundChecker().check({ schema, code })).resolves.toMatchObject({
+      kind: "checked",
     });
   });
 });

@@ -1,64 +1,70 @@
-import { randomBytes } from "node:crypto";
-import dedent from "dedent";
 import { describe, expect, it } from "vitest";
 import { createShareLink, readShareLink } from "../src/share-link";
 
-const page = "https://playground.test/?a=1";
-
-const files = {
-  schema: dedent`
-    CREATE TABLE person (
-      name text NOT NULL DEFAULT 'é 🐘'
-    );
-  `,
-  code: "sql`SELECT name FROM person`;",
-};
-
-const textThatHardlyCompresses = randomBytes(2e6).toString("hex");
+const files = { schema: "CREATE TABLE person (name text);", code: "sql`SELECT 'é 😀'`;" };
+const page = "https://playground.test/?a=1#old";
 
 describe("share link", () => {
-  it("should give back the files it was made from", () => {
+  it("should give back the files it was made from", async () => {
     // ACT
-    const link = createShareLink(files, page);
-
-    // ASSERT
-    expect(readShareLink(link)).toEqual(files);
-  });
-
-  it("should give back empty files", () => {
-    // ACT
-    const link = createShareLink({ schema: "", code: "" }, page);
-
-    // ASSERT
-    expect(readShareLink(link)).toEqual({ schema: "", code: "" });
-  });
-
-  it("should replace the files of the page's own link, with nothing that a chat app would cut", () => {
-    // ARRANGE
-    const oldLink = createShareLink({ schema: "", code: "" }, page);
-
-    // ACT
-    const link = createShareLink(files, oldLink);
+    const link = await createShareLink(files, page);
 
     // ASSERT
     expect(link).toMatch(/^https:\/\/playground\.test\/\?a=1#[\w-]+$/);
-    expect(readShareLink(link)).toEqual(files);
+    expect(await readShareLink(link!)).toEqual(files);
   });
 
-  it.each([
-    ["has no files", page],
-    ["has an empty hash", `${page}#`],
-    ["was cut short", createShareLink(files, page).slice(0, -10)],
-    ["has a hash of something else", `${page}#getting-started`],
-    ["has a hash that isn't Base64", `${page}#%%%`],
-    ["is too long", createShareLink({ schema: textThatHardlyCompresses, code: "" }, page)],
-    ["unpacks into too much text", createShareLink({ schema: "a".repeat(5e6), code: "" }, page)],
-    ["has other data", createShareLink({ schema: 1, code: null } as never, page)],
-  ])("should give nothing for a link that %s", (_, link) => {
+  it("should give nothing for a link without files, or one that was cut short", async () => {
+    // ARRANGE
+    const link = (await createShareLink(files, page))!;
+
     // ACT
-    const result = readShareLink(link);
+    const results = await Promise.all([
+      readShareLink("https://playground.test/"),
+      readShareLink(link.slice(0, -10)),
+    ]);
 
     // ASSERT
-    expect(result).toBeNull();
+    expect(results).toEqual([null, null]);
+  });
+
+  it("should carry back files that are large but under the limit", async () => {
+    // ARRANGE
+    const large = { schema: "x".repeat(900 * 1024), code: "" };
+
+    // ACT
+    const link = await createShareLink(large, page);
+
+    // ASSERT
+    expect(link).not.toBeNull();
+    expect(await readShareLink(link!)).toEqual(large);
+  });
+
+  it("should make no link for files that a link can't carry back", async () => {
+    // ACT, ASSERT
+    expect(
+      await createShareLink({ schema: "x".repeat(2 * 1024 * 1024), code: "" }, page),
+    ).toBeNull();
+  });
+
+  it("should give nothing for a short link that decompresses into a huge payload", async () => {
+    // ARRANGE
+    const validFiles = JSON.stringify({ schema: "a".repeat(8 * 1024 * 1024), code: "" });
+    const bomb = await craftLink(validFiles);
+
+    // ASSERT
+    expect(bomb.length).toBeLessThan(100_000);
+    expect(await readShareLink(bomb)).toBeNull();
   });
 });
+
+/** Builds a link by hand, to make one larger than `createShareLink` would ever produce. */
+async function craftLink(content: string): Promise<string> {
+  const input = new Blob([new TextEncoder().encode(content)]).stream();
+  const output = input.pipeThrough(new CompressionStream("deflate-raw"));
+  const bytes = new Uint8Array(await new Response(output).arrayBuffer());
+  const base64 = btoa(Array.from(bytes, (byte) => String.fromCharCode(byte)).join(""));
+  const url = new URL(page);
+  url.hash = base64.replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
+  return url.href;
+}

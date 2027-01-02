@@ -1,0 +1,359 @@
+.icon {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  background: currentColor;
+  mask: var(--icon) center / contain no-repeat;
+}
+
+.button {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--input);
+  border-radius: var(--radius-control);
+  background: var(--background);
+  color: var(--foreground);
+  font: 500 var(--label-size) / 1 var(--sans);
+  letter-spacing: inherit;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    color 150ms,
+    background-color 150ms,
+    scale 120ms var(--ease-out);
+}
+
+.button:hover {
+  background: var(--muted);
+}
+
+.button:active {
+  scale: 0.97;
+}
+
+.button[data-variant="ghost"] {
+  border-color: transparent;
+  background: none;
+  color: var(--muted-foreground);
+}
+
+.button[data-variant="ghost"]:hover {
+  background: var(--muted);
+  color: var(--foreground);
+}
+
+.button[data-size="icon"] {
+  width: 32px;
+  padding: 0;
+}
+
+.button[data-size="small"] {
+  height: 26px;
+  padding: 0 8px;
+}
+
+.select {
+  height: 32px;
+  padding: 0 32px 0 12px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: var(--control);
+  color: var(--foreground);
+  font: 500 var(--label-size) / 1 var(--sans);
+  letter-spacing: inherit;
+  appearance: none;
+  cursor: pointer;
+  transition: background-color 150ms;
+}
+
+.select:hover {
+  background: var(--control-hover);
+}
+
+.select-box {
+  display: inline-grid;
+  align-items: center;
+  color: var(--muted-foreground);
+}
+
+.select-box > * {
+  grid-area: 1 / 1;
+}
+
+.select-box .icon {
+  --icon: url("@phosphor-icons/core/regular/caret-down.svg");
+  justify-self: end;
+  width: 14px;
+  height: 14px;
+  margin-right: 10px;
+  pointer-events: none;
+}
+
+@supports (appearance: base-select) {
+  .select,
+  .select::picker(select) {
+    appearance: base-select;
+  }
+
+  .select {
+    display: inline-flex;
+    align-items: center;
+  }
+
+  .select::picker-icon {
+    display: none;
+  }
+
+  .select::picker(select) {
+    min-width: anchor-size(width);
+    margin-block: 6px;
+    padding: 6px;
+    border: 0;
+    border-radius: var(--radius-popover);
+    background: var(--popover);
+    color: var(--foreground);
+    box-shadow: var(--shadow-float);
+    opacity: 0;
+    scale: 0.975;
+    transform-origin: top left;
+    transition:
+      opacity 120ms,
+      scale 120ms var(--ease-out),
+      display 120ms allow-discrete,
+      overlay 120ms allow-discrete;
+  }
+
+  .select:open::picker(select) {
+    opacity: 1;
+    scale: 1;
+    transition-duration: 160ms;
+  }
+
+  @starting-style {
+    .select:open::picker(select) {
+      opacity: 0;
+      scale: 0.975;
+    }
+  }
+
+  .select optgroup {
+    padding: 0;
+    color: var(--subtle);
+    font-size: 12px;
+    font-weight: 500;
+  }
+
+  .select optgroup + optgroup {
+    margin-top: 6px;
+    padding-top: 6px;
+    border-top: 1px solid var(--border);
+  }
+
+  .select option {
+    color: var(--foreground);
+    font-size: var(--label-size);
+    justify-content: space-between;
+    gap: 24px;
+    min-height: 32px;
+    padding: 0 10px;
+    border-radius: var(--radius-control);
+    font-weight: 400;
+  }
+
+  .select option:is(:hover, :focus-visible) {
+    outline: none;
+    background: var(--muted);
+  }
+
+  .select option:checked {
+    font-weight: 500;
+  }
+
+  .select option::checkmark {
+    order: 1;
+    width: 14px;
+    height: 14px;
+    background: currentColor;
+    mask: url("@phosphor-icons/core/regular/check.svg") center / contain no-repeat;
+    content: "";
+  }
+}
+
+.status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted-foreground);
+  font-size: var(--label-size);
+  font-weight: 500;
+}
+
+.status::before {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  background: currentColor;
+  mask: var(--icon) center / contain no-repeat;
+  content: "";
+}
+
+.status[data-state="checking"] {
+  --icon: url("@phosphor-icons/core/regular/spinner-gap.svg");
+}
+
+.status[data-state="checking"]::before {
+  animation: spin 900ms linear infinite;
+}
+
+.status[data-state="problems"] {
+  --icon: url("@phosphor-icons/core/regular/x-circle.svg");
+  color: var(--error);
+}
+
+.status[data-state="clean"] {
+  --icon: url("@phosphor-icons/core/regular/check-circle.svg");
+  color: var(--good);
+}
+
+.card {
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  background: var(--background);
+}
+
+.splitter {
+  position: relative;
+  z-index: 1;
+  background: var(--border);
+  touch-action: none;
+}
+
+.splitter::after {
+  position: absolute;
+  inset: -4px;
+  background: var(--brand) content-box;
+  opacity: 0;
+  transition: opacity 150ms;
+  content: "";
+}
+
+.splitter[aria-orientation="vertical"] {
+  cursor: col-resize;
+}
+
+.splitter[aria-orientation="vertical"]::after {
+  padding-inline: 3px;
+}
+
+.splitter[aria-orientation="horizontal"] {
+  cursor: row-resize;
+}
+
+.splitter[aria-orientation="horizontal"]::after {
+  padding-block: 3px;
+}
+
+.splitter:focus-visible {
+  outline: none;
+}
+
+.splitter:is(:hover, :active, :focus-visible)::after {
+  opacity: 1;
+}
+
+.panel {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  min-width: 0;
+}
+
+.panel > h2,
+.panel-header {
+  display: flex;
+  align-items: center;
+  min-height: 40px;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--border);
+}
+
+.panel-header {
+  justify-content: space-between;
+}
+
+.panel h2 {
+  font-size: var(--label-size);
+  letter-spacing: -0.01em;
+}
+
+.change {
+  display: block;
+}
+
+.change[data-change="-"] {
+  background: color-mix(in oklab, var(--error) 10%, transparent);
+}
+
+.change[data-change="+"] {
+  background: color-mix(in oklab, var(--good) 12%, transparent);
+}
+
+.empty {
+  display: grid;
+  place-content: center;
+  height: 100%;
+  min-height: 96px;
+  padding: 16px;
+  color: var(--subtle);
+  text-align: center;
+}
+
+[data-hint] {
+  position: relative;
+}
+
+[data-hint]::after {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + 6px);
+  right: 0;
+  padding: 7px 10px;
+  border-radius: var(--radius-control);
+  background: var(--foreground);
+  color: var(--background);
+  font-size: 12px;
+  font-weight: 400;
+  opacity: 0;
+  scale: 0.975;
+  transform-origin: top right;
+  transition:
+    opacity 120ms,
+    scale 120ms var(--ease-out);
+  content: attr(data-hint);
+  pointer-events: none;
+}
+
+[data-hint]:focus-visible::after {
+  opacity: 1;
+  scale: 1;
+}
+
+@media (hover: hover) {
+  [data-hint]:hover::after {
+    opacity: 1;
+    scale: 1;
+    transition-delay: 360ms;
+  }
+}
+
+@keyframes spin {
+  to {
+    rotate: 1turn;
+  }
+}

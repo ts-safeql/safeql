@@ -15,24 +15,12 @@ const parseSettings = {
 };
 
 /** Gives ESLint the files of a TypeScript program, as `@typescript-eslint/parser` does in Node.js. */
-export function createProgramParser(
-  program: ts.Program,
-  unannotated: readonly ts.TaggedTemplateExpression[],
-): Linter.Parser {
+export function createProgramParser(program: ts.Program): Linter.Parser {
   return {
     parseForESLint(_code, { filePath }: { filePath: string }) {
       const sourceFile = program.getSourceFile(filePath)!;
       const settings = parseSettings as unknown as Parameters<typeof astConverter>[1];
       const { estree, astMaps } = astConverter(sourceFile, settings, true);
-
-      for (const tag of unannotated) {
-        const node: TSESTree.Node = astMaps.tsNodeToESTreeNodeMap.get(tag);
-
-        if (node.type === "TaggedTemplateExpression") {
-          node.typeArguments = undefined;
-        }
-      }
-
       const checker = program.getTypeChecker();
       const toTsNode = (node: TSESTree.Node) => astMaps.esTreeNodeToTSNodeMap.get(node);
 

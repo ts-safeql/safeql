@@ -1,36 +1,59 @@
-import { deflateSync, inflateSync, strFromU8, strToU8 } from "fflate";
 import type { PlaygroundFiles } from "./checker/checker";
 
-const MAX_LINK_LENGTH = 1_000_000;
-const MAX_TEXT_BYTES = 5_000_000;
+const ONE_MEGABYTE = 1024 * 1024;
 
-export function createShareLink({ schema, code }: PlaygroundFiles, page: string): string {
-  const url = new URL(page);
-  url.hash = toBase64Url(deflateSync(strToU8(JSON.stringify({ schema, code }))));
-  return url.href;
-}
-
-/** Returns `null` when the link has no files, was cut short, or is too big. */
-export function readShareLink(link: string): PlaygroundFiles | null {
-  if (link.length > MAX_LINK_LENGTH) {
+/** Returns `null` when the files are larger than a link can carry back. */
+export async function createShareLink(
+  files: PlaygroundFiles,
+  page: string,
+): Promise<string | null> {
+  const text = new TextEncoder().encode(JSON.stringify(files));
+  if (text.length > ONE_MEGABYTE) {
     return null;
   }
 
+  const bytes = await runThrough(text, new CompressionStream("deflate-raw"));
+  const url = new URL(page);
+  url.hash = toBase64Url(bytes);
+  return url.href;
+}
+
+/** Returns `null` when the link has no files, was cut short, or unpacks past 1 MB. */
+export async function readShareLink(url: string): Promise<PlaygroundFiles | null> {
   try {
-    const bytes = fromBase64Url(new URL(link).hash.slice(1));
-    const text = inflateSync(bytes, { out: new Uint8Array(MAX_TEXT_BYTES) });
-    const { schema, code } = JSON.parse(strFromU8(text)) as PlaygroundFiles;
+    const bytes = fromBase64Url(new URL(url).hash.slice(1));
+    const text = await runThrough(bytes, new DecompressionStream("deflate-raw"), ONE_MEGABYTE);
+    const { schema, code } = JSON.parse(new TextDecoder().decode(text)) as PlaygroundFiles;
     return typeof schema === "string" && typeof code === "string" ? { schema, code } : null;
   } catch {
     return null;
   }
 }
 
-function toBase64Url(bytes: Uint8Array): string {
-  const encoded = btoa(strFromU8(bytes, true));
-  return encoded.replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
+async function runThrough(bytes: BufferSource, stream: GenericTransformStream, budget = Infinity) {
+  const reader = new Blob([bytes]).stream().pipeThrough(stream).getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (let read = await reader.read(); !read.done; read = await reader.read()) {
+    size += read.value.length;
+    if (size > budget) throw new RangeError("the shared link is too large");
+    chunks.push(read.value);
+  }
+  const output = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) {
+    output.set(chunk, offset);
+    offset += chunk.length;
+  }
+  return output;
 }
 
-function fromBase64Url(encoded: string): Uint8Array {
-  return strToU8(atob(encoded.replaceAll("-", "+").replaceAll("_", "/")), true);
+function toBase64Url(bytes: Uint8Array): string {
+  const text = Array.from(bytes, (byte) => String.fromCharCode(byte)).join("");
+  return btoa(text).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
+}
+
+function fromBase64Url(encoded: string) {
+  const text = atob(encoded.replaceAll("-", "+").replaceAll("_", "/"));
+  return Uint8Array.from(text, (character) => character.charCodeAt(0));
 }
