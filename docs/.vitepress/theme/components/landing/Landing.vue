@@ -1,5 +1,5 @@
 <script setup>
-import { onBeforeUnmount, onMounted, ref } from "vue";
+import { onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useData, withBase } from "vitepress";
 import HeroCanvas from "./HeroCanvas.vue";
 import EditorDemo from "./EditorDemo.vue";
@@ -7,7 +7,6 @@ import EditorDemo from "./EditorDemo.vue";
 const { site, isDark } = useData();
 const embed = ref(null);
 const embedSrc = ref("");
-
 
 const AGENT_PROMPT = `Set up SafeQL in my project — it's an ESLint plugin that type-checks raw SQL against my real PostgreSQL schema.
 
@@ -104,6 +103,12 @@ function howSelect(i) {
   howIdx.value = i;
   howProgress.value = 0;
 }
+
+function syncEmbedTheme() {
+  if (!embedSrc.value) return;
+  embed.value.contentWindow.postMessage(isDark.value ? "dark" : "light", embedSrc.value);
+}
+watch(isDark, syncEmbedTheme);
 
 let embedObserver;
 onMounted(() => {
@@ -203,12 +208,10 @@ onBeforeUnmount(() => {
     </section>
 
     <section class="section try">
+      <span class="kicker">Playground</span>
       <div class="try-head">
-        <div class="try-title">
-          <span class="kicker">Playground</span>
-          <h2>Try it in your browser.</h2>
-        </div>
-        <a class="btn btn-primary" href="https://play.safeql.dev" target="_blank" rel="noreferrer">
+        <h2>Try it in your browser.</h2>
+        <a class="try-open" href="https://play.safeql.dev" target="_blank" rel="noreferrer">
           Open the full playground ↗
         </a>
       </div>
@@ -217,8 +220,8 @@ onBeforeUnmount(() => {
           ref="embed"
           class="try-embed"
           :src="embedSrc || undefined"
+          @load="syncEmbedTheme"
           title="SafeQL Playground"
-          allow="clipboard-write"
           sandbox="allow-scripts allow-same-origin"
         />
       </div>
@@ -419,20 +422,26 @@ html:not(.dark) .landing {
 }
 .try-head {
   display: flex;
-  align-items: flex-end;
+  align-items: baseline;
   justify-content: space-between;
-  gap: 24px;
-  margin-bottom: clamp(28px, 4vw, 44px);
+  flex-wrap: wrap;
+  gap: 12px 24px;
+  margin-bottom: clamp(24px, 3vw, 32px);
 }
-.try-title {
-  max-width: 720px;
+.try-open {
+  color: var(--muted);
+  font-size: 14.5px;
+  font-weight: 500;
+  text-decoration: none;
 }
-.try-head .btn {
-  flex: none;
-  white-space: nowrap;
+.try-open:hover {
+  color: var(--text);
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 .try-frame {
   overflow: hidden;
+  border: 1px solid var(--line);
   border-radius: calc(var(--r) * 2);
 }
 .try-embed {
@@ -649,13 +658,19 @@ html:not(.dark) .landing {
   .try-head {
     flex-direction: column;
     align-items: flex-start;
-    gap: 18px;
+  }
+  .try-embed {
+    height: clamp(440px, 74svh, 760px);
   }
 }
 @media (max-width: 480px) {
+  .try-head h2 {
+    font-size: min(1.7rem, 8vw);
+  }
   .try-frame {
     width: 100vw;
     margin-inline: calc(50% - 50vw);
+    border-inline: 0;
     border-radius: 0;
   }
 }
