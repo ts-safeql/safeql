@@ -12,6 +12,13 @@ body:
       description: The query, and the tables and SafeQL config it needs.
     validations:
       required: true
+  - type: input
+    id: playground
+    attributes:
+      label: Playground link
+      description: Optional, but the fastest way to reproduce — build it at [play.safeql.dev](https://play.safeql.dev) and paste the shared link.
+    validations:
+      required: false
   - type: textarea
     id: expected
     attributes:
