@@ -46,6 +46,15 @@ for (const [group, members] of Map.groupBy(examples, ({ group }) => group)) {
   exampleList.append(list);
 }
 
+if (document.documentElement.hasAttribute("data-embed")) {
+  findElement("#code-title").after(findElement(".select-box"));
+  window.addEventListener("message", ({ source, data }: MessageEvent<unknown>) => {
+    if (source === window.parent && (data === "dark" || data === "light")) {
+      document.documentElement.dataset.theme = data;
+    }
+  });
+}
+
 exampleList.addEventListener("change", () => {
   openFiles(examples[Number(exampleList.value)]);
 });

@@ -1,5 +1,5 @@
 <script setup>
-import { onBeforeUnmount, onMounted, ref } from "vue";
+import { onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useData, withBase } from "vitepress";
 import HeroCanvas from "./HeroCanvas.vue";
 import EditorDemo from "./EditorDemo.vue";
@@ -7,7 +7,6 @@ import EditorDemo from "./EditorDemo.vue";
 const { site, isDark } = useData();
 const embed = ref(null);
 const embedSrc = ref("");
-
 
 const AGENT_PROMPT = `Set up SafeQL in my project — it's an ESLint plugin that type-checks raw SQL against my real PostgreSQL schema.
 
@@ -104,6 +103,12 @@ function howSelect(i) {
   howIdx.value = i;
   howProgress.value = 0;
 }
+
+function syncEmbedTheme() {
+  if (!embedSrc.value) return;
+  embed.value.contentWindow.postMessage(isDark.value ? "dark" : "light", embedSrc.value);
+}
+watch(isDark, syncEmbedTheme);
 
 let embedObserver;
 onMounted(() => {
@@ -203,28 +208,22 @@ onBeforeUnmount(() => {
     </section>
 
     <section class="section try">
+      <span class="kicker">Playground</span>
       <div class="try-head">
-        <span class="kicker">Playground</span>
         <h2>Try it in your browser.</h2>
-        <p class="try-sub">
-          A real PostgreSQL runs on this page through WebAssembly — edit the schema and the query,
-          and SafeQL type-checks it live. No install, no server, no sign-up.
-        </p>
+        <a class="try-open" href="https://play.safeql.dev" target="_blank" rel="noreferrer">
+          Open the full playground ↗
+        </a>
       </div>
       <div class="try-frame">
         <iframe
           ref="embed"
           class="try-embed"
           :src="embedSrc || undefined"
+          @load="syncEmbedTheme"
           title="SafeQL Playground"
-          allow="clipboard-write"
           sandbox="allow-scripts allow-same-origin"
         />
-      </div>
-      <div class="try-actions">
-        <a class="btn btn-primary" href="https://play.safeql.dev" target="_blank" rel="noreferrer">
-          Open the full playground ↗
-        </a>
       </div>
     </section>
 
@@ -422,18 +421,27 @@ html:not(.dark) .landing {
   font-size: clamp(1.7rem, 3.4vw, 2.4rem);
 }
 .try-head {
-  max-width: 720px;
-  margin-bottom: clamp(28px, 4vw, 44px);
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px 24px;
+  margin-bottom: clamp(24px, 3vw, 32px);
 }
-.try-sub {
-  margin-top: 14px;
-  max-width: 58ch;
+.try-open {
   color: var(--muted);
-  font-size: 1.02rem;
-  line-height: 1.6;
+  font-size: 14.5px;
+  font-weight: 500;
+  text-decoration: none;
+}
+.try-open:hover {
+  color: var(--text);
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 .try-frame {
   overflow: hidden;
+  border: 1px solid var(--line);
   border-radius: calc(var(--r) * 2);
 }
 .try-embed {
@@ -442,9 +450,6 @@ html:not(.dark) .landing {
   height: clamp(440px, 68vh, 760px);
   border: 0;
   background: var(--bg);
-}
-.try-actions {
-  margin-top: 28px;
 }
 .how-head {
   max-width: 720px;
@@ -649,10 +654,23 @@ html:not(.dark) .landing {
     gap: 24px;
   }
 }
+@media (max-width: 560px) {
+  .try-head {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .try-embed {
+    height: clamp(440px, 74svh, 760px);
+  }
+}
 @media (max-width: 480px) {
+  .try-head h2 {
+    font-size: min(1.7rem, 8vw);
+  }
   .try-frame {
     width: 100vw;
     margin-inline: calc(50% - 50vw);
+    border-inline: 0;
     border-radius: 0;
   }
 }

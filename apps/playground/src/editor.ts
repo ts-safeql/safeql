@@ -25,6 +25,7 @@ export class CodeEditor {
       parent,
       extensions: [
         basicSetup,
+        document.documentElement.hasAttribute("data-embed") ? EditorView.lineWrapping : [],
         autocompletion({ icons: false }),
         keymap.of([
           { key: "Tab", run: acceptCompletion },
