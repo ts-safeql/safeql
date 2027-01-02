@@ -1,5 +1,11 @@
 # @ts-safeql/zod-annotator
 
+## 6.2.4
+
+### Patch Changes
+
+- @ts-safeql/plugin-utils@6.2.4
+
 ## 6.2.3
 
 ### Patch Changes

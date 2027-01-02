@@ -1,5 +1,48 @@
 # @ts-safeql/plugin-typeorm
 
+## 6.2.4
+
+### Patch Changes
+
+- 807d3e4: Conditions in `Brackets` and `NotBrackets` of a TypeORM query builder are now checked. SafeQL used to skip the whole query:
+
+  ```ts
+  members
+    .createQueryBuilder("m")
+    .where(
+      new Brackets((qb) => {
+        // 🔴 Before: no error
+        // 🟢 After: column m.nmae does not exist
+        qb.where("m.nmae = :name", { name }).orWhere("m.nickname = :name", { name });
+      }),
+    )
+    .getMany();
+  ```
+
+  Brackets that come from a function or a constant are checked too, and an error in them is underlined where you add them. A query is still skipped when its brackets add conditions in an `if` or a loop.
+
+  A condition function that sets a value in a `const`, such as `const added = qb.setParameter("age", 18)`, no longer gets a false error.
+
+- 3714bc3: An error in a TypeORM query builder is now underlined where it is, instead of at the whole query:
+
+  ```ts
+  dataSource
+    .getRepository(Member)
+    .createQueryBuilder("member")
+    .where("member.name = :name", { name })
+    // 🔴 Before: every line of the query is underlined
+    // 🟢 After: only "member.role = 'admin'" is
+    .andWhere("member.role = 'admin'")
+    .getMany();
+  // Invalid Query: invalid input value for enum role: "admin"
+  ```
+
+  An error that isn't in a condition, such as a column that the entity has and the table doesn't, is underlined at `getMany`. In a Kysely query, that is `execute`, or the `sql` part when there is only one.
+
+  If you turned such an error off with an `eslint-disable-next-line` comment, move the comment to the line above the new place.
+
+- @ts-safeql/plugin-utils@6.2.4
+
 ## 6.2.3
 
 ### Patch Changes
