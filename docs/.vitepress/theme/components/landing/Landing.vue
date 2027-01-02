@@ -204,12 +204,13 @@ onBeforeUnmount(() => {
 
     <section class="section try">
       <div class="try-head">
-        <span class="kicker">Playground</span>
-        <h2>Try it in your browser.</h2>
-        <p class="try-sub">
-          A real PostgreSQL runs on this page through WebAssembly — edit the schema and the query,
-          and SafeQL type-checks it live. No install, no server, no sign-up.
-        </p>
+        <div class="try-title">
+          <span class="kicker">Playground</span>
+          <h2>Try it in your browser.</h2>
+        </div>
+        <a class="btn btn-primary" href="https://play.safeql.dev" target="_blank" rel="noreferrer">
+          Open the full playground ↗
+        </a>
       </div>
       <div class="try-frame">
         <iframe
@@ -220,11 +221,6 @@ onBeforeUnmount(() => {
           allow="clipboard-write"
           sandbox="allow-scripts allow-same-origin"
         />
-      </div>
-      <div class="try-actions">
-        <a class="btn btn-primary" href="https://play.safeql.dev" target="_blank" rel="noreferrer">
-          Open the full playground ↗
-        </a>
       </div>
     </section>
 
@@ -422,15 +418,18 @@ html:not(.dark) .landing {
   font-size: clamp(1.7rem, 3.4vw, 2.4rem);
 }
 .try-head {
-  max-width: 720px;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 24px;
   margin-bottom: clamp(28px, 4vw, 44px);
 }
-.try-sub {
-  margin-top: 14px;
-  max-width: 58ch;
-  color: var(--muted);
-  font-size: 1.02rem;
-  line-height: 1.6;
+.try-title {
+  max-width: 720px;
+}
+.try-head .btn {
+  flex: none;
+  white-space: nowrap;
 }
 .try-frame {
   overflow: hidden;
@@ -442,9 +441,6 @@ html:not(.dark) .landing {
   height: clamp(440px, 68vh, 760px);
   border: 0;
   background: var(--bg);
-}
-.try-actions {
-  margin-top: 28px;
 }
 .how-head {
   max-width: 720px;
@@ -647,6 +643,13 @@ html:not(.dark) .landing {
   .how-grid {
     grid-template-columns: 1fr;
     gap: 24px;
+  }
+}
+@media (max-width: 560px) {
+  .try-head {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 18px;
   }
 }
 @media (max-width: 480px) {
