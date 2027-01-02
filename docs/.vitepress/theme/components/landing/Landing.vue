@@ -649,4 +649,11 @@ html:not(.dark) .landing {
     gap: 24px;
   }
 }
+@media (max-width: 480px) {
+  .try-frame {
+    width: 100vw;
+    margin-inline: calc(50% - 50vw);
+    border-radius: 0;
+  }
+}
 </style>
