@@ -59,7 +59,11 @@ html[data-embed] main {
 
 html[data-embed] .select {
   height: 28px;
-  padding-inline: 10px 30px;
+  padding-inline: 10px 28px;
+}
+
+html[data-embed] .select-box .icon {
+  margin-right: 8px;
 }
 
 h1 {
