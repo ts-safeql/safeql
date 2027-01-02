@@ -111,6 +111,7 @@ function syncEmbedTheme() {
 watch(isDark, syncEmbedTheme);
 
 let embedObserver;
+let viewportContent;
 onMounted(() => {
   embedObserver = new IntersectionObserver(([entry], observer) => {
     if (!entry.isIntersecting) return;
@@ -118,13 +119,29 @@ onMounted(() => {
     observer.disconnect();
   }, { rootMargin: "200px" });
   embedObserver.observe(embed.value);
+
+  if (isApplePhoneOrTablet()) {
+    const viewport = document.querySelector('meta[name="viewport"]');
+    viewportContent = viewport.getAttribute("content");
+    viewport.setAttribute("content", `${viewportContent}, maximum-scale=1`);
+  }
 });
 
 onBeforeUnmount(() => {
   if (advanceTimer) clearTimeout(advanceTimer);
   if (copyTimer) clearTimeout(copyTimer);
   embedObserver?.disconnect();
+  if (viewportContent) {
+    document.querySelector('meta[name="viewport"]').setAttribute("content", viewportContent);
+  }
 });
+
+function isApplePhoneOrTablet() {
+  return (
+    /iP(hone|ad|od)/.test(navigator.userAgent) ||
+    (/Mac/.test(navigator.userAgent) && navigator.maxTouchPoints > 1)
+  );
+}
 </script>
 
 <template>

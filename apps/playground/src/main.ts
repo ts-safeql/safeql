@@ -55,6 +55,11 @@ if (document.documentElement.hasAttribute("data-embed")) {
   });
 }
 
+if (isApplePhoneOrTablet()) {
+  const viewport = findElement<HTMLMetaElement>('meta[name="viewport"]');
+  viewport.content = `${viewport.content}, maximum-scale=1`;
+}
+
 exampleList.addEventListener("change", () => {
   openFiles(examples[Number(exampleList.value)]);
 });
@@ -300,4 +305,11 @@ function showStatus(state: Status, text: string): void {
 
 function findElement<T extends HTMLElement = HTMLElement>(selector: string): T {
   return document.querySelector<T>(selector)!;
+}
+
+function isApplePhoneOrTablet(): boolean {
+  return (
+    /iP(hone|ad|od)/.test(navigator.userAgent) ||
+    (/Mac/.test(navigator.userAgent) && navigator.maxTouchPoints > 1)
+  );
 }
