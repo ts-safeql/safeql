@@ -147,6 +147,7 @@
     color: var(--subtle);
     font-size: 12px;
     font-weight: 500;
+    line-height: 28px;
   }
 
   .select optgroup + optgroup {
@@ -161,7 +162,7 @@
     justify-content: space-between;
     gap: 24px;
     min-height: 32px;
-    padding: 0 10px;
+    padding: 0 6px;
     border-radius: var(--radius-control);
     font-weight: 400;
   }
